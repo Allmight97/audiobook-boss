@@ -245,7 +245,7 @@ fn library_info_reports_version_and_build_options() {
     assert_eq!(unsafe { faad_get_library_info(&mut info) }, FAAD_OK);
     assert_eq!(
         unsafe { CStr::from_ptr(info.version) }.to_str(),
-        Ok("3.0.0")
+        Ok(env!("CARGO_PKG_VERSION"))
     );
     assert_eq!(info.max_channels, 8);
     assert_eq!(

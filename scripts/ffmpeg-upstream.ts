@@ -253,9 +253,11 @@ function currentTrees(repoRoot: string, pin: string): string[] {
 		});
 	const trees = new Set<string>();
 	for (const profile of profiles) {
-		for (const unit of readdirSync(path.join(profile, 'build'))) {
-			const identity = path.join(profile, 'build', unit, 'out', 'abb-build-identity.txt');
-			if (!unit.startsWith('ffmpeg-sys-next-') || !existsSync(identity)) continue;
+		const buildRoot = path.join(profile, 'build', 'ffmpeg-sys-next');
+		if (!existsSync(buildRoot)) continue;
+		for (const unit of readdirSync(buildRoot)) {
+			const identity = path.join(buildRoot, unit, 'out', 'abb-build-identity.txt');
+			if (!existsSync(identity)) continue;
 			if (readFileSync(identity, 'utf8').split('\n')[0] !== script) continue;
 			const tree = path.join(target, 'abb-ffmpeg-cache', gitBlobHash(identity));
 			const stamp = path.join(tree, 'dist', 'abb-source-commit');

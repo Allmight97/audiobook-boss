@@ -399,9 +399,15 @@ fn prepare_ffmpeg_tree(identity: &str) -> io::Result<()> {
     fs::write(&id_file, identity)?;
     let hash = git_blob_hash(&id_file)?;
     let mut target = output();
-    for _ in 0..4 {
-        target.pop();
+    while target.file_name().and_then(|name| name.to_str()) != Some("build") {
+        assert!(
+            target.pop(),
+            "OUT_DIR is missing a `build` ancestor: {}",
+            output().display()
+        );
     }
+    target.pop();
+    target.pop();
     // Cross builds insert `<triple>` between the target dir and the profile.
     if target
         .file_name()
