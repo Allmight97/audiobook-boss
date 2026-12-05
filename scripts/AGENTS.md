@@ -62,8 +62,8 @@
 
 ## Dependencies
 
-- Manifest ranges stay compatible. Exact pins are for prerelease families
-  (Solid and its companions; Specta), cross-version type boundaries,
+- Manifest ranges stay compatible. Exact pins are for prereleases
+  (`@solidjs/testing-library`; Specta), cross-version type boundaries,
   synchronized families, and vendored or provenance-sensitive dependencies.
 - Fresh Bun resolutions and Dependabot wait 5 days, to limit exposure to
   fresh supply-chain compromises. Cargo has no release-age gate, so review a
@@ -86,7 +86,6 @@
 | --- | --- | --- |
 | `package.json` | `@solidjs/testing-library` | pin: prerelease that must match Solid 2; unpin when its 1.0 is stable |
 | `package.json` | `linguist-languages` | pin: `scripts/check-file-size.mjs` classifies source from this database; unpin when the owner accepts a newer classification |
-| `package.json` | `@tauri-apps/api (override)` | pin: hold the JS API to the same minor as the Rust `tauri` crate across the app and its plugins; unpin when Tauri plugins enforce minor lockstep themselves |
 | `.node-version` | `node` | pin: CI and a fresh setup install this exact build; setup keeps any Node of this major or newer; unpin when the owner moves to a newer Node |
 | `scripts/setup.sh` | Linux FFmpeg CLI (`ffmpeg_cli_release`, `ffmpeg_cli_build`, `ffmpeg_cli_branch`) | pin: `setup.sh rust` installs a month-end FFmpeg-Builds major-9 CLI (retained 2 years; daily builds expire after 14 days), independent of `ffmpeg-revision`; `--check` and `--print-env` accept any major-9 CLI; unpin when moving the readback CLI to a newer month-end major-9 build |
 | `scripts/setup.sh` | `uv` (`uv_version`) | pin: setup downloads this release, checked against its published checksum, only when no `uvx` is on PATH and keeps any `uvx` it finds (`uvx` only runs the workflow and complexity linters); unpin when the owner moves the Python tools to a newer uv |

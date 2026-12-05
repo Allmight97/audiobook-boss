@@ -144,11 +144,12 @@ describe('Tauri contract between the frontend and src-tauri', () => {
 		).toBe(false);
 	});
 
-	it('pins @tauri-apps/api to the minor of the Rust tauri crate', () => {
-		const pkg = JSON.parse(read('package.json')) as { overrides: Record<string, string> };
-		const lock =
+	it('locks @tauri-apps/api to the minor of the Rust tauri crate', () => {
+		const jsVersion =
+			/"@tauri-apps\/api": \["@tauri-apps\/api@([^"]+)"/.exec(read('bun.lock'))?.[1] ?? '';
+		const rustVersion =
 			/\[\[package\]\]\nname = "tauri"\nversion = "([^"]+)"/.exec(read('Cargo.lock'))?.[1] ?? '';
-		expect(minor(pkg.overrides['@tauri-apps/api'] ?? '')).toBe(minor(lock));
+		expect(minor(jsVersion)).toBe(minor(rustVersion));
 	});
 
 	it('offers Open with ABB for exactly the audio extensions the engine imports', () => {

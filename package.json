@@ -40,7 +40,7 @@
 	"dependencies": {
 		"@solidjs/web": "^2.0.4",
 		"@tauri-apps/api": "^2.13.0",
-		"@tauri-apps/plugin-dialog": "^2.8.4",
+		"@tauri-apps/plugin-dialog": "^2.9.0",
 		"@tauri-apps/plugin-opener": "^2.7.3",
 		"solid-js": "^2.0.4"
 	},
@@ -65,8 +65,5 @@
 		"vite": "^8.4.0",
 		"vitest": "^5.1.2",
 		"yaml": "^2.9.1"
-	},
-	"overrides": {
-		"@tauri-apps/api": "2.13.0"
 	}
 }

@@ -215,11 +215,6 @@ function recordedLine(records: readonly LineRecord[], file: string, line: string
 
 const FILE_PIN_REASONS: readonly { file: string; anchor: string; reason: PinReason }[] = [
 	{
-		file: 'bunfig.toml',
-		anchor: '"@solidjs/testing-library"',
-		reason: 'takes fresh Solid testing-library prerelease builds; unpin when 1.0 is stable',
-	},
-	{
 		file: 'rust-toolchain.toml',
 		anchor: 'channel = "',
 		reason:

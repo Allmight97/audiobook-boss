@@ -241,16 +241,7 @@ describe('check-known-mistakes', () => {
 		).toEqual(expect.arrayContaining([expect.stringContaining('`specta`')]));
 	});
 
-	it('records the bunfig exclusion and the Rust toolchain pin', () => {
-		expect(
-			filePinFindings(
-				'bunfig.toml',
-				'minimumReleaseAgeExcludes = [\n  "@solidjs/testing-library",\n]\n',
-			),
-		).toEqual([]);
-		expect(filePinFindings('bunfig.toml', 'minimumReleaseAgeExcludes = [\n]\n')).toEqual([
-			expect.objectContaining({ message: expect.stringContaining('"@solidjs/testing-library"') }),
-		]);
+	it('records the Rust toolchain pin', () => {
 		expect(filePinFindings('rust-toolchain.toml', 'channel = "1.99.2"\n')).toEqual([]);
 		expect(filePinFindings('rust-toolchain.toml', 'components = ["rustfmt"]\n')).toEqual([
 			expect.objectContaining({ message: expect.stringContaining('channel = "') }),
