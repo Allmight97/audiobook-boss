@@ -5,7 +5,7 @@ use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::CONTENT_TYPE;
 use reqwest::StatusCode;
 use std::io::{self, Read};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -155,7 +155,7 @@ fn cover_art_http_client() -> Result<&'static reqwest::Client> {
 fn build_cover_art_http_client() -> std::result::Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(COVER_ART_FETCH_TIMEOUT_SECS))
-        .dns_resolver(Arc::new(BogonFilteringResolver))
+        .dns_resolver(Arc::new(PublicIpResolver))
         .no_proxy()
         .redirect(reqwest::redirect::Policy::custom(
             |attempt| match check_cover_redirect(attempt.url(), attempt.previous().len()) {
@@ -196,10 +196,47 @@ fn check_cover_url(url: &reqwest::Url) -> std::result::Result<(), &'static str> 
         Some(Host::Ipv4(ip)) => IpAddr::V4(ip),
         Some(Host::Ipv6(ip)) => IpAddr::V6(ip),
     };
-    if bogon::is_bogon(ip) {
+    if !is_public_unicast_ip(ip) {
         return Err("URL resolves to a private or reserved IP address");
     }
     Ok(())
+}
+
+fn is_public_unicast_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_public_unicast_v4(v4),
+        IpAddr::V6(v6) => is_public_unicast_v6(v6),
+    }
+}
+
+fn is_public_unicast_v4(ip: Ipv4Addr) -> bool {
+    if ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_documentation()
+        || ip.is_multicast()
+    {
+        return false;
+    }
+    let [a, b, c, _] = ip.octets();
+    !matches!(
+        (a, b, c),
+        (0, _, _)
+            | (100, 64..=127, _)
+            | (192, 0, 0)
+            | (192, 88, 99)
+            | (198, 18..=19, _)
+            | (240..=255, _, _)
+    )
+}
+
+fn is_public_unicast_v6(ip: Ipv6Addr) -> bool {
+    let [s0, s1, ..] = ip.segments();
+    matches!(s0, 0x2000..=0x3fff)
+        && !matches!(
+            (s0, s1),
+            (0x2001, 0x0000..=0x01ff) | (0x2001, 0x0db8) | (0x2002, _) | (0x3fff, 0x0000..=0x0fff)
+        )
 }
 
 fn check_cover_redirect(
@@ -217,9 +254,9 @@ fn url_origin_for_log(url: &reqwest::Url) -> String {
 }
 
 #[derive(Debug)]
-struct BogonFilteringResolver;
+struct PublicIpResolver;
 
-impl Resolve for BogonFilteringResolver {
+impl Resolve for PublicIpResolver {
     fn resolve(&self, name: Name) -> Resolving {
         let host = name.as_str().to_string();
         Box::pin(async move {
@@ -232,8 +269,8 @@ impl Resolve for BogonFilteringResolver {
                 })?;
             let mut filtered = Vec::new();
             for addr in addrs {
-                if bogon::is_bogon(addr.ip()) {
-                    log::warn!("Blocked bogon IP {} for host {}", addr.ip(), host);
+                if !is_public_unicast_ip(addr.ip()) {
+                    log::warn!("Blocked non-public IP {} for host {}", addr.ip(), host);
                     continue;
                 }
                 filtered.push(addr);

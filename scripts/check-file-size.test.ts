@@ -134,6 +134,26 @@ describe('check-file-size --against', () => {
 		});
 	});
 
+	it('ignores prose and data files over the budget while checking source extensions', () => {
+		withRepo((root) => {
+			writeBytes(root, 'keep.rs', 20);
+			const base = commitAll(root, 'base');
+			writeBytes(root, 'README.md', over);
+			writeBytes(root, 'data.json', over);
+			writeBytes(root, 'config.toml', over);
+			writeBytes(root, 'theme.css', over);
+			commitAll(root, 'non-source over budget');
+			expect(run(root, ['--against', base]).status).toBe(0);
+			expect(run(root, ['--all']).status).toBe(0);
+
+			writeBytes(root, 'tool.mjs', over);
+			commitAll(root, 'source over budget');
+			const result = run(root, ['--against', base]);
+			expect(result.status, result.stderr).toBe(1);
+			expect(result.stderr).toContain('tool.mjs');
+		});
+	});
+
 	it('skips linguist-vendored and linguist-generated paths', () => {
 		withRepo((root) => {
 			writeFileSync(
