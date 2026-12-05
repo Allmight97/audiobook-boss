@@ -133,11 +133,5 @@ default-features = false
 [build-dependencies.cc]
 version = "1.6"
 
-[build-dependencies.num_cpus]
-version = "1.17"
-
 [build-dependencies.pkg-config]
 version = "0.3"
-
-[target.'cfg(target_env = "msvc")'.build-dependencies.vcpkg]
-version = "0.2"

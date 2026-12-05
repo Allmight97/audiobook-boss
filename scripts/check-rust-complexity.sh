@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-lizard=(uvx --exclude-newer "10 days" lizard)
+lizard=(uvx --exclude-newer "5 days" lizard)
 if [[ "${1:-}" == --version ]]; then
 	"${lizard[@]}" --version
 	exit 0

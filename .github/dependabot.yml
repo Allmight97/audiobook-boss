@@ -6,7 +6,7 @@ updates:
       interval: "weekly"
       day: "monday"
     cooldown:
-      default-days: 10
+      default-days: 5
     open-pull-requests-limit: 3
     groups:
       compatible-bun:
@@ -20,10 +20,19 @@ updates:
       interval: "weekly"
       day: "monday"
     cooldown:
-      default-days: 10
+      default-days: 5
     open-pull-requests-limit: 3
     groups:
       compatible-cargo:
         update-types:
           - "patch"
           - "minor"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    cooldown:
+      default-days: 5
+    open-pull-requests-limit: 3

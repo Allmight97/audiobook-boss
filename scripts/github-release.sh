@@ -95,7 +95,7 @@ read_release() {
 }
 
 has_name() {
-	printf '%s\n' "$assets" | grep -qxF -- "$1"
+	grep -qxF -- "$1" <<<"$assets"
 }
 
 read_release

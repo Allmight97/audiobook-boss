@@ -269,7 +269,7 @@ want_supply_chain() {
 	[[ "${mode}" == all || "${mode}" == supply-chain ]]
 }
 
-cargo_deny_version=0.20.2
+cargo_deny_version=0.22.2
 
 installed_cargo_tool_version() {
 	cargo "$1" --version 2>/dev/null | awk 'NR == 1 {print $NF; exit}'
@@ -348,7 +348,7 @@ linux_rust_packages=(
 missing_apt_packages() {
 	local pkg
 	for pkg in "$@"; do
-		if ! dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null | grep -q 'install ok installed'; then
+		if ! grep -q 'install ok installed' < <(dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null); then
 			printf '%s\n' "${pkg}"
 		fi
 	done
@@ -567,7 +567,7 @@ apt_install() {
 ensure_download_tools() {
 	is_linux || return 0
 	if have curl && have unzip && have xz && [[ -s /etc/ssl/certs/ca-certificates.crt ]] &&
-		/sbin/ldconfig -p | grep -q 'libatomic\.so\.1'; then
+		grep -q 'libatomic\.so\.1' < <(/sbin/ldconfig -p); then
 		return
 	fi
 	log "Installing download tools"
@@ -713,7 +713,7 @@ ensure_shellcheck() {
 	fi
 }
 
-uv_version=0.12.10
+uv_version=0.13.10
 
 ensure_uv() {
 	if have uvx; then
@@ -769,19 +769,15 @@ ensure_cargo_deny() {
 	case "$(uname -s)-$(uname -m)" in
 		Linux-x86_64)
 			triple=x86_64-unknown-linux-musl
-			sha256=9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f
+			sha256=9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf
 			;;
 		Linux-aarch64 | Linux-arm64)
 			triple=aarch64-unknown-linux-musl
-			sha256=995c82be0defc7a025cae49a2aa2644ce8245c9a3318fc4103907c6a285e8c7d
+			sha256=e35a08517fd126a360361b316af76fbbbb55e608ce765010a9b5a537851b80fd
 			;;
 		Darwin-arm64)
 			triple=aarch64-apple-darwin
-			sha256=fe67d82a10d8597a3549364cb733a3f9cc1bfff9031b7ae46384a9f2a72090c3
-			;;
-		Darwin-x86_64)
-			triple=x86_64-apple-darwin
-			sha256=248da7f581724e470071990c088ffc55c811981715f4cbdb258621fb79f8b7a6
+			sha256=901e729e66a544985d85762b75d6e109e06a67372c8176a4faf7ef30ec2468cd
 			;;
 		*)
 			printf 'error: no cargo-deny release for %s %s\n' "$(uname -s)" "$(uname -m)" >&2

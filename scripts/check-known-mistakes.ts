@@ -286,7 +286,7 @@ const RULES: Rule[] = [
 		comment: /^\s*#/,
 		findIn: (line) => (UVX_CALL.test(line) && !line.includes('--exclude-newer') ? 'uvx' : null),
 		message:
-			'runs a Python tool without the release wait. Fix: call `uvx --exclude-newer "10 days"` (scripts/AGENTS.md, Dependencies).',
+			'runs a Python tool without the release wait. Fix: call `uvx --exclude-newer "5 days"` (scripts/AGENTS.md, Dependencies).',
 	},
 	{
 		appliesTo: OWNED_SHELL,

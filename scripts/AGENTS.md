@@ -65,7 +65,7 @@
 - Manifest ranges stay compatible. Exact pins are for prerelease families
   (Solid and its companions; Specta), cross-version type boundaries,
   synchronized families, and vendored or provenance-sensitive dependencies.
-- Fresh Bun resolutions and Dependabot wait 10 days, to limit exposure to
+- Fresh Bun resolutions and Dependabot wait 5 days, to limit exposure to
   fresh supply-chain compromises. Cargo has no release-age gate, so review a
   manual `cargo update` for that risk. A security fix may skip the wait with
   focused proof. An owner-approved early Python tool release goes in
@@ -79,7 +79,7 @@
   `pin: <why>; unpin when <trigger or YYYY-MM-DD>`. Cargo pins, the bunfig
   exclusion, and the Rust toolchain are records in `check-known-mistakes.ts`;
   `package.json`, `.node-version`, and shell pins are rows in this table. A
-  newer release at least 10 days old is a reason to update, not to keep a pin.
+  newer release at least 5 days old is a reason to update, not to keep a pin.
 
 
 | File | Pin | Tag |
@@ -89,10 +89,7 @@
 | `package.json` | `@solidjs/vite-plugin` | pin: prerelease that must match the Solid build; unpin when its 3.0 is stable |
 | `package.json` | `@solidjs/testing-library` | pin: prerelease that must match the Solid build; unpin when its 1.0 is stable |
 | `package.json` | `linguist-languages` | pin: `scripts/check-file-size.mjs` classifies source from this database; unpin when the owner accepts a newer classification |
-| `package.json` | `@tauri-apps/api (override)` | pin: one version across the app and its plugins, same minor as the Rust `tauri` crate; unpin when the plugins agree on one `@tauri-apps/api` range |
-| `package.json` | `source-map-js (override)` | pin: security floor for css-tree's transitive dependency; unpin when css-tree requires `^1.2.2` or newer |
-| `package.json` | `nanoid (override)` | pin: security floor for PostCSS's transitive dependency; unpin when PostCSS requires `^3.3.20` or newer |
-| `package.json` | `undici (override)` | pin: security floor for jsdom's transitive dependency; unpin when jsdom requires this version or newer |
+| `package.json` | `@tauri-apps/api (override)` | pin: hold the JS API to the same minor as the Rust `tauri` crate across the app and its plugins; unpin when Tauri plugins enforce minor lockstep themselves |
 | `.node-version` | `node` | pin: CI and a fresh setup install this exact build; setup keeps any Node of this major or newer; unpin when the owner moves to a newer Node |
 | `scripts/setup.sh` | Linux FFmpeg CLI (`ffmpeg_cli_release`, `ffmpeg_cli_build`, `ffmpeg_cli_branch`) | pin: `setup.sh rust` installs a month-end FFmpeg-Builds major-9 CLI (retained 2 years; daily builds expire after 14 days), independent of `ffmpeg-revision`; `--check` and `--print-env` accept any major-9 CLI; unpin when moving the readback CLI to a newer month-end major-9 build |
 | `scripts/setup.sh` | `uv` (`uv_version`) | pin: setup downloads this release, checked against its published checksum, only when no `uvx` is on PATH and keeps any `uvx` it finds (`uvx` only runs the workflow and complexity linters); unpin when the owner moves the Python tools to a newer uv |

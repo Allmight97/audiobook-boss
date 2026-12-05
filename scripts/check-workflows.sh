@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-zizmor=(uvx --exclude-newer "10 days" --from "zizmor==1.30.1" zizmor)
+zizmor=(uvx --exclude-newer "5 days" --from "zizmor==1.33.1" zizmor)
 if [[ "${1:-}" == --version ]]; then
  "${zizmor[@]}" --version
  exit 0

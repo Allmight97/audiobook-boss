@@ -53,7 +53,7 @@ describe('check-known-mistakes', () => {
 	it('rejects a uvx call without the release wait', () => {
 		expect(found('scripts/x.sh', 'tool=(uvx lizard)')).toHaveLength(1);
 		expect(found('scripts/x.sh', 'out="$(uvx zizmor .)"')).toHaveLength(1);
-		expect(found('scripts/x.sh', 'tool=(uvx --exclude-newer "10 days" lizard)')).toEqual([]);
+		expect(found('scripts/x.sh', 'tool=(uvx --exclude-newer "5 days" lizard)')).toEqual([]);
 		expect(found('scripts/x.sh', 'if ! command -v uvx >/dev/null 2>&1; then')).toEqual([]);
 		expect(found('scripts/x.sh', 'for tool in actionlint uvx bun; do')).toEqual([]);
 	});

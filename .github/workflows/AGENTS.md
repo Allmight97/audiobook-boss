@@ -34,3 +34,7 @@
   because the pinned `claude-code-action` breaks on the first SDK `result`
   message (ending the run before background subagents finish) and its
   composite `env:` block shadows caller workflow env vars.
+- `.github/zizmor.yml` ignores `dangerous-triggers` on `claude.yml:4`, because
+  zizmor 1.33+ flags `issue_comment` unconditionally even though `claude.yml`
+  checks out only the default branch and relies on `claude-code-action`'s
+  collaborator permission gate.

@@ -28,7 +28,7 @@ jobs:
     outputs:
       build: ${{ steps.files.outputs.build }}
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 2
           persist-credentials: false
@@ -42,7 +42,8 @@ jobs:
           fi
           git cat-file -e "$BASE^{commit}" || git fetch --no-tags --depth=1 origin "$BASE"
           git cat-file -e "$BASE^{commit}"
-          if git diff --name-only "$BASE" HEAD | grep -Eq '^\.github/workflows/release(-publish)?\.yml$'; then
+          changed="$(git diff --name-only "$BASE" HEAD)"
+          if grep -Eq '^\.github/workflows/release(-publish)?\.yml$' <<<"$changed"; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "build=false" >> "$GITHUB_OUTPUT"
@@ -69,7 +70,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -82,7 +83,7 @@ jobs:
             [ "$toolchain" = "$pinned" ] || rustup toolchain uninstall "$toolchain"
           done
           [ "$(rustup toolchain list --quiet)" = "$pinned" ]
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           cache-workspace-crates: false
           cache-on-failure: true

@@ -1,5 +1,5 @@
 [install]
-minimumReleaseAge = 864000
+minimumReleaseAge = 432000
 
 minimumReleaseAgeExcludes = [
   "solid-js",

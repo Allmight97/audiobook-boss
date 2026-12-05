@@ -1,6 +1,5 @@
 extern crate bindgen;
 extern crate cc;
-extern crate num_cpus;
 extern crate pkg_config;
 
 use std::collections::BTreeSet;
@@ -1225,9 +1224,10 @@ fn build(sysroot: Option<&str>) -> io::Result<()> {
     );
 
     // run make
+    let jobs = thread::available_parallelism().map_or(1, |n| n.get());
     if !Command::new("make")
         .arg("-j")
-        .arg(num_cpus::get().to_string())
+        .arg(jobs.to_string())
         .current_dir(source())
         .status()?
         .success()
@@ -1246,27 +1246,6 @@ fn build(sysroot: Option<&str>) -> io::Result<()> {
     }
 
     Ok(())
-}
-
-#[cfg(not(target_env = "msvc"))]
-fn try_vcpkg(_statik: bool) -> Option<Vec<PathBuf>> {
-    None
-}
-
-#[cfg(target_env = "msvc")]
-fn try_vcpkg(statik: bool) -> Option<Vec<PathBuf>> {
-    if !statik {
-        unsafe {
-            env::set_var("VCPKGRS_DYNAMIC", "1");
-        }
-    }
-
-    vcpkg::find_package("ffmpeg")
-        .map_err(|e| {
-            println!("Could not find ffmpeg with vcpkg: {}", e);
-        })
-        .map(|library| library.include_paths)
-        .ok()
 }
 
 fn check_features(
@@ -1671,24 +1650,6 @@ fn main() {
         }
         link_to_libraries(statik, &target_os);
         vec![ffmpeg_dir.join("include")]
-    } else if let Some(paths) = try_vcpkg(statik) {
-        // vcpkg doesn't detect the "system" dependencies
-        if statik {
-            if cfg!(feature = "avcodec") || cfg!(feature = "avdevice") {
-                println!("cargo:rustc-link-lib=ole32");
-            }
-
-            if cfg!(feature = "avformat") {
-                println!("cargo:rustc-link-lib=secur32");
-                println!("cargo:rustc-link-lib=ws2_32");
-            }
-
-            // avutil dependencies
-            println!("cargo:rustc-link-lib=bcrypt");
-            println!("cargo:rustc-link-lib=user32");
-        }
-
-        paths
     }
     // Fallback to pkg-config
     else {
@@ -1699,12 +1660,10 @@ fn main() {
             eprintln!();
             eprintln!("FFmpeg libraries could not be found using any of the following methods:");
             eprintln!("  1. FFMPEG_DIR environment variable (not set)");
-            eprintln!("  2. vcpkg package manager (ffmpeg package not found)");
-            eprintln!("  3. pkg-config (libavutil not found: {})", e);
+            eprintln!("  2. pkg-config (libavutil not found: {})", e);
             eprintln!();
             eprintln!("To fix this, please do one of the following:");
             eprintln!("  - Set FFMPEG_DIR to point to your FFmpeg installation directory");
-            eprintln!("  - Install FFmpeg via vcpkg: vcpkg install ffmpeg");
             eprintln!("  - Install FFmpeg and ensure pkg-config can find it");
             eprintln!("  - Enable the 'build' feature to compile FFmpeg from source");
             std::process::exit(1);

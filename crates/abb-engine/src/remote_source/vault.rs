@@ -72,13 +72,6 @@ fn register_native_store() -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "windows")]
-fn register_native_store() -> Result<()> {
-    let store = windows_native_keyring_store::Store::new().map_err(store_unavailable)?;
-    keyring_core::set_default_store(store);
-    Ok(())
-}
-
 #[cfg(target_os = "linux")]
 fn open_secret_service() -> Option<std::sync::Arc<zbus_secret_service_keyring_store::Store>> {
     zbus_secret_service_keyring_store::Store::new().ok()
@@ -95,14 +88,14 @@ fn register_native_store() -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn register_native_store() -> Result<()> {
     Err(AppError::ResourceCleanup(
         "Secure storage is not supported on this platform".to_string(),
     ))
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn store_unavailable(error: keyring_core::Error) -> AppError {
     AppError::ResourceCleanup(format!("Secure storage is unavailable: {error}"))
 }

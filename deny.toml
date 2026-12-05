@@ -2,6 +2,7 @@
 targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]
 
 [advisories]
+unmaintained = "all"
 unsound = "all"
 unused-ignored-advisory = "deny"
 ignore = [
