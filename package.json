@@ -56,7 +56,6 @@
 		"bun": "^1.4.5",
 		"jsdom": "^31.0.1",
 		"knip": "^6.49.0",
-		"linguist-languages": "9.5.0",
 		"oxfmt": "^0.80.0",
 		"oxlint": "^1.95.0",
 		"oxlint-tsgolint": "^7.0.2009",
