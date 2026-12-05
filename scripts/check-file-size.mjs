@@ -26,7 +26,6 @@ import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { extname, relative } from 'node:path';
 import { parseArgs } from 'node:util';
-import * as languages from 'linguist-languages';
 
 const usage = `Usage:
   check-file-size.mjs --all [--max-tokens N]
@@ -44,10 +43,10 @@ const usage = `Usage:
       pull-request base. A full run can pass HEAD, which changes nothing, so
       files already over the budget do not fail just by existing.
 
-Source is any extension GitHub Linguist assigns to a programming language
-and no prose language (.md is not source). Files marked linguist-generated
-or linguist-vendored in the staged .gitattributes are skipped. Language data
-comes from the linguist-languages package, the pinned dev dependency.
+Source is any file with a source-code extension (.rs, .ts, .tsx, .mts, .cts,
+.js, .jsx, .mjs, .cjs, .sh, .bash, .c, .h); prose and data files (.md, .json,
+.toml) are ignored. Files marked linguist-generated or linguist-vendored in
+the staged .gitattributes are skipped.
 
 The default budget is 8,000 tokens. Exit 1 means a file broke the budget.
 
@@ -116,16 +115,22 @@ if (rootResult === null) {
 }
 const root = rootResult.trim();
 
-const claims = new Map();
-for (const { type, extensions = [] } of Object.values(languages)) {
-	for (const extension of extensions) {
-		claims.set(extension, [...(claims.get(extension) ?? []), type]);
-	}
-}
-const isSource = (filePath) => {
-	const types = claims.get(extname(filePath).toLowerCase()) ?? [];
-	return types.includes('programming') && !types.includes('prose');
-};
+const SOURCE_EXTENSIONS = new Set([
+	'.rs',
+	'.ts',
+	'.tsx',
+	'.mts',
+	'.cts',
+	'.js',
+	'.jsx',
+	'.mjs',
+	'.cjs',
+	'.sh',
+	'.bash',
+	'.c',
+	'.h',
+]);
+const isSource = (filePath) => SOURCE_EXTENSIONS.has(extname(filePath).toLowerCase());
 
 const generatedOrVendoredInIndex = (paths) => {
 	if (paths.length === 0) return new Set();
