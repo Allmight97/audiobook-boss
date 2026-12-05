@@ -84,10 +84,7 @@
 
 | File | Pin | Tag |
 | --- | --- | --- |
-| `package.json` | `solid-js` | pin: Solid 2 is a prerelease family, so each build is chosen; unpin when Solid 2.0 is stable |
-| `package.json` | `@solidjs/web` | pin: same Solid build as `solid-js`; unpin when Solid 2.0 is stable |
-| `package.json` | `@solidjs/vite-plugin` | pin: prerelease that must match the Solid build; unpin when its 3.0 is stable |
-| `package.json` | `@solidjs/testing-library` | pin: prerelease that must match the Solid build; unpin when its 1.0 is stable |
+| `package.json` | `@solidjs/testing-library` | pin: prerelease that must match Solid 2; unpin when its 1.0 is stable |
 | `package.json` | `linguist-languages` | pin: `scripts/check-file-size.mjs` classifies source from this database; unpin when the owner accepts a newer classification |
 | `package.json` | `@tauri-apps/api (override)` | pin: hold the JS API to the same minor as the Rust `tauri` crate across the app and its plugins; unpin when Tauri plugins enforce minor lockstep themselves |
 | `.node-version` | `node` | pin: CI and a fresh setup install this exact build; setup keeps any Node of this major or newer; unpin when the owner moves to a newer Node |

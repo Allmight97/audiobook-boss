@@ -65,8 +65,7 @@ simpler design.
 - ABB ships one Tauri host and this UI, for macOS and Linux. Windows has no
   native build; the plan is WSL, which #557 has yet to prove. No native UI is
   planned.
-- `src/`: Solid 2 is a prerelease baseline; for version-sensitive Solid
-  behavior use the `library-research` skill
+- `src/`: for version-sensitive Solid 2 behavior use the `library-research` skill
   (`/personal-skills:library-research`; Codex `$library-research`). UI
   behavior also needs a visual review where tests cannot prove the UX.
 - Greenfield: internal payloads and aliases change freely. Interoperability

@@ -68,11 +68,6 @@
 	box-sizing: border-box;
 }
 
-.file-list-content:focus-visible {
-	outline: 2px solid var(--border-focus);
-	outline-offset: -2px;
-}
-
 .drop-zone-header[data-has-files="false"] {
 	display: flex;
 	flex: 1 1 auto;
@@ -122,6 +117,11 @@
 	flex: 1 1 auto;
 	min-height: 0;
 	overflow-y: auto;
+}
+
+.file-list-content:focus-visible {
+	outline: 2px solid var(--border-focus);
+	outline-offset: -2px;
 }
 
 .file-list-item {
@@ -342,16 +342,6 @@
 	background: transparent;
 	border: 0;
 }
-.title-sources button:disabled {
-	opacity: 0.3;
-	cursor: default;
-}
-.title-sources button:focus-visible,
-.title-disclosure:focus-visible,
-.preservation-info-trigger:focus-visible {
-	outline: 2px solid var(--border-focus);
-	outline-offset: 2px;
-}
 .title-sources .ungroup-title {
 	font-size: var(--text-xs);
 	padding: 0.5rem 0;
@@ -513,6 +503,16 @@
 	color: var(--accent-primary);
 	text-decoration: underline;
 	padding: 0;
+}
+.title-sources button:disabled {
+	opacity: 0.3;
+	cursor: default;
+}
+.title-sources button:focus-visible,
+.title-disclosure:focus-visible,
+.preservation-info-trigger:focus-visible {
+	outline: 2px solid var(--border-focus);
+	outline-offset: 2px;
 }
 .audio-plan-properties {
 	display: grid;

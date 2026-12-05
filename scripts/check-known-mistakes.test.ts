@@ -243,10 +243,13 @@ describe('check-known-mistakes', () => {
 
 	it('records the bunfig exclusion and the Rust toolchain pin', () => {
 		expect(
-			filePinFindings('bunfig.toml', 'minimumReleaseAgeExcludes = [\n  "solid-js",\n]\n'),
+			filePinFindings(
+				'bunfig.toml',
+				'minimumReleaseAgeExcludes = [\n  "@solidjs/testing-library",\n]\n',
+			),
 		).toEqual([]);
 		expect(filePinFindings('bunfig.toml', 'minimumReleaseAgeExcludes = [\n]\n')).toEqual([
-			expect.objectContaining({ message: expect.stringContaining('"solid-js"') }),
+			expect.objectContaining({ message: expect.stringContaining('"@solidjs/testing-library"') }),
 		]);
 		expect(filePinFindings('rust-toolchain.toml', 'channel = "1.99.2"\n')).toEqual([]);
 		expect(filePinFindings('rust-toolchain.toml', 'components = ["rustfmt"]\n')).toEqual([

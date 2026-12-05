@@ -31,14 +31,18 @@ describe('tauriClient', () => {
 			lane: 'indexer',
 		});
 
-		expect(invoke).toHaveBeenLastCalledWith('settings_dispatch', {
-			client: 7,
-			sequence: 2,
-			intent: {
-				kind: 'setDefaultAcquisitionLane',
-				lane: 'indexer',
+		expect(invoke).toHaveBeenLastCalledWith(
+			'settings_dispatch',
+			{
+				client: 7,
+				sequence: 2,
+				intent: {
+					kind: 'setDefaultAcquisitionLane',
+					lane: 'indexer',
+				},
 			},
-		});
+			undefined,
+		);
 		expect(reply.outcome).toEqual({ kind: 'applied' });
 		expect(reply.snapshot.settings).toBeNull();
 		expect(reply.snapshot.recovery).toBeNull();

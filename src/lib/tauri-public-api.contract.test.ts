@@ -44,7 +44,7 @@ describe('Tauri Runtime Boundary public API contract', () => {
 	});
 
 	it('every Rust event is one the engine is expected to send', () => {
-		const emitted = [...generated.matchAll(/makeEvent<\w+>\("([\w-]+)"\)/g)].map(
+		const emitted = [...generated.matchAll(/makeEvent<[^>]+>\("([\w-]+)"\)/g)].map(
 			(match) => match[1],
 		);
 		expect(emitted.toSorted()).toEqual([...EXPECTED_EVENT_NAMES].toSorted());

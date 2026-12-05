@@ -6,6 +6,5 @@
 		"types": "off"
 	},
 	"includeEntryExports": true,
-	"ignoreBinaries": ["du"],
 	"ignoreDependencies": ["@tauri-apps/cli"]
 }
