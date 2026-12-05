@@ -4,6 +4,13 @@ All notable changes to AudioBook Boss™ will be documented in this file.
 
 ## [Unreleased]
 
+## [1.20.2] - 2026-12-04
+
+### Changed
+
+- Upgraded the desktop runtime and UI foundation to Solid 2.0 stable (2.0.4), Tauri 2.13.0, Rust 1.100.1, and FAAC/FAAD3 3.0.1, retiring two legacy Linux GTK/glib security-audit suppressions and updating the bundled build and verification toolchains.
+- No changes to audio encoding, metadata handling, or saved settings compatibility since 1.20.1.
+
 ## [1.20.1] - 2026-11-27
 
 ### Changed
