@@ -65,3 +65,6 @@
   only for a payload that needs them.
 - `cover_protocol.rs`: the scheme handler runs on the webview's thread, so
   the cover loads on another task.
+- `ipc_contract.rs` calls `.disable_serde_phases()` because `tauri-specta`
+  defaults to splitting every type with `Option<T>` into `*_Serialize` and
+  `*_Deserialize` unions, while ABB's IPC payloads use symmetric Serde shapes.

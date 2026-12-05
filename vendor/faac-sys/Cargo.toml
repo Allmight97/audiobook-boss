@@ -1,6 +1,6 @@
 [package]
 name = "faac-sys"
-version = "3.0.0"
+version = "3.0.1"
 edition = "2021"
 links = "faac"
 license = "LGPL-2.1-or-later"
@@ -9,3 +9,5 @@ publish = false
 [build-dependencies]
 cc = "1.8.0"
 bindgen = { version = "0.73.2", default-features = false, features = ["runtime"] }
+
+[lints]

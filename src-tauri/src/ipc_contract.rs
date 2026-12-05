@@ -32,6 +32,7 @@ pub fn builder<R: tauri::Runtime>() -> Builder<R> {
             abb_engine::audio::ALLOWED_IMAGE_EXTENSIONS,
         )
         .constant("COVER_URL_SCHEME", crate::cover_protocol::SCHEME)
+        .disable_serde_phases()
         .error_handling(ErrorHandlingMode::Result)
 }
 

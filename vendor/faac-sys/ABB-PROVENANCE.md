@@ -3,8 +3,8 @@
 AudioBook Boss statically links the FAAC encoder (libfaac) and the FAAD3
 decoder (libfaad3) from
 [FreewareAdvancedAudio/faac](https://github.com/FreewareAdvancedAudio/faac),
-`master` at commit `af49a893f1745610aaaba9ee8166749d10f6ebb3` (post-`faac-3.0`,
-declaring version 3.0.0).
+tag `faac-3.0.1` (commit `abe837f95ef10b4c51eb5b4c7723ab5530d3c4e0`,
+declaring version 3.0.1).
 
 `upstream/` holds that commit's portable library sources listed in
 `libfaac/meson.build`, `libfaad/meson.build`, and `common/meson.build`, their
@@ -13,7 +13,7 @@ unmodified. The command-line tools, SIMD sources, tests, and upstream build
 files are omitted. `build.rs` compiles these sources with HE-AAC (SBR) and
 dynamic range control support in both libraries, parametric stereo in the
 decoder only, the encoder limited to two channels and the decoder to eight,
-and `PACKAGE_VERSION` set to 3.0.0.
+and `PACKAGE_VERSION` set to 3.0.1.
 
 ## License and source
 

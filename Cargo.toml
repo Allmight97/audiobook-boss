@@ -19,9 +19,9 @@ resolver = "2"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-specta = "=2.0.0-rc.25"
-specta-typescript = "=0.0.12"
-tauri-specta = "=2.0.0-rc.25"
+specta = "=2.0.0-rc.28"
+specta-typescript = "=0.0.15"
+tauri-specta = "=2.0.0-rc.29"
 
 [workspace.lints.rust]
 unused_imports = "warn"
