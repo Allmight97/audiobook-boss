@@ -4,6 +4,17 @@ All notable changes to AudioBook Boss™ will be documented in this file.
 
 ## [Unreleased]
 
+## [1.20.3] - 2026-12-05
+
+### Security
+
+- Tightened cover-art URL and DNS filtering to block additional non-public IPv6 address ranges (`2002::/16` 6to4 tunneling, `2001::/23` IETF protocol assignments, `2001:db8::/32` and `3fff::/20` documentation prefixes) with an owned pure-Rust check, removing the unmaintained `bogon` dependency while allowing future public IPv6 allocations.
+
+### Changed
+
+- Simplified repository verification tooling and updated development test and CI dependencies.
+- No changes to audio encoding, metadata handling, or saved settings compatibility since 1.20.2.
+
 ## [1.20.2] - 2026-12-04
 
 ### Changed
