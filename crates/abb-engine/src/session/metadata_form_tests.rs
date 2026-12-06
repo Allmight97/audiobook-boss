@@ -167,6 +167,41 @@ fn typed_text_replaces_an_earlier_blank() {
     assert_eq!(form.compose_intent().artist, set("Typed"));
 }
 
+#[test]
+fn lookup_replaces_an_earlier_blank_instead_of_clearing() {
+    let mut form = MetadataForm::single(&tagged());
+    form.set_action(MetadataField::Author, FieldAction::Blank);
+    form.apply_lookup(&AudiobookMetadata {
+        artist: Some("Found Author".to_string()),
+        ..Default::default()
+    });
+
+    assert_eq!(form.compose_intent().artist, set("Found Author"));
+    assert_eq!(
+        form.snapshot().fields[MetadataField::Author.index()].action,
+        FieldAction::Keep
+    );
+}
+
+#[test]
+fn keep_on_a_typed_field_is_a_no_op_and_multi_whitespace_keeps_raw_spaces() {
+    let mut single = MetadataForm::single(&tagged());
+    single.set_value(MetadataField::Author, "Typed".to_string());
+    single.set_action(MetadataField::Author, FieldAction::Keep);
+    assert_eq!(single.compose_intent().artist, set("Typed"));
+
+    let other = AudiobookMetadata {
+        artist: Some("Other".to_string()),
+        ..Default::default()
+    };
+    let mut multi = MetadataForm::multi(&[tagged(), other], 2);
+    multi.set_value(MetadataField::Author, "  ".to_string());
+    let field = &multi.snapshot().fields[MetadataField::Author.index()];
+    assert_eq!(field.value, "  ");
+    assert_eq!(field.action, FieldAction::Blank);
+    assert_eq!(multi.compose_intent().artist, Some(PatchOp::Clear));
+}
+
 type PatchSlot = fn(&MetadataIntentPatch) -> &Option<PatchOp<String>>;
 type MetadataSlot = fn(&AudiobookMetadata) -> &Option<String>;
 

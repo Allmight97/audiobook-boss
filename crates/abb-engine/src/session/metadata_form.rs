@@ -221,26 +221,71 @@ pub struct MetadataFormSnapshot {
     pub validation_message: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Baseline {
+    Shared(String),
+    Mixed,
+}
+
+impl Default for Baseline {
+    fn default() -> Self {
+        Self::Shared(String::new())
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+enum FieldEdit {
+    #[default]
+    Unchanged,
+    Typed(String),
+    Blanked,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct FieldState {
-    value: String,
-    action: FieldAction,
-    dirty: bool,
-    mixed: bool,
-    hydrated_value: String,
-    hydrated_mixed: bool,
+    baseline: Baseline,
+    edit: FieldEdit,
 }
 
 impl FieldState {
     fn hydrated(value: String, mixed: bool) -> Self {
         Self {
-            hydrated_value: value.clone(),
-            hydrated_mixed: mixed,
-            value,
-            mixed,
-            action: FieldAction::Keep,
-            dirty: false,
+            baseline: if mixed {
+                Baseline::Mixed
+            } else {
+                Baseline::Shared(value)
+            },
+            edit: FieldEdit::Unchanged,
         }
+    }
+
+    fn shown_value(&self) -> &str {
+        match &self.edit {
+            FieldEdit::Unchanged => match &self.baseline {
+                Baseline::Shared(value) => value,
+                Baseline::Mixed => "",
+            },
+            FieldEdit::Typed(value) => value,
+            FieldEdit::Blanked => "",
+        }
+    }
+
+    fn shown_action(&self, mode: FormMode) -> FieldAction {
+        match &self.edit {
+            FieldEdit::Blanked => FieldAction::Blank,
+            FieldEdit::Typed(value) if mode == FormMode::Multi && value.trim().is_empty() => {
+                FieldAction::Blank
+            }
+            FieldEdit::Unchanged | FieldEdit::Typed(_) => FieldAction::Keep,
+        }
+    }
+
+    fn is_dirty(&self) -> bool {
+        !matches!(self.edit, FieldEdit::Unchanged)
+    }
+
+    fn is_mixed(&self) -> bool {
+        matches!(self.baseline, Baseline::Mixed)
     }
 }
 
@@ -300,10 +345,10 @@ impl MetadataForm {
                     let state = &self.fields[field.index()];
                     FieldSnapshot {
                         field: *field,
-                        value: state.value.clone(),
-                        action: state.action,
-                        dirty: state.dirty,
-                        mixed: state.mixed,
+                        value: state.shown_value().to_string(),
+                        action: state.shown_action(self.mode),
+                        dirty: state.is_dirty(),
+                        mixed: state.is_mixed(),
                     }
                 })
                 .collect(),
@@ -316,42 +361,26 @@ impl MetadataForm {
     }
 
     pub(crate) fn trimmed(&self, field: MetadataField) -> &str {
-        self.fields[field.index()].value.trim()
+        self.fields[field.index()].shown_value().trim()
     }
 
     pub(crate) fn has_dirty_fields(&self) -> bool {
-        self.fields.iter().any(|field| field.dirty)
+        self.fields.iter().any(FieldState::is_dirty)
     }
 
     pub(crate) fn set_value(&mut self, field: MetadataField, value: String) {
-        let blank = self.mode == FormMode::Multi && value.trim().is_empty();
-        let state = &mut self.fields[field.index()];
-        state.action = if blank {
-            FieldAction::Blank
-        } else {
-            FieldAction::Keep
-        };
-        state.value = value;
-        state.dirty = true;
+        self.fields[field.index()].edit = FieldEdit::Typed(value);
     }
 
     pub(crate) fn set_action(&mut self, field: MetadataField, action: FieldAction) {
         let state = &mut self.fields[field.index()];
-        if state.action == action {
+        if state.shown_action(self.mode) == action {
             return;
         }
-        state.action = action;
-        match action {
-            FieldAction::Blank => {
-                state.value.clear();
-                state.dirty = true;
-            }
-            FieldAction::Keep => {
-                state.value = state.hydrated_value.clone();
-                state.mixed = state.hydrated_mixed;
-                state.dirty = false;
-            }
-        }
+        state.edit = match action {
+            FieldAction::Blank => FieldEdit::Blanked,
+            FieldAction::Keep => FieldEdit::Unchanged,
+        };
     }
 
     pub(crate) fn apply_lookup(&mut self, metadata: &AudiobookMetadata) {
@@ -359,14 +388,12 @@ impl MetadataForm {
             let Some(value) = (spec.stored)(metadata) else {
                 continue;
             };
-            let state = &mut self.fields[spec.field.index()];
-            state.value = if spec.date {
+            let value = if spec.date {
                 value.trim().to_string()
             } else {
                 value.clone()
             };
-            state.mixed = false;
-            state.dirty = true;
+            self.fields[spec.field.index()].edit = FieldEdit::Typed(value);
         }
     }
 
@@ -381,19 +408,19 @@ impl MetadataForm {
 
     pub(crate) fn reset_dirty(&mut self) {
         for state in &mut self.fields {
-            *state = FieldState::hydrated(std::mem::take(&mut state.value), state.mixed);
+            state.baseline = match std::mem::take(&mut state.edit) {
+                FieldEdit::Unchanged => continue,
+                FieldEdit::Typed(value) => Baseline::Shared(value),
+                FieldEdit::Blanked => Baseline::Shared(String::new()),
+            };
         }
     }
 
     pub(crate) fn rehydrate(&mut self, fresh: Self) {
         let editing = std::mem::replace(self, fresh);
         for (state, edited) in self.fields.iter_mut().zip(editing.fields) {
-            if edited.dirty {
-                *state = FieldState {
-                    hydrated_value: std::mem::take(&mut state.hydrated_value),
-                    hydrated_mixed: state.hydrated_mixed,
-                    ..edited
-                };
+            if edited.is_dirty() {
+                state.edit = edited.edit;
             }
         }
     }
@@ -401,16 +428,17 @@ impl MetadataForm {
     pub(crate) fn compose_intent(&self) -> MetadataIntentPatch {
         let mut patch = MetadataIntentPatch::default();
         for field in MetadataField::ALL {
-            let state = &self.fields[field.index()];
-            let blank = state.action == FieldAction::Blank;
-            if !state.dirty && !blank {
-                continue;
-            }
-            let value = if blank { "" } else { state.value.trim() };
-            let op = if value.is_empty() {
-                PatchOp::Clear
-            } else {
-                PatchOp::Set(value.to_string())
+            let op = match &self.fields[field.index()].edit {
+                FieldEdit::Unchanged => continue,
+                FieldEdit::Blanked => PatchOp::Clear,
+                FieldEdit::Typed(value) => {
+                    let trimmed = value.trim();
+                    if trimmed.is_empty() {
+                        PatchOp::Clear
+                    } else {
+                        PatchOp::Set(trimmed.to_string())
+                    }
+                }
             };
             if field == MetadataField::Title {
                 patch.album = Some(op.clone());
