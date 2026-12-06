@@ -4,7 +4,13 @@ import { useAppRuntime } from '../../app/runtime';
 import { fileIdentityKey, formatFileDetails, formatAudioProperties } from '../../app/inputSession';
 import { pathBasename } from '../../lib/path/basename';
 import type { AudioFile } from '../../lib/generated/tauri';
-import { createFileListPointerReorder, type FileListDragState } from './pointerReorder';
+import {
+	createFileListPointerReorder,
+	dropEdgeForRow,
+	IDLE_DRAG_STATE,
+	isDraggingRow,
+	type FileListDragState,
+} from './pointerReorder';
 
 export function TitleSources(props: {
 	readonly file: AudioFile;
@@ -13,11 +19,7 @@ export function TitleSources(props: {
 	const input = useAppRuntime().input;
 	let list: HTMLOListElement | undefined;
 	const sources = () => input.sourcesFor(props.file);
-	const [drag, setDragState] = createSignal<FileListDragState>({
-		draggedKey: null,
-		hoveredKey: null,
-		hoveredEdge: null,
-	});
+	const [drag, setDragState] = createSignal<FileListDragState>(IDLE_DRAG_STATE);
 	const reorder = createFileListPointerReorder({
 		setDragState,
 		isBlocked: () => input.view().orderLocked,
@@ -47,12 +49,8 @@ export function TitleSources(props: {
 					{(source, index) => (
 						<li
 							data-source-key={fileIdentityKey(source)}
-							class={[{ dragging: drag().draggedKey === fileIdentityKey(source) }]}
-							data-drop-edge={
-								drag().hoveredKey === fileIdentityKey(source)
-									? (drag().hoveredEdge ?? undefined)
-									: undefined
-							}
+							class={[{ dragging: isDraggingRow(drag(), fileIdentityKey(source)) }]}
+							data-drop-edge={dropEdgeForRow(drag(), fileIdentityKey(source))}
 						>
 							<button
 								type="button"

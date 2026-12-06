@@ -77,7 +77,7 @@ fn validate_single_file(path: &Path, aac_decoder: AacDecoder) -> Result<AudioFil
                 .selected_decoder
                 .as_ref()
                 .map(|selection| selection.decoder_label.clone());
-            audio_file.is_valid = true;
+            audio_file.status = crate::audio::TitleStatus::Ready;
 
             return Ok(audio_file);
         }
@@ -247,7 +247,7 @@ impl FileListInfo {
     pub fn check_cue_chapters(files: &[AudioFile]) -> Result<()> {
         let unreviewed = files
             .iter()
-            .filter(|file| file.is_valid)
+            .filter(|file| file.is_ready())
             .filter_map(|file| file.cue_source.as_ref())
             .find(|cue| {
                 matches!(
@@ -278,7 +278,7 @@ impl FileListInfo {
         let mut valid_count = 0;
         let mut invalid_count = 0;
         for file in &files {
-            if file.is_valid {
+            if file.is_ready() {
                 total_duration += file
                     .duration
                     .filter(|value| value.is_finite())
@@ -303,7 +303,7 @@ pub fn apply_chapter_plans(
     files: &mut FileListInfo,
     plans: Option<&std::collections::HashMap<String, crate::metadata::ChapterPlan>>,
 ) -> Result<()> {
-    for file in files.files.iter_mut().filter(|file| file.is_valid) {
+    for file in files.files.iter_mut().filter(|file| file.is_ready()) {
         let accepted = plans.and_then(|plans| file.path.to_str().and_then(|path| plans.get(path)));
         if let Some(plan) = accepted {
             crate::metadata::validate_chapter_plan(

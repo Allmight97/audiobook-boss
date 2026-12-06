@@ -225,7 +225,6 @@ describe('Solid input workbench', () => {
 			audioFile('/books/valid.m4b', { status: 'ready' }),
 			audioFile('/books/broken.m4b', {
 				status: 'failed',
-				isValid: false,
 				error: 'Broken audio source',
 			}),
 		];
@@ -250,8 +249,6 @@ describe('Solid input workbench', () => {
 	it('shows an exported title whose download was removed as finished, not as an error', async () => {
 		const removed = audioFile('/books/done.m4b', {
 			status: 'removedFinished',
-			isValid: false,
-			sourceRemoved: true,
 			error: REMOVAL_NOTE,
 		});
 		const { runtime } = await start({ files: [removed] });

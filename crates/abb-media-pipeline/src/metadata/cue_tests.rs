@@ -29,7 +29,7 @@ fn sibling_cue_association_diagnostics_and_accepted_plan_isolation() {
         .expect("change sidecar after intake");
     let files = [&one, &two].map(|path| {
         let mut file = crate::audio::AudioFile::new(path.clone());
-        file.is_valid = true;
+        file.status = crate::audio::TitleStatus::Ready;
         file.duration = Some(2.0);
         file.sample_rate = Some(44_100);
         file

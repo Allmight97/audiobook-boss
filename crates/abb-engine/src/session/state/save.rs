@@ -57,7 +57,7 @@ impl SessionState {
             .any(|file| self.working_set.sources_for(file).len() > 1);
         let items: Vec<SaveItem> = files
             .iter()
-            .filter(|file| file.is_valid && self.working_set.sources_for(file).len() == 1)
+            .filter(|file| file.is_ready() && self.working_set.sources_for(file).len() == 1)
             .filter_map(|file| {
                 self.tags.pending(&file.path).map(|pending| SaveItem {
                     path: file.path.clone(),

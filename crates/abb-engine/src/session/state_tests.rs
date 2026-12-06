@@ -31,7 +31,11 @@ fn path(name: &str) -> PathBuf {
 fn audio_file(name: &str, valid: bool) -> AudioFile {
     let mut file = AudioFile::new(path(name));
     file.input_id = name.to_string();
-    file.is_valid = valid;
+    file.status = if valid {
+        abb_media_pipeline::audio::TitleStatus::Ready
+    } else {
+        abb_media_pipeline::audio::TitleStatus::Failed
+    };
     file
 }
 

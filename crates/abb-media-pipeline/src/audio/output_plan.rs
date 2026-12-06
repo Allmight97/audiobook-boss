@@ -153,7 +153,7 @@ pub fn resolve_title_audio(
         .files
         .first()
         .ok_or_else(|| AppError::InvalidInput("This title has no sources.".into()))?;
-    if info.files.iter().any(|file| !file.is_valid) {
+    if info.files.iter().any(|file| !file.is_ready()) {
         return Err(AppError::InvalidInput("Every title source must be valid.".into()).into());
     }
     let source_rate = first

@@ -18,7 +18,7 @@ impl SessionState {
         self.working_set.append_analyzed(files, &default_audio);
         for file in self.working_set.files() {
             for source in self.working_set.sources_for(file) {
-                if !source.is_valid {
+                if !source.is_ready() {
                     continue;
                 }
                 let Some(assets) = companions.get(&source.path) else {

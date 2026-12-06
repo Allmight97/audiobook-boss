@@ -2,7 +2,7 @@ use super::*;
 use crate::test_cases::support::session::session_with;
 use std::path::PathBuf;
 
-fn audio_file(name: &str, duration: Option<f64>, is_valid: bool) -> AudioFile {
+fn audio_file(name: &str, duration: Option<f64>, ready: bool) -> AudioFile {
     AudioFile {
         chapter_plan: None,
         cue_source: None,
@@ -21,9 +21,11 @@ fn audio_file(name: &str, duration: Option<f64>, is_valid: bool) -> AudioFile {
         artist: None,
         tag_title: None,
         chapters: Vec::new(),
-        is_valid,
-        source_removed: false,
-        status: crate::audio::TitleStatus::Ready,
+        status: if ready {
+            crate::audio::TitleStatus::Ready
+        } else {
+            crate::audio::TitleStatus::Failed
+        },
         cover: None,
         error: None,
     }

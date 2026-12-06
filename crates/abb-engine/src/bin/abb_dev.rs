@@ -291,7 +291,7 @@ fn print_session(session: &SessionUpdate) {
     };
     println!("Titles: {}", titles.files.len());
     for file in &titles.files {
-        let state = if file.is_valid { "" } else { "  [invalid]" };
+        let state = if file.is_ready() { "" } else { "  [invalid]" };
         println!("  {}{state}", file.path.display());
     }
     if let Some(notice) = &titles.notice {

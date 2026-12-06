@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	createFileListPointerReorder,
+	type FileListDragState,
 	type FileListRowHit,
 	type GripPointerEvent,
 } from '../pointerReorder';
@@ -26,11 +27,7 @@ function firePointer(type: 'pointermove' | 'pointerup' | 'pointercancel', init: 
 }
 
 function createHandlers(
-	setDragState: (state: {
-		draggedKey: string | null;
-		hoveredKey: string | null;
-		hoveredEdge: 'top' | 'bottom' | null;
-	}) => void = () => {},
+	setDragState: (state: FileListDragState) => void = () => {},
 	hitTest: (clientX: number, clientY: number) => FileListRowHit | null = () => ({
 		key: 'r1',
 		edge: 'bottom',
@@ -52,11 +49,7 @@ describe('createFileListPointerReorder', () => {
 	});
 
 	it('engages only after the movement threshold', () => {
-		const states: Array<{
-			draggedKey: string | null;
-			hoveredKey: string | null;
-			hoveredEdge: 'top' | 'bottom' | null;
-		}> = [];
+		const states: FileListDragState[] = [];
 		const handlers = createHandlers(
 			(state) => states.push(state),
 			() => ({
@@ -71,9 +64,9 @@ describe('createFileListPointerReorder', () => {
 
 		firePointer('pointermove', { clientX: 0, clientY: 24 });
 		expect(states[states.length - 1]).toEqual({
+			kind: 'dragging',
 			draggedKey: 'r0',
-			hoveredKey: 'r1',
-			hoveredEdge: 'bottom',
+			target: { key: 'r1', edge: 'bottom' },
 		});
 
 		firePointer('pointerup', {});
@@ -94,11 +87,7 @@ describe('createFileListPointerReorder', () => {
 	});
 
 	it('abandons the drag without reordering or click suppression on pointercancel', () => {
-		const states: Array<{
-			draggedKey: string | null;
-			hoveredKey: string | null;
-			hoveredEdge: 'top' | 'bottom' | null;
-		}> = [];
+		const states: FileListDragState[] = [];
 		const handlers = createHandlers(
 			(state) => states.push(state),
 			() => ({
@@ -110,11 +99,7 @@ describe('createFileListPointerReorder', () => {
 		firePointer('pointermove', { clientX: 0, clientY: 24 });
 		firePointer('pointercancel', {});
 		expect(reorderFiles).not.toHaveBeenCalled();
-		expect(states[states.length - 1]).toEqual({
-			draggedKey: null,
-			hoveredKey: null,
-			hoveredEdge: null,
-		});
+		expect(states[states.length - 1]).toEqual({ kind: 'idle' });
 		expect(handlers.consumePostDragClick()).toBe(false);
 		handlers.dispose();
 	});
@@ -140,11 +125,7 @@ describe('createFileListPointerReorder', () => {
 	});
 
 	it('drops the hover target when the hit test misses or points at the dragged row', () => {
-		const states: Array<{
-			draggedKey: string | null;
-			hoveredKey: string | null;
-			hoveredEdge: 'top' | 'bottom' | null;
-		}> = [];
+		const states: FileListDragState[] = [];
 		let target: FileListRowHit | null = { key: 'r0', edge: 'top' };
 		const handlers = createHandlers(
 			(state) => states.push(state),
@@ -153,16 +134,16 @@ describe('createFileListPointerReorder', () => {
 		handlers.onGripPointerDown('r0', gripPointerDown());
 		firePointer('pointermove', { clientX: 0, clientY: 24 });
 		expect(states[states.length - 1]).toEqual({
+			kind: 'dragging',
 			draggedKey: 'r0',
-			hoveredKey: null,
-			hoveredEdge: null,
+			target: null,
 		});
 		target = null;
 		firePointer('pointermove', { clientX: 0, clientY: 30 });
 		expect(states[states.length - 1]).toEqual({
+			kind: 'dragging',
 			draggedKey: 'r0',
-			hoveredKey: null,
-			hoveredEdge: null,
+			target: null,
 		});
 		firePointer('pointerup', {});
 		expect(reorderFiles).not.toHaveBeenCalled();
@@ -232,7 +213,7 @@ describe('createFileListPointerReorder', () => {
 
 	describe('lostpointercapture listener leak', () => {
 		it('removes the lostpointercapture listener on reset', () => {
-			const states: Array<{ draggedKey: string | null }> = [];
+			const states: FileListDragState[] = [];
 			const handlers = createHandlers(
 				(state) => states.push(state),
 				() => ({
@@ -264,7 +245,7 @@ describe('createFileListPointerReorder', () => {
 			} as unknown as GripPointerEvent);
 			firePointer('pointermove', { clientX: 0, clientY: 24 });
 			firstGrip.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: POINTER_ID }));
-			expect(states[states.length - 1]?.draggedKey).toBe('r2');
+			expect(states[states.length - 1]).toMatchObject({ kind: 'dragging', draggedKey: 'r2' });
 			firePointer('pointerup', {});
 			expect(reorderFiles).toHaveBeenCalledWith(2, 1);
 			handlers.dispose();

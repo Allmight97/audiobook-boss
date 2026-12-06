@@ -53,11 +53,6 @@ const PURE_CORE = (file: string) =>
 	OWNED_RUST(file) && !RUST_TEST_FILE(file) && /^crates\/abb-[a-z-]+-core\/src\//.test(file);
 const PROCESSING_SOURCE = (file: string) =>
 	file === 'crates/abb-media-pipeline/src/processing.rs' || ENGINE_DIR('processing')(file);
-const FRONTEND_SOURCE = (file: string) =>
-	/^src\/.*\.tsx?$/.test(file) &&
-	!/\.test\.tsx?$/.test(file) &&
-	!file.startsWith('src/test/') &&
-	!file.startsWith('src/lib/generated/');
 const FRONTEND_TEST = (file: string) => /^src\/.*\.test\.tsx?$/.test(file);
 const FORMAT_CLASSIFIER_HOMES = new Set([
 	'crates/abb-media-pipeline/src/metadata/container.rs',
@@ -334,16 +329,6 @@ const RULES: Rule[] = [
 		},
 		message:
 			'compares an FFmpeg format or muxer name. Fix: ask `Container` (metadata/container.rs) or `audio::format` (`is_mp4_family_format`, `is_matroska_format`, `muxer_for_path`) for the format fact.',
-	},
-	{
-		appliesTo: FRONTEND_SOURCE,
-		comment: /^\s*(\/\/|\*|\/\*)/,
-		findIn: (line) =>
-			line.match(
-				/\.(?:isValid|sourceRemoved)\b|\[\s*['"](?:isValid|sourceRemoved)['"]\s*\]|\{[^}]*\b(?:isValid|sourceRemoved)\b[^}]*\}\s*\)?\s*=[^=]/,
-			)?.[0] ?? null,
-		message:
-			'reads a source flag the engine already folds into `status`. Fix: branch on the title or source `status` (`ready`, `failed`, `removedFinished`).',
 	},
 	{
 		appliesTo: (file) =>

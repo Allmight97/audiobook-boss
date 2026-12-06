@@ -117,7 +117,7 @@ async fn an_acquired_title_reaches_the_list_and_its_download_leaves_with_it() {
     );
     let titles = session.snapshot().titles.expect("titles");
     assert_eq!(titles.files.len(), 1);
-    assert!(titles.files[0].is_valid);
+    assert!(titles.files[0].is_ready());
     let staged: PathBuf = remote.staging_root().join(&job.job.job_id);
     assert_eq!(
         std::fs::canonicalize(&titles.files[0].path).expect("listed file exists"),
@@ -178,7 +178,8 @@ async fn an_edit_left_unsaved_during_an_export_outlives_the_download_and_reaches
 
     until("the finished export's download to leave", || {
         let titles = session.snapshot().titles?;
-        titles.files[0].source_removed.then_some(())
+        (titles.files[0].status == abb_media_pipeline::audio::TitleStatus::RemovedFinished)
+            .then_some(())
     })
     .await;
     assert_eq!(shown(&session, MetadataField::Genre), "Mystery");

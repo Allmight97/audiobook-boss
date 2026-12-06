@@ -101,8 +101,6 @@ export function audioFile(
 		chapterPlan: null,
 		cueSource: null,
 		error: null,
-		isValid: true,
-		sourceRemoved: false,
 		chapters: [],
 		cover: null,
 		...overrides,

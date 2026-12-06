@@ -168,7 +168,7 @@ fn a_joined_mp3_imports_with_its_chapters_and_saves_its_tags() {
     fs::write(&joined, bytes).expect("join parts");
     let imported = get_file_list_info(&[&joined], AacDecoder::Auto).expect("probe joined MP3");
     let file = &imported.files[0];
-    assert!(file.is_valid, "{:?}", file.error);
+    assert!(file.is_ready(), "{:?}", file.error);
     let joined_input = crate::metadata::open_input(&joined).expect("open joined MP3");
     assert!(
         joined_input.duration_is_estimated(),

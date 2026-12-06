@@ -149,7 +149,7 @@ pub(crate) fn passthrough_sources_from_audio_files(files: &[AudioFile]) -> Vec<P
         .map(|file| PassthroughSource {
             path: file.path.clone(),
             duration: file.duration,
-            is_valid: file.is_valid,
+            is_valid: file.is_ready(),
             chapters: Some(
                 file.chapter_plan
                     .as_ref()

@@ -148,8 +148,6 @@ export type AudioFile = {
 	chapters: ChapterSpec[],
 	chapterPlan: ChapterPlan | null,
 	cueSource: CueSource | null,
-	isValid: boolean,
-	sourceRemoved: boolean,
 	status: TitleStatus,
 	error: string | null,
 	cover: string | null,

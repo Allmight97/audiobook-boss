@@ -7,7 +7,7 @@ fn channel_files(counts: &[Option<u32>]) -> Vec<AudioFile> {
         .map(|channels| {
             let mut file = AudioFile::new("input.wav".into());
             file.channels = *channels;
-            file.is_valid = true;
+            file.status = crate::audio::TitleStatus::Ready;
             file
         })
         .collect()
@@ -48,12 +48,12 @@ fn auto_channels_require_an_explicit_downmix_for_multichannel_or_unknown_inputs(
 #[test]
 fn auto_channels_only_resolve_valid_inputs() {
     let mut files = channel_files(&[Some(1), Some(6)]);
-    files[1].is_valid = false;
+    files[1].status = crate::audio::TitleStatus::Failed;
     assert_eq!(
         resolve_output_channels(ChannelConfig::Auto, &files).expect("resolve mono inputs"),
         ChannelConfig::Mono
     );
-    files[0].is_valid = false;
+    files[0].status = crate::audio::TitleStatus::Failed;
     assert!(resolve_output_channels(ChannelConfig::Auto, &files).is_err());
 }
 

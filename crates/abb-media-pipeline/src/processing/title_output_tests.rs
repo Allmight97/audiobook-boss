@@ -272,6 +272,33 @@ fn keeping_the_location_publishes_the_latest_tags_at_the_original_path() {
     assert_eq!(written[0].1.genre, set("Horror"));
 }
 
+#[test]
+fn keeping_the_location_after_publication_writes_tags_to_the_published_file() {
+    let folder = tempfile::TempDir::new().expect("folder");
+    let (title, writes) = title(folder.path());
+    let moved = MetadataIntentPatch {
+        title: set("Gamma"),
+        genre: set("Horror"),
+        ..Default::default()
+    };
+    assert!(matches!(
+        title.update(1, &moved).expect("offer"),
+        UpdateReply::MovesOutput { .. }
+    ));
+    let staged = folder.path().join("staged.m4b");
+    let published = publish(&title, &staged);
+    assert!(
+        title.keep_location(1).expect("keep after publish"),
+        "keep_location must still succeed after publication and report published=true"
+    );
+    title.apply_published();
+    let written = writes.lock().expect("writes");
+    assert_eq!(written.len(), 1);
+    assert_eq!(written[0].0, published);
+    assert_eq!(written[0].1.title, set("Gamma"));
+    assert_eq!(written[0].1.genre, set("Horror"));
+}
+
 #[tokio::test]
 async fn unreadable_publication_identity_still_settles_as_published_and_refuses_unsafe_tags() {
     let folder = tempfile::TempDir::new().expect("folder");

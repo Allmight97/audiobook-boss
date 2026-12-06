@@ -41,8 +41,6 @@ pub struct AudioFile {
     pub chapters: Vec<AudioChapter>,
     pub chapter_plan: Option<crate::metadata::ChapterPlan>,
     pub cue_source: Option<crate::metadata::CueSource>,
-    pub is_valid: bool,
-    pub source_removed: bool,
     pub status: TitleStatus,
     pub error: Option<String>,
     pub cover: Option<String>,
@@ -97,8 +95,6 @@ impl AudioFile {
             chapters: Vec::new(),
             chapter_plan: None,
             cue_source: None,
-            is_valid: false,
-            source_removed: false,
             status: TitleStatus::Failed,
             cover: None,
             error: None,
@@ -138,8 +134,12 @@ impl AudioFile {
             .unwrap_or_else(|| self.path.to_string_lossy().into_owned());
     }
 
+    pub fn is_ready(&self) -> bool {
+        self.status == TitleStatus::Ready
+    }
+
     pub fn takes_edits(&self) -> bool {
-        self.is_valid || self.source_removed
+        self.status != TitleStatus::Failed
     }
 }
 
@@ -175,20 +175,8 @@ pub use settings::check_output_directory;
 pub(crate) use settings::validate_output_target;
 pub use settings::validate_sample_rate_config;
 
-impl AudioFile {
-    pub fn own_status(&self) -> TitleStatus {
-        if self.source_removed {
-            TitleStatus::RemovedFinished
-        } else if self.is_valid {
-            TitleStatus::Ready
-        } else {
-            TitleStatus::Failed
-        }
-    }
-}
-
 pub(crate) fn validate_preservation_source(file: &AudioFile) -> Result<()> {
-    if !file.is_valid || !file.preservation.is_some_and(|value| value.can_preserve) {
+    if !file.is_ready() || !file.preservation.is_some_and(|value| value.can_preserve) {
         return Err(AppError::InvalidInput(
             "Source audio is not a supported AAC or Opus container for preservation.".to_string(),
         ));

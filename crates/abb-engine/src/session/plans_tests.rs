@@ -9,7 +9,7 @@ use abb_media_pipeline::metadata::{CueSource, CueStatus};
 fn source(name: &str, seconds: f64, bytes: f64) -> AudioFile {
     let mut file = AudioFile::new(PathBuf::from(format!("/books/{name}.m4b")));
     file.input_id = name.to_string();
-    file.is_valid = true;
+    file.status = abb_media_pipeline::audio::TitleStatus::Ready;
     file.duration = Some(seconds);
     file.size = Some(bytes);
     file
@@ -252,7 +252,7 @@ fn a_plan_read_across_a_tag_write_is_dropped_and_read_again() {
 #[test]
 fn an_invalid_source_has_no_size_estimate() {
     let mut broken = source("alpha", 60.0, 1_000.0);
-    broken.is_valid = false;
+    broken.status = abb_media_pipeline::audio::TitleStatus::Failed;
 
     for intent in [AudioIntent::Preserve, AudioIntent::Encode] {
         let estimate = estimate_size(

@@ -14,7 +14,7 @@ pub(in crate::audio) fn resolve_output_channels(
     }
 
     let mut resolved = None;
-    for file in files.iter().filter(|file| file.is_valid) {
+    for file in files.iter().filter(|file| file.is_ready()) {
         match file.channels {
             Some(1) => {
                 resolved.get_or_insert(ChannelConfig::Mono);

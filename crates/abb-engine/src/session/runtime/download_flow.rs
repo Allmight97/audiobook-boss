@@ -312,7 +312,7 @@ fn analyze_acquired_title(
             "Title '{title_id}' did not analyze every expected audio part."
         )));
     }
-    if let Some(invalid) = analyzed.files.iter().find(|file| !file.is_valid) {
+    if let Some(invalid) = analyzed.files.iter().find(|file| !file.is_ready()) {
         let reason = invalid
             .error
             .as_deref()
