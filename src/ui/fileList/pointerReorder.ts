@@ -1,12 +1,24 @@
 type DropEdge = 'top' | 'bottom';
 
-export type FileListDragState = {
-	draggedKey: string | null;
-	hoveredKey: string | null;
-	hoveredEdge: DropEdge | null;
-};
+export type FileListDragState =
+	| { readonly kind: 'idle' }
+	| {
+			readonly kind: 'dragging';
+			readonly draggedKey: string;
+			readonly target: FileListRowHit | null;
+	  };
 
-export type FileListRowHit = { key: string; edge: DropEdge };
+export const IDLE_DRAG_STATE: FileListDragState = { kind: 'idle' };
+
+export function isDraggingRow(state: FileListDragState, key: string): boolean {
+	return state.kind === 'dragging' && state.draggedKey === key;
+}
+
+export function dropEdgeForRow(state: FileListDragState, key: string): DropEdge | undefined {
+	return state.kind === 'dragging' && state.target?.key === key ? state.target.edge : undefined;
+}
+
+export type FileListRowHit = { readonly key: string; readonly edge: DropEdge };
 export type FileListRowHitTest = (clientX: number, clientY: number) => FileListRowHit | null;
 export type GripPointerEvent = PointerEvent & { readonly currentTarget: Element };
 export type FileListPointerReorderHandlers = {
@@ -15,21 +27,20 @@ export type FileListPointerReorderHandlers = {
 	dispose: () => void;
 };
 
-type Gesture = {
-	readonly key: string;
-	readonly pointerId: number;
-	readonly startX: number;
-	readonly startY: number;
-	engaged: boolean;
-	hoveredKey: string | null;
-	hoveredEdge: DropEdge | null;
-};
-
-const IDLE_DRAG_STATE: FileListDragState = {
-	draggedKey: null,
-	hoveredKey: null,
-	hoveredEdge: null,
-};
+type Gesture =
+	| {
+			readonly phase: 'pending';
+			readonly key: string;
+			readonly pointerId: number;
+			readonly startX: number;
+			readonly startY: number;
+	  }
+	| {
+			readonly phase: 'engaged';
+			readonly key: string;
+			readonly pointerId: number;
+			target: FileListRowHit | null;
+	  };
 
 const REORDER_DRAG_THRESHOLD_PX = 4;
 
@@ -89,37 +100,42 @@ export function createFileListPointerReorder(options: {
 			resetDragState();
 			return;
 		}
-		if (!gesture.engaged) {
+		if (gesture.phase === 'pending') {
 			const moved = Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY);
 			if (moved < REORDER_DRAG_THRESHOLD_PX) return;
-			gesture.engaged = true;
+			gesture = {
+				phase: 'engaged',
+				key: gesture.key,
+				pointerId: gesture.pointerId,
+				target: null,
+			};
 		}
 		const hit = hitTest(event.clientX, event.clientY);
-		const hovering = hit && hit.key !== gesture.key && options.rowKeys().includes(hit.key);
-		gesture.hoveredKey = hovering ? hit.key : null;
-		gesture.hoveredEdge = hovering ? hit.edge : null;
+		const target =
+			hit && hit.key !== gesture.key && options.rowKeys().includes(hit.key) ? hit : null;
+		gesture.target = target;
 		options.setDragState({
+			kind: 'dragging',
 			draggedKey: gesture.key,
-			hoveredKey: gesture.hoveredKey,
-			hoveredEdge: gesture.hoveredEdge,
+			target,
 		});
 	}
-	function reorderOnRelease(finished: Gesture): void {
-		if (finished.hoveredKey === null || finished.hoveredEdge === null || isBlocked()) return;
+	function reorderOnRelease(key: string, target: FileListRowHit | null): void {
+		if (target === null || isBlocked()) return;
 		const keys = options.rowKeys();
-		const from = keys.indexOf(finished.key);
-		const hovered = keys.indexOf(finished.hoveredKey);
+		const from = keys.indexOf(key);
+		const hovered = keys.indexOf(target.key);
 		if (from < 0 || hovered < 0) return;
-		const insertIndex = finished.hoveredEdge === 'top' ? hovered : hovered + 1;
+		const insertIndex = target.edge === 'top' ? hovered : hovered + 1;
 		const to = from < insertIndex ? insertIndex - 1 : insertIndex;
 		if (to !== from) options.onReorder(from, to);
 	}
 	function handlePointerUp(event: PointerEvent): void {
 		if (!gesture || event.pointerId !== gesture.pointerId) return;
 		const finished = gesture;
-		if (finished.engaged) {
+		if (finished.phase === 'engaged') {
 			armPostDragClickSuppression();
-			reorderOnRelease(finished);
+			reorderOnRelease(finished.key, finished.target);
 		}
 		resetDragState();
 	}
@@ -131,13 +147,11 @@ export function createFileListPointerReorder(options: {
 		onGripPointerDown(key, event) {
 			if (event.button !== 0 || isBlocked() || !options.rowKeys().includes(key)) return;
 			gesture = {
+				phase: 'pending',
 				key,
 				pointerId: event.pointerId,
 				startX: event.clientX,
 				startY: event.clientY,
-				engaged: false,
-				hoveredKey: null,
-				hoveredEdge: null,
 			};
 			event.preventDefault();
 			window.addEventListener('pointermove', handlePointerMove);

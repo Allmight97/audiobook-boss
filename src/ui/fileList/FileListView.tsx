@@ -9,7 +9,13 @@ import { Button, CoverImage } from '../foundation';
 import { createSignal, createEffect, Show, For, onCleanup } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
-import { createFileListPointerReorder, type FileListDragState } from './pointerReorder';
+import {
+	createFileListPointerReorder,
+	dropEdgeForRow,
+	IDLE_DRAG_STATE,
+	isDraggingRow,
+	type FileListDragState,
+} from './pointerReorder';
 import { TitleSources } from './TitleSources';
 import { AudioHandlingControl } from './AudioHandlingControl';
 import './fileList.css';
@@ -45,11 +51,7 @@ export function FileListView(props: {
 	const toggleSort = input.toggleSort;
 	const restoreImportOrder = input.restoreImportOrder;
 	const clearAllFiles = input.clearAllFiles;
-	const [dragState, setDragState] = createSignal<FileListDragState>({
-		draggedKey: null,
-		hoveredKey: null,
-		hoveredEdge: null,
-	});
+	const [dragState, setDragState] = createSignal<FileListDragState>(IDLE_DRAG_STATE);
 	let fileListContent: HTMLDivElement | null = null;
 
 	const reorderHandlers = createFileListPointerReorder({
@@ -224,15 +226,11 @@ export function FileListView(props: {
 											valid: !failed(),
 											invalid: failed(),
 											selected: selected(),
-											dragging: drag().draggedKey === fileIdentityKey(file),
-											'drag-over': drag().hoveredKey === fileIdentityKey(file),
+											dragging: isDraggingRow(drag(), fileIdentityKey(file)),
+											'drag-over': dropEdgeForRow(drag(), fileIdentityKey(file)) !== undefined,
 										},
 									]}
-									data-drop-edge={
-										drag().hoveredKey === fileIdentityKey(file)
-											? (drag().hoveredEdge ?? undefined)
-											: undefined
-									}
+									data-drop-edge={dropEdgeForRow(drag(), fileIdentityKey(file))}
 									role="option"
 									data-state={file.status}
 									aria-selected={selected() ? 'true' : 'false'}
