@@ -64,13 +64,26 @@ enum Phase {
     Ended,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Settled {
+    Pending,
+    Published,
+    Ended,
+}
+
+struct MoveOffer {
+    revision: u64,
+    tags: Tags,
+    location: PathBuf,
+}
+
 struct State {
     carried: Tags,
     wanted: Option<(u64, Tags)>,
     phase: Phase,
     update: Option<OutputUpdate>,
     newest: u64,
-    moving: Option<(u64, Tags, PathBuf)>,
+    moving: Option<MoveOffer>,
     kept_location: Option<PathBuf>,
 }
 
@@ -81,7 +94,7 @@ pub struct TitleOutput {
     plan: TitleOutputPlan,
     state: Mutex<State>,
     writing: Mutex<()>,
-    settled: tokio::sync::watch::Sender<Option<bool>>,
+    settled: tokio::sync::watch::Sender<Settled>,
     on_change: OnceLock<Box<Listener>>,
     write: Box<Writer>,
 }
@@ -113,7 +126,7 @@ impl TitleOutput {
                 kept_location: None,
             }),
             writing: Mutex::new(()),
-            settled: tokio::sync::watch::channel(None).0,
+            settled: tokio::sync::watch::channel(Settled::Pending).0,
             on_change: OnceLock::new(),
             write,
         }))
@@ -149,7 +162,11 @@ impl TitleOutput {
                 if location != self.plan.requested
                     && state.kept_location.as_ref() != Some(&location) =>
             {
-                state.moving = Some((revision, tags, location.clone()));
+                state.moving = Some(MoveOffer {
+                    revision,
+                    tags,
+                    location: location.clone(),
+                });
                 UpdateReply::MovesOutput {
                     from: self.plan.requested.clone(),
                     to: location,
@@ -184,20 +201,20 @@ impl TitleOutput {
                 "This export ended without an output.".into(),
             ));
         }
-        let Some((latest, tags, location)) = state.moving.take() else {
+        let Some(offer) = state.moving.take() else {
             return Err(AppError::InvalidInput(
                 "That location offer is no longer pending.".into(),
             ));
         };
-        if latest != revision || state.newest != revision {
-            state.moving = Some((latest, tags, location));
+        if offer.revision != revision || state.newest != revision {
+            state.moving = Some(offer);
             return Err(AppError::InvalidInput(
                 "That location offer was replaced by a newer Save.".into(),
             ));
         }
-        state.kept_location = Some(location);
+        state.kept_location = Some(offer.location);
         let published = matches!(state.phase, Phase::Published { .. });
-        state.wanted = Some((revision, tags));
+        state.wanted = Some((revision, offer.tags));
         state.update = Some(OutputUpdate {
             revision,
             status: OutputUpdateStatus::Waiting,
@@ -239,17 +256,17 @@ impl TitleOutput {
         }
         drop(state);
         if unpublished {
-            self.settled.send_replace(Some(false));
+            self.settled.send_replace(Settled::Ended);
             self.notify();
         }
     }
 
     pub async fn settled(&self) -> bool {
         let mut settled = self.settled.subscribe();
-        let published = match settled.wait_for(Option::is_some).await {
-            Ok(published) => published.unwrap_or(false),
-            Err(_) => false,
-        };
+        let published = matches!(
+            settled.wait_for(|state| *state != Settled::Pending).await,
+            Ok(state) if *state == Settled::Published
+        );
         published
     }
 
@@ -360,7 +377,7 @@ impl PublishGate for TitleOutput {
         } else {
             self.fail_wanted("The output was published, but ABB could not capture its identity. Its tags were not updated after publication.".into());
         }
-        self.settled.send_replace(Some(true));
+        self.settled.send_replace(Settled::Published);
         Ok(value)
     }
 }
