@@ -248,13 +248,16 @@ struct FieldState {
 }
 
 impl FieldState {
-    fn hydrated(value: String, mixed: bool) -> Self {
+    fn shared(value: String) -> Self {
         Self {
-            baseline: if mixed {
-                Baseline::Mixed
-            } else {
-                Baseline::Shared(value)
-            },
+            baseline: Baseline::Shared(value),
+            edit: FieldEdit::Unchanged,
+        }
+    }
+
+    fn mixed() -> Self {
+        Self {
+            baseline: Baseline::Mixed,
             edit: FieldEdit::Unchanged,
         }
     }
@@ -302,7 +305,7 @@ impl MetadataForm {
             mode: FormMode::Single,
             selection_count: 0,
             fields: MetadataField::ALL
-                .map(|field| FieldState::hydrated(field.stored(metadata).to_string(), false)),
+                .map(|field| FieldState::shared(field.stored(metadata).to_string())),
         }
     }
 
@@ -319,7 +322,11 @@ impl MetadataForm {
             };
             let first = metadata.first().map(value_of).unwrap_or_default();
             let shared = metadata.iter().all(|entry| value_of(entry) == first);
-            FieldState::hydrated(if shared { first } else { String::new() }, !shared)
+            if shared {
+                FieldState::shared(first)
+            } else {
+                FieldState::mixed()
+            }
         });
         Self {
             mode: FormMode::Multi,

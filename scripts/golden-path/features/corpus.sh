@@ -119,7 +119,7 @@ run_mode() {
 			printf 'FAIL %s %s: the output does not import again\n' "${n}" "${mode}"
 			return 1
 		}
-	jq -e '.titles.files | length > 0 and all(.status == "ready")' "${EVIDENCE}/corpus-${n}-${mode}-again.json" >/dev/null || {
+	bun -e 'const s = await Bun.file(process.argv[1]).json(); process.exit(s.titles?.files?.length > 0 && s.titles.files.every((f) => f.status === "ready") ? 0 : 1)' "${EVIDENCE}/corpus-${n}-${mode}-again.json" || {
 		printf 'FAIL %s %s: the output re-imports as invalid\n' "${n}" "${mode}"
 		return 1
 	}

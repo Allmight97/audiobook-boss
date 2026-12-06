@@ -286,6 +286,40 @@ fn a_finished_apply_reports_the_cover_and_the_form_edit() {
 }
 
 #[test]
+fn applying_a_lookup_after_blanking_stages_the_looked_up_value() {
+    let mut desk = one_book();
+    let binding = desk.state.binding;
+    assert!(desk.state.set_field_action(
+        binding,
+        MetadataField::Title,
+        crate::session::FieldAction::Blank
+    ));
+    let (request, chosen) = applying(&mut desk);
+
+    assert_eq!(
+        desk.state
+            .lookup_finish_apply(request, &chosen, true, None, false),
+        Some(true)
+    );
+    assert_eq!(
+        desk.field(MetadataField::Title).action,
+        crate::session::FieldAction::Keep
+    );
+    assert_eq!(
+        desk.state.stage_bound_form(),
+        super::super::bound_form::StageOutcome::Staged
+    );
+    let path = desk.state.working_set.files()[0].path.clone();
+    let pending = desk.state.tags.pending(&path).expect("staged lookup edit");
+    assert_eq!(
+        pending.patch.title,
+        Some(abb_media_pipeline::metadata::PatchOp::Set(
+            "Found".to_string()
+        ))
+    );
+}
+
+#[test]
 fn an_apply_the_form_refuses_is_rejected_and_stopping_it_marks_it_superseded() {
     let mut desk = one_book();
     let (request, chosen) = applying(&mut desk);
