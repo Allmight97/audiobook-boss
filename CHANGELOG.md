@@ -4,6 +4,16 @@ All notable changes to AudioBook Boss™ will be documented in this file.
 
 ## [Unreleased]
 
+## [1.20.4] - 2026-12-05
+
+### Fixed
+
+- Applying an online metadata lookup result to a blanked metadata field now writes the looked-up value instead of clearing the field on save, and multi-title fields clear their "Mixed values" state as soon as a uniform edit is staged.
+
+### Changed
+
+- Consolidated title readiness, metadata form edits, export location offers, lookup results, and file-list drag reorder state into explicit typed states across the engine and UI, tightening internal state invariants with no changes to audio encoding, metadata tags, or saved settings compatibility since 1.20.3.
+
 ## [1.20.3] - 2026-12-05
 
 ### Security
