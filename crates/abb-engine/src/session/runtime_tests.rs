@@ -205,7 +205,7 @@ impl Rig {
                 .map(|name| {
                     let mut file = AudioFile::new(path(name));
                     file.input_id = name.to_string();
-                    file.is_valid = true;
+                    file.status = abb_media_pipeline::audio::TitleStatus::Ready;
                     file
                 })
                 .collect();

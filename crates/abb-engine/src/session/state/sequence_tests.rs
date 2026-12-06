@@ -388,7 +388,7 @@ proptest! {
             let form = desk.metadata().form;
             let selected = desk.state.working_set.selected_files();
             if let [title] = selected.as_slice() {
-                if title.is_valid && form.fields.iter().all(|field| !field.dirty) {
+                if title.is_ready() && form.fields.iter().all(|field| !field.dirty) {
                     let effective = desk.state.known_tags(&title.path).unwrap_or_default();
                     let shown = |field: MetadataField| {
                         form.fields
@@ -425,7 +425,7 @@ proptest! {
         }
         let files: Vec<AudioFile> = desk.state.working_set.files().to_vec();
         for file in files {
-            if !file.is_valid || desk.state.working_set.sources_for(&file).len() != 1 {
+            if !file.is_ready() || desk.state.working_set.sources_for(&file).len() != 1 {
                 continue;
             }
             prop_assert!(

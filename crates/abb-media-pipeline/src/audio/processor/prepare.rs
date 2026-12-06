@@ -12,7 +12,7 @@ fn validate_processing_inputs(files: &[AudioFile]) -> Result<()> {
     }
 
     for file in files {
-        if !file.is_valid {
+        if !file.is_ready() {
             return Err(AppError::FileValidation(format!(
                 "Invalid file: {} - {}",
                 sanitize_path_for_display(&file.path),

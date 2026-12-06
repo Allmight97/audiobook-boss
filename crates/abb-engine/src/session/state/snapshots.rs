@@ -158,7 +158,7 @@ impl SessionState {
             .iter()
             .min()
             .and_then(|index| files.get(*index))
-            .or_else(|| files.iter().find(|file| file.is_valid))
+            .or_else(|| files.iter().find(|file| file.is_ready()))
     }
 
     pub(super) fn output_snapshot(&self, revision: u64) -> OutputSnapshot {

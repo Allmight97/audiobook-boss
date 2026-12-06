@@ -44,13 +44,11 @@
                 "error": null,
                 "format": "WAV",
                 "inputId": "title-1",
-                "isValid": true,
                 "label": "Alpha",
                 "path": "/fixture/media/alpha.wav",
                 "sampleRate": 44100,
                 "selectedDecoder": "FFmpeg default decoder",
                 "size": 88320.0,
-                "sourceRemoved": false,
                 "status": "ready"
               },
               {
@@ -70,13 +68,11 @@
                 "error": null,
                 "format": "WAV",
                 "inputId": "title-2",
-                "isValid": true,
                 "label": "Beta",
                 "path": "/fixture/media/beta.wav",
                 "sampleRate": 44100,
                 "selectedDecoder": "FFmpeg default decoder",
                 "size": 88324.0,
-                "sourceRemoved": false,
                 "status": "ready"
               },
               {
@@ -92,13 +88,11 @@
                 "error": "FFmpeg error: cannot open the input: Invalid data found when processing input",
                 "format": null,
                 "inputId": "title-3",
-                "isValid": false,
                 "label": "broken.wav",
                 "path": "/fixture/media/broken.wav",
                 "sampleRate": null,
                 "selectedDecoder": null,
                 "size": 20.0,
-                "sourceRemoved": false,
                 "status": "failed"
               }
             ],
@@ -981,13 +975,11 @@
                 "error": null,
                 "format": "WAV",
                 "inputId": "title-1",
-                "isValid": true,
                 "label": "Alpha",
                 "path": "/fixture/media/alpha.wav",
                 "sampleRate": 44100,
                 "selectedDecoder": "FFmpeg default decoder",
                 "size": 88320.0,
-                "sourceRemoved": false,
                 "status": "ready"
               },
               {
@@ -1007,13 +999,11 @@
                 "error": null,
                 "format": "WAV",
                 "inputId": "title-2",
-                "isValid": true,
                 "label": "Beta",
                 "path": "/fixture/media/beta.wav",
                 "sampleRate": 44100,
                 "selectedDecoder": "FFmpeg default decoder",
                 "size": 88324.0,
-                "sourceRemoved": false,
                 "status": "ready"
               },
               {
@@ -1033,13 +1023,11 @@
                 "error": null,
                 "format": "WAV",
                 "inputId": "title-3",
-                "isValid": true,
                 "label": "Gamma",
                 "path": "/fixture/media/gamma.wav",
                 "sampleRate": 44100,
                 "selectedDecoder": "FFmpeg default decoder",
                 "size": 88320.0,
-                "sourceRemoved": false,
                 "status": "ready"
               }
             ],
@@ -1257,13 +1245,11 @@
                 "error": null,
                 "format": "WAV",
                 "inputId": "title-2",
-                "isValid": true,
                 "label": "Beta",
                 "path": "/fixture/media/beta.wav",
                 "sampleRate": 44100,
                 "selectedDecoder": "FFmpeg default decoder",
                 "size": 88324.0,
-                "sourceRemoved": false,
                 "status": "ready"
               },
               {
@@ -1283,13 +1269,11 @@
                 "error": null,
                 "format": "WAV",
                 "inputId": "title-3",
-                "isValid": true,
                 "label": "Gamma",
                 "path": "/fixture/media/gamma.wav",
                 "sampleRate": 44100,
                 "selectedDecoder": "FFmpeg default decoder",
                 "size": 88320.0,
-                "sourceRemoved": false,
                 "status": "ready"
               }
             ],
@@ -1623,13 +1607,11 @@
                 "error": null,
                 "format": "WAV",
                 "inputId": "title-1",
-                "isValid": true,
                 "label": "Alpha",
                 "path": "/fixture/media/alpha.wav",
                 "sampleRate": 44100,
                 "selectedDecoder": "FFmpeg default decoder",
                 "size": 88320.0,
-                "sourceRemoved": false,
                 "status": "ready"
               }
             ],
@@ -1694,13 +1676,11 @@
                 "error": null,
                 "format": "WAV",
                 "inputId": "title-1",
-                "isValid": true,
                 "label": "Alpha",
                 "path": "/fixture/media/alpha.wav",
                 "sampleRate": 44100,
                 "selectedDecoder": "FFmpeg default decoder",
                 "size": 88320.0,
-                "sourceRemoved": false,
                 "status": "ready"
               }
             ],
@@ -1768,13 +1748,11 @@
                 "error": null,
                 "format": "WAV",
                 "inputId": "title-1",
-                "isValid": true,
                 "label": "Alpha",
                 "path": "/fixture/media/alpha.wav",
                 "sampleRate": 44100,
                 "selectedDecoder": "FFmpeg default decoder",
                 "size": 88320.0,
-                "sourceRemoved": false,
                 "status": "ready"
               },
               {
@@ -1794,13 +1772,11 @@
                 "error": null,
                 "format": "WAV",
                 "inputId": "title-2",
-                "isValid": true,
                 "label": "Beta",
                 "path": "/fixture/media/beta.wav",
                 "sampleRate": 44100,
                 "selectedDecoder": "FFmpeg default decoder",
                 "size": 88324.0,
-                "sourceRemoved": false,
                 "status": "ready"
               }
             ],

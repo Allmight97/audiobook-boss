@@ -119,7 +119,7 @@ run_mode() {
 			printf 'FAIL %s %s: the output does not import again\n' "${n}" "${mode}"
 			return 1
 		}
-	grep -q '"isValid": true' "${EVIDENCE}/corpus-${n}-${mode}-again.json" || {
+	jq -e '.titles.files | length > 0 and all(.status == "ready")' "${EVIDENCE}/corpus-${n}-${mode}-again.json" >/dev/null || {
 		printf 'FAIL %s %s: the output re-imports as invalid\n' "${n}" "${mode}"
 		return 1
 	}

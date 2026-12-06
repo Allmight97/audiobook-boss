@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use super::plans::chapter_plans_for;
 use crate::work_runtime::OperationId;
-use abb_media_pipeline::audio::AudioFile;
+use abb_media_pipeline::audio::{AudioFile, TitleStatus};
 use abb_media_pipeline::errors::AppErrorEnvelope;
 use abb_media_pipeline::metadata::MetadataIntentPatch;
 use abb_media_pipeline::output_artifact::{
@@ -130,11 +130,13 @@ pub(crate) struct SubmittedTitle<'a> {
 
 impl SubmittedTitle<'_> {
     fn is_finished(&self) -> bool {
-        self.sources.iter().any(|source| source.source_removed)
+        self.sources
+            .iter()
+            .any(|source| source.status == TitleStatus::RemovedFinished)
     }
 
     pub(crate) fn is_submittable(&self) -> bool {
-        !self.is_finished() && self.anchor.is_valid
+        !self.is_finished() && self.anchor.is_ready()
     }
 }
 
@@ -159,7 +161,7 @@ pub(crate) fn build_draft(
             && title
                 .sources
                 .iter()
-                .any(|source| !source.is_valid && !source.source_removed)
+                .any(|source| source.status == TitleStatus::Failed)
     }) {
         return Err(SubmitRefusal::InvalidSource);
     }

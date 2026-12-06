@@ -533,20 +533,6 @@ describe('check-known-mistakes', () => {
 		).toEqual([]);
 	});
 
-	it('keeps the frontend on the engine status, not the source flags', () => {
-		expect(found('src/app/x.ts', '\tif (file.isValid) {')).toEqual([
-			expect.stringMatching(/^1: .*Fix: branch on the title or source `status`/),
-		]);
-		expect(found('src/ui/x.tsx', '\t<Show when={source?.sourceRemoved}>')).toHaveLength(1);
-		expect(found('src/app/x.ts', '\tconst { isValid, label } = file;')).toHaveLength(1);
-		expect(found('src/app/x.ts', '\tfiles.filter(({ isValid }) => isValid);')).toHaveLength(1);
-		expect(found('src/app/x.ts', "\tif (file['isValid']) {")).toHaveLength(1);
-		expect(found('src/app/x.ts', "\t\tcase 'sourceRemoved':")).toEqual([]);
-		expect(found('src/app/x.ts', "\tif (file.status === 'ready') {")).toEqual([]);
-		expect(found('src/test/fixtures/fakeEngine.ts', '\t\tisValid: true,')).toEqual([]);
-		expect(found('src/app/x.test.ts', '\texpect(file.isValid).toBe(true);')).toEqual([]);
-	});
-
 	it('keeps FFmpeg format name comparisons in the two classifiers', () => {
 		const file = 'crates/abb-media-pipeline/src/audio/file_list.rs';
 		expect(

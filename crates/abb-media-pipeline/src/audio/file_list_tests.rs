@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 fn source(name: &str) -> AudioFile {
     let mut file = AudioFile::new(PathBuf::from(format!("/books/{name}.mp3")));
-    file.is_valid = true;
+    file.status = crate::audio::TitleStatus::Ready;
     file
 }
 

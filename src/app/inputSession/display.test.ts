@@ -10,7 +10,6 @@ describe('file details', () => {
 	it('shows a failed file as an error', () => {
 		const file = audioFile('/books/broken.m4b', {
 			status: 'failed',
-			isValid: false,
 			error: 'Broken audio source',
 		});
 
@@ -18,7 +17,7 @@ describe('file details', () => {
 	});
 
 	it('names a failed file with no engine text as an invalid file', () => {
-		expect(formatFileDetails(audioFile('/books/x.m4b', { status: 'failed', isValid: false }))).toBe(
+		expect(formatFileDetails(audioFile('/books/x.m4b', { status: 'failed' }))).toBe(
 			'Error: Invalid file',
 		);
 	});
@@ -26,8 +25,6 @@ describe('file details', () => {
 	it('shows an exported title whose download was removed without an error prefix', () => {
 		const file = audioFile('/books/done.m4b', {
 			status: 'removedFinished',
-			isValid: false,
-			sourceRemoved: true,
 			error: REMOVED,
 		});
 

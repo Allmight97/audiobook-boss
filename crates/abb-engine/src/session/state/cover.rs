@@ -41,7 +41,7 @@ impl SourceCovers {
         self.published = self.written;
         let sources = titles.title_sources_by_identity.values_mut().flatten();
         for file in titles.files.iter_mut().chain(sources) {
-            file.cover = file.is_valid.then(|| {
+            file.cover = file.is_ready().then(|| {
                 let revision = self.revisions.get(&file.path).copied().unwrap_or(0);
                 cover_address::audio(&file.path, revision)
             });
@@ -55,7 +55,7 @@ impl SessionState {
             .working_set
             .selected_files()
             .into_iter()
-            .filter(|file| file.is_valid);
+            .filter(|file| file.is_ready());
         match (valid.next(), valid.next()) {
             (Some(file), None) => Some(file.path.clone()),
             _ => None,
@@ -67,14 +67,14 @@ impl SessionState {
             .working_set
             .selected_files()
             .into_iter()
-            .filter(|file| file.is_valid)
+            .filter(|file| file.is_ready())
             .collect();
         match valid.as_slice() {
             [] => self
                 .working_set
                 .files()
                 .iter()
-                .find(|file| file.is_valid)
+                .find(|file| file.is_ready())
                 .map(|file| file.path.clone()),
             [only] => Some(only.path.clone()),
             [first, rest @ ..] => {
@@ -115,7 +115,7 @@ impl SessionState {
         selected
             .into_iter()
             .chain(self.working_set.files())
-            .find(|file| file.is_valid)
+            .find(|file| file.is_ready())
             .map(|file| file.path.clone())
     }
 

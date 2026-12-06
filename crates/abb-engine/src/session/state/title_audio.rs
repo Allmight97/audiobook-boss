@@ -18,7 +18,7 @@ impl SessionState {
                 view.facts.downmix_warning = view.choice.channels
                     != abb_media_pipeline::audio::ChannelConfig::Auto
                     && self.working_set.sources_for(file).iter().any(|source| {
-                        source.is_valid && source.channels.is_some_and(|channels| channels > 2)
+                        source.is_ready() && source.channels.is_some_and(|channels| channels > 2)
                     });
                 let plan = self.plans.plan(id);
                 let estimate = estimate_size(

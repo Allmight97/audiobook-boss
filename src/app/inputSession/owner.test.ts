@@ -233,12 +233,10 @@ describe('input owner', () => {
 		const facts = { sampleRate: 44100, channels: 2, bitrate: 64000, codecLabel: 'AAC' };
 		engine.loadTitles([
 			audioFile('/books/ok.m4b', { status: 'ready', ...facts }),
-			audioFile('/books/bad.m4b', { status: 'failed', ...facts, isValid: false }),
+			audioFile('/books/bad.m4b', { status: 'failed', ...facts }),
 			audioFile('/books/gone.m4b', {
 				status: 'removedFinished',
 				...facts,
-				isValid: false,
-				sourceRemoved: true,
 			}),
 		]);
 		const inspect = (index: number) => {

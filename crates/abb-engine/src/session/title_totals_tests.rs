@@ -6,7 +6,7 @@ use std::path::PathBuf;
 fn source(name: &str, duration: f64, size: f64, chapters: usize) -> AudioFile {
     let mut file = AudioFile::new(PathBuf::from(format!("/books/{name}")));
     file.input_id = name.to_string();
-    file.is_valid = true;
+    file.status = abb_media_pipeline::audio::TitleStatus::Ready;
     file.duration = Some(duration);
     file.size = Some(size);
     file.chapters = (0..chapters)
@@ -75,7 +75,7 @@ fn a_chapter_plan_replaces_the_embedded_chapters() {
 #[test]
 fn combined_size_counts_valid_sources_of_every_title() {
     let mut broken = source("broken.mp3", 10.0, 99.0, 0);
-    broken.is_valid = false;
+    broken.status = abb_media_pipeline::audio::TitleStatus::Failed;
     let (mut files, sources) = grouped(vec![
         source("a.mp3", 1.0, 10.0, 0),
         source("b.mp3", 1.0, 20.0, 0),
@@ -134,7 +134,7 @@ fn an_empty_list_reports_the_standard_preview_length() {
 #[test]
 fn a_title_with_no_valid_source_adds_no_preview_length() {
     let mut broken = source("broken.mp3", 10.0, 1.0, 0);
-    broken.is_valid = false;
+    broken.status = abb_media_pipeline::audio::TitleStatus::Failed;
     let files = vec![source("good.m4b", 600.0, 1.0, 0), broken];
 
     assert_eq!(

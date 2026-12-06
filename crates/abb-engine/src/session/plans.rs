@@ -43,7 +43,7 @@ pub(crate) fn chapter_plans_for(
     })?;
     Ok(sources
         .iter()
-        .filter(|file| file.is_valid)
+        .filter(|file| file.is_ready())
         .filter_map(|file| {
             let plan = file.chapter_plan.clone()?;
             Some((file.path.to_string_lossy().into_owned(), plan))
@@ -204,7 +204,7 @@ pub(crate) fn estimate_size(
     sources: &[AudioFile],
     request_kbps: Option<u16>,
 ) -> Option<SizeEstimate> {
-    if sources.is_empty() || sources.iter().any(|source| !source.is_valid) {
+    if sources.is_empty() || sources.iter().any(|source| !source.is_ready()) {
         return None;
     }
     let resolved = match plan {

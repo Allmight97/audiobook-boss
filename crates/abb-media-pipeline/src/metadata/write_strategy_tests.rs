@@ -280,7 +280,7 @@ fn import_file_list_recovers_journal_before_capturing_fingerprint() {
     let info = get_file_list_info(&[&book], AacDecoder::Auto).expect("import info");
     assert!(!journal_path_for(&book).expect("jpath").exists());
     let file = &info.files[0];
-    assert!(file.is_valid, "{:?}", file.error);
+    assert!(file.is_ready(), "{:?}", file.error);
     assert_eq!(file.tag_title.as_deref(), Some("Clean Title Before Crash"));
 
     let plan = file.chapter_plan.as_ref().expect("chapter plan");

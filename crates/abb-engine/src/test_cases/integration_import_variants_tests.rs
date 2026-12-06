@@ -89,7 +89,7 @@ async fn a_nested_folder_imports_in_natural_order_and_says_what_it_skipped() {
         })
         .collect();
     assert_eq!(order, ["Part 2/a.wav", "Part 10/b.wav"]);
-    assert!(titles.files.iter().all(|file| file.is_valid));
+    assert!(titles.files.iter().all(|file| file.is_ready()));
     let Some(InputNotice::SkippedPaths { skipped }) = titles.notice else {
         panic!("the import says what it skipped: {:?}", titles.notice);
     };
@@ -158,7 +158,7 @@ async fn a_name_in_either_unicode_form_survives_import_export_and_reimport() {
         })
         .await;
     assert_eq!(imported(&again).len(), 2);
-    assert!(imported(&again).iter().all(|file| file.is_valid));
+    assert!(imported(&again).iter().all(|file| file.is_ready()));
 }
 
 #[tokio::test]
@@ -181,7 +181,7 @@ async fn odd_names_and_a_wrong_extension_still_import_and_export() {
 
     let files = imported(&desk);
     assert_eq!(files.len(), 4, "{files:?}");
-    assert!(files.iter().all(|file| file.is_valid), "{files:?}");
+    assert!(files.iter().all(|file| file.is_ready()), "{files:?}");
 
     desk.export().await;
     desk.wait_until("every book is published", |desk| {
@@ -353,12 +353,12 @@ async fn import_marks_a_file_with_unrepairable_chapters_and_keeps_the_rest() {
         .iter()
         .find(|file| file.path.ends_with("good.mp3"))
         .expect("good file listed");
-    assert!(good.is_valid, "{:?}", good.error);
+    assert!(good.is_ready(), "{:?}", good.error);
     let bad = files
         .iter()
         .find(|file| file.path.ends_with("bad.mp3"))
         .expect("bad file listed");
-    assert!(!bad.is_valid);
+    assert!(!bad.is_ready());
     let reason = bad.error.as_deref().expect("refusal reason");
     assert!(
         reason.contains("Chapter 2") && reason.contains("Epilogue") && !reason.contains("CUE"),

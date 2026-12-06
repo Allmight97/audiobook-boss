@@ -140,7 +140,7 @@ fn listed(names: &[&str]) -> SessionState {
     let files = names
         .iter()
         .map(|name| AudioFile {
-            is_valid: true,
+            status: abb_media_pipeline::audio::TitleStatus::Ready,
             input_id: name.to_string(),
             ..AudioFile::new(path(name))
         })

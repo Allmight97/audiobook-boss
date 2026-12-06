@@ -310,7 +310,7 @@ impl SessionState {
             .working_set
             .selected_files()
             .into_iter()
-            .filter(|file| file.is_valid)
+            .filter(|file| file.is_ready())
             .map(|file| QueuedTitle {
                 title_id: file.input_id.clone(),
                 path: file.path.clone(),

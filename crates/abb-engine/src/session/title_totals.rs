@@ -57,7 +57,7 @@ pub(super) fn title_totals(
         let sources = title_sources
             .get(&file.input_id)
             .map_or(std::slice::from_ref(file), Vec::as_slice);
-        let valid: Vec<&AudioFile> = sources.iter().filter(|source| source.is_valid).collect();
+        let valid: Vec<&AudioFile> = sources.iter().filter(|source| source.is_ready()).collect();
         let size_of = |source: &AudioFile| source.size.unwrap_or(0.0);
         let joined_sources: Vec<_> = valid
             .iter()

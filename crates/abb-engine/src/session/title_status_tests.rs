@@ -4,36 +4,35 @@ use std::path::PathBuf;
 fn source(name: &str) -> AudioFile {
     let mut file = AudioFile::new(PathBuf::from(format!("/books/{name}")));
     file.input_id = name.to_string();
-    file.is_valid = true;
+    file.status = TitleStatus::Ready;
     file
 }
 
 fn failed(name: &str) -> AudioFile {
     let mut file = source(name);
-    file.is_valid = false;
+    file.status = TitleStatus::Failed;
     file.error = Some("Cannot read".into());
     file
 }
 
 fn removed(name: &str) -> AudioFile {
     let mut file = source(name);
-    file.is_valid = false;
-    file.source_removed = true;
+    file.status = TitleStatus::RemovedFinished;
     file.error = Some("Exported. Its download was removed.".into());
     file
 }
 
 fn listed(sources: Vec<AudioFile>) -> AudioFile {
     let mut files = vec![sources[0].clone()];
-    let mut by_title = BTreeMap::from([(sources[0].input_id.clone(), sources)]);
-    publish(&mut files, &mut by_title);
+    let by_title = BTreeMap::from([(sources[0].input_id.clone(), sources)]);
+    publish(&mut files, &by_title);
     files.remove(0)
 }
 
 #[test]
 fn a_single_title_has_the_status_of_its_own_file() {
     let mut files = vec![source("ok"), failed("bad"), removed("gone")];
-    publish(&mut files, &mut BTreeMap::new());
+    publish(&mut files, &BTreeMap::new());
 
     assert_eq!(
         files.iter().map(|file| file.status).collect::<Vec<_>>(),
@@ -73,8 +72,8 @@ fn a_failed_source_outranks_a_removed_one() {
 #[test]
 fn every_listed_source_has_its_own_status() {
     let mut files = vec![source("a")];
-    let mut sources = BTreeMap::from([("a".to_string(), vec![source("a"), failed("b")])]);
-    publish(&mut files, &mut sources);
+    let sources = BTreeMap::from([("a".to_string(), vec![source("a"), failed("b")])]);
+    publish(&mut files, &sources);
 
     assert_eq!(
         sources["a"]

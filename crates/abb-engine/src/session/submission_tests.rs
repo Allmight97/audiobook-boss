@@ -8,7 +8,11 @@ use abb_media_pipeline::output_artifact::{NamingPreset, OutputNamingConfig};
 fn file(name: &str, valid: bool) -> AudioFile {
     let mut file = AudioFile::new(PathBuf::from(format!("/books/{name}.m4b")));
     file.input_id = name.to_string();
-    file.is_valid = valid;
+    file.status = if valid {
+        TitleStatus::Ready
+    } else {
+        TitleStatus::Failed
+    };
     file
 }
 
@@ -194,7 +198,7 @@ fn the_operation_is_named_after_the_edited_title_and_carries_pending_edits() {
 
 fn removed(name: &str) -> AudioFile {
     let mut file = file(name, false);
-    file.source_removed = true;
+    file.status = TitleStatus::RemovedFinished;
     file
 }
 

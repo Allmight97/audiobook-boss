@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::metadata_save::Rewrite;
-use abb_media_pipeline::audio::{AudioFile, TitleAudioRequest};
+use abb_media_pipeline::audio::{AudioFile, TitleAudioRequest, TitleStatus};
 use abb_media_pipeline::errors::AppErrorEnvelope;
 use abb_media_pipeline::metadata::{CueChoice, CueStatus, MetadataIntentPatch, PatchOp};
 use abb_media_pipeline::natural_order::natural_cmp;
@@ -106,8 +106,8 @@ impl WorkingSet {
     pub(crate) fn titles(&self, revision: u64) -> TitlesSnapshot {
         let totals = title_totals(&self.files, &self.title_sources);
         let mut files = self.files.clone();
-        let mut title_sources = self.title_sources.clone();
-        title_status::publish(&mut files, &mut title_sources);
+        let title_sources = self.title_sources.clone();
+        title_status::publish(&mut files, &title_sources);
         TitlesSnapshot {
             revision,
             files,
@@ -167,8 +167,7 @@ impl WorkingSet {
             .chain(self.title_sources.values_mut().flatten())
         {
             if paths.contains(&file.path) {
-                file.is_valid = false;
-                file.source_removed = true;
+                file.status = TitleStatus::RemovedFinished;
                 file.error = Some(
                     "Exported. Its download was removed to save space; acquire it again to export it again."
                         .into(),
@@ -272,7 +271,7 @@ impl WorkingSet {
         }
         self.files.extend(appended);
         if replace {
-            let single_valid = self.files.len() == 1 && self.files[0].is_valid;
+            let single_valid = self.files.len() == 1 && self.files[0].is_ready();
             self.selected_indices = if single_valid { vec![0] } else { Vec::new() };
             self.selected_anchor = single_valid.then_some(0);
         }

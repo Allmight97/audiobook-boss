@@ -335,12 +335,12 @@ fn a_download_being_removed_is_neither_written_nor_submitted() {
         .finish_staged_removal("job-1", true, Instant::now());
     assert!(desk.state.staged.is_empty());
     assert!(
-        !desk.state.working_set.files()[0].is_valid,
+        !desk.state.working_set.files()[0].is_ready(),
         "the removed download remains only as history"
     );
     let defaults = desk.state.audio.request();
     let mut next = abb_media_pipeline::audio::AudioFile::new(path("beta"));
-    next.is_valid = true;
+    next.status = abb_media_pipeline::audio::TitleStatus::Ready;
     next.set_tag_title(Some("Beta".to_string()));
     desk.state
         .working_set

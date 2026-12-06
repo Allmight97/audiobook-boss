@@ -133,7 +133,7 @@ async fn importing_one_audiobook_selects_it_and_shows_its_tags() {
     let snapshot = desk.engine.session_snapshot();
     let titles = snapshot.titles.expect("titles part");
     assert_eq!(titles.files.len(), 1);
-    assert!(titles.files[0].is_valid);
+    assert!(titles.files[0].is_ready());
     let audio = snapshot.audio.expect("audio part");
     assert!(audio.titles.contains_key(&titles.files[0].input_id));
     assert_eq!(
