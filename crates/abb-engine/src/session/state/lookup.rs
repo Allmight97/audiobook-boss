@@ -27,8 +27,7 @@ pub(crate) struct LookupState {
     status: Option<LookupStatus>,
     queue: Vec<QueuedTitle>,
     index: usize,
-    results: Vec<OnlineMetadataResult>,
-    has_searched: bool,
+    results: Option<Vec<OnlineMetadataResult>>,
     request: u64,
 }
 
@@ -74,6 +73,8 @@ impl LookupState {
             }),
             results: self
                 .results
+                .as_deref()
+                .unwrap_or_default()
                 .iter()
                 .map(|result| OnlineMetadataResult {
                     cover: result
@@ -84,12 +85,14 @@ impl LookupState {
                 })
                 .collect(),
             is_queue_mode: self.queue.len() > 1,
-            has_searched: self.has_searched,
+            has_searched: self.results.is_some(),
         }
     }
 
     pub(crate) fn offers_cover(&self, url: &str) -> bool {
         self.results
+            .as_deref()
+            .unwrap_or_default()
             .iter()
             .any(|result| result.cover_url.as_deref() == Some(url))
     }
@@ -116,8 +119,7 @@ impl LookupState {
     }
 
     fn reset_results(&mut self) {
-        self.results.clear();
-        self.has_searched = false;
+        self.results = None;
     }
 
     fn supersede_search_or_apply(&mut self) {
@@ -225,8 +227,7 @@ impl LookupState {
                     partial: !response.diagnostics.is_empty(),
                     after,
                 });
-                self.results = response.results;
-                self.has_searched = true;
+                self.results = Some(response.results);
             }
             Err(error) => {
                 log::error!("Metadata lookup failed: {error}");
@@ -237,7 +238,12 @@ impl LookupState {
     }
 
     fn begin_apply(&mut self, index: usize, binding: u64) -> ApplyStart {
-        let Some(result) = self.results.get(index).cloned() else {
+        let Some(result) = self
+            .results
+            .as_deref()
+            .and_then(|results| results.get(index))
+            .cloned()
+        else {
             return ApplyStart::Superseded;
         };
         let Some(title) = self.current().cloned() else {
