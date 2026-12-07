@@ -3,7 +3,8 @@
 //! Copyright (c) 2024 the audible_api author (github.com/cmarkh/audible_api).
 
 use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::OnceLock;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
@@ -36,13 +37,27 @@ pub(super) fn new_device_serial() -> String {
     serial
 }
 
+fn registration_client() -> Result<reqwest::Client> {
+    static CLIENT: OnceLock<std::result::Result<reqwest::Client, ()>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(15))
+                .timeout(Duration::from_secs(60))
+                .build()
+                .map_err(|_| ())
+        })
+        .clone()
+        .map_err(|()| provider_private_failure("device registration client"))
+}
+
 pub(super) async fn register_device(
     authorization_code: &str,
     code_verifier: &str,
     domain: &str,
     device_serial: &str,
 ) -> Result<Registration> {
-    let reply = reqwest::Client::new()
+    let reply = registration_client()?
         .post(format!("https://api.amazon.{domain}/auth/register"))
         .json(&registration_request_body(
             authorization_code,

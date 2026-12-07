@@ -47,9 +47,9 @@ impl Session {
             CoverSource::File(path) => crate::cover_source::load_cover_art_file(path).await,
             CoverSource::Url(url) => self
                 .inner
-                .network
-                .covers
-                .remote_full(url.trim())
+                .deps
+                .tasks
+                .until_closing(self.inner.network.covers.remote_full(url.trim()))
                 .await
                 .map(|cover| cover.to_vec()),
         };

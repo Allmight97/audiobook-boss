@@ -45,7 +45,12 @@ impl Session {
         };
         self.publish();
         let started = std::time::Instant::now();
-        let response = (self.inner.network.search)(query, sources).await;
+        let response = self
+            .inner
+            .deps
+            .tasks
+            .until_closing((self.inner.network.search)(query, sources))
+            .await;
         let elapsed = started.elapsed();
         let applied =
             self.transition(|state| state.lookup_finish_search(request, after, response, elapsed));
@@ -96,9 +101,9 @@ impl Session {
         {
             match self
                 .inner
-                .network
-                .covers
-                .remote_full(&url)
+                .deps
+                .tasks
+                .until_closing(self.inner.network.covers.remote_full(&url))
                 .await
                 .map(|cover| cover.to_vec())
             {

@@ -141,7 +141,12 @@ impl SecretVault for KeyringSecretVault {
     fn delete_secret(&self, key: &str) -> Result<()> {
         delete_entry(self.entry(key)?)?;
         #[cfg(target_os = "linux")]
-        delete_entry(keyutils_entry(&self.service, key)?)?;
+        match keyutils_entry(&self.service, key) {
+            Ok(entry) => delete_entry(entry)?,
+            Err(error) => {
+                log::debug!("Skipping Linux keyutils cleanup after secret removal: {error}")
+            }
+        }
         Ok(())
     }
 

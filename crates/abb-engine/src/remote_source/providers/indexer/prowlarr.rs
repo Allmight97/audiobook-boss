@@ -30,10 +30,16 @@ pub(super) struct ProwlarrSearchOutcome {
     pub diagnostics: Vec<RemoteSourceDiagnostic>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GrabDelivery {
+    Sent,
+    Unconfirmed,
+    Failed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ProwlarrGrabOutcome {
-    pub accepted: bool,
-    pub unconfirmed: bool,
+    pub delivery: GrabDelivery,
     pub message: String,
     pub diagnostics: Vec<RemoteSourceDiagnostic>,
 }
@@ -156,7 +162,7 @@ impl ReqwestProwlarrAdapter {
                     error.without_url()
                 );
                 return Ok(ProwlarrGrabOutcome {
-                    unconfirmed: true,
+                    delivery: GrabDelivery::Unconfirmed,
                     ..grab_failed(GRAB_UNCONFIRMED)
                 });
             }
@@ -183,8 +189,7 @@ impl ReqwestProwlarrAdapter {
 
         if rejects_api_key(status) {
             return Ok(ProwlarrGrabOutcome {
-                accepted: false,
-                unconfirmed: false,
+                delivery: GrabDelivery::Failed,
                 message: API_KEY_REJECTED.to_string(),
                 diagnostics: vec![api_key_rejected_diagnostic()],
             });
@@ -217,8 +222,7 @@ impl ReqwestProwlarrAdapter {
         }
 
         Ok(ProwlarrGrabOutcome {
-            accepted: true,
-            unconfirmed: false,
+            delivery: GrabDelivery::Sent,
             message: "Release sent to downloader.".to_string(),
             diagnostics: Vec::new(),
         })
@@ -577,7 +581,7 @@ const PROWLARR_NOT_RESPONDING: &str =
 fn unreadable_answer(status: StatusCode) -> ProwlarrGrabOutcome {
     if status.is_success() {
         ProwlarrGrabOutcome {
-            unconfirmed: true,
+            delivery: GrabDelivery::Unconfirmed,
             ..grab_failed(ANSWER_UNREADABLE_MAY_BE_SENT)
         }
     } else {
@@ -587,8 +591,7 @@ fn unreadable_answer(status: StatusCode) -> ProwlarrGrabOutcome {
 
 fn grab_failed(line: &str) -> ProwlarrGrabOutcome {
     ProwlarrGrabOutcome {
-        accepted: false,
-        unconfirmed: false,
+        delivery: GrabDelivery::Failed,
         message: line.to_string(),
         diagnostics: vec![RemoteSourceDiagnostic {
             kind: RemoteAcquisitionFailureKind::ReleaseGrabFailed,

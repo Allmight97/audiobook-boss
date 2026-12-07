@@ -89,13 +89,19 @@ async fn lookup_pdf_title(
 }
 
 fn download_failure(title_id: &str, failure: SupplementalPdfFailure) -> RemoteSourceDiagnostic {
-    pdf_failure(
-        title_id,
-        format!(
+    let kind = if failure.category == PdfFailure::SignIn {
+        RemoteAcquisitionFailureKind::AuthRequired
+    } else {
+        RemoteAcquisitionFailureKind::SupplementalPdfFailed
+    };
+    RemoteSourceDiagnostic {
+        kind,
+        title_id: Some(title_id.to_string()),
+        message: format!(
             "{} The Supplemental PDF was not saved.",
             supplemental_pdf_failure_message(failure)
         ),
-    )
+    }
 }
 
 fn pdf_failure(title_id: &str, message: String) -> RemoteSourceDiagnostic {

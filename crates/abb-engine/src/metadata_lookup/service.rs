@@ -1,3 +1,4 @@
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::{AppError, Result};
@@ -17,6 +18,24 @@ use super::types::{
 const AUDNEXUS_DEFAULT_REGION: &str = "us";
 const AUDNEXUS_USER_AGENT: &str = "audiobook-boss/metadata-lookup";
 const AUDIBLE_MAX_CONCURRENCY: usize = 6;
+
+fn lookup_client() -> Result<Client> {
+    static CLIENT: OnceLock<std::result::Result<Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(12))
+                .user_agent(AUDNEXUS_USER_AGENT)
+                .build()
+                .map_err(|e| {
+                    log::error!("Failed to configure metadata lookup client: {}", e);
+                    "Failed to configure metadata lookup client".to_string()
+                })
+        })
+        .clone()
+        .map_err(AppError::General)
+}
 
 pub(crate) async fn search_online_metadata(
     query: String,
@@ -48,14 +67,7 @@ async fn search_providers(
     let region =
         extract_region_override(trimmed).unwrap_or_else(|| AUDNEXUS_DEFAULT_REGION.to_string());
 
-    let client = Client::builder()
-        .timeout(Duration::from_secs(12))
-        .user_agent(AUDNEXUS_USER_AGENT)
-        .build()
-        .map_err(|e| {
-            log::error!("Failed to configure metadata lookup client: {}", e);
-            AppError::General("Failed to configure metadata lookup client".to_string())
-        })?;
+    let client = lookup_client()?;
 
     let mut diagnostics = Vec::new();
 

@@ -1,3 +1,4 @@
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 use super::auth::Auth;
@@ -8,17 +9,30 @@ use serde_json::Value;
 use super::provider_private_failure;
 use super::signing::{adp_date, AdpSigner};
 use crate::{AppError, Result};
-use abb_audible_core::title_ref;
+use abb_audible_core::{audible_api_base_url, title_ref, AUDIBLE_API_HOST_PREFIX};
 
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
 const API_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
-const AUDIBLE_API_HOST_PREFIX: &str = "https://api.audible.";
 
 pub(in crate::remote_source) const SIGN_IN_REJECTED_MESSAGE: &str =
     "Audible did not accept the saved sign-in. Sign in to Audible again.";
 
 pub(super) fn audio_download_client(max_redirects: usize) -> Result<reqwest::Client> {
-    client(Policy::custom(move |attempt| {
+    if max_redirects == super::MAX_DOWNLOAD_REDIRECTS {
+        static SHARED: OnceLock<std::result::Result<reqwest::Client, ()>> = OnceLock::new();
+        return SHARED
+            .get_or_init(|| {
+                build_client(redirect_policy(super::MAX_DOWNLOAD_REDIRECTS)).map_err(|_| ())
+            })
+            .clone()
+            .map_err(|()| provider_private_failure("download client"));
+    }
+    build_client(redirect_policy(max_redirects))
+}
+
+fn redirect_policy(max_redirects: usize) -> Policy {
+    Policy::custom(move |attempt| {
         if attempt.previous().len() >= max_redirects {
             return attempt.error("remote source download exceeded redirect limit");
         }
@@ -26,19 +40,38 @@ pub(super) fn audio_download_client(max_redirects: usize) -> Result<reqwest::Cli
             return attempt.error("remote source download redirect must use https");
         }
         attempt.follow()
-    }))
+    })
 }
 
 pub(super) fn no_redirect_client() -> Result<reqwest::Client> {
-    client(Policy::none())
+    static SHARED: OnceLock<std::result::Result<reqwest::Client, ()>> = OnceLock::new();
+    SHARED
+        .get_or_init(|| build_client(Policy::none()).map_err(|_| ()))
+        .clone()
+        .map_err(|()| provider_private_failure("download client"))
 }
 
-fn client(redirect: Policy) -> Result<reqwest::Client> {
+fn build_client(redirect: Policy) -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .redirect(redirect)
+        .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
         .build()
         .map_err(|_| provider_private_failure("download client"))
+}
+
+fn shared_api_client() -> Result<reqwest::Client> {
+    static SHARED: OnceLock<std::result::Result<reqwest::Client, ()>> = OnceLock::new();
+    SHARED
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(CONNECT_TIMEOUT)
+                .default_headers(api_default_headers())
+                .build()
+                .map_err(|_| ())
+        })
+        .clone()
+        .map_err(|()| provider_private_failure("API client"))
 }
 
 #[derive(Debug)]
@@ -70,10 +103,7 @@ pub(super) struct AudibleApi {
 
 impl AudibleApi {
     pub(super) fn new(auth: &Auth) -> Result<Self> {
-        Self::at(
-            auth,
-            format!("{AUDIBLE_API_HOST_PREFIX}{}", auth.locale.domain),
-        )
+        Self::at(auth, audible_api_base_url(&auth.locale.domain))
     }
 
     fn at(auth: &Auth, base_url: String) -> Result<Self> {
@@ -83,10 +113,7 @@ impl AudibleApi {
             "remote_source audible stage=device_key key_bits={}",
             signer.key_bits()
         );
-        let client = reqwest::Client::builder()
-            .default_headers(api_default_headers())
-            .build()
-            .map_err(|_| provider_private_failure("API client"))?;
+        let client = shared_api_client()?;
         Ok(Self {
             client,
             signer,

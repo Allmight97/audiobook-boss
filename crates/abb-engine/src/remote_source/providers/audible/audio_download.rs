@@ -168,7 +168,6 @@ async fn download_to_partial_path(
     ensure_not_cancelled(is_cancelled)?;
     let mut state = DownloadProgress::default();
     let mut tries_without_bytes = 0_u32;
-    let mut reconnecting = false;
 
     loop {
         ensure_not_cancelled(is_cancelled)?;
@@ -191,9 +190,7 @@ async fn download_to_partial_path(
             tries_without_bytes = 0;
         }
         tries_without_bytes += 1;
-        let first_connect = reason == RetryReason::Request && !reconnecting;
-        reconnecting = true;
-        if first_connect || tries_without_bytes >= MAX_DOWNLOAD_ATTEMPTS {
+        if tries_without_bytes >= MAX_DOWNLOAD_ATTEMPTS {
             log_download_failed(
                 log_context,
                 reason,
@@ -203,7 +200,20 @@ async fn download_to_partial_path(
             );
             return Err(download_failure(reason));
         }
-        tokio::time::sleep(retry_base * 2_u32.pow(tries_without_bytes)).await;
+        sleep_interruptible(retry_base * 2_u32.pow(tries_without_bytes), is_cancelled).await?;
+    }
+}
+
+async fn sleep_interruptible(duration: Duration, is_cancelled: &impl Fn() -> bool) -> Result<()> {
+    let deadline = tokio::time::Instant::now() + duration;
+    loop {
+        ensure_not_cancelled(is_cancelled)?;
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return Ok(());
+        }
+        let step = (deadline - now).min(Duration::from_millis(50));
+        tokio::time::sleep(step).await;
     }
 }
 
