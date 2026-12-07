@@ -52,18 +52,23 @@ impl<T: Revisioned> Part<T> {
     pub(super) fn bump(&mut self) {
         *self.value.revision_mut() += 1;
     }
+    fn has_newer(&self, since: Option<u64>) -> bool {
+        since.is_none_or(|since| self.current() > since)
+    }
     fn newer_than(&self, since: Option<u64>) -> Option<T> {
+        self.has_newer(since).then(|| self.value.clone())
+    }
+    fn take_unpublished(&mut self) -> bool {
         let revision = self.current();
-        since
-            .is_none_or(|since| revision > since)
-            .then(|| self.value.clone())
+        if revision > self.published {
+            self.published = revision;
+            true
+        } else {
+            false
+        }
     }
     fn unpublished(&mut self) -> Option<T> {
-        let revision = self.current();
-        (revision > self.published).then(|| {
-            self.published = revision;
-            self.value.clone()
-        })
+        self.take_unpublished().then(|| self.value.clone())
     }
 }
 impl<T> std::ops::Deref for Part<T> {
@@ -152,16 +157,14 @@ impl super::UiState {
         self.set_acquisition(|acquisition| acquisition.job = Some(Box::new(job)));
         let remote_moved = self.snapshot.current() != remote_before;
         crate::session::SessionUpdate {
-            remote: remote_moved
-                .then(|| self.snapshot.unpublished().map(|_| self.snapshot()))
-                .flatten(),
+            remote: (remote_moved && self.snapshot.take_unpublished()).then(|| self.snapshot()),
             remote_acquisition: self.acquisition.unpublished(),
             ..Default::default()
         }
     }
     fn publish(&mut self) -> crate::session::SessionUpdate {
         crate::session::SessionUpdate {
-            remote: self.snapshot.unpublished().map(|_| self.snapshot()),
+            remote: self.snapshot.take_unpublished().then(|| self.snapshot()),
             remote_library: self.library.unpublished(),
             remote_acquisition: self.acquisition.unpublished(),
             ..Default::default()
@@ -178,8 +181,8 @@ impl RemoteSourceRuntime {
         let state = self.ui();
         update.remote = state
             .snapshot
-            .newer_than(since.map(|since| since.remote))
-            .map(|_| state.snapshot());
+            .has_newer(since.map(|since| since.remote))
+            .then(|| state.snapshot());
         update.remote_library = state.library.newer_than(since.map(|since| since.library));
         update.remote_acquisition = state
             .acquisition
@@ -199,6 +202,11 @@ impl RemoteSourceRuntime {
     }
     pub(in crate::remote_source) fn publish_ui(&self) {
         let update = self.ui().publish();
-        self.inner.ui_host.emit(EngineEvent::Session(update));
+        if update.remote.is_some()
+            || update.remote_library.is_some()
+            || update.remote_acquisition.is_some()
+        {
+            self.inner.ui_host.emit(EngineEvent::Session(update));
+        }
     }
 }

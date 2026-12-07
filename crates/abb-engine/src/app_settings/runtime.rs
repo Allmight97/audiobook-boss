@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use serde::{Deserialize, Serialize};
@@ -97,6 +98,7 @@ struct Inner {
     current: RwLock<Arc<AppSettings>>,
     state: tokio::sync::Mutex<State>,
     turn: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    output_generation: AtomicU64,
 }
 
 enum Change {
@@ -286,6 +288,7 @@ impl SettingsRuntime {
                 current,
                 state: tokio::sync::Mutex::new(state),
                 turn: Mutex::default(),
+                output_generation: AtomicU64::new(0),
             }),
         };
         (runtime, jobs, startup)
@@ -313,6 +316,7 @@ impl SettingsRuntime {
         self.current().indexer_connection.clone()
     }
 
+    #[cfg(test)]
     pub(crate) fn output_defaults(&self) -> OutputDefaults {
         self.current().output_defaults.clone()
     }
@@ -349,7 +353,10 @@ impl SettingsRuntime {
         intent: SettingsIntent,
         tasks: &crate::engine_tasks::EngineTasks,
     ) -> SettingsRun {
-        self.enqueue(Change::Intent(intent), None, tasks)
+        if matches!(intent, SettingsIntent::Reset) {
+            self.inner.output_generation.fetch_add(1, Ordering::AcqRel);
+        }
+        self.enqueue(Change::Intent(intent), tasks)
     }
 
     pub(crate) fn set_indexer_connection(
@@ -357,7 +364,7 @@ impl SettingsRuntime {
         connection: IndexerConnection,
         tasks: &crate::engine_tasks::EngineTasks,
     ) -> SettingsRun {
-        self.enqueue(Change::IndexerConnection(connection), None, tasks)
+        self.enqueue(Change::IndexerConnection(connection), tasks)
     }
 
     pub(crate) fn remember_defaults(
@@ -367,13 +374,15 @@ impl SettingsRuntime {
         stamp: EditStamp,
         tasks: &crate::engine_tasks::EngineTasks,
     ) -> SettingsRun {
+        if output_defaults.is_some() {
+            self.inner.output_generation.fetch_add(1, Ordering::AcqRel);
+        }
         self.enqueue(
             Change::Defaults {
                 encoder_defaults,
                 output_defaults,
                 stamp,
             },
-            None,
             tasks,
         )
     }
@@ -384,24 +393,66 @@ impl SettingsRuntime {
         stamp: EditStamp,
         latest: LatestEdit,
         tasks: &crate::engine_tasks::EngineTasks,
-    ) -> SettingsRun {
-        self.enqueue(
-            Change::Defaults {
-                encoder_defaults: None,
-                output_defaults: Some(output),
-                stamp,
-            },
-            Some((latest, tokio::time::Instant::now() + TEMPLATE_PAUSE)),
-            tasks,
-        )
+    ) -> tokio::task::JoinHandle<Option<SettingsReply>> {
+        let generation = self.inner.output_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let settings = self.clone();
+        let closing = tasks.clone();
+        let deadline = tokio::time::Instant::now() + TEMPLATE_PAUSE;
+        tasks.spawn(async move {
+            let still_current = || {
+                latest.is_current()
+                    && settings.inner.output_generation.load(Ordering::Acquire) == generation
+            };
+            if closing
+                .until_closing(async move {
+                    tokio::time::sleep_until(deadline).await;
+                    Ok(())
+                })
+                .await
+                .is_err()
+            {
+                return None;
+            }
+            if !still_current() {
+                return None;
+            }
+            let (done, next) = tokio::sync::oneshot::channel();
+            let previous = settings
+                .inner
+                .turn
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .replace(next);
+            if let Some(previous) = previous {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "only the order matters; the previous run replies to its own caller"
+                )]
+                let _ = previous.await;
+            }
+            let reply = if still_current() {
+                Some(
+                    settings
+                        .apply_ordered(Change::Defaults {
+                            encoder_defaults: None,
+                            output_defaults: Some(output),
+                            stamp,
+                        })
+                        .await,
+                )
+            } else {
+                None
+            };
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the receiver is gone once nobody waits for completion"
+            )]
+            let _ = done.send(());
+            reply
+        })
     }
 
-    fn enqueue(
-        &self,
-        change: Change,
-        pause: Option<(LatestEdit, tokio::time::Instant)>,
-        tasks: &crate::engine_tasks::EngineTasks,
-    ) -> SettingsRun {
+    fn enqueue(&self, change: Change, tasks: &crate::engine_tasks::EngineTasks) -> SettingsRun {
         let (done, next) = tokio::sync::oneshot::channel();
         let previous = self
             .inner
@@ -411,9 +462,6 @@ impl SettingsRuntime {
             .replace(next);
         let settings = self.clone();
         let reply = tasks.spawn(async move {
-            if let Some((_, deadline)) = &pause {
-                tokio::time::sleep_until(*deadline).await;
-            }
             if let Some(previous) = previous {
                 #[expect(
                     clippy::let_underscore_must_use,
@@ -421,15 +469,7 @@ impl SettingsRuntime {
                 )]
                 let _ = previous.await;
             }
-            let superseded = pause.is_some_and(|(latest, _)| !latest.is_current());
-            let reply = if superseded {
-                SettingsReply {
-                    outcome: SettingsOutcome::Applied,
-                    snapshot: settings.snapshot().await,
-                }
-            } else {
-                settings.apply_ordered(change).await
-            };
+            let reply = settings.apply_ordered(change).await;
             #[expect(
                 clippy::let_underscore_must_use,
                 reason = "the receiver is gone once nobody waits for completion"

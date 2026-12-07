@@ -68,8 +68,9 @@ impl Session {
         );
         let host = self.inner.deps.host.clone();
         self.inner.deps.tasks.spawn(async move {
-            let reply = run.finish().await;
-            host.emit(EngineEvent::Settings(Box::new(reply.snapshot)));
+            if let Ok(Some(reply)) = run.await {
+                host.emit(EngineEvent::Settings(Box::new(reply.snapshot)));
+            }
         });
         Rest::Done(SessionOutcome::Applied)
     }

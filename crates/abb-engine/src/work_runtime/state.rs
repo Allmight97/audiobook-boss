@@ -324,6 +324,16 @@ impl WorkRuntimeState {
         found.map(|()| snapshot)
     }
 
+    pub(super) fn unfinished_export_ids(&self) -> Vec<OperationId> {
+        self.operations
+            .values()
+            .filter(|operation| {
+                operation.kind == OperationKind::ProcessingBatch && !operation.is_finished()
+            })
+            .map(|operation| operation.operation_id.clone())
+            .collect()
+    }
+
     pub(crate) fn child_job_id(
         &self,
         operation_id: &OperationId,

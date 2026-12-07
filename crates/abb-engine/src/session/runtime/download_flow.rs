@@ -69,7 +69,7 @@ impl Session {
     }
 
     async fn save_pdf(&self, pdf: &StagedPdf, title: &PdfTitle) -> PdfHandoff {
-        let plan = OutputPlan::from_defaults(&self.inner.deps.settings.output_defaults());
+        let plan = OutputPlan::from_defaults(&self.lock().output.defaults());
         let records = self.inner.deps.roots.output_folders.clone();
         let (source, title, size_bytes, sha256) = (
             pdf.path.clone(),

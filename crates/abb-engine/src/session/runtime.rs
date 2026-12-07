@@ -362,7 +362,15 @@ impl Session {
     fn begin_rest(&self, intent: SessionIntent) -> Rest {
         use SessionIntent as I;
         match intent {
-            I::Remote { intent } => Rest::Remote(self.inner.deps.remote.ui_begin(intent)),
+            I::Remote { intent } => {
+                let output_folder_set = self.lock().output.defaults().output_directory.is_some();
+                Rest::Remote(
+                    self.inner
+                        .deps
+                        .remote
+                        .ui_begin_with_output_folder(intent, output_folder_set),
+                )
+            }
             I::Import { paths } => self.begin_import(paths),
             I::SelectFile {
                 title_id,
@@ -388,12 +396,12 @@ impl Session {
                 title_id,
                 direction,
             } => self.edit_titles(|set| {
-                if let Some(index) = set.title_index(&title_id) {
+                if let Some(index) = set.index_of(&title_id) {
                     set.move_file(index, direction);
                 }
             }),
             I::ReorderFiles { title_id, to } => self.edit_titles(|set| {
-                if let Some(from) = set.title_index(&title_id) {
+                if let Some(from) = set.index_of(&title_id) {
                     set.reorder_files(from, to);
                 }
             }),

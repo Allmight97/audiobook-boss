@@ -650,7 +650,10 @@ async fn reset_follows_earlier_template_typing_and_preserves_a_later_choice() {
     );
     after.finish().await;
     reset.finish().await;
-    before.finish().await;
+    assert!(before
+        .await
+        .expect("delayed output task completed")
+        .is_none());
     assert_eq!(rig.on_disk().output_defaults, output_in("/after-reset"));
 }
 

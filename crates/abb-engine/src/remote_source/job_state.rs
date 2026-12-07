@@ -98,6 +98,7 @@ pub(super) enum JobState {
 pub(super) struct Registered {
     job: AcquisitionJob,
     state: JobState,
+    purge_pending: bool,
 }
 
 impl Registered {
@@ -105,6 +106,7 @@ impl Registered {
         Self {
             job: AcquisitionJob::new(job_id, work),
             state: JobState::Running,
+            purge_pending: false,
         }
     }
 
@@ -208,6 +210,14 @@ impl Registered {
 
     pub(super) fn awaits_handoff(&self) -> bool {
         matches!(self.state, JobState::Validated(_))
+    }
+
+    pub(super) fn request_purge(&mut self) {
+        self.purge_pending = true;
+    }
+
+    pub(super) fn purge_pending(&self) -> bool {
+        self.purge_pending
     }
 
     pub(super) fn handoff_done(&mut self, outcome: impl Into<super::HandoffOutcome>) -> bool {

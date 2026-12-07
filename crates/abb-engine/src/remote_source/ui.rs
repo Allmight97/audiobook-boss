@@ -240,14 +240,26 @@ impl UiState {
         true
     }
 
-    fn accept(&mut self) -> Result<()> {
-        self.audible.refuse_while_disconnecting()?;
+    fn accept(&mut self, intent: &RemoteUiIntent) -> Result<()> {
+        if !matches!(
+            intent,
+            RemoteUiIntent::LoadConnection
+                | RemoteUiIntent::EditConnection { .. }
+                | RemoteUiIntent::SaveConnection
+                | RemoteUiIntent::TestConnection
+                | RemoteUiIntent::SearchReleases { .. }
+                | RemoteUiIntent::SelectRelease { .. }
+                | RemoteUiIntent::GrabSelected
+                | RemoteUiIntent::GrabRelease { .. }
+        ) {
+            self.audible.refuse_while_disconnecting()?;
+        }
         self.changed();
         Ok(())
     }
 
     fn begin(&mut self, intent: RemoteUiIntent) -> Result<UiAction> {
-        self.accept()?;
+        self.accept(&intent)?;
         match intent {
             RemoteUiIntent::StartAuth => return self.begin_auth_start(),
             RemoteUiIntent::CompleteAuth {
@@ -390,16 +402,25 @@ impl RemoteSourceRuntime {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+    #[cfg(test)]
     pub(crate) fn ui_begin(&self, intent: RemoteUiIntent) -> RemoteUiRun {
+        let output_folder_set = self
+            .inner
+            .settings
+            .output_defaults()
+            .output_directory
+            .is_some();
+        self.ui_begin_with_output_folder(intent, output_folder_set)
+    }
+
+    pub(crate) fn ui_begin_with_output_folder(
+        &self,
+        intent: RemoteUiIntent,
+        output_folder_set: bool,
+    ) -> RemoteUiRun {
         let action = match intent {
             RemoteUiIntent::SaveConnection => self.begin_save(),
             RemoteUiIntent::SavePdf { title_id } => {
-                let output_folder_set = self
-                    .inner
-                    .settings
-                    .output_defaults()
-                    .output_directory
-                    .is_some();
                 self.ui().begin_save_pdf(title_id, output_folder_set)
             }
             intent => self.ui().begin(intent),

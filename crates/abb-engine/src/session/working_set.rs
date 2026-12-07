@@ -428,10 +428,6 @@ impl WorkingSet {
         };
     }
 
-    pub(crate) fn title_index(&self, title_id: &str) -> Option<usize> {
-        self.files.iter().position(|file| file.input_id == title_id)
-    }
-
     pub(crate) fn move_file(&mut self, index: usize, direction: MoveDirection) {
         if self.order_locked || index >= self.files.len() {
             return;
@@ -575,6 +571,9 @@ impl WorkingSet {
         }
         for id in &selected_ids {
             self.title_sources.remove(id);
+            if id != &key {
+                self.audio_requests.remove(id);
+            }
         }
         let index = self.index_of(&key);
         self.title_sources.insert(key, sources);
@@ -597,9 +596,19 @@ impl WorkingSet {
         if sources.len() < 2 {
             return false;
         }
+        let inherited_request = self.audio_requests.get(title_id).cloned();
         self.touch();
         for source in &sources {
-            self.title_sources.remove(identity(source));
+            let source_id = identity(source);
+            self.title_sources.remove(source_id);
+            if source_id != title_id {
+                if let Some(request) = &inherited_request {
+                    self.audio_requests
+                        .insert(source_id.to_string(), request.clone());
+                } else {
+                    self.audio_requests.remove(source_id);
+                }
+            }
         }
         self.title_sources.remove(title_id);
         self.audio_choice_required.retain(|id| id != title_id);

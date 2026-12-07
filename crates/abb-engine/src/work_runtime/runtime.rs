@@ -92,7 +92,7 @@ impl WorkRuntime {
         }
         let titles =
             preflight_title_outputs(&request.payload, request.metadata.as_ref(), &inspected)?;
-        let accepted = self.inner.tasks.admit(|| {
+        let (accepted, update) = self.inner.tasks.admit(|| {
             self.register_processing_operation(
                 host.clone(),
                 registry,
@@ -103,7 +103,7 @@ impl WorkRuntime {
             )
         })??;
         log_work_operation(WorkOperationLogEvent::Accepted, &accepted.snapshot);
-        self.emit_snapshot(&host, &accepted.snapshot);
+        self.emit_update(&host, update);
         Ok(accepted)
     }
 
@@ -115,30 +115,12 @@ impl WorkRuntime {
         request: SubmitProcessingOperationRequest,
         planned: (Vec<Arc<TitleOutput>>, ExportPlan),
         on_finished: Option<OnFinished>,
-    ) -> Result<WorkSubmissionAccepted> {
+    ) -> Result<(WorkSubmissionAccepted, super::WorkOperationsUpdate)> {
         let (titles, inspected) = planned;
         let active_run = registry.hold_run();
         let operation_id = request.operation_id.clone();
         let sequence = self.inner.sequence.fetch_add(1, Ordering::SeqCst);
-        let title = request.title.trim().to_string();
-        let input_ids = request.payload.input_ids.as_deref();
-        let mut snapshot = new_processing_snapshot(
-            operation_id.clone(),
-            sequence,
-            title,
-            &request.payload.input_files,
-            input_ids,
-        );
-        for child in &mut snapshot.children {
-            if let Some(index) = child.input_index {
-                child.source_input_ids = request
-                    .payload
-                    .sources_for(index)
-                    .into_iter()
-                    .filter_map(|source| source.input_id)
-                    .collect();
-            }
-        }
+        let snapshot = build_processing_snapshot(&request, sequence);
         let cancel_tokens = CancelTokens::per_title(request.payload.input_files.len());
         let export_titles: Vec<ExportTitle> = cancel_tokens
             .titles()
@@ -154,7 +136,12 @@ impl WorkRuntime {
             titles: cancel_tokens,
             sources: title_source_paths(&request.payload),
         };
-        let snapshot = self.operations().accept(snapshot, live);
+        let (snapshot, update) = {
+            let mut ops = self.operations();
+            let snapshot = ops.accept(snapshot, live);
+            let update = ops.state.publish(snapshot.clone());
+            (snapshot, update)
+        };
 
         for (index, title) in titles.iter().enumerate() {
             title.on_change(self.output_listener(&host, &operation_id, index));
@@ -208,11 +195,14 @@ impl WorkRuntime {
             runtime.end_export(work, end).await;
         });
 
-        Ok(WorkSubmissionAccepted {
-            operation_id,
-            snapshot,
-            titles,
-        })
+        Ok((
+            WorkSubmissionAccepted {
+                operation_id,
+                snapshot,
+                titles,
+            },
+            update,
+        ))
     }
 
     async fn end_export(
@@ -259,13 +249,14 @@ impl WorkRuntime {
                 return;
             };
             let runtime = WorkRuntime { inner };
-            let snapshot =
-                runtime
-                    .operations()
-                    .state
-                    .set_output_update(&operation_id, index, update);
-            if let Some(snapshot) = snapshot {
-                runtime.emit_snapshot(&host, &snapshot);
+            let update = {
+                let mut ops = runtime.operations();
+                ops.state
+                    .set_output_update(&operation_id, index, update)
+                    .map(|snapshot| ops.state.publish(snapshot))
+            };
+            if let Some(update) = update {
+                runtime.emit_update(&host, update);
             }
         })
     }
@@ -303,10 +294,15 @@ impl WorkRuntime {
             titles: cancel_tokens,
             sources: Vec::new(),
         };
-        let snapshot = self.operations().accept(snapshot, live);
+        let (snapshot, update) = {
+            let mut ops = self.operations();
+            let snapshot = ops.accept(snapshot, live);
+            let update = ops.state.publish(snapshot.clone());
+            (snapshot, update)
+        };
 
         log_work_operation(WorkOperationLogEvent::Accepted, &snapshot);
-        self.emit_snapshot(host, &snapshot);
+        self.emit_update(host, update);
         self.mark_running_and_emit(host, &operation_id);
 
         Ok((operation_id, cancel_token))
@@ -327,16 +323,19 @@ impl WorkRuntime {
         operation_id: &OperationId,
         outcome: std::result::Result<InlineRunTerminal<'_>, &AppError>,
     ) -> Result<OperationSnapshot> {
-        let snapshot = self
-            .operations()
-            .finish(operation_id, |state| match outcome {
+        let (snapshot, update) = {
+            let mut ops = self.operations();
+            let snapshot = ops.finish(operation_id, |state| match outcome {
                 Ok(run) => {
                     state.complete_from_summary(operation_id, run.summary, run.children, now_ms())
                 }
                 Err(error) => terminalize_aborted_run(state, operation_id, error),
             })?;
+            let update = ops.state.publish(snapshot.clone());
+            (snapshot, update)
+        };
         log_work_operation(WorkOperationLogEvent::Terminal, &snapshot);
-        self.emit_snapshot(host, &snapshot);
+        self.emit_update(host, update);
         Ok(snapshot)
     }
 
@@ -346,12 +345,14 @@ impl WorkRuntime {
         operation_id: &OperationId,
         event: &ProgressEvent,
     ) {
-        let applied = self
-            .operations()
-            .state
-            .apply_progress_event(operation_id, event, now_ms());
+        let applied = {
+            let mut ops = self.operations();
+            ops.state
+                .apply_progress_event(operation_id, event, now_ms())
+                .map(|snapshot| ops.state.publish(snapshot))
+        };
         match applied {
-            Ok(snapshot) => self.emit_snapshot(host, &snapshot),
+            Ok(update) => self.emit_update(host, update),
             Err(error) => log::warn!(
                 "Failed to apply progress event for operation {}: {}",
                 operation_id,
@@ -365,17 +366,7 @@ impl WorkRuntime {
     }
 
     pub(crate) fn unfinished_exports(&self) -> Vec<OperationId> {
-        self.operations()
-            .state
-            .list()
-            .operations
-            .into_iter()
-            .filter(|operation| {
-                operation.kind == abb_media_pipeline::processing::OperationKind::ProcessingBatch
-                    && !operation.is_finished()
-            })
-            .map(|operation| operation.operation_id)
-            .collect()
+        self.operations().state.unfinished_export_ids()
     }
 
     pub(crate) fn cancel_operation(
@@ -384,44 +375,65 @@ impl WorkRuntime {
         operation_id: OperationId,
         child_job_id: Option<String>,
     ) -> Result<OperationSnapshot> {
-        let snapshot = match child_job_id {
+        let (snapshot, update) = match child_job_id {
             None => self.cancel_whole_operation(&operation_id)?,
             Some(child_job_id) => self.cancel_title(&operation_id, &child_job_id)?,
         };
-        self.emit_snapshot(host, &snapshot);
+        self.emit_update(host, update);
         Ok(snapshot)
     }
 
-    fn cancel_whole_operation(&self, operation_id: &OperationId) -> Result<OperationSnapshot> {
-        let snapshot = self.operations().cancel_all(operation_id, now_ms())?;
+    fn cancel_whole_operation(
+        &self,
+        operation_id: &OperationId,
+    ) -> Result<(OperationSnapshot, super::WorkOperationsUpdate)> {
+        let (snapshot, update) = {
+            let mut ops = self.operations();
+            let snapshot = ops.cancel_all(operation_id, now_ms())?;
+            let update = ops.state.publish(snapshot.clone());
+            (snapshot, update)
+        };
         if snapshot.status == WorkOperationStatus::Cancelling {
             log_work_operation(WorkOperationLogEvent::CancelRequested, &snapshot);
         }
-        Ok(snapshot)
+        Ok((snapshot, update))
     }
 
     fn cancel_title(
         &self,
         operation_id: &OperationId,
         child_job_id: &str,
-    ) -> Result<OperationSnapshot> {
-        let (snapshot, cancelled) = self.operations().cancel_title(operation_id, child_job_id)?;
+    ) -> Result<(OperationSnapshot, super::WorkOperationsUpdate)> {
+        let (snapshot, cancelled, update) = {
+            let mut ops = self.operations();
+            let (snapshot, cancelled) = ops.cancel_title(operation_id, child_job_id)?;
+            let update = ops.state.publish(snapshot.clone());
+            (snapshot, cancelled, update)
+        };
         if cancelled {
             log::info!(
                 "title_cancel_requested operation_id={operation_id} child_job_id={child_job_id}"
             );
         }
-        Ok(snapshot)
+        Ok((snapshot, update))
     }
 
     fn mark_running_and_emit(&self, host: &Host, operation_id: &OperationId) {
-        let marked = self.operations().state.mark_running(operation_id, now_ms());
+        let marked = {
+            let mut ops = self.operations();
+            ops.state
+                .mark_running(operation_id, now_ms())
+                .map(|snapshot| {
+                    let update = ops.state.publish(snapshot.clone());
+                    (snapshot, update)
+                })
+        };
         match marked {
-            Ok(snapshot) => {
+            Ok((snapshot, update)) => {
                 if snapshot.status == WorkOperationStatus::Running {
                     log_work_operation(WorkOperationLogEvent::Running, &snapshot);
                 }
-                self.emit_snapshot(host, &snapshot);
+                self.emit_update(host, update);
             }
             Err(error) => log::warn!("Failed to mark work operation running: {}", error),
         }
@@ -433,17 +445,22 @@ impl WorkRuntime {
         operation_id: &OperationId,
         result: Result<abb_media_pipeline::processing::ProcessCommandResult>,
     ) -> Option<OperationSnapshot> {
-        let snapshot_result = self
-            .operations()
-            .finish(operation_id, |state| match &result {
+        let snapshot_result = {
+            let mut ops = self.operations();
+            ops.finish(operation_id, |state| match &result {
                 Ok(result) => state.complete_from_process_result(operation_id, result, now_ms()),
                 Err(error) => terminalize_aborted_run(state, operation_id, error),
-            });
+            })
+            .map(|snapshot| {
+                let update = ops.state.publish(snapshot.clone());
+                (snapshot, update)
+            })
+        };
 
         match snapshot_result {
-            Ok(snapshot) => {
+            Ok((snapshot, update)) => {
                 log_work_operation(WorkOperationLogEvent::Terminal, &snapshot);
-                self.emit_snapshot(host, &snapshot);
+                self.emit_update(host, update);
                 Some(snapshot)
             }
             Err(error) => {
@@ -472,9 +489,8 @@ impl WorkRuntime {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn emit_snapshot(&self, host: &Host, snapshot: &OperationSnapshot) {
+    fn emit_update(&self, host: &Host, update: super::WorkOperationsUpdate) {
         self.inner.changes.send_modify(|change| *change += 1);
-        let update = self.operations().state.publish(snapshot.clone());
         host.emit(EngineEvent::WorkOperations(update));
     }
 }
@@ -567,6 +583,32 @@ fn plural_suffix(count: usize) -> &'static str {
 pub struct InlineRunTerminal<'a> {
     pub summary: &'a OperationResultSummary,
     pub children: &'a [(usize, ProcessResultStatus, String)],
+}
+
+fn build_processing_snapshot(
+    request: &SubmitProcessingOperationRequest,
+    sequence: u64,
+) -> OperationSnapshot {
+    let title = request.title.trim().to_string();
+    let input_ids = request.payload.input_ids.as_deref();
+    let mut snapshot = new_processing_snapshot(
+        request.operation_id.clone(),
+        sequence,
+        title,
+        &request.payload.input_files,
+        input_ids,
+    );
+    for child in &mut snapshot.children {
+        if let Some(index) = child.input_index {
+            child.source_input_ids = request
+                .payload
+                .sources_for(index)
+                .into_iter()
+                .filter_map(|source| source.input_id)
+                .collect();
+        }
+    }
+    snapshot
 }
 
 fn terminalize_aborted_run(

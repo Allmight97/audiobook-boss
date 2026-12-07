@@ -81,7 +81,7 @@ impl RemoteSourceRuntime {
     pub(super) fn begin_save(&self) -> Result<UiAction> {
         let write = self.indexer_write_lease("saving the Indexer connection")?;
         let mut state = self.ui();
-        state.accept()?;
+        state.accept(&super::RemoteUiIntent::SaveConnection)?;
         let accepted = state.save_connection()?;
         Ok(UiAction::Save(IndexerSave {
             previous: self.inner.settings.indexer_connection(),
