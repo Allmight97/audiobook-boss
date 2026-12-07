@@ -16,7 +16,7 @@ import {
 	liveMetadataCapability,
 	type MetadataCapability,
 } from '../../lib/tauri/capabilities/metadata';
-import { createTypingEcho, type EngineLink } from '../engineLink';
+import type { EngineLink } from '../engineLink';
 import {
 	COVER_MESSAGE_MS,
 	coverNoticeMessage,
@@ -37,6 +37,8 @@ type MetadataView = {
 export type MetadataOwner = {
 	readonly view: Accessor<MetadataView>;
 	setFieldValue: (command: { readonly field: MetadataField; readonly value: string }) => void;
+	commitField: (field: MetadataField) => Promise<void>;
+	flushPendingEdits: () => Promise<void>;
 	setFieldAction: (command: {
 		readonly field: MetadataField;
 		readonly action: FieldAction;
@@ -137,6 +139,7 @@ type CoverMessageSlot =
 	| EngineCoverSlot;
 
 const NO_COVER_MESSAGE: CoverMessageSlot = { kind: 'none' };
+const DRAFT_DEBOUNCE_MS = 150;
 
 export function createMetadataOwner(deps: MetadataOwnerDeps): MetadataOwner {
 	const { link } = deps;
@@ -147,14 +150,73 @@ export function createMetadataOwner(deps: MetadataOwnerDeps): MetadataOwner {
 	let urlInputValue = '';
 	let coverSlot: CoverMessageSlot = NO_COVER_MESSAGE;
 	let slotTimer: ReturnType<typeof setTimeout> | undefined;
+	const drafts = new Map<MetadataField, { readonly value: string; readonly binding: number }>();
+	let draftTimer: ReturnType<typeof setTimeout> | undefined;
 
 	function changed(): void {
 		bump((n) => n + 1);
 	}
-	const typed = createTypingEcho<MetadataField>({
-		scopeOf: () => [link.metadata().binding],
-		changed,
-	});
+
+	function clearDraftTimer(): void {
+		if (draftTimer !== undefined) {
+			clearTimeout(draftTimer);
+			draftTimer = undefined;
+		}
+	}
+
+	async function sendDraft(
+		field: MetadataField,
+		entry: { readonly value: string; readonly binding: number },
+	): Promise<void> {
+		if (link.metadata().binding !== entry.binding) {
+			if (drafts.get(field) === entry) {
+				drafts.delete(field);
+				changed();
+			}
+			return;
+		}
+		const intent: SessionIntent = {
+			kind: 'setField',
+			binding: entry.binding,
+			field,
+			value: entry.value,
+		};
+		try {
+			await link.send(intent);
+		} catch (error) {
+			link.refuse(intent.kind, error);
+		} finally {
+			if (drafts.get(field) === entry) {
+				drafts.delete(field);
+				changed();
+			}
+		}
+	}
+
+	async function commitField(field: MetadataField): Promise<void> {
+		const entry = drafts.get(field);
+		if (!entry) return;
+		if (drafts.size === 1) clearDraftTimer();
+		await sendDraft(field, entry);
+	}
+
+	async function flushPendingEdits(): Promise<void> {
+		clearDraftTimer();
+		const pending = [...drafts.entries()];
+		await Promise.all(
+			pending.map(([field, entry]) =>
+				drafts.get(field) === entry ? sendDraft(field, entry) : Promise.resolve(),
+			),
+		);
+	}
+
+	function scheduleFlush(): void {
+		clearDraftTimer();
+		draftTimer = setTimeout(() => {
+			draftTimer = undefined;
+			void flushPendingEdits();
+		}, DRAFT_DEBOUNCE_MS);
+	}
 
 	function showInSlot(slot: CoverMessageSlot, hides: boolean): void {
 		if (slotTimer !== undefined) clearTimeout(slotTimer);
@@ -213,7 +275,10 @@ export function createMetadataOwner(deps: MetadataOwnerDeps): MetadataOwner {
 	const view: Accessor<MetadataView> = () => {
 		rev();
 		const metadata = link.metadata();
-		const form = toFormState(metadata.form, (field) => typed.valueOf(field));
+		const form = toFormState(metadata.form, (field) => {
+			const entry = drafts.get(field);
+			return entry && entry.binding === metadata.binding ? entry.value : undefined;
+		});
 		return {
 			form,
 			cover: {
@@ -245,18 +310,17 @@ export function createMetadataOwner(deps: MetadataOwnerDeps): MetadataOwner {
 	return {
 		view,
 		setFieldValue({ field, value }) {
-			const intent: SessionIntent = {
-				kind: 'setField',
-				binding: link.metadata().binding,
-				field,
-				value,
-			};
-			typed.show(field, value, () =>
-				link.send(intent).catch((error: unknown) => link.refuse(intent.kind, error)),
-			);
+			drafts.set(field, { value, binding: link.metadata().binding });
+			changed();
+			scheduleFlush();
 		},
+		commitField,
+		flushPendingEdits,
 		setFieldAction({ field, action }) {
-			typed.drop(field);
+			if (drafts.delete(field)) {
+				if (drafts.size === 0) clearDraftTimer();
+				changed();
+			}
 			link.post({ kind: 'setFieldAction', binding: link.metadata().binding, field, action });
 		},
 		setCoverHovered(hovered) {
@@ -316,10 +380,15 @@ export function createMetadataOwner(deps: MetadataOwnerDeps): MetadataOwner {
 			}
 		},
 		save() {
-			link.post({ kind: 'save' });
+			if (drafts.size === 0) {
+				link.post({ kind: 'save' });
+				return;
+			}
+			void flushPendingEdits().then(() => link.post({ kind: 'save' }));
 		},
 		reset() {
-			typed.clear();
+			clearDraftTimer();
+			drafts.clear();
 			isHovered = false;
 			isDragOver = false;
 			urlInputValue = '';

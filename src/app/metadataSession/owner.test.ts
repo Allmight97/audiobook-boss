@@ -26,7 +26,7 @@ describe('metadata owner', () => {
 		return app.metadata.view().form.fields['meta-title'];
 	}
 
-	it('shows typed text at once and keeps the newest text while earlier replies arrive', async () => {
+	it('shows typed text at once and coalesces rapid keystrokes into one engine edit', async () => {
 		const app = await open();
 		const replies: Array<(outcome: SessionOutcome) => void> = [];
 		engine.respond = (intent) =>
@@ -38,14 +38,11 @@ describe('metadata owner', () => {
 		app.metadata.setFieldValue({ field: 'title', value: 'Alp' });
 
 		expect(title(app)).toMatchObject({ value: 'Alp', dirty: true });
-		await vi.waitFor(() => expect(replies).toHaveLength(2));
+		expect(replies).toHaveLength(0);
+		await vi.waitFor(() => expect(replies).toHaveLength(1));
 		replies[0]?.({ kind: 'applied' });
 		await Promise.resolve();
-		await Promise.resolve();
-		expect(title(app).value).toBe('Alp');
-		replies[1]?.({ kind: 'applied' });
 		expect(engine.sessionIntents.filter((intent) => intent.kind === 'setField')).toEqual([
-			{ kind: 'setField', binding: 0, field: 'title', value: 'Al' },
 			{ kind: 'setField', binding: 0, field: 'title', value: 'Alp' },
 		]);
 	});
@@ -174,6 +171,7 @@ describe('metadata owner', () => {
 		});
 
 		app.metadata.setFieldValue({ field: 'title', value: 'Typed' });
+		await app.metadata.commitField('title');
 		app.metadata.setFieldAction({ field: 'author', action: 'blank' });
 
 		await vi.waitFor(() =>

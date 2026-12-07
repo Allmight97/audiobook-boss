@@ -13,6 +13,7 @@ export type CoverImageProps = {
 
 export function CoverImage(props: CoverImageProps): JSX.Element {
 	const [settled, setSettled] = createSignal<{ src: string; ok: boolean } | null>(null);
+	const [retryCount, setRetryCount] = createSignal(0);
 	const state = () => {
 		const outcome = settled();
 		if (!props.src) return 'missing';
@@ -22,16 +23,24 @@ export function CoverImage(props: CoverImageProps): JSX.Element {
 	const settle = (ok: boolean) => {
 		if (props.src) setSettled({ src: props.src, ok });
 	};
+	const retry = () => {
+		if (state() !== 'failed') return;
+		setSettled(null);
+		setRetryCount((n) => n + 1);
+	};
 	return (
 		<>
-			{state() === 'missing'
-				? props.missing
-				: state() === 'failed'
-					? (props.failed ?? props.missing)
-					: null}
+			{state() === 'missing' ? (
+				props.missing
+			) : state() === 'failed' ? (
+				<button type="button" class="abb-cover-retry" onClick={retry}>
+					{props.failed ?? props.missing}
+				</button>
+			) : null}
 			{props.src && state() !== 'failed' ? (
 				<img
 					src={props.src}
+					data-retry={retryCount() || undefined}
 					alt={props.alt}
 					class={`abb-cover-image${props.class ? ` ${props.class}` : ''}`}
 					data-state={state()}

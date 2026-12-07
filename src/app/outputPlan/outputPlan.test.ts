@@ -44,7 +44,7 @@ describe('output plan owner', () => {
 		});
 	});
 
-	it('sends output choices and shows typed template text until the engine confirms it', async () => {
+	it('sends output choices and coalesces rapid template edits into one intent', async () => {
 		const app = await open();
 		const replies: Array<(outcome: SessionOutcome) => void> = [];
 		engine.respond = (intent) =>
@@ -58,14 +58,13 @@ describe('output plan owner', () => {
 		app.output.editNamingTemplate('{author}/{title}');
 
 		expect(app.output.view().namingTemplate).toBe('{author}/{title}');
-		await vi.waitFor(() => expect(replies).toHaveLength(2));
+		expect(replies).toHaveLength(0);
+		await vi.waitFor(() => expect(replies).toHaveLength(1));
 		replies[0]?.({ kind: 'applied' });
 		await Promise.resolve();
-		expect(app.output.view().namingTemplate).toBe('{author}/{title}');
-		expect(engine.sessionIntents.slice(-4)).toEqual([
+		expect(engine.sessionIntents.slice(-3)).toEqual([
 			{ kind: 'setNamingPreset', preset: 'customTemplate' },
 			{ kind: 'setIncludeYear', includeYear: true },
-			{ kind: 'setNamingTemplate', template: '{author}' },
 			{ kind: 'setNamingTemplate', template: '{author}/{title}' },
 		]);
 	});

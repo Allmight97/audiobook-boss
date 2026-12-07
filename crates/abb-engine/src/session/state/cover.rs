@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::super::cover_address;
 use super::super::working_set::TitlesSnapshot;
@@ -15,7 +16,7 @@ pub(super) struct Cover {
     pub(super) loading: bool,
     pub(super) notice: Option<CoverNotice>,
     pub(super) notice_serial: u64,
-    pub(super) displayed: Option<Vec<u8>>,
+    pub(super) displayed: Option<Arc<[u8]>>,
     pub(super) image_revision: u64,
     pub(super) request: u64,
 }
@@ -78,27 +79,28 @@ impl SessionState {
                 .map(|file| file.path.clone()),
             [only] => Some(only.path.clone()),
             [first, rest @ ..] => {
-                let cover = self.tags.effective_cover(&first.path);
+                let cover = self.tags.effective_cover_ref(&first.path);
                 rest.iter()
-                    .all(|file| self.tags.effective_cover(&file.path) == cover)
+                    .all(|file| self.tags.effective_cover_ref(&file.path) == cover)
                     .then(|| first.path.clone())
             }
         }
     }
 
     pub(super) fn refresh_displayed_cover(&mut self) {
-        let cover = self
-            .cover_display_path()
-            .and_then(|path| self.tags.effective_cover(&path));
-        if cover != self.cover.displayed {
-            self.cover.displayed = cover;
+        let path = self.cover_display_path();
+        let cover = path
+            .as_deref()
+            .and_then(|path| self.tags.effective_cover_ref(path));
+        if cover != self.cover.displayed.as_deref() {
+            self.cover.displayed = cover.map(Arc::<[u8]>::from);
             self.cover.image_revision += 1;
         }
     }
 
     pub(super) fn cover_read(&mut self) -> Option<ReadTicket> {
         let target = self.cover_read_target()?;
-        let answered = self.tags.effective_cover(&target).is_some()
+        let answered = self.tags.effective_cover_ref(&target).is_some()
             || self
                 .tags
                 .pending(&target)
@@ -128,7 +130,7 @@ impl SessionState {
 
     pub(crate) fn displayed_cover_at(&self, revision: u64) -> Option<Vec<u8>> {
         (self.cover.image_revision == revision)
-            .then(|| self.cover.displayed.clone())
+            .then(|| self.cover.displayed.as_deref().map(<[u8]>::to_vec))
             .flatten()
     }
 

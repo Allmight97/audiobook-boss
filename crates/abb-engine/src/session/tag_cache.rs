@@ -1,7 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use abb_media_pipeline::metadata::{AudiobookMetadata, MetadataIntentPatch};
+use abb_media_pipeline::metadata::{
+    AlbumSortPatchOp, AudiobookMetadata, MetadataIntentPatch, PatchOp,
+};
 
 #[derive(Debug)]
 pub(crate) struct ReadTicket {
@@ -92,10 +94,37 @@ impl TagCache {
         }
     }
 
-    pub(crate) fn effective_cover(&self, path: &Path) -> Option<Vec<u8>> {
-        self.effective(path)
-            .and_then(|metadata| metadata.cover_art)
-            .filter(|cover| !cover.is_empty())
+    pub(crate) fn effective_cover_ref(&self, path: &Path) -> Option<&[u8]> {
+        let entry = self.entries.get(path)?;
+        let cover = match entry
+            .pending
+            .as_ref()
+            .and_then(|p| p.patch.cover_art.as_ref())
+        {
+            Some(PatchOp::Set(bytes)) => Some(bytes.as_slice()),
+            Some(PatchOp::Clear) => None,
+            None => entry
+                .known
+                .as_ref()
+                .and_then(|metadata| metadata.cover_art.as_deref()),
+        };
+        cover.filter(|bytes| !bytes.is_empty())
+    }
+
+    pub(crate) fn effective_album_sort(&self, path: &Path) -> Option<&str> {
+        let entry = self.entries.get(path)?;
+        match entry
+            .pending
+            .as_ref()
+            .and_then(|p| p.patch.album_sort.as_ref())
+        {
+            Some(AlbumSortPatchOp::Set(value)) => Some(value.as_str()),
+            Some(AlbumSortPatchOp::Clear) => None,
+            None => entry
+                .known
+                .as_ref()
+                .and_then(|metadata| metadata.album_sort.as_deref()),
+        }
     }
 
     pub(crate) fn stage(&mut self, path: &Path, patch: &MetadataIntentPatch) {

@@ -1,5 +1,5 @@
 import { createSignal, type Accessor } from 'solid-js';
-import { createTypingEcho, type EngineLink } from '../engineLink';
+import type { EngineLink } from '../engineLink';
 import type { LookupApplyMode, SessionIntent } from '../../lib/generated/tauri';
 import { toLookupState, type MetadataLookupSource, type MetadataLookupState } from './state';
 
@@ -22,6 +22,18 @@ export type MetadataLookupOwner = {
 	reset: () => void;
 };
 
+type QueryDraft = {
+	readonly value: string;
+	readonly scope: readonly [string | undefined, number];
+};
+
+function sameScope(
+	left: readonly [string | undefined, number],
+	right: readonly [string | undefined, number],
+): boolean {
+	return left[0] === right[0] && left[1] === right[1];
+}
+
 function intentFor(action: MetadataLookupAction, lookupRevision: number): SessionIntent {
 	switch (action.type) {
 		case 'applyResult':
@@ -40,36 +52,88 @@ function intentFor(action: MetadataLookupAction, lookupRevision: number): Sessio
 
 export function createMetadataLookupOwner(deps: {
 	readonly link: EngineLink;
+	readonly beforeOpen?: () => Promise<void>;
 }): MetadataLookupOwner {
 	const { link } = deps;
 	const [rev, bump] = createSignal(0, { ownedWrite: true });
+	let titleDraft: QueryDraft | undefined;
+	let authorDraft: QueryDraft | undefined;
+
 	function changed(): void {
 		bump((n) => n + 1);
 	}
-	const typed = createTypingEcho<'titleQuery' | 'authorQuery'>({
-		scopeOf: () => [link.lookup().queuePosition?.path, link.metadata().binding],
-		changed,
-	});
 
-	function setQuery(key: 'titleQuery' | 'authorQuery', value: string): void {
-		const intent: SessionIntent =
-			key === 'titleQuery'
-				? { kind: 'lookupSetTitleQuery', value }
-				: { kind: 'lookupSetAuthorQuery', value };
-		typed.show(key, value, () =>
-			link.send(intent).catch((error: unknown) => link.refuse(intent.kind, error)),
-		);
+	function currentScope(): readonly [string | undefined, number] {
+		return [link.lookup().queuePosition?.path, link.metadata().binding];
+	}
+
+	function activeValue(draft: QueryDraft | undefined): string | undefined {
+		return draft && sameScope(draft.scope, currentScope()) ? draft.value : undefined;
+	}
+
+	function clearDrafts(): void {
+		if (titleDraft === undefined && authorDraft === undefined) return;
+		titleDraft = undefined;
+		authorDraft = undefined;
+		changed();
+	}
+
+	async function flushQueries(): Promise<boolean> {
+		const scope = currentScope();
+		const title = titleDraft && sameScope(titleDraft.scope, scope) ? titleDraft : undefined;
+		const author = authorDraft && sameScope(authorDraft.scope, scope) ? authorDraft : undefined;
+		if (title) {
+			try {
+				await link.send({ kind: 'lookupSetTitleQuery', value: title.value });
+			} catch (error) {
+				if (titleDraft === title) {
+					titleDraft = undefined;
+					changed();
+				}
+				link.refuse('lookupSetTitleQuery', error);
+				return false;
+			}
+			if (titleDraft === title) {
+				titleDraft = undefined;
+				changed();
+			}
+		}
+		if (author) {
+			try {
+				await link.send({ kind: 'lookupSetAuthorQuery', value: author.value });
+			} catch (error) {
+				if (authorDraft === author) {
+					authorDraft = undefined;
+					changed();
+				}
+				link.refuse('lookupSetAuthorQuery', error);
+				return false;
+			}
+			if (authorDraft === author) {
+				authorDraft = undefined;
+				changed();
+			}
+		}
+		return true;
 	}
 
 	return {
 		view: () => {
 			rev();
 			return toLookupState(link.lookup(), {
-				titleQuery: typed.valueOf('titleQuery'),
-				authorQuery: typed.valueOf('authorQuery'),
+				titleQuery: activeValue(titleDraft),
+				authorQuery: activeValue(authorDraft),
 			});
 		},
 		async run(action) {
+			if (action.type === 'open') {
+				await deps.beforeOpen?.();
+				clearDrafts();
+			} else if (action.type === 'search') {
+				if (!(await flushQueries())) return;
+			} else if (action.type !== 'applyResult') {
+				clearDrafts();
+			}
 			const intent = intentFor(action, link.lookup().revision);
 			try {
 				await link.send(intent);
@@ -82,10 +146,12 @@ export function createMetadataLookupOwner(deps: {
 			}
 		},
 		setTitleQuery(value) {
-			setQuery('titleQuery', value);
+			titleDraft = { value, scope: currentScope() };
+			changed();
 		},
 		setAuthorQuery(value) {
-			setQuery('authorQuery', value);
+			authorDraft = { value, scope: currentScope() };
+			changed();
 		},
 		setSource(source) {
 			link.post({ kind: 'lookupSetSource', source });
@@ -96,8 +162,6 @@ export function createMetadataLookupOwner(deps: {
 		setReplaceCover(replace) {
 			link.post({ kind: 'lookupSetReplaceCover', replace });
 		},
-		reset() {
-			typed.clear();
-		},
+		reset: clearDrafts,
 	};
 }

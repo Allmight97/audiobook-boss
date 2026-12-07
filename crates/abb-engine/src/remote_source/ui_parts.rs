@@ -200,7 +200,7 @@ impl RemoteSourceRuntime {
     pub(crate) fn ui_snapshot(&self) -> RemoteUiSnapshot {
         self.ui().snapshot()
     }
-    pub(in crate::remote_source) fn publish_ui(&self) {
+    pub(crate) fn publish_ui(&self) {
         let update = self.ui().publish();
         if update.remote.is_some()
             || update.remote_library.is_some()

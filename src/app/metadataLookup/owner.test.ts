@@ -4,7 +4,7 @@ import type { SessionIntent, SessionOutcome } from '../../lib/generated/tauri';
 import { createAppRuntime, type AppRuntime } from '../runtime';
 let runtime: AppRuntime | undefined;
 afterEach(() => runtime?.dispose());
-it('drops delayed query echoes when lookup advances and preserves newer typing', async () => {
+it('keeps lookup query typing local until search and drops drafts when lookup advances', async () => {
 	const engine = createFakeEngine();
 	engine.change((state) => {
 		state.lookup.open = true;
@@ -12,18 +12,13 @@ it('drops delayed query echoes when lookup advances and preserves newer typing',
 		state.lookup.titleQuery = 'Alpha';
 		state.lookup.authorQuery = 'First Author';
 	});
-	const replies: Array<(outcome: SessionOutcome) => void> = [];
-	engine.respond = (intent) =>
-		intent.kind === 'lookupSetTitleQuery' || intent.kind === 'lookupSetAuthorQuery'
-			? new Promise<SessionOutcome>((resolve) => {
-					replies.push(resolve);
-				})
-			: undefined;
 	runtime = await createAppRuntime({ engine });
 	runtime.lookup.setTitleQuery('Old title draft');
 	runtime.lookup.setAuthorQuery('Old author draft');
 	expect(runtime.lookup.view().titleQuery).toBe('Old title draft');
-	await vi.waitFor(() => expect(replies).toHaveLength(2));
+	expect(runtime.lookup.view().authorQuery).toBe('Old author draft');
+	expect(engine.sessionIntents).toHaveLength(0);
+
 	engine.change((state) => {
 		state.lookup.queuePosition = { index: 1, total: 2, path: '/books/beta.m4b', label: 'Beta' };
 		state.lookup.titleQuery = 'Beta';
@@ -31,12 +26,14 @@ it('drops delayed query echoes when lookup advances and preserves newer typing',
 	});
 	expect(runtime.lookup.view().titleQuery).toBe('Beta');
 	expect(runtime.lookup.view().authorQuery).toBe('Second Author');
-	const finishOldAuthor = replies[1];
+
 	runtime.lookup.setAuthorQuery('New author draft');
-	await vi.waitFor(() => expect(replies).toHaveLength(3));
-	finishOldAuthor({ kind: 'applied' });
-	await Promise.resolve();
 	expect(runtime.lookup.view().authorQuery).toBe('New author draft');
+	await runtime.lookup.run({ type: 'search' });
+	expect(engine.sessionIntents).toEqual([
+		{ kind: 'lookupSetAuthorQuery', value: 'New author draft' },
+		{ kind: 'lookupSearch' },
+	]);
 });
 
 function refusing(
@@ -67,8 +64,9 @@ it('shows a refused query and drops its typed text', async () => {
 
 	runtime.lookup.setTitleQuery('Typed');
 	expect(runtime.lookup.view().titleQuery).toBe('Typed');
+	await runtime.lookup.run({ type: 'search' });
 
-	await vi.waitFor(() => expect(runtime?.engine.refusal()).toBe('Lookup moved on.'));
+	expect(runtime.engine.refusal()).toBe('Lookup moved on.');
 	expect(runtime.lookup.view().titleQuery).toBe('Alpha');
 });
 

@@ -271,12 +271,6 @@ impl Engine {
                     engine.inner.remote_source.saved_connection_replaced().await;
                 }
                 drop(reset_lease);
-                engine
-                    .inner
-                    .host
-                    .emit(crate::EngineEvent::Settings(Box::new(
-                        reply.snapshot.clone(),
-                    )));
                 reply
             })
         });

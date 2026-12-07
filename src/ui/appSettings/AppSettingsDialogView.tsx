@@ -245,6 +245,7 @@ export function AppSettingsDialogView(): JSX.Element {
 			}}
 			labelledBy="app-settings-title"
 			testId="app-settings-modal"
+			unmountWhenClosed
 		>
 			<Dialog.Header>
 				<h3 id="app-settings-title">App Settings</h3>
@@ -433,6 +434,7 @@ export function AppSettingsDialogView(): JSX.Element {
 									baseUrlDraft: event.currentTarget.value,
 								})
 							}
+							onBlur={() => void remoteSource.indexerConnection.flush()}
 						/>
 					</div>
 					<p id="app-settings-connection-security" class="app-settings-connection-security">
@@ -472,6 +474,7 @@ export function AppSettingsDialogView(): JSX.Element {
 									apiKeyDraft: event.currentTarget.value,
 								})
 							}
+							onBlur={() => void remoteSource.indexerConnection.flush()}
 						/>
 					</div>
 					<div class="app-settings-path-row">

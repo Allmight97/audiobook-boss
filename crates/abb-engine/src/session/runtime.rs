@@ -301,6 +301,8 @@ impl Session {
             &intent,
             SessionIntent::Submit | SessionIntent::Preview | SessionIntent::RestartTitle { .. }
         );
+        let mut completed_inline = false;
+        let mut started_remote = false;
         let reply = self
             .inner
             .deps
@@ -309,6 +311,7 @@ impl Session {
                 let (sender, reply) = tokio::sync::oneshot::channel();
                 match self.begin_rest(intent) {
                     Rest::Done(outcome) => {
+                        completed_inline = true;
                         #[expect(
                             clippy::let_underscore_must_use,
                             reason = "the host may have dropped its wait; the result also reaches it as an event"
@@ -316,6 +319,7 @@ impl Session {
                         let _ = sender.send(outcome);
                     }
                     rest => {
+                        started_remote = matches!(rest, Rest::Remote(_));
                         let session = self.clone();
                         self.inner.deps.tasks.spawn(async move {
                             let outcome = session.complete(rest).await;
@@ -343,7 +347,17 @@ impl Session {
                 });
                 reply
             });
-        self.publish();
+        if started_remote {
+            self.inner.deps.remote.publish_ui();
+        }
+        if completed_inline {
+            let revision = self.lock().revision();
+            self.inner
+                .last_published_revision
+                .fetch_max(revision, Ordering::SeqCst);
+        } else {
+            self.publish();
+        }
         SessionRun {
             remote_since,
             session: self.clone(),

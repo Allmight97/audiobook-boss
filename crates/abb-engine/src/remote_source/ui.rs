@@ -410,7 +410,9 @@ impl RemoteSourceRuntime {
             .output_defaults()
             .output_directory
             .is_some();
-        self.ui_begin_with_output_folder(intent, output_folder_set)
+        let run = self.ui_begin_with_output_folder(intent, output_folder_set);
+        self.publish_ui();
+        run
     }
 
     pub(crate) fn ui_begin_with_output_folder(
@@ -425,7 +427,6 @@ impl RemoteSourceRuntime {
             }
             intent => self.ui().begin(intent),
         };
-        self.publish_ui();
         RemoteUiRun {
             runtime: self.clone(),
             action,

@@ -88,3 +88,9 @@
 .abb-cover-image[data-state="ready"] {
 	opacity: 1;
 }
+
+.abb-cover-retry {
+	all: unset;
+	display: contents;
+	cursor: pointer;
+}
