@@ -52,7 +52,13 @@ media:
   - crates/**
 apple:
   - *shared
-  - crates/**
+  - crates/abb-media-pipeline/**
+  - crates/abb-ffmpeg/**
+  - crates/abb-media-core/**
+  - crates/abb-metadata-core/**
+  - crates/abb-output-artifact-core/**
+  - crates/abb-processing-core/**
+  - crates/abb-test-fixtures/**
 host:
   - *shared
   - crates/**

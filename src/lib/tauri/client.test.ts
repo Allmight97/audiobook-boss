@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppErrorEnvelope } from '../generated/tauri';
 import type { tauriClient as TauriClient } from './client';
-import { recordedFresh } from './recordedFresh';
+import { recordedFresh } from '../../test/fixtures/recordedFresh';
 
 describe('tauriClient', () => {
 	beforeEach(() => {

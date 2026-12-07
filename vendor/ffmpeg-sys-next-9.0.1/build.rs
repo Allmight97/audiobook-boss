@@ -434,9 +434,15 @@ struct CacheGuard(PathBuf);
 impl CacheGuard {
     // /tmp, not the cache dir: CI restores `target/abb-ffmpeg-cache`, and a
     // saved lock pid can collide with a live process on the next runner.
+    // Hash the cache dir path so separate checkouts or worktrees never share one lock.
     fn lock_path(dir: &Path) -> PathBuf {
         let name = dir.file_name().and_then(|name| name.to_str()).unwrap_or("cache");
-        env::temp_dir().join(format!("abb-ffmpeg-{name}.lock"))
+        let mut path_hash: u64 = 0xcbf29ce484222325;
+        for byte in dir.as_os_str().as_encoded_bytes() {
+            path_hash ^= u64::from(*byte);
+            path_hash = path_hash.wrapping_mul(0x100000001b3);
+        }
+        env::temp_dir().join(format!("abb-ffmpeg-{name}-{path_hash:016x}.lock"))
     }
 
     fn acquire(dir: &Path) -> Self {

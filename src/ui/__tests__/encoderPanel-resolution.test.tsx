@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@solidjs/testing-library';
 import { type AppRuntime, createAppRuntime, AppRuntimeProvider } from '../../app/runtime';
-import { recordedFresh } from '../../lib/tauri/recordedFresh';
+import { recordedFresh } from '../../test/fixtures/recordedFresh';
 import { createFakeEngine, type FakeEngine } from '../../test/fixtures/fakeEngine';
 import { EncoderView } from '../encoderPanel';
 

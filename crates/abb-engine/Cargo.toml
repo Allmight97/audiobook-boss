@@ -49,7 +49,7 @@ linux-keyutils-keyring-store = "1.0.0"
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-async-io-crypto-rust"] }
 
 [features]
-default = []
+default = ["bundled-ffmpeg"]
 bundled-ffmpeg = ["abb-media-pipeline/bundled-ffmpeg", "abb-ffmpeg/bundled-ffmpeg"]
 
 [dev-dependencies]

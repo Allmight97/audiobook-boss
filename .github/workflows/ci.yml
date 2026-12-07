@@ -14,7 +14,7 @@ permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.event_name) }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -212,7 +212,7 @@ jobs:
           git cat-file -e "$BASE^{commit}"
       - run: bash scripts/setup.sh frontend
       - env:
-          ABB_FILE_SIZE_BASE: ${{ github.event.pull_request.base.sha || '' }}
+          ABB_FILE_SIZE_BASE: ${{ github.event.pull_request.base.sha || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
         run: bash scripts/verify.sh tooling
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()

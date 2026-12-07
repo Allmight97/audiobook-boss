@@ -195,7 +195,7 @@ function buildAbbDev(repoRoot: string, profile: BenchOptions['profile']): string
 	}
 	const cargoArgs = ['build', '--locked'];
 	if (profile === 'release') cargoArgs.push('--release');
-	cargoArgs.push('-p', 'abb-engine', '--features', 'bundled-ffmpeg', '--bin', 'abb-dev');
+	cargoArgs.push('-p', 'abb-engine', '--bin', 'abb-dev');
 	execFileSync('cargo', cargoArgs, { cwd: repoRoot, env, stdio: 'inherit' });
 	const targetDir = env.CARGO_TARGET_DIR || path.join(repoRoot, 'target');
 	return path.join(targetDir, profile, 'abb-dev');
