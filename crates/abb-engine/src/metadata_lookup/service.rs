@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 use reqwest::Client;
 
 use super::mapping::map_audible_item;

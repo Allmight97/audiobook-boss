@@ -5,8 +5,8 @@ use super::super::cover_address;
 use super::super::working_set::TitlesSnapshot;
 use super::{CoverNotice, SessionState};
 use crate::session::tag_cache::ReadTicket;
+use crate::{AppError, AppErrorEnvelope};
 use abb_media_pipeline::audio::AudioFile;
-use abb_media_pipeline::errors::{AppError, AppErrorEnvelope};
 use abb_media_pipeline::metadata::{MetadataIntentPatch, PatchOp};
 
 #[derive(Debug, Default)]

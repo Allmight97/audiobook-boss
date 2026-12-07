@@ -1,6 +1,6 @@
 use super::mp4::boxes::{scan_top_level_strict, BoxHeader};
 use super::{open_input, validate_source_fingerprint};
-use crate::errors::{sanitize_path_for_display, AppError, Result};
+use crate::errors::{sanitize_path_for_display, MediaError, Result};
 use crate::file_replace::SiblingTemp;
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -10,8 +10,8 @@ use std::path::Path;
 const VERIFY_CHUNK_BYTES: usize = 1024 * 1024;
 
 pub(crate) fn verify_surgical_mp4(path: &Path, expected_mdat_ranges: &[(u64, u64)]) -> Result<u64> {
-    let mut file = File::open(path).map_err(AppError::Io)?;
-    let file_len = file.seek(SeekFrom::End(0)).map_err(AppError::Io)?;
+    let mut file = File::open(path).map_err(MediaError::Io)?;
+    let file_len = file.seek(SeekFrom::End(0)).map_err(MediaError::Io)?;
     let boxes = scan_top_level_strict(&mut file, file_len)?;
     let actual_mdat: Vec<(u64, u64)> = boxes
         .iter()
@@ -19,13 +19,13 @@ pub(crate) fn verify_surgical_mp4(path: &Path, expected_mdat_ranges: &[(u64, u64
         .map(|item| (item.content_offset(), item.end()))
         .collect();
     if expected_mdat_ranges.is_empty() || actual_mdat.is_empty() {
-        return Err(AppError::FileValidation(format!(
+        return Err(MediaError::FileValidation(format!(
             "MP4 '{}' contains no mdat audio data boxes",
             sanitize_path_for_display(path)
         )));
     }
     if actual_mdat != expected_mdat_ranges {
-        return Err(AppError::FileValidation(format!(
+        return Err(MediaError::FileValidation(format!(
             "MP4 audio data ranges changed unexpectedly for '{}' ({actual_mdat:?} vs {expected_mdat_ranges:?})",
             sanitize_path_for_display(path)
         )));
@@ -34,7 +34,7 @@ pub(crate) fn verify_surgical_mp4(path: &Path, expected_mdat_ranges: &[(u64, u64
     drop(file);
     let input = open_input(path)?;
     if input.streams().is_empty() {
-        return Err(AppError::FileValidation(format!(
+        return Err(MediaError::FileValidation(format!(
             "Saved MP4 '{}' contains no playable streams",
             sanitize_path_for_display(path)
         )));
@@ -48,10 +48,10 @@ pub(crate) fn verify_streaming_mp4(
     expected_output_len: u64,
     source_mdat_sha256: [u8; 32],
 ) -> Result<u64> {
-    let mut file = File::open(saved).map_err(AppError::Io)?;
-    let file_len = file.seek(SeekFrom::End(0)).map_err(AppError::Io)?;
+    let mut file = File::open(saved).map_err(MediaError::Io)?;
+    let file_len = file.seek(SeekFrom::End(0)).map_err(MediaError::Io)?;
     if file_len != expected_output_len {
-        return Err(AppError::FileValidation(format!(
+        return Err(MediaError::FileValidation(format!(
             "Streamed MP4 '{}' length mismatch ({file_len} vs expected {expected_output_len})",
             sanitize_path_for_display(saved)
         )));
@@ -63,14 +63,14 @@ pub(crate) fn verify_streaming_mp4(
         .map(|item| (item.content_offset(), item.end()))
         .collect();
     if mdat_ranges.is_empty() {
-        return Err(AppError::FileValidation(format!(
+        return Err(MediaError::FileValidation(format!(
             "Streamed MP4 '{}' contains no mdat box",
             sanitize_path_for_display(saved)
         )));
     }
     let (actual_output_sha256, mdat_bytes) = hash_file_ranges(&mut file, &mdat_ranges)?;
     if actual_output_sha256 != source_mdat_sha256 {
-        return Err(AppError::FileValidation(format!(
+        return Err(MediaError::FileValidation(format!(
             "Streamed MP4 '{}' audio payload digest mismatch",
             sanitize_path_for_display(saved)
         )));
@@ -92,33 +92,33 @@ fn check_indexed_audio_within_mdat(path: &Path, mdat_ranges: &[(u64, u64)]) -> R
         .map(|stream| stream.index)
         .collect();
     if audio_streams.is_empty() {
-        return Err(AppError::FileValidation(format!(
+        return Err(MediaError::FileValidation(format!(
             "Streamed MP4 '{}' contains no playable audio streams",
             sanitize_path_for_display(path)
         )));
     }
     for stream_index in audio_streams {
         let Some(ranges) = input.indexed_byte_ranges(stream_index) else {
-            return Err(AppError::FileValidation(format!(
+            return Err(MediaError::FileValidation(format!(
                 "Streamed MP4 '{}' is missing indexed audio byte ranges",
                 sanitize_path_for_display(path)
             )));
         };
         for (pos, size) in ranges {
             let Ok(start) = u64::try_from(pos) else {
-                return Err(AppError::FileValidation(format!(
+                return Err(MediaError::FileValidation(format!(
                     "Streamed MP4 '{}' contains negative audio packet offset",
                     sanitize_path_for_display(path)
                 )));
             };
             let Ok(len) = u64::try_from(size) else {
-                return Err(AppError::FileValidation(format!(
+                return Err(MediaError::FileValidation(format!(
                     "Streamed MP4 '{}' contains negative audio packet size",
                     sanitize_path_for_display(path)
                 )));
             };
             let Some(end) = start.checked_add(len) else {
-                return Err(AppError::FileValidation(format!(
+                return Err(MediaError::FileValidation(format!(
                     "Streamed MP4 '{}' audio packet range overflowed u64",
                     sanitize_path_for_display(path)
                 )));
@@ -127,7 +127,7 @@ fn check_indexed_audio_within_mdat(path: &Path, mdat_ranges: &[(u64, u64)]) -> R
                 .iter()
                 .any(|&(mdat_start, mdat_end)| start >= mdat_start && end <= mdat_end)
             {
-                return Err(AppError::FileValidation(format!(
+                return Err(MediaError::FileValidation(format!(
                     "Streamed MP4 '{}' audio packet range [{start}..{end}) falls outside mdat",
                     sanitize_path_for_display(path)
                 )));
@@ -145,19 +145,19 @@ pub(crate) fn hash_file_ranges(file: &mut File, ranges: &[(u64, u64)]) -> Result
         if start >= end {
             continue;
         }
-        file.seek(SeekFrom::Start(start)).map_err(AppError::Io)?;
+        file.seek(SeekFrom::Start(start)).map_err(MediaError::Io)?;
         let mut remaining = end - start;
         while remaining > 0 {
             let want = usize::try_from(remaining.min(buf.len() as u64)).unwrap_or(buf.len());
             let read = match file.read(&mut buf[..want]) {
                 Ok(0) => {
-                    return Err(AppError::FileValidation(
+                    return Err(MediaError::FileValidation(
                         "Unexpected EOF while hashing MP4 audio data".to_string(),
                     ));
                 }
                 Ok(n) => n,
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(AppError::Io(error)),
+                Err(error) => return Err(MediaError::Io(error)),
             };
             hasher.update(&buf[..read]);
             total_bytes = total_bytes.saturating_add(read as u64);
@@ -189,10 +189,10 @@ pub(super) fn commit_checked_save(
         let bytes_read = check_saved_audio(original, saved.path())?;
         Ok(((), format!("mode=packets bytes_read={bytes_read}")))
     })?;
-    let stat = std::fs::metadata(original).map_err(AppError::Io)?;
+    let stat = std::fs::metadata(original).map_err(MediaError::Io)?;
     validate_source_fingerprint(&stat, expected_fingerprint)?;
     crate::diagnostics::stage_with("metadata_replace", original, || {
-        let timings = saved.commit_timed(original).map_err(AppError::Io)?;
+        let timings = saved.commit_timed(original).map_err(MediaError::Io)?;
         Ok(((), timings.log_fields()))
     })
 }
@@ -259,7 +259,7 @@ pub(super) fn check_saved_audio(original: &Path, saved: &Path) -> Result<u64> {
     if original_shape.audio_streams == saved_shape.audio_streams && !duration_moved {
         return Ok(orig_bytes.saturating_add(saved_bytes));
     }
-    Err(AppError::FileValidation(format!(
+    Err(MediaError::FileValidation(format!(
         "The original '{}' was kept unchanged: the saved copy's audio did not match it (length {} vs {}, audio streams {} vs {}, packets {saved_packets} vs {orig_packets}, payload bytes {saved_bytes} vs {orig_bytes}).",
         sanitize_path_for_display(original),
         saved_shape.duration.display(),

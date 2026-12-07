@@ -1,4 +1,4 @@
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -90,8 +90,8 @@ fn read_record(record: &Path) -> Option<CreatedFolder> {
     })
 }
 
-fn record_error(error: std::io::Error) -> AppError {
-    AppError::FileValidation(format!(
+fn record_error(error: std::io::Error) -> MediaError {
+    MediaError::FileValidation(format!(
         "Cannot record an output folder ABB creates: {error}"
     ))
 }

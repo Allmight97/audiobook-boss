@@ -473,7 +473,6 @@ function ReleaseRow(props: {
 			setDetailError(
 				toUserMessage(cause, {
 					fallback: 'Could not open the source page.',
-					suppressUnknown: true,
 				}),
 			);
 		}

@@ -6,7 +6,7 @@ import type {
 	AppSettings,
 	IndexerCategoryOption,
 } from '../../lib/generated/tauri';
-import { bitrateModeLabel, encoderLabel } from '../../app/encoding';
+import { bitrateModeLabel, encoderLabel, formatLabel, intentLabel } from '../../app/encoding';
 import { useAppRuntime } from '../../app/runtime';
 import { QUIT_SHORTCUT } from '../../lib/platform';
 import { Button, Dialog } from '../foundation';
@@ -103,8 +103,10 @@ function formatConcurrency(settings: Pick<AppSettings, 'maxConcurrentJobs'>): st
 }
 
 function formatEncoderDefaults(settings: Pick<AppSettings, 'encoderDefaults'>): string {
-	const encoder = settings.encoderDefaults.settings;
-	return `${encoderLabel(encoder.encoderType)} • ${encoder.bitrateKbps} kbps • ${bitrateModeLabel(encoder.bitrateMode)}`;
+	const { format, intent, settings: encoder } = settings.encoderDefaults;
+	const prefix = `${formatLabel(format)} • ${intentLabel(intent)}`;
+	if (intent === 'preserve') return prefix;
+	return `${prefix} • ${encoderLabel(encoder.encoderType)} • ${encoder.bitrateKbps} kbps • ${bitrateModeLabel(encoder.bitrateMode)}`;
 }
 
 function formatOutputDefaults(settings: Pick<AppSettings, 'outputDefaults'>): string {

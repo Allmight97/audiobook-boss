@@ -1,7 +1,7 @@
 use super::run_job::{run_processing_job, supplemental_assets_for_input, ProcessingJobRequest};
 use super::run_options::RunTitles;
 use crate::audio;
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use crate::output_artifact::OutputParentDirCleanup;
 use crate::power::PowerManager;
 use crate::processing::plan::{ExecutionProcessingPlan, ResolvedProcessingPlan};
@@ -155,7 +155,7 @@ async fn run_title_job(
     let input_index = identity.input_index;
     let title_output = request.title_output.clone();
     let outcome = if request.title_cancel.is_cancelled() {
-        TitleOutcome::from_error(None, AppError::cancelled())
+        TitleOutcome::from_error(None, MediaError::cancelled())
     } else {
         run_processing_job(request).await
     };

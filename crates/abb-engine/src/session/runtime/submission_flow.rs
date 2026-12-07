@@ -7,7 +7,7 @@ use crate::session::submission::{
     plan_verdict, Draft, PlanVerdict, SubmissionStatus, SubmitRefusal,
 };
 use crate::work_runtime::SubmitProcessingOperationRequest;
-use abb_media_pipeline::errors::{AppError, AppErrorEnvelope};
+use crate::{AppError, AppErrorEnvelope};
 use abb_media_pipeline::output_artifact::CollisionPolicy;
 use abb_media_pipeline::processing::run::{inspect_processing_plan, InspectedRun};
 use abb_output_artifact_core::CollisionChoices;
@@ -32,11 +32,11 @@ impl Session {
         self.publish();
         let checking = draft.clone();
         let plan = blocking(move || {
-            inspect_processing_plan(
+            Ok(inspect_processing_plan(
                 &checking.payload,
                 checking.metadata.as_ref(),
                 checking.preview,
-            )
+            )?)
         })
         .await;
         let plan = match plan {

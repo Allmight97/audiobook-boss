@@ -11,7 +11,7 @@ use super::remux;
 use super::verify::{commit_checked_save, verify_streaming_mp4, verify_surgical_mp4};
 use super::{source_fingerprint, tag_support, validate_source_fingerprint, MetadataWritePlan};
 use crate::diagnostics::{artifact_id, stage, stage_with};
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use crate::file_copy::{copy_for_save, filesystem_label_for_file, try_cow_clone, CopyStats};
 use crate::file_replace::SiblingTemp;
 use std::fs::File;
@@ -51,13 +51,13 @@ fn save_mp4_with_strategy(
     expected_fingerprint: &str,
     before_commit: impl FnOnce(),
 ) -> Result<()> {
-    let source_file = File::open(path).map_err(AppError::Io)?;
+    let source_file = File::open(path).map_err(MediaError::Io)?;
     let fs = filesystem_label_for_file(&source_file);
-    let single_link = is_single_link(&source_file).map_err(AppError::Io)?;
+    let single_link = is_single_link(&source_file).map_err(MediaError::Io)?;
     drop(source_file);
 
     let saved = remux::meta_temp(path)?;
-    if try_cow_clone(path, saved.path()).map_err(AppError::Io)? {
+    if try_cow_clone(path, saved.path()).map_err(MediaError::Io)? {
         let cow_stats = CopyStats {
             strategy: "cow_clone",
             fs,
@@ -98,7 +98,7 @@ fn save_mp4_with_strategy(
 
     stage_with("metadata_copy_source", path, || {
         let started = std::time::Instant::now();
-        let bytes_written = copy_for_save(path, saved.path(), fs).map_err(AppError::Io)?;
+        let bytes_written = copy_for_save(path, saved.path(), fs).map_err(MediaError::Io)?;
         let copy_stats = CopyStats {
             strategy: "data_copy",
             fs,
@@ -183,10 +183,10 @@ fn verify_and_replace_temp(
         };
         Ok(((), format!("mode={mode} bytes_read={bytes_read}")))
     })?;
-    let stat = std::fs::metadata(original).map_err(AppError::Io)?;
+    let stat = std::fs::metadata(original).map_err(MediaError::Io)?;
     validate_source_fingerprint(&stat, expected_fingerprint)?;
     stage_with("metadata_replace", original, || {
-        let timings = saved.commit_timed(original).map_err(AppError::Io)?;
+        let timings = saved.commit_timed(original).map_err(MediaError::Io)?;
         Ok(((), timings.log_fields()))
     })
 }

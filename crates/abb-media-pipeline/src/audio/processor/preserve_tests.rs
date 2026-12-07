@@ -89,7 +89,7 @@ fn preserve_copy_rejects_a_source_replaced_with_a_symlink_after_inspection() {
         0.0..1.0,
     )
     .expect_err("queued replacement must be rejected before copying");
-    assert!(matches!(error, AppError::InvalidInput(message) if message.contains("Symlinks")));
+    assert!(matches!(error, MediaError::InvalidInput(message) if message.contains("Symlinks")));
     assert!(!staged.exists());
     assert_eq!(
         std::fs::read(replacement).expect("unchanged replacement"),
@@ -126,7 +126,9 @@ fn preserve_copy_rejects_a_regular_source_replaced_after_inspection() {
     )
     .expect_err("queued regular-file replacement must be rejected before copying");
 
-    assert!(matches!(error, AppError::InvalidInput(message) if message.contains("changed since")));
+    assert!(
+        matches!(error, MediaError::InvalidInput(message) if message.contains("changed since"))
+    );
     assert!(!staged.exists());
     assert_eq!(
         std::fs::read(source).expect("unchanged replacement"),
@@ -153,7 +155,7 @@ async fn preserve_copy_stops_after_cancellation_during_progress() {
     });
     let error = copy_with_cancellation(&source, &source_fingerprint, &staged, &context, 0.0..1.0)
         .expect_err("copy must observe cancellation");
-    assert!(matches!(error, AppError::Cancellation(_)));
+    assert!(matches!(error, MediaError::Cancellation(_)));
     let copied_bytes = std::fs::metadata(&staged).expect("partial copy").len();
     assert!(copied_bytes > 0 && copied_bytes < 4 * 1024 * 1024);
     assert_eq!(
@@ -183,7 +185,9 @@ fn preserve_copy_rejects_source_truncated_during_copy() {
     let error = copy_with_cancellation(&source, &source_fingerprint, &staged, &context, 0.0..1.0)
         .expect_err("source truncation must be rejected after copy EOF");
 
-    assert!(matches!(error, AppError::InvalidInput(message) if message.contains("changed since")));
+    assert!(
+        matches!(error, MediaError::InvalidInput(message) if message.contains("changed since"))
+    );
     assert_eq!(
         std::fs::metadata(&source).expect("truncated source").len(),
         0
@@ -220,7 +224,9 @@ fn preserve_copy_rejects_same_size_source_overwrite_during_copy() {
     let error = copy_with_cancellation(&source, &source_fingerprint, &staged, &context, 0.0..1.0)
         .expect_err("same-size source overwrite must be rejected after copy EOF");
 
-    assert!(matches!(error, AppError::InvalidInput(message) if message.contains("changed since")));
+    assert!(
+        matches!(error, MediaError::InvalidInput(message) if message.contains("changed since"))
+    );
     assert!(std::fs::read(&source)
         .expect("overwritten source")
         .iter()

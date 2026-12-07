@@ -1,9 +1,9 @@
 use super::boxes::encode_full_box;
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 
 pub(crate) fn encode_chpl_box(chapters: &[(u64, &str)]) -> Result<Vec<u8>> {
     let count = u8::try_from(chapters.len()).map_err(|_| {
-        AppError::InvalidInput("Nero chpl test fixture supports at most 255 chapters".to_string())
+        MediaError::InvalidInput("Nero chpl test fixture supports at most 255 chapters".to_string())
     })?;
     let mut body = Vec::new();
     body.push(count);

@@ -5,8 +5,9 @@ use super::paths::sha256_file;
 use super::progress::title_progress;
 use super::TitleAcquisitionCtx;
 use crate::remote_source::MaterializedSourceFile;
+use crate::{AppError, Result};
 use abb_media_pipeline::audio;
-use abb_media_pipeline::errors::{sanitize_path_for_display, AppError, Result};
+use abb_media_pipeline::errors::sanitize_path_for_display;
 
 const READABILITY_PROBE_DECODER: audio::AacDecoder = audio::AacDecoder::Auto;
 
@@ -71,6 +72,6 @@ pub(super) fn materialized_file_from_path(
             "Materialized Audible file was not accepted as audio: {}",
             sanitize_path_for_display(path)
         ))),
-        Err(error) => Err(error),
+        Err(error) => Err(error.into()),
     }
 }

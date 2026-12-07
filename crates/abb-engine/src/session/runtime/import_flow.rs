@@ -5,9 +5,9 @@ use super::{blocking, Bound, Rest, Session};
 use crate::session::intent::SessionOutcome;
 use crate::session::state::SessionState;
 use crate::session::working_set::InputNotice;
+use crate::{AppErrorEnvelope, Result};
 use abb_media_pipeline::audio;
 use abb_media_pipeline::audio::AudioFile;
-use abb_media_pipeline::errors::{AppErrorEnvelope, Result};
 use abb_media_pipeline::output_artifact::SupplementalProcessingAsset;
 
 impl Session {
@@ -77,15 +77,18 @@ impl Session {
             });
         }
         let aac_decoder = self.inner.deps.settings.aac_decoder();
-        let analyzed =
-            match blocking(move || audio::get_file_list_info(&discovered, aac_decoder)).await {
-                Ok(analyzed) => analyzed,
-                Err(error) => {
-                    return self.import_failed(InputNotice::AnalysisFailed {
-                        error: AppErrorEnvelope::from(&error),
-                    })
-                }
-            };
+        let analyzed = match blocking(move || {
+            Ok(audio::get_file_list_info(&discovered, aac_decoder)?)
+        })
+        .await
+        {
+            Ok(analyzed) => analyzed,
+            Err(error) => {
+                return self.import_failed(InputNotice::AnalysisFailed {
+                    error: AppErrorEnvelope::from(&error),
+                })
+            }
+        };
 
         let bound = self
             .list_imported(analyzed.files, companions, skipped)

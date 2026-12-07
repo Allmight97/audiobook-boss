@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 use tokio::sync::{OnceCell, Semaphore};
 
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 
 const CACHED_COVERS: usize = 512;
 const REMOTE_FETCHES: usize = 12;
@@ -91,7 +91,7 @@ impl CoverService {
             .load(Key::RemoteFull(url.to_string()), async {
                 let downloaded = self.download(url).await?;
                 blocking(move || {
-                    abb_media_pipeline::metadata::optimize_cover_art(&downloaded).map(Some)
+                    Ok(abb_media_pipeline::metadata::optimize_cover_art(&downloaded).map(Some)?)
                 })
                 .await
             })
@@ -104,7 +104,10 @@ impl CoverService {
             .load(Key::RemoteSmall(url.to_string()), async {
                 let downloaded = self.download(url).await?;
                 blocking(move || {
-                    abb_media_pipeline::metadata::render_display_thumbnail(&downloaded).map(Some)
+                    Ok(
+                        abb_media_pipeline::metadata::render_display_thumbnail(&downloaded)
+                            .map(Some)?,
+                    )
                 })
                 .await
             })
@@ -127,7 +130,12 @@ impl CoverService {
         self.load(key, async {
             let _turn = self.inner.local.acquire().await;
             let path = path.to_path_buf();
-            blocking(move || abb_media_pipeline::metadata::read_audio_cover_thumbnail(&path)).await
+            blocking(move || {
+                Ok(abb_media_pipeline::metadata::read_audio_cover_thumbnail(
+                    &path,
+                )?)
+            })
+            .await
         })
         .await
     }

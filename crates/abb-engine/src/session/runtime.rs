@@ -20,8 +20,8 @@ use crate::metadata_lookup::{MetadataLookupResponse, MetadataSource};
 use crate::remote_source::{RemoteRevisions, RemoteUiResult};
 use crate::work_runtime::WorkRuntime;
 use crate::ManagedJobRegistry;
+use crate::{AppError, AppErrorEnvelope, Result};
 use abb_media_pipeline::audio::{self};
-use abb_media_pipeline::errors::{AppError, AppErrorEnvelope, Result};
 use abb_media_pipeline::metadata::AudiobookMetadata;
 use abb_media_pipeline::output_artifact::CollisionPolicy;
 
@@ -555,7 +555,9 @@ fn draft_rejected(block: GateBlock) -> SessionOutcome {
 
 fn read_tags(path: &Path) -> Result<AudiobookMetadata> {
     let validated = audio::validate_input_audio_path(path)?;
-    abb_media_pipeline::metadata::read_metadata(validated.to_string_lossy().as_ref())
+    Ok(abb_media_pipeline::metadata::read_metadata(
+        validated.to_string_lossy().as_ref(),
+    )?)
 }
 
 async fn read_all(tickets: Vec<ReadTicket>) -> Vec<(ReadTicket, Result<AudiobookMetadata>)> {

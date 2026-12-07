@@ -1,4 +1,4 @@
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 
 use super::super::container::Container;
 use super::format::{detect_cover_art_format, detect_image_dimensions, CoverFormat};
@@ -20,7 +20,7 @@ pub fn add_cover_stream(
         return Ok(None);
     }
     let Some(format) = detect_cover_art_format(cover_data) else {
-        return Err(AppError::General(
+        return Err(MediaError::General(
             "Unsupported cover art format (only JPEG and PNG are supported)".to_string(),
         ));
     };
@@ -47,7 +47,7 @@ pub fn add_cover_stream(
         }));
     }
     let (width, height) = detect_image_dimensions(cover_data, format).ok_or_else(|| {
-        AppError::General(format!(
+        MediaError::General(format!(
             "Cannot detect dimensions for {:?} cover art ({} bytes); skipping embedding",
             format,
             cover_data.len()
@@ -55,7 +55,7 @@ pub fn add_cover_stream(
     })?;
     let index = output
         .add_attached_picture_stream(format.picture_kind(), width as u32, height as u32)
-        .map_err(|e| AppError::General(format!("Failed adding cover art stream: {e}")))?;
+        .map_err(|e| MediaError::General(format!("Failed adding cover art stream: {e}")))?;
     if container == Container::Mp3 || container.uses_vorbis_comments() {
         let mut tags = abb_ffmpeg::Tags::default();
         tags.push("comment", FRONT_COVER_COMMENT, step)?;

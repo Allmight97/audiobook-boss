@@ -375,11 +375,11 @@ async fn shutdown_drops_an_indexer_search_waiting_on_a_silent_server() {
 }
 
 fn account_read_failure() -> AppError {
-    AppError::ResourceCleanup("scripted account read failure".into())
+    AppError::SecureStorage("scripted account read failure".into())
 }
 
 fn credential_deletion_failure() -> AppError {
-    AppError::ResourceCleanup("scripted credential deletion failure".into())
+    AppError::SecureStorage("scripted credential deletion failure".into())
 }
 
 #[tokio::test]
@@ -717,7 +717,7 @@ async fn starting_auth_clears_previous_read_failures_and_supersedes_pending_libr
         ui.account_reply(
             ProviderId::Audible,
             account_request,
-            &Err(AppError::ResourceCleanup("old account failure".into())),
+            &Err(AppError::SecureStorage("old account failure".into())),
         );
         let library_request = ui.begin_library();
         ui.library_result(

@@ -10,7 +10,10 @@ export function SettingsPersistenceNotice(): JSX.Element {
 	return (
 		<Show
 			when={
-				settings.recoveryNotice() || durability().message || settings.concurrency().errorMessage
+				settings.recoveryNotice() ||
+				settings.keepAwakeWarning() ||
+				durability().message ||
+				settings.concurrency().errorMessage
 			}
 		>
 			<div class="settings-persistence-notice" role="status" aria-live="polite">
@@ -18,6 +21,12 @@ export function SettingsPersistenceNotice(): JSX.Element {
 					<div class="settings-persistence-copy" data-testid="settings-recovery-notice">
 						<strong>Settings were reset</strong>
 						<p>{settings.recoveryNotice()}</p>
+					</div>
+				</Show>
+				<Show when={settings.keepAwakeWarning()}>
+					<div class="settings-persistence-copy" data-testid="settings-keep-awake-warning">
+						<strong>Keep-awake unavailable</strong>
+						<p>{settings.keepAwakeWarning()}</p>
 					</div>
 				</Show>
 				<Show when={durability().message}>

@@ -1,13 +1,13 @@
 use super::workspace::Workspace;
 use crate::audio::AudioFile;
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use crate::execution::ProcessingContext;
 use crate::metadata::{AudiobookMetadata, CoverArtPassthroughPolicy};
 use abb_ffmpeg::{CodecId, Input, Medium, Packet, Rational, StreamFacts};
 use std::path::{Path, PathBuf};
 
-fn incompatible(detail: &str) -> AppError {
-    AppError::InvalidInput(format!("Pass-through is unavailable: {detail}."))
+fn incompatible(detail: &str) -> MediaError {
+    MediaError::InvalidInput(format!("Pass-through is unavailable: {detail}."))
 }
 
 #[derive(PartialEq, Eq)]
@@ -158,7 +158,7 @@ fn remux(files: &[AudioFile], destination: &Path, context: &ProcessingContext) -
         }
         let duration = visit_packets(&mut input, &stream, |packet| {
             if context.is_cancelled() {
-                return Err(AppError::cancelled());
+                return Err(MediaError::cancelled());
             }
             let timestamp = packet
                 .dts()
@@ -209,7 +209,7 @@ pub(super) fn write_fresh_mux(
         file.duration = Some(duration);
     }
     if context.is_cancelled() {
-        return Err(AppError::cancelled());
+        return Err(MediaError::cancelled());
     }
     let sources = super::passthrough_sources_from_audio_files(&copies);
     let mut extracted = crate::metadata::extract_passthrough_metadata(&sources);

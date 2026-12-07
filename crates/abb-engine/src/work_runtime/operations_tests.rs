@@ -1,7 +1,7 @@
 use super::operations::{CancelTokens, Live, Operations};
 use crate::work_runtime::snapshot::new_processing_snapshot;
 use crate::work_runtime::{OperationId, WorkOperationStatus};
-use abb_media_pipeline::errors::AppError;
+use crate::AppError;
 use abb_media_pipeline::processing::{
     EventStage, ProcessCommandResult, ProcessResultEntry, ProcessResultStatus, ProgressEvent,
 };

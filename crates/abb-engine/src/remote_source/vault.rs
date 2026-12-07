@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use secrecy::{ExposeSecret, SecretString};
 
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 
 pub(super) trait SecretVault: Send + Sync {
     fn get_secret(&self, key: &str) -> Result<Option<SecretString>>;
@@ -47,7 +47,7 @@ impl KeyringSecretVault {
     fn entry(&self, key: &str) -> Result<keyring_core::Entry> {
         ensure_native_store()?;
         keyring_core::Entry::new(&self.service, key)
-            .map_err(|error| AppError::ResourceCleanup(format!("Keychain access failed: {error}")))
+            .map_err(|error| AppError::SecureStorage(format!("Keychain access failed: {error}")))
     }
 }
 
@@ -90,20 +90,20 @@ fn register_native_store() -> Result<()> {
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn register_native_store() -> Result<()> {
-    Err(AppError::ResourceCleanup(
+    Err(AppError::SecureStorage(
         "Secure storage is not supported on this platform".to_string(),
     ))
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn store_unavailable(error: keyring_core::Error) -> AppError {
-    AppError::ResourceCleanup(format!("Secure storage is unavailable: {error}"))
+    AppError::SecureStorage(format!("Secure storage is unavailable: {error}"))
 }
 
 fn delete_entry(entry: keyring_core::Entry) -> Result<()> {
     match entry.delete_credential() {
         Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-        Err(error) => Err(AppError::ResourceCleanup(format!(
+        Err(error) => Err(AppError::SecureStorage(format!(
             "Failed to delete provider secret from secure storage: {error}"
         ))),
     }
@@ -123,7 +123,7 @@ impl SecretVault for KeyringSecretVault {
         match entry.get_password() {
             Ok(value) => Ok(Some(SecretString::from(value))),
             Err(keyring_core::Error::NoEntry) => Ok(None),
-            Err(error) => Err(AppError::ResourceCleanup(format!(
+            Err(error) => Err(AppError::SecureStorage(format!(
                 "Failed to read provider secret from secure storage: {error}"
             ))),
         }
@@ -132,7 +132,7 @@ impl SecretVault for KeyringSecretVault {
     fn set_secret(&self, key: &str, value: SecretString) -> Result<()> {
         let entry = self.entry(key)?;
         entry.set_password(value.expose_secret()).map_err(|error| {
-            AppError::ResourceCleanup(format!(
+            AppError::SecureStorage(format!(
                 "Failed to write provider secret to secure storage: {error}"
             ))
         })

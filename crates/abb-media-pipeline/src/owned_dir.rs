@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 
 #[derive(Clone, Copy)]
 pub struct OwnedRoot<'a> {
@@ -30,7 +30,7 @@ impl OwnedRoot<'_> {
 
     fn ensure_not_symlink(&self, path: &Path) -> Result<()> {
         if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
-            return Err(AppError::ResourceCleanup(format!(
+            return Err(MediaError::ResourceCleanup(format!(
                 "Refusing to follow {} symlink during cleanup",
                 self.label
             )));
@@ -40,13 +40,13 @@ impl OwnedRoot<'_> {
 
     fn ensure_contains(&self, child: &Path) -> Result<()> {
         let invalid = |error: std::io::Error| {
-            AppError::ResourceCleanup(format!("Invalid {} path: {error}", self.label))
+            MediaError::ResourceCleanup(format!("Invalid {} path: {error}", self.label))
         };
         let root = self.path.canonicalize().map_err(invalid)?;
         if child.canonicalize().map_err(invalid)?.starts_with(root) {
             return Ok(());
         }
-        Err(AppError::ResourceCleanup(format!(
+        Err(MediaError::ResourceCleanup(format!(
             "Refusing to cleanup path outside ABB {} root",
             self.label
         )))

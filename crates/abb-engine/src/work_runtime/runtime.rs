@@ -6,7 +6,7 @@ use super::types::{
     WorkSubmissionAccepted,
 };
 use crate::host::{EngineEvent, Host};
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 use abb_media_pipeline::processing::run::{
     preflight_title_outputs, process_inspected_with_options, ExportPlan, ExportTitle,
     ProcessingRoots, ProcessingRun, RunMode,
@@ -217,18 +217,25 @@ impl WorkRuntime {
 
     async fn end_export(
         self,
-        work: tokio::task::JoinHandle<Result<abb_media_pipeline::processing::ProcessCommandResult>>,
+        work: tokio::task::JoinHandle<
+            abb_media_pipeline::errors::Result<
+                abb_media_pipeline::processing::ProcessCommandResult,
+            >,
+        >,
         end: ExportEnd,
     ) {
-        let result = work.await.unwrap_or_else(|stopped| {
-            log::error!("export {} stopped: {stopped}", end.operation_id);
-            for cancel in &end.title_cancels {
-                cancel.cancel();
-            }
-            Err(AppError::General(
-                "The export stopped on an internal error.".to_string(),
-            ))
-        });
+        let result = work
+            .await
+            .map(|inner| inner.map_err(AppError::from))
+            .unwrap_or_else(|stopped| {
+                log::error!("export {} stopped: {stopped}", end.operation_id);
+                for cancel in &end.title_cancels {
+                    cancel.cancel();
+                }
+                Err(AppError::General(
+                    "The export stopped on an internal error.".to_string(),
+                ))
+            });
         for title in &end.titles {
             title.end();
         }

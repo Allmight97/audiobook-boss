@@ -3,7 +3,7 @@ use std::path::Path;
 
 #[test]
 fn cancelled_error_maps_to_dedicated_envelope_and_wire_payload() {
-    let envelope: AppErrorEnvelope = AppError::cancelled().into();
+    let envelope: AppErrorEnvelope = MediaError::cancelled().into();
 
     assert_eq!(envelope.code, AppErrorCode::ProcessingCancelled);
     assert_eq!(envelope.category, AppErrorCategory::Cancellation);
@@ -20,7 +20,7 @@ fn cancelled_error_maps_to_dedicated_envelope_and_wire_payload() {
 
 #[test]
 fn wrapped_io_error_keeps_diagnostic_detail() {
-    let envelope: AppErrorEnvelope = AppError::Io(std::io::Error::other("disk full")).into();
+    let envelope: AppErrorEnvelope = MediaError::Io(std::io::Error::other("disk full")).into();
 
     assert_eq!(envelope.code, AppErrorCode::IoError);
     assert_eq!(envelope.category, AppErrorCategory::Io);

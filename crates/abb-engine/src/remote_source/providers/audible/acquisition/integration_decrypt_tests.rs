@@ -14,8 +14,8 @@ use crate::test_cases::encrypted_audible_books::{
     AAX_WRONG_ACTIVATION_HEX, EDIT_LIST_PLAYED_SAMPLES, WRONG_AAXC_KEY_HEX,
 };
 use crate::test_cases::media_fixtures::audio_packet_bytes;
+use crate::AppError;
 use abb_audible_core::{AudibleDecryptionMaterial, DrmBoxes};
-use abb_media_pipeline::errors::AppError;
 use abb_test_fixtures::media::{ffmpeg, ffprobe, ffprobe_tag_ci};
 
 fn ffprobe_json(path: &Path, extra: &[&str]) -> serde_json::Value {

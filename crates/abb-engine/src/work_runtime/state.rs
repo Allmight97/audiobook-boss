@@ -3,7 +3,7 @@ use super::types::{
     WorkOperationStatus, WorkOperationsSnapshot, WorkOperationsUpdate, WorkProgressStage,
     OPERATION_LOG_TAIL_CAP,
 };
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 use abb_media_pipeline::processing::ProgressEvent;
 use abb_media_pipeline::processing::{
     OperationKind, OperationResultSummary, ProcessCommandResult, ProcessResultStatus,

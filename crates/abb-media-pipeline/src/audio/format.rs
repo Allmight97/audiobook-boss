@@ -1,5 +1,5 @@
 use super::{AudiobookFormat, EncoderType};
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,7 +114,7 @@ pub fn muxer_for_path(path: &Path) -> Result<Muxer> {
         .and_then(|ext| ext.to_str())
         .and_then(format_for_extension)
         .map(|spec| spec.muxer)
-        .ok_or_else(|| AppError::InvalidInput("Unsupported audiobook container.".into()))
+        .ok_or_else(|| MediaError::InvalidInput("Unsupported audiobook container.".into()))
 }
 
 #[cfg(test)]

@@ -87,15 +87,9 @@ export function unwrapGeneratedResult<T>(
 	return value.data;
 }
 
-export function toUserMessage(
-	cause: unknown,
-	options: { fallback?: string; suppressUnknown?: boolean } = {},
-): string {
+export function toUserMessage(cause: unknown, options: { fallback?: string } = {}): string {
 	const fallback = options.fallback ?? 'Unknown error';
 	const normalized = normalizeAppError(cause, fallback);
-	if (options.suppressUnknown && normalized.code === 'unknown_error') {
-		return fallback;
-	}
 	return normalized.message || fallback;
 }
 

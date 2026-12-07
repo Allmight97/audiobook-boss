@@ -9,8 +9,8 @@ use super::{
     MAX_DOWNLOAD_REDIRECTS,
 };
 use crate::remote_source::scoped_output::{rollback_committed_file, StagedTempFile};
+use crate::{AppError, Result};
 use abb_audible_core::{classify_download_response, title_ref, DownloadResponseError};
-use abb_media_pipeline::errors::{AppError, Result};
 use abb_remote_source_core::{
     acquisition_progress, AcquisitionProgress, AcquisitionStage, JsSafeU64,
 };

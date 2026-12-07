@@ -1,5 +1,5 @@
 use crate::audio::settings_encoder::{self, EncoderSettings, EncoderType};
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use abb_ffmpeg::{ChannelLayout, SampleFormat};
 
 use super::super::run_diagnostics::with_encoding_log_file;
@@ -20,14 +20,14 @@ pub(crate) fn create_audio_encoder(
     let resolved_encoder = encoder_settings.encoder_type;
 
     if resolved_encoder == EncoderType::Faac {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "FAAC uses its own encoder path and cannot be opened as an FFmpeg encoder.".to_string(),
         ));
     }
 
     let codec_name = settings_encoder::resolve_encoder_name(resolved_encoder);
     if !abb_ffmpeg::has_encoder(codec_name) {
-        return Err(AppError::General(format!(
+        return Err(MediaError::General(format!(
             "Encoder '{codec_name}' not found"
         )));
     }
@@ -70,7 +70,7 @@ pub(crate) fn create_audio_encoder(
         options.private
     ));
 
-    let open_failure = |e| AppError::General(format!("Final open encoder failed: {e}"));
+    let open_failure = |e| MediaError::General(format!("Final open encoder failed: {e}"));
     let mut private = abb_ffmpeg::Tags::default();
     for (name, value) in &options.private {
         private
@@ -118,7 +118,7 @@ pub(crate) fn setup_encoder(
 
     let muxer = crate::audio::muxer_for_path(&plan.output_path)?;
     let mut octx = abb_ffmpeg::Output::create(&plan.output_path, muxer.ffmpeg_name())
-        .map_err(|e| AppError::General(format!("Create output failed: {e}")))?;
+        .map_err(|e| MediaError::General(format!("Create output failed: {e}")))?;
 
     if let Some(metadata) = metadata {
         crate::metadata::set_container_metadata(&mut octx, metadata)?;
@@ -181,11 +181,11 @@ pub(crate) fn setup_encoder(
     }
 
     let mut muxer = crate::audio::write_output_header(octx, &abb_ffmpeg::Tags::default())
-        .map_err(|e| AppError::General(format!("Write header failed: {e}")))?;
+        .map_err(|e| MediaError::General(format!("Write header failed: {e}")))?;
     if let Backend::Faac(encoder) = &enc_ctx {
         muxer
             .set_tag("encoding_tool", encoder.encoding_tool())
-            .map_err(|_| AppError::General("Cannot record FAAC output provenance.".into()))?;
+            .map_err(|_| MediaError::General("Cannot record FAAC output provenance.".into()))?;
     }
 
     if let (Some(stream), Some(cover)) = (cover_stream, selected_cover) {
@@ -246,7 +246,7 @@ const AAC_FRAME_QUANTUM_SAMPLES: usize = 1024;
 fn samples_per_frame(frame_size: usize, resolved_encoder: EncoderType) -> Result<usize> {
     match (frame_size, resolved_encoder) {
         (0, EncoderType::AacAt | EncoderType::NativeAac) => Ok(AAC_FRAME_QUANTUM_SAMPLES),
-        (0, _) => Err(AppError::General(format!(
+        (0, _) => Err(MediaError::General(format!(
             "{resolved_encoder} reported no frame size and has no fixed frame quantum."
         ))),
         (reported, _) => Ok(reported),

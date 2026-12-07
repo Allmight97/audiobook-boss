@@ -558,14 +558,14 @@ async fn failed_output_validation_emits_started_and_failed_terminal_records() {
 #[test]
 fn processing_request_rejected_record_pins_format_and_skips_cancellation() {
     assert_eq!(
-        super::processing_request_rejected_record(&crate::errors::AppError::FileValidation(
+        super::processing_request_rejected_record(&crate::errors::MediaError::FileValidation(
             "bad output".to_string(),
         ))
         .as_deref(),
         Some("processing_request event=rejected code=file_validation_failed category=validation")
     );
     assert_eq!(
-        super::processing_request_rejected_record(&crate::errors::AppError::cancelled()),
+        super::processing_request_rejected_record(&crate::errors::MediaError::cancelled()),
         None
     );
 }
@@ -736,7 +736,7 @@ async fn supplemental_commit_failure_keeps_published_title_successful_with_warni
 async fn failed_audio_never_publishes_companions() {
     let outcome = title_outcome(
         JobId::new(),
-        Err(crate::errors::AppError::FileValidation(
+        Err(crate::errors::MediaError::FileValidation(
             "encode failed".into(),
         )),
         None,

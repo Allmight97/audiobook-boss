@@ -2,7 +2,7 @@ use super::container::Container;
 use super::cover_choice::CoverChoice;
 use super::field_schema::{comment_key_rank, position_keys, text_keys, KeySet, ALBUM_SORT_KEYS};
 use super::{mp4, normalize_publication_date, split_series_list, AudiobookMetadata};
-use crate::errors::{sanitize_path_for_display, AppError, Result};
+use crate::errors::{sanitize_path_for_display, MediaError, Result};
 use abb_ffmpeg::{Input, StreamFacts, Tags, Text};
 use abb_metadata_core::{PositionField, TextField};
 use std::path::Path;
@@ -11,7 +11,7 @@ pub fn read_metadata<P: AsRef<Path>>(file_path: P) -> Result<AudiobookMetadata> 
     let path = file_path.as_ref();
 
     if !path.exists() {
-        return Err(AppError::FileValidation(format!(
+        return Err(MediaError::FileValidation(format!(
             "File not found: {}",
             sanitize_path_for_display(path)
         )));

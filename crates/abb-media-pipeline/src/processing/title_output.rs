@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use crate::execution::{PublishGate, PublishedOutput};
 use crate::metadata::{
     plan_metadata_outcome_from, AudiobookMetadata, MetadataIntentPatch, PassthroughSource, PatchOp,
@@ -197,18 +197,18 @@ impl TitleOutput {
     pub fn keep_location(&self, revision: u64) -> Result<bool> {
         let mut state = self.lock();
         if matches!(state.phase, Phase::Ended) {
-            return Err(AppError::InvalidInput(
+            return Err(MediaError::InvalidInput(
                 "This export ended without an output.".into(),
             ));
         }
         let Some(offer) = state.moving.take() else {
-            return Err(AppError::InvalidInput(
+            return Err(MediaError::InvalidInput(
                 "That location offer is no longer pending.".into(),
             ));
         };
         if offer.revision != revision || state.newest != revision {
             state.moving = Some(offer);
-            return Err(AppError::InvalidInput(
+            return Err(MediaError::InvalidInput(
                 "That location offer was replaced by a newer Save.".into(),
             ));
         }
@@ -427,7 +427,9 @@ impl TitleOutputPlan {
         cover
             .map(|bytes| crate::metadata::prepare_cover_art_for_write(&bytes))
             .transpose()
-            .map_err(|error| AppError::General(format!("Cannot prepare the source cover: {error}")))
+            .map_err(|error| {
+                MediaError::General(format!("Cannot prepare the source cover: {error}"))
+            })
     }
 }
 

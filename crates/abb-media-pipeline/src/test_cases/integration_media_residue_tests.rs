@@ -6,7 +6,7 @@ use abb_test_fixtures::wav::SAMPLE_RATE;
 use crate::audio::{execute_audio_engine, get_file_list_info, AacDecoder, AudioExecutionRequest};
 use crate::metadata::{AudiobookMetadata, CoverArtPassthroughPolicy};
 use crate::processing::{AudioHandling, EventStage, OutputConfig, ProcessingContext};
-use crate::AppError;
+use crate::MediaError;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -71,7 +71,7 @@ async fn an_encode_that_fails_mid_pipeline_leaves_no_workspace_and_no_output() {
     );
     let error = result.expect_err("a title whose encoder output is gone cannot publish");
     assert!(
-        !matches!(error, AppError::Cancellation(_)),
+        !matches!(error, MediaError::Cancellation(_)),
         "a failure is not a cancel: {error:?}"
     );
     assert!(!stages
@@ -155,7 +155,7 @@ async fn a_preserve_that_fails_after_its_workspace_exists_leaves_the_source_and_
     .await;
 
     let error = result.expect_err("a source that changed since inspection is refused");
-    assert!(!matches!(error, AppError::Cancellation(_)), "{error:?}");
+    assert!(!matches!(error, MediaError::Cancellation(_)), "{error:?}");
     assert!(!destination.exists());
     assert_eq!(fs::read(&source).expect("reread source"), grown);
     assert!(lane.residual_workspace_dirs().is_empty());

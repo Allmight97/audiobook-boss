@@ -13,7 +13,7 @@ use crate::host::{EngineEvent, Host};
 use crate::remote_source::scoped_output::purge_with_retries;
 use crate::remote_source::staging::RemoteSourceStaging;
 use crate::remote_source::types;
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 
 use super::job_state::{AcquisitionOutcome, Registered};
 use super::{RemoteProviderId, RemoteSourceRuntime};

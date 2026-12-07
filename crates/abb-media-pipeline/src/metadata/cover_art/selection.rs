@@ -1,4 +1,4 @@
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 
 use super::super::passthrough::PassthroughMetadata;
 use super::super::AudiobookMetadata;
@@ -57,7 +57,7 @@ impl<'a> ResolvedCover<'a> {
         matches!(self, Self::Passthrough(_))
     }
 
-    pub(crate) fn handle_embed_failure(self, error: AppError, stage: &str) -> Result<()> {
+    pub(crate) fn handle_embed_failure(self, error: MediaError, stage: &str) -> Result<()> {
         if self.is_passthrough() {
             log::warn!("metadata_cover stage={stage:?} source=passthrough decision=skip reason=embed_failed error={error}");
             Ok(())

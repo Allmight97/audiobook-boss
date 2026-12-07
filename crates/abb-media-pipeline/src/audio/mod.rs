@@ -1,4 +1,4 @@
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -177,7 +177,7 @@ pub use settings::validate_sample_rate_config;
 
 pub(crate) fn validate_preservation_source(file: &AudioFile) -> Result<()> {
     if !file.is_ready() || !file.preservation.is_some_and(|value| value.can_preserve) {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "Source audio is not a supported AAC or Opus container for preservation.".to_string(),
         ));
     }

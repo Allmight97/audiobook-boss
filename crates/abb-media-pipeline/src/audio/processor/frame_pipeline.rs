@@ -124,7 +124,7 @@ fn flush_resampler_tail(
     ctx: &mut FramePipelineCtx,
     accumulator: &mut crate::audio::buffer::SampleAccumulator,
 ) -> Result<()> {
-    use crate::errors::AppError;
+    use crate::errors::MediaError;
 
     let mut frame_count = 0usize;
     let mut sample_count = 0usize;
@@ -132,7 +132,7 @@ fn flush_resampler_tail(
         let mut out = allocate_resampler_output_frame(resampler, RESAMPLER_FLUSH_CHUNK_SAMPLES)?;
         resampler
             .flush(&mut out)
-            .map_err(|e| AppError::General(format!("Resampler flush failed: {e}")))?;
+            .map_err(|e| MediaError::General(format!("Resampler flush failed: {e}")))?;
         if out.samples() == 0 {
             break;
         }
@@ -173,7 +173,7 @@ fn process_decoded_frames(
     ctx: &mut FramePipelineCtx,
     accumulator: &mut crate::audio::buffer::SampleAccumulator,
 ) -> Result<PreviewAction> {
-    use crate::errors::AppError;
+    use crate::errors::MediaError;
 
     let mut action = PreviewAction::Continue;
     let encoder_format = encoder.format();
@@ -182,10 +182,10 @@ fn process_decoded_frames(
 
     loop {
         if ctx.context.is_cancelled() {
-            return Err(AppError::cancelled());
+            return Err(MediaError::cancelled());
         }
         let mut frame = AudioFrame::empty()
-            .map_err(|e| AppError::General(format!("Decoder receive failed: {e}")))?;
+            .map_err(|e| MediaError::General(format!("Decoder receive failed: {e}")))?;
         match decoder.receive_frame(&mut frame) {
             Ok(Progress::Ready) => {
                 let decoder_matches_encoder = frame.format() == encoder_format
@@ -214,7 +214,7 @@ fn process_decoded_frames(
 
                 resampler
                     .convert(&frame, &mut out)
-                    .map_err(|e| AppError::General(format!("Resample failed: {e}")))?;
+                    .map_err(|e| MediaError::General(format!("Resample failed: {e}")))?;
 
                 if out.samples() == 0 {
                     log::warn!("Resampler produced 0 samples – skipping frame to avoid panic");
@@ -227,7 +227,7 @@ fn process_decoded_frames(
                 }
             }
             Ok(Progress::NeedsInput | Progress::Finished) => break,
-            Err(e) => return Err(AppError::General(format!("Decoder receive failed: {e}"))),
+            Err(e) => return Err(MediaError::General(format!("Decoder receive failed: {e}"))),
         }
     }
     Ok(action)
@@ -242,7 +242,7 @@ pub(crate) fn process_input_packets(
     ctx: &mut FramePipelineCtx,
     accumulator: &mut crate::audio::buffer::SampleAccumulator,
 ) -> Result<()> {
-    use crate::errors::AppError;
+    use crate::errors::MediaError;
 
     if log::log_enabled!(log::Level::Info) {
         log::info!(
@@ -252,7 +252,7 @@ pub(crate) fn process_input_packets(
     }
     let mut packet_count = 0;
     let mut final_action = PreviewAction::Continue;
-    let read_failure = |error| AppError::General(format!("Input packet read failed: {error}"));
+    let read_failure = |error| MediaError::General(format!("Input packet read failed: {error}"));
     let mut packet = Packet::new().map_err(read_failure)?;
     while ictx.read_packet(&mut packet).map_err(read_failure)? {
         let stream_index = packet.stream_index();
@@ -263,7 +263,7 @@ pub(crate) fn process_input_packets(
             if log::log_enabled!(log::Level::Warn) {
                 log::warn!("Processing was cancelled during packet processing");
             }
-            return Err(AppError::cancelled());
+            return Err(MediaError::cancelled());
         }
         if stream_index != ctx.current_stream_index {
             log::debug!(
@@ -295,7 +295,7 @@ pub(crate) fn process_input_packets(
         log::debug!("Sending decoder EOF after packet processing");
         decoder
             .send_eof()
-            .map_err(|error| AppError::General(format!("Decoder flush failed: {error}")))?;
+            .map_err(|error| MediaError::General(format!("Decoder flush failed: {error}")))?;
         log::debug!("Draining decoder after EOF");
         let drain_action = process_decoded_frames(decoder, encoder, resampler, ctx, accumulator)?;
         if drain_action == PreviewAction::Continue {
@@ -314,7 +314,7 @@ fn send_packet_to_decoder(
     packet: &Packet,
     packet_count: usize,
 ) -> Result<()> {
-    use crate::errors::AppError;
+    use crate::errors::MediaError;
 
     if log::log_enabled!(log::Level::Debug) {
         log::debug!("Sending packet {} to decoder", packet_count);
@@ -327,7 +327,7 @@ fn send_packet_to_decoder(
         }
         Err(e) => {
             log::error!("✗ Failed to send packet {} to decoder: {}", packet_count, e);
-            Err(AppError::General(format!(
+            Err(MediaError::General(format!(
                 "Decoder send packet failed: {e}"
             )))
         }
@@ -353,7 +353,7 @@ fn process_packet_frames(
             );
             Ok(action)
         }
-        Err(e @ crate::errors::AppError::Cancellation(_)) => Err(e),
+        Err(e @ crate::errors::MediaError::Cancellation(_)) => Err(e),
         Err(e) => {
             log::error!(
                 "✗ Failed to process decoded frames for packet {}: {}",

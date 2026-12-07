@@ -1,4 +1,4 @@
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 use reqwest::Client;
 use serde::Deserialize;
 use std::collections::HashMap;

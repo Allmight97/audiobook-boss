@@ -216,7 +216,7 @@ impl LookupState {
     fn finish_search(
         &mut self,
         after: Option<QueueStep>,
-        response: abb_media_pipeline::errors::Result<MetadataLookupResponse>,
+        response: crate::Result<MetadataLookupResponse>,
         elapsed: std::time::Duration,
     ) {
         match response {
@@ -343,7 +343,7 @@ impl SessionState {
         &mut self,
         request: u64,
         after: Option<QueueStep>,
-        response: abb_media_pipeline::errors::Result<MetadataLookupResponse>,
+        response: crate::Result<MetadataLookupResponse>,
         elapsed: std::time::Duration,
     ) -> Option<()> {
         self.lookup

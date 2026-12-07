@@ -1,5 +1,5 @@
 use super::session::PacketStats;
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use abb_ffmpeg::{
     AudioEncoder, AudioFrame, CodecId, Muxer, Packet, Progress, Rational, SkipSamples,
 };
@@ -42,12 +42,11 @@ pub(super) fn encode_and_write_frame(
 
     encoder
         .send_frame(frame)
-        .map_err(|e| AppError::General(format!("Encoder send failed: {e}")))?;
+        .map_err(|e| MediaError::General(format!("Encoder send failed: {e}")))?;
 
-    let audio_end_pts = frame
-        .pts()
-        .ok_or_else(|| AppError::General("Encoder input frame has no sample timestamp.".into()))?
-        + frame.samples() as i64;
+    let audio_end_pts = frame.pts().ok_or_else(|| {
+        MediaError::General("Encoder input frame has no sample timestamp.".into())
+    })? + frame.samples() as i64;
     write_encoded_packets(
         encoder,
         output,
@@ -68,7 +67,7 @@ pub(super) fn flush_encoder(
 ) -> Result<()> {
     encoder
         .send_end()
-        .map_err(|e| AppError::General(format!("Encoder flush failed: {e}")))?;
+        .map_err(|e| MediaError::General(format!("Encoder flush failed: {e}")))?;
     write_encoded_packets(
         encoder,
         output,
@@ -87,7 +86,7 @@ fn write_encoded_packets(
     audio_end_pts: i64,
     stats: &mut PacketStats,
 ) -> Result<()> {
-    let receive_failure = |error| AppError::General(format!("Encoder receive failed: {error}"));
+    let receive_failure = |error| MediaError::General(format!("Encoder receive failed: {error}"));
     let mut packet = Packet::new().map_err(receive_failure)?;
     loop {
         match encoder
@@ -127,9 +126,9 @@ pub(super) fn write_packet(
     retain_postroll: bool,
     stats: &mut PacketStats,
 ) -> Result<()> {
-    let pts = packet
-        .pts()
-        .ok_or_else(|| AppError::General("Encoded audio packet has no sample timestamp.".into()))?;
+    let pts = packet.pts().ok_or_else(|| {
+        MediaError::General("Encoded audio packet has no sample timestamp.".into())
+    })?;
     let mut postroll = false;
     let mut trailing_padding = 0;
     if retain_postroll {
@@ -143,7 +142,7 @@ pub(super) fn write_packet(
                     end: padding as u32,
                     ..SkipSamples::default()
                 })
-                .map_err(|_| AppError::General("Cannot allocate AAC padding metadata.".into()))?;
+                .map_err(|_| MediaError::General("Cannot allocate AAC padding metadata.".into()))?;
             trailing_padding = padding;
         }
     } else {
@@ -158,7 +157,7 @@ pub(super) fn write_packet(
     packet.rescale_ts(input_time_base, output_time_base);
     output
         .write_interleaved(packet)
-        .map_err(|e| AppError::General(format!("Write packet failed: {e}")))?;
+        .map_err(|e| MediaError::General(format!("Write packet failed: {e}")))?;
     stats.postroll_packets += u64::from(postroll);
     stats.trailing_padding += trailing_padding;
     stats.packets += 1;
@@ -171,7 +170,7 @@ pub(super) fn write_packet(
 fn rescale_opus_skip_samples(packet: &mut Packet, input_rate: u32) -> Result<()> {
     let Some(skip) = packet
         .skip_samples()
-        .map_err(|_| AppError::General("Invalid Opus trim metadata.".into()))?
+        .map_err(|_| MediaError::General("Invalid Opus trim metadata.".into()))?
     else {
         return Ok(());
     };
@@ -182,5 +181,5 @@ fn rescale_opus_skip_samples(packet: &mut Packet, input_rate: u32) -> Result<()>
             end: scaled(skip.end),
             ..skip
         })
-        .map_err(|_| AppError::General("Cannot allocate Opus trim metadata.".into()))
+        .map_err(|_| MediaError::General("Cannot allocate Opus trim metadata.".into()))
 }

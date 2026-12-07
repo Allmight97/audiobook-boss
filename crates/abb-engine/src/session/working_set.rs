@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::metadata_save::Rewrite;
+use crate::AppErrorEnvelope;
 use abb_media_pipeline::audio::{AudioFile, TitleAudioRequest, TitleStatus};
-use abb_media_pipeline::errors::AppErrorEnvelope;
 use abb_media_pipeline::metadata::{CueChoice, CueStatus, MetadataIntentPatch, PatchOp};
 use abb_media_pipeline::natural_order::natural_cmp;
 

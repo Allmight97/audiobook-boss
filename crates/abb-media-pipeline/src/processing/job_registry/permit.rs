@@ -1,5 +1,5 @@
 use super::{JobId, JobRegistry};
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use std::sync::Arc;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
@@ -30,7 +30,7 @@ impl JobRegistry {
         external_cancel: &CancellationToken,
     ) -> Result<(JobId, OwnedSemaphorePermit)> {
         if external_cancel.is_cancelled() {
-            return Err(AppError::cancelled());
+            return Err(MediaError::cancelled());
         }
 
         let job_id = JobId::new();
@@ -50,7 +50,7 @@ impl JobRegistry {
             .await
             .and_then(|permit| {
                 if external_cancel.is_cancelled() {
-                    Err(AppError::cancelled())
+                    Err(MediaError::cancelled())
                 } else {
                     Ok(permit)
                 }
@@ -84,8 +84,8 @@ async fn acquire_permit(
 
     tokio::select! {
         biased;
-        () = &mut cancelled => Err(AppError::cancelled()),
+        () = &mut cancelled => Err(MediaError::cancelled()),
         permit = &mut acquire => permit
-            .map_err(|_| AppError::InvalidInput("Semaphore closed".to_string())),
+            .map_err(|_| MediaError::InvalidInput("Semaphore closed".to_string())),
     }
 }

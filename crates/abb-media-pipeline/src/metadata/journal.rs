@@ -2,7 +2,7 @@ use super::mp4::writer::SurgicalPatch;
 use super::validate_source_fingerprint;
 use super::verify::verify_surgical_mp4;
 use crate::diagnostics::artifact_id;
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use crate::file_replace::write_atomically;
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
@@ -54,10 +54,10 @@ enum TargetJournalMatch {
 pub(crate) fn journal_path_for(target: &Path) -> Result<PathBuf> {
     let parent = target
         .parent()
-        .ok_or_else(|| AppError::InvalidInput("Target path has no parent folder".to_string()))?;
+        .ok_or_else(|| MediaError::InvalidInput("Target path has no parent folder".to_string()))?;
     let name = target
         .file_name()
-        .ok_or_else(|| AppError::InvalidInput("Target path has no file name".to_string()))?;
+        .ok_or_else(|| MediaError::InvalidInput("Target path has no file name".to_string()))?;
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let digest: [u8; 32] = Sha256::digest(name.as_encoded_bytes()).into();
     let mut hex = String::with_capacity(32);
@@ -73,7 +73,7 @@ pub(crate) fn recover_if_present(target: &Path) -> Result<RecoveryOutcome> {
     let bytes = match std::fs::read(&journal_path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(RecoveryOutcome::None),
-        Err(error) => return Err(AppError::Io(error)),
+        Err(error) => return Err(MediaError::Io(error)),
     };
 
     let Some(parsed) = parse_and_verify_journal(&bytes) else {
@@ -128,14 +128,14 @@ fn lock_exclusive_with_budget(
                 if errno == rustix::io::Errno::WOULDBLOCK || errno == rustix::io::Errno::AGAIN =>
             {
                 if Instant::now() >= deadline {
-                    return Err(AppError::FileValidation(format!(
+                    return Err(MediaError::FileValidation(format!(
                         "Timed out waiting for exclusive file lock on '{}'",
                         crate::errors::sanitize_path_for_display(target)
                     )));
                 }
                 std::thread::sleep(step);
             }
-            Err(errno) => return Err(AppError::Io(io::Error::from(errno))),
+            Err(errno) => return Err(MediaError::Io(io::Error::from(errno))),
         }
     }
 }
@@ -145,8 +145,8 @@ pub(crate) fn try_lock_for_patch(target: &Path) -> Result<Option<File>> {
         .read(true)
         .write(true)
         .open(target)
-        .map_err(AppError::Io)?;
-    if !is_single_link(&file).map_err(AppError::Io)? {
+        .map_err(MediaError::Io)?;
+    if !is_single_link(&file).map_err(MediaError::Io)? {
         return Ok(None);
     }
     #[cfg(unix)]
@@ -215,9 +215,9 @@ pub(crate) fn apply_journaled_patch_with_hooks(
         .read(true)
         .write(true)
         .open(target)
-        .map_err(AppError::Io)?;
-    if !is_single_link(&file).map_err(AppError::Io)? {
-        return Err(AppError::FileValidation(
+        .map_err(MediaError::Io)?;
+    if !is_single_link(&file).map_err(MediaError::Io)? {
+        return Err(MediaError::FileValidation(
             "Refusing in-place journaled patch on multi-link file".to_string(),
         ));
     }
@@ -245,7 +245,7 @@ fn apply_journaled_patch_locked_with_hooks(
     ensure_edits_disjoint_from_mdat(patch)?;
     let journal_path = journal_path_for(target)?;
 
-    let initial_stat = file.metadata().map_err(AppError::Io)?;
+    let initial_stat = file.metadata().map_err(MediaError::Io)?;
     validate_source_fingerprint(&initial_stat, expected_fingerprint)?;
     let original_file_len = initial_stat.len();
     let (anchors, extents, journal_bytes) = capture_journal(&mut file, original_file_len, patch)?;
@@ -256,11 +256,11 @@ fn apply_journaled_patch_locked_with_hooks(
         extents,
     };
 
-    write_atomically(&journal_path, &journal_bytes).map_err(AppError::Io)?;
+    write_atomically(&journal_path, &journal_bytes).map_err(MediaError::Io)?;
     sync_parent_dir_best_effort(&journal_path);
 
     before_commit();
-    let rechecked_stat = std::fs::metadata(target).map_err(AppError::Io)?;
+    let rechecked_stat = std::fs::metadata(target).map_err(MediaError::Io)?;
     if let Err(error) = validate_source_fingerprint(&rechecked_stat, expected_fingerprint) {
         remove_journal_best_effort(&journal_path);
         return Err(error);
@@ -297,7 +297,7 @@ fn apply_journaled_patch_locked_with_hooks(
     }
 
     crate::diagnostics::stage_with("metadata_replace", target, || {
-        std::fs::remove_file(&journal_path).map_err(AppError::Io)?;
+        std::fs::remove_file(&journal_path).map_err(MediaError::Io)?;
         sync_parent_dir_best_effort(&journal_path);
         drop(file);
         Ok(((), "sync_ms=0 chmod_ms=0 rename_ms=0".to_string()))
@@ -310,10 +310,12 @@ fn ensure_edits_disjoint_from_mdat(patch: &SurgicalPatch) -> Result<()> {
         let edit_end = edit
             .offset
             .checked_add(edit.data.len() as u64)
-            .ok_or_else(|| AppError::General("Surgical patch edit offset overflow".to_string()))?;
+            .ok_or_else(|| {
+                MediaError::General("Surgical patch edit offset overflow".to_string())
+            })?;
         for &(mdat_start, mdat_end) in &patch.mdat_ranges {
             if edit_start < mdat_end && edit_end > mdat_start {
-                return Err(AppError::FileValidation(format!(
+                return Err(MediaError::FileValidation(format!(
                     "Refusing surgical MP4 write overlapping mdat [{mdat_start}..{mdat_end})"
                 )));
             }
@@ -345,7 +347,7 @@ fn capture_journal(
     }
     if patch.final_len < original_file_len {
         let tail_len = usize::try_from(original_file_len - patch.final_len).map_err(|_| {
-            AppError::General("Shrinking truncation tail exceeds memory".to_string())
+            MediaError::General("Shrinking truncation tail exceeds memory".to_string())
         })?;
         let pre_bytes = read_exact_or_eof(file, patch.final_len, tail_len)?;
         extents.push(JournalExtent {
@@ -444,9 +446,9 @@ fn read_exact_or_eof(file: &mut File, offset: u64, len: usize) -> Result<Vec<u8>
     if len == 0 {
         return Ok(Vec::new());
     }
-    file.seek(SeekFrom::Start(offset)).map_err(AppError::Io)?;
+    file.seek(SeekFrom::Start(offset)).map_err(MediaError::Io)?;
     let mut buf = vec![0u8; len];
-    file.read_exact(&mut buf).map_err(AppError::Io)?;
+    file.read_exact(&mut buf).map_err(MediaError::Io)?;
     Ok(buf)
 }
 
@@ -458,14 +460,14 @@ fn apply_edits_and_sync(
 ) -> Result<u128> {
     for edit in &patch.edits {
         file.seek(SeekFrom::Start(edit.offset))
-            .map_err(AppError::Io)?;
-        file.write_all(&edit.data).map_err(AppError::Io)?;
+            .map_err(MediaError::Io)?;
+        file.write_all(&edit.data).map_err(MediaError::Io)?;
     }
     if patch.final_len != original_file_len {
-        file.set_len(patch.final_len).map_err(AppError::Io)?;
+        file.set_len(patch.final_len).map_err(MediaError::Io)?;
     }
     let sync_started = Instant::now();
-    file.sync_all().map_err(AppError::Io)?;
+    file.sync_all().map_err(MediaError::Io)?;
     after_writes_before_verify()?;
     Ok(sync_started.elapsed().as_millis())
 }
@@ -475,7 +477,7 @@ fn rollback_and_fail(
     journal_path: &Path,
     target: &Path,
     parsed: &ParsedJournal,
-    original_error: AppError,
+    original_error: MediaError,
 ) -> Result<()> {
     match restore_with_open_file(&mut file, parsed) {
         Ok(()) => {
@@ -485,7 +487,7 @@ fn rollback_and_fail(
         }
         Err(rollback_error) => {
             drop(file);
-            Err(AppError::General(format!(
+            Err(MediaError::General(format!(
                 "{original_error}; rollback on '{}' also failed (journal kept at {}): {rollback_error}",
                 crate::errors::sanitize_path_for_display(target),
                 crate::errors::sanitize_path_for_display(journal_path)
@@ -499,7 +501,7 @@ fn restore_from_parsed(target: &Path, journal_path: &Path, parsed: &ParsedJourna
         .read(true)
         .write(true)
         .open(target)
-        .map_err(AppError::Io)?;
+        .map_err(MediaError::Io)?;
     #[cfg(unix)]
     let _ = lock_exclusive_with_budget(&file, target, true, FLOCK_WAIT_BUDGET, FLOCK_POLL_STEP)?;
     if !journal_path.exists() {
@@ -508,7 +510,7 @@ fn restore_from_parsed(target: &Path, journal_path: &Path, parsed: &ParsedJourna
     match classify_target_against_journal(&mut file, parsed)? {
         TargetJournalMatch::Mismatch => {
             drop(file);
-            return Err(AppError::FileValidation(format!(
+            return Err(MediaError::FileValidation(format!(
                 "Refusing to roll back stale metadata journal for '{}': file no longer matches the interrupted write (journal kept at {})",
                 crate::errors::sanitize_path_for_display(target),
                 crate::errors::sanitize_path_for_display(journal_path)
@@ -522,7 +524,7 @@ fn restore_from_parsed(target: &Path, journal_path: &Path, parsed: &ParsedJourna
     match std::fs::remove_file(journal_path) {
         Ok(()) => sync_parent_dir_best_effort(journal_path),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(AppError::Io(error)),
+        Err(error) => return Err(MediaError::Io(error)),
     }
     drop(file);
     Ok(true)
@@ -532,7 +534,7 @@ fn classify_target_against_journal(
     file: &mut File,
     parsed: &ParsedJournal,
 ) -> Result<TargetJournalMatch> {
-    let current_len = file.metadata().map_err(AppError::Io)?.len();
+    let current_len = file.metadata().map_err(MediaError::Io)?.len();
     let min_len = parsed.original_file_len.min(parsed.target_file_len);
     let max_len = parsed.original_file_len.max(parsed.target_file_len);
     if current_len < min_len || current_len > max_len {
@@ -635,23 +637,23 @@ fn sync_parent_dir_best_effort(path: &Path) {
 }
 
 fn restore_with_open_file(file: &mut File, parsed: &ParsedJournal) -> Result<()> {
-    let current_len = file.metadata().map_err(AppError::Io)?.len();
+    let current_len = file.metadata().map_err(MediaError::Io)?.len();
     if parsed.original_file_len > current_len {
         file.set_len(parsed.original_file_len)
-            .map_err(AppError::Io)?;
+            .map_err(MediaError::Io)?;
     }
     for extent in parsed.extents.iter().rev() {
         if !extent.pre_bytes.is_empty() {
             file.seek(SeekFrom::Start(extent.offset))
-                .map_err(AppError::Io)?;
-            file.write_all(&extent.pre_bytes).map_err(AppError::Io)?;
+                .map_err(MediaError::Io)?;
+            file.write_all(&extent.pre_bytes).map_err(MediaError::Io)?;
         }
     }
     if parsed.original_file_len != current_len {
         file.set_len(parsed.original_file_len)
-            .map_err(AppError::Io)?;
+            .map_err(MediaError::Io)?;
     }
-    file.sync_all().map_err(AppError::Io)?;
+    file.sync_all().map_err(MediaError::Io)?;
     Ok(())
 }
 
@@ -673,9 +675,9 @@ fn encode_journal(
     extents: &[JournalExtent],
 ) -> Result<Vec<u8>> {
     let anchor_count = u32::try_from(anchors.len())
-        .map_err(|_| AppError::General("Too many journal anchors".to_string()))?;
+        .map_err(|_| MediaError::General("Too many journal anchors".to_string()))?;
     let count = u32::try_from(extents.len())
-        .map_err(|_| AppError::General("Too many journal extents".to_string()))?;
+        .map_err(|_| MediaError::General("Too many journal extents".to_string()))?;
     let mut out = Vec::new();
     out.extend_from_slice(JOURNAL_MAGIC);
     out.extend_from_slice(&original_file_len.to_be_bytes());
@@ -689,9 +691,9 @@ fn encode_journal(
     out.extend_from_slice(&count.to_be_bytes());
     for extent in extents {
         let pre_len = u32::try_from(extent.pre_bytes.len())
-            .map_err(|_| AppError::General("Pre-image extent exceeds u32".to_string()))?;
+            .map_err(|_| MediaError::General("Pre-image extent exceeds u32".to_string()))?;
         let post_len = u32::try_from(extent.post_bytes.len())
-            .map_err(|_| AppError::General("Post-image extent exceeds u32".to_string()))?;
+            .map_err(|_| MediaError::General("Post-image extent exceeds u32".to_string()))?;
         out.extend_from_slice(&extent.offset.to_be_bytes());
         out.extend_from_slice(&pre_len.to_be_bytes());
         out.extend_from_slice(&extent.pre_bytes);

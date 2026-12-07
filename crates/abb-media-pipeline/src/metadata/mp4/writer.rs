@@ -4,7 +4,7 @@ use super::boxes::{
     shift_moov_chunk_offsets, BoxHeader, ChildSlice,
 };
 use super::ilst::Mp4Tag;
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use crate::file_replace::SiblingTemp;
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
@@ -79,17 +79,17 @@ pub(crate) fn read_tag_strict(path: &Path) -> Result<Mp4Tag> {
 
 fn read_tag_with(path: &Path, strict: bool) -> Result<Mp4Tag> {
     let mut file = File::open(path)
-        .map_err(|error| AppError::General(format!("Failed to open MP4 tags: {error}")))?;
+        .map_err(|error| MediaError::General(format!("Failed to open MP4 tags: {error}")))?;
     let file_len = file
         .seek(SeekFrom::End(0))
-        .map_err(|error| AppError::General(format!("Failed to inspect MP4 size: {error}")))?;
+        .map_err(|error| MediaError::General(format!("Failed to inspect MP4 size: {error}")))?;
     let boxes = if strict {
         scan_top_level_strict(&mut file, file_len)?
     } else {
         scan_top_level(&mut file, file_len)?
     };
     let Some(moov) = boxes.iter().find(|item| &item.fourcc == b"moov") else {
-        return Err(AppError::General(
+        return Err(MediaError::General(
             "MP4 file contains no moov atom".to_string(),
         ));
     };
@@ -135,15 +135,15 @@ fn plan_moov_patch_with(
     transform: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
 ) -> Result<Mp4PatchPlan> {
     let mut file = File::open(path)
-        .map_err(|error| AppError::General(format!("Failed to open MP4: {error}")))?;
+        .map_err(|error| MediaError::General(format!("Failed to open MP4: {error}")))?;
     let file_len = file
         .seek(SeekFrom::End(0))
-        .map_err(|error| AppError::General(format!("Failed to stat MP4: {error}")))?;
+        .map_err(|error| MediaError::General(format!("Failed to stat MP4: {error}")))?;
     let boxes = scan_top_level_strict(&mut file, file_len)?;
     let moov_idx = boxes
         .iter()
         .position(|item| &item.fourcc == b"moov")
-        .ok_or_else(|| AppError::General("MP4 file contains no moov atom".to_string()))?;
+        .ok_or_else(|| MediaError::General("MP4 file contains no moov atom".to_string()))?;
     let moov = boxes[moov_idx];
     let old_moov_content = read_box_bytes(&mut file, &moov)?;
     let updated_content = transform(&old_moov_content)?;
@@ -163,7 +163,7 @@ fn plan_moov_patch_with(
     let is_fragmented =
         boxes.iter().any(|item| &item.fourcc == b"moof") || is_fragmented_moov(&old_moov_content)?;
     if is_fragmented {
-        return Err(AppError::FileValidation(
+        return Err(MediaError::FileValidation(
             "Cannot save metadata that overflows available space in a fragmented MP4 without shifting fragment offsets"
                 .to_string(),
         ));
@@ -344,18 +344,18 @@ fn execute_surgical_patch(path: &Path, patch: &SurgicalPatch) -> Result<WriteTag
         .read(true)
         .write(true)
         .open(path)
-        .map_err(AppError::Io)?;
-    let orig_len = file.metadata().map_err(AppError::Io)?.len();
+        .map_err(MediaError::Io)?;
+    let orig_len = file.metadata().map_err(MediaError::Io)?.len();
     for edit in &patch.edits {
         file.seek(SeekFrom::Start(edit.offset))
-            .map_err(AppError::Io)?;
-        file.write_all(&edit.data).map_err(AppError::Io)?;
+            .map_err(MediaError::Io)?;
+        file.write_all(&edit.data).map_err(MediaError::Io)?;
     }
     if patch.final_len != orig_len {
-        file.set_len(patch.final_len).map_err(AppError::Io)?;
+        file.set_len(patch.final_len).map_err(MediaError::Io)?;
     }
     let close_started = Instant::now();
-    file.sync_all().map_err(AppError::Io)?;
+    file.sync_all().map_err(MediaError::Io)?;
     drop(file);
     let close_ms = close_started.elapsed().as_millis();
     Ok(WriteTagStats {
@@ -397,19 +397,19 @@ fn execute_streaming_shift(path: &Path, streaming: &StreamingPlan) -> Result<Wri
         })
         .sum();
 
-    let mut source = File::open(path).map_err(AppError::Io)?;
-    let temp = SiblingTemp::beside(path, "mp4", ".tmp").map_err(AppError::Io)?;
+    let mut source = File::open(path).map_err(MediaError::Io)?;
+    let temp = SiblingTemp::beside(path, "mp4", ".tmp").map_err(MediaError::Io)?;
     let mut writer = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(temp.path())
-        .map_err(AppError::Io)?;
+        .map_err(MediaError::Io)?;
     let mut source_hasher = Sha256::new();
     let mut output_mdat_ranges = Vec::new();
 
     for (idx, item) in streaming.boxes.iter().enumerate() {
         if idx == streaming.moov_idx {
-            writer.write_all(&stabilized_moov).map_err(AppError::Io)?;
+            writer.write_all(&stabilized_moov).map_err(MediaError::Io)?;
             continue;
         }
         if let Some(range) = stream_single_box(
@@ -422,16 +422,16 @@ fn execute_streaming_shift(path: &Path, streaming: &StreamingPlan) -> Result<Wri
             output_mdat_ranges.push(range);
         }
     }
-    let written_len = writer.stream_position().map_err(AppError::Io)?;
+    let written_len = writer.stream_position().map_err(MediaError::Io)?;
     drop(writer);
     drop(source);
     if written_len != expected_output_len {
-        return Err(AppError::FileValidation(format!(
+        return Err(MediaError::FileValidation(format!(
             "Streamed MP4 output length mismatch ({written_len} vs expected {expected_output_len})"
         )));
     }
 
-    let timings = temp.commit_timed(path).map_err(AppError::Io)?;
+    let timings = temp.commit_timed(path).map_err(MediaError::Io)?;
     let source_hash: [u8; 32] = source_hasher.finalize().into();
     Ok(WriteTagStats {
         layout_before: streaming.layout_before,
@@ -457,7 +457,7 @@ fn stream_single_box(
         write_explicit_box_copy(source, writer, item, file_len, source_hasher)
     } else if is_mdat {
         copy_range(source, writer, item.offset, item.content_offset(), None)?;
-        let start = writer.stream_position().map_err(AppError::Io)?;
+        let start = writer.stream_position().map_err(MediaError::Io)?;
         copy_range(
             source,
             writer,
@@ -465,7 +465,7 @@ fn stream_single_box(
             item.end(),
             Some(source_hasher),
         )?;
-        let end = writer.stream_position().map_err(AppError::Io)?;
+        let end = writer.stream_position().map_err(MediaError::Io)?;
         Ok(Some((start, end)))
     } else {
         copy_range(source, writer, item.offset, item.end(), None)?;
@@ -484,20 +484,20 @@ fn write_explicit_box_copy(
     if box_header_growth(last_box) == 0 {
         writer
             .write_all(&(actual_size as u32).to_be_bytes())
-            .map_err(AppError::Io)?;
-        writer.write_all(&last_box.fourcc).map_err(AppError::Io)?;
+            .map_err(MediaError::Io)?;
+        writer.write_all(&last_box.fourcc).map_err(MediaError::Io)?;
     } else {
         let payload_len = file_len.saturating_sub(last_box.content_offset());
         writer
             .write_all(&1u32.to_be_bytes())
-            .map_err(AppError::Io)?;
-        writer.write_all(&last_box.fourcc).map_err(AppError::Io)?;
+            .map_err(MediaError::Io)?;
+        writer.write_all(&last_box.fourcc).map_err(MediaError::Io)?;
         writer
             .write_all(&(16 + payload_len).to_be_bytes())
-            .map_err(AppError::Io)?;
+            .map_err(MediaError::Io)?;
     }
     let is_mdat = &last_box.fourcc == b"mdat";
-    let start = writer.stream_position().map_err(AppError::Io)?;
+    let start = writer.stream_position().map_err(MediaError::Io)?;
     copy_range(
         source,
         writer,
@@ -505,7 +505,7 @@ fn write_explicit_box_copy(
         file_len,
         is_mdat.then_some(source_hasher),
     )?;
-    let end = writer.stream_position().map_err(AppError::Io)?;
+    let end = writer.stream_position().map_err(MediaError::Io)?;
     Ok(is_mdat.then_some((start, end)))
 }
 
@@ -535,7 +535,7 @@ fn stabilize_shifted_moov(
         }
         candidate_box = next_box;
     }
-    Err(AppError::FileValidation(
+    Err(MediaError::FileValidation(
         "Failed to converge shifted MP4 chunk offsets".to_string(),
     ))
 }
@@ -550,25 +550,27 @@ fn copy_range(
     if start >= end {
         return Ok(());
     }
-    source.seek(SeekFrom::Start(start)).map_err(AppError::Io)?;
+    source
+        .seek(SeekFrom::Start(start))
+        .map_err(MediaError::Io)?;
     let mut buf = vec![0u8; STREAM_CHUNK_BYTES];
     let mut remaining = end - start;
     while remaining > 0 {
         let want = usize::try_from(remaining.min(buf.len() as u64)).unwrap_or(buf.len());
         let read = match source.read(&mut buf[..want]) {
             Ok(0) => {
-                return Err(AppError::General(
+                return Err(MediaError::General(
                     "Unexpected EOF while streaming MP4 data".to_string(),
                 ));
             }
             Ok(n) => n,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(AppError::Io(error)),
+            Err(error) => return Err(MediaError::Io(error)),
         };
         if let Some(hasher) = source_hasher.as_deref_mut() {
             hasher.update(&buf[..read]);
         }
-        writer.write_all(&buf[..read]).map_err(AppError::Io)?;
+        writer.write_all(&buf[..read]).map_err(MediaError::Io)?;
         remaining -= read as u64;
     }
     Ok(())

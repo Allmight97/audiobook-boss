@@ -9,7 +9,7 @@ use crate::audio::{BitrateMode, ChannelConfig, EncoderType};
 use crate::metadata::{read_metadata, AudiobookMetadata, CoverArtPassthroughPolicy};
 use crate::processing::{AudioHandling, JobRegistry, OutputConfig, ProcessingContext};
 use crate::test_cases::support::session::{idle_session, session_with};
-use crate::AppError;
+use crate::MediaError;
 use abb_test_fixtures::media::{
     audio_duration_ts, audio_stream_timing, decode_pcm_f32, ffmpeg, ffprobe, find_atom,
     minimal_jpg_bytes, next_atom, parse_mdhd, timed_text_chapter_track,
@@ -362,7 +362,7 @@ async fn a_pre_cancelled_run_publishes_nothing_and_leaves_the_source_alone() {
         .await
         .expect_err("a cancelled run must not report success");
         assert!(
-            matches!(error, AppError::Cancellation(_)),
+            matches!(error, MediaError::Cancellation(_)),
             "{name}: {error:?}"
         );
         assert!(!destination.exists(), "{name}: nothing is published");

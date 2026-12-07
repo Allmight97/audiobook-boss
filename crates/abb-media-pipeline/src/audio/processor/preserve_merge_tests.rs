@@ -1,6 +1,6 @@
 use crate::audio::AudioHandling;
 use crate::audio::{AacDecoder, AudioExecutionRequest};
-use crate::errors::AppError;
+use crate::errors::MediaError;
 use crate::execution::{OutputConfig, ProcessingContext};
 use crate::metadata::CoverArtPassthroughPolicy;
 use crate::test_cases::support::session::session_with;
@@ -54,7 +54,7 @@ async fn cancelling_during_a_keep_audio_join_leaves_no_output_or_workspace_resid
     .await
     .expect_err("cancelled join must not publish");
 
-    assert!(matches!(error, AppError::Cancellation(_)), "{error:?}");
+    assert!(matches!(error, MediaError::Cancellation(_)), "{error:?}");
     assert_eq!(
         joining_events.load(Ordering::Acquire),
         2,

@@ -1,4 +1,4 @@
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 
 pub fn write_output_header(
     output: abb_ffmpeg::Output,
@@ -12,7 +12,7 @@ pub fn write_output_header(
             .filter(|stream| stream.medium == abb_ffmpeg::Medium::Audio)
             .map(|stream| stream.sample_rate)
             .find(|rate| *rate > 0)
-            .ok_or_else(|| AppError::General("an MP4 output has no audio sample rate".into()))?;
+            .ok_or_else(|| MediaError::General("an MP4 output has no audio sample rate".into()))?;
         let spans: Vec<ChapterSpan> = output
             .chapters()
             .iter()
@@ -29,7 +29,7 @@ pub fn write_output_header(
     if unused.is_empty() {
         Ok(muxer)
     } else {
-        Err(AppError::General(format!(
+        Err(MediaError::General(format!(
             "FFmpeg did not take the output options {}",
             unused.join(", ")
         )))

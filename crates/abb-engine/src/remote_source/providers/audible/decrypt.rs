@@ -15,7 +15,7 @@ use super::protected_file_probe::read_protected_file_facts;
 use crate::engine_tasks::EngineTasks;
 use crate::remote_source::cancellation::{ensure_not_cancelled, remote_acquisition_cancelled};
 use crate::remote_source::scoped_output::{remove_logging_failure, StagedTempFile};
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 

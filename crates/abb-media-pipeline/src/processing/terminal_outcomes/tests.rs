@@ -1,6 +1,6 @@
 mod classification_tests {
     use super::super::classification::{is_cancellation_error, report_skipped, TitleOutcome};
-    use crate::errors::{AppError, AppErrorCategory, AppErrorCode};
+    use crate::errors::{AppErrorCategory, AppErrorCode, MediaError};
     use crate::processing::{
         EventStage, JobIdentity, ProcessResultStatus, ProgressEvent, ProgressEventListener,
     };
@@ -8,13 +8,13 @@ mod classification_tests {
 
     #[test]
     fn processing_error_classification_keeps_cancellation_and_failure_distinct() {
-        let cancelled = TitleOutcome::from_error(None, AppError::cancelled());
+        let cancelled = TitleOutcome::from_error(None, MediaError::cancelled());
         let failed = TitleOutcome::from_error(
             Some("job-1".to_string()),
-            AppError::General("decoder unavailable".to_string()),
+            MediaError::General("decoder unavailable".to_string()),
         );
 
-        assert!(is_cancellation_error(&AppError::cancelled()));
+        assert!(is_cancellation_error(&MediaError::cancelled()));
         assert!(matches!(cancelled, TitleOutcome::Cancelled { .. }));
         match failed {
             TitleOutcome::Failed { job_id, error } => {
@@ -49,11 +49,11 @@ mod classification_tests {
         let (listener, events) = recorded();
         let failed = TitleOutcome::from_error(
             Some("job-7".to_string()),
-            AppError::General("decoder unavailable".to_string()),
+            MediaError::General("decoder unavailable".to_string()),
         )
         .report(identity(0), &listener);
         let cancelled =
-            TitleOutcome::from_error(None, AppError::cancelled()).report(identity(1), &listener);
+            TitleOutcome::from_error(None, MediaError::cancelled()).report(identity(1), &listener);
         let skipped = report_skipped(
             "Skipped existing output".to_string(),
             identity(2),
@@ -264,7 +264,7 @@ mod entry_tests {
 mod batch_tests {
     use super::super::batch::batch_results;
     use super::super::entries::{terminal_cancelled_result, terminal_failure_result};
-    use crate::errors::{AppError, AppErrorCategory, AppErrorCode, AppErrorEnvelope};
+    use crate::errors::{AppErrorCategory, AppErrorCode, AppErrorEnvelope, MediaError};
     use crate::processing::{ProcessResultEntry, ProcessResultStatus};
 
     fn published(input_index: usize) -> ProcessResultEntry {
@@ -314,6 +314,6 @@ mod batch_tests {
         ])
         .expect_err("fully cancelled batch should stay a top-level cancellation");
 
-        assert!(matches!(error, AppError::Cancellation(_)));
+        assert!(matches!(error, MediaError::Cancellation(_)));
     }
 }

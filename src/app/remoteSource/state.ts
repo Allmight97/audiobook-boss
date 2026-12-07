@@ -103,7 +103,7 @@ export function createRemoteSourceStateStore(
 		},
 		setAcquisitionError(cause, fallback, providerId) {
 			logFrontendFailure(fallback, cause);
-			errors[providerId] = toUserMessage(cause, { fallback, suppressUnknown: true });
+			errors[providerId] = toUserMessage(cause, { fallback });
 			changed();
 		},
 		clearError(providerId) {

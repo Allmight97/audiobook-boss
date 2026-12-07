@@ -55,7 +55,7 @@ fn in_process_run_record_sanitizes_paths_and_names_the_encoder() {
         &plan,
         &context,
         &diagnostics,
-        &Err(AppError::General("boom".into())),
+        &Err(MediaError::General("boom".into())),
     );
     assert!(formatted.contains("status=failed"));
     assert!(formatted.contains("status_detail="));

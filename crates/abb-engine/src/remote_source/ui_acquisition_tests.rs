@@ -14,7 +14,7 @@ impl crate::EventSink for Updates {
 }
 
 fn library_read_ended() -> AppError {
-    AppError::ResourceCleanup("library read ended".into())
+    AppError::SecureStorage("library read ended".into())
 }
 
 #[tokio::test]

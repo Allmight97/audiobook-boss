@@ -11,7 +11,7 @@ use crate::remote_source::types::{
     RemoteReleaseSearchResponse, RemoteSourceAccountState, RemoteSourceProviderCapabilities,
 };
 use crate::remote_source::vault::{account_message, SecretVault};
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 
 use connection::{api_key_configured, apply_key_change, configured_connection, draft_credentials};
 use prowlarr::{build_search_params, ProwlarrSearchOutcome};

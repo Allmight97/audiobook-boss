@@ -10,7 +10,7 @@ use crate::remote_source::types::{
     release_key, ProviderId, RemoteAcquisitionFailureKind, RemoteRelease, RemoteReleaseCategory,
     RemoteReleaseProtocol, RemoteReleaseSearchRequest, RemoteSourceDiagnostic,
 };
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 use abb_remote_source_core::{JsSafeI64, JsSafeU64};
 
 pub(super) const PROWLARR_USER_AGENT: &str = "audiobook-boss/indexer";

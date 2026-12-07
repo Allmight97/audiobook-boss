@@ -1,5 +1,5 @@
 use crate::audio::AudioFile;
-use crate::errors::{sanitize_path_for_display, AppError, Result};
+use crate::errors::{sanitize_path_for_display, MediaError, Result};
 use crate::execution::preview_config;
 use crate::execution::ProcessingContext;
 
@@ -8,12 +8,12 @@ use super::ProcessingWorkflow;
 
 fn validate_processing_inputs(files: &[AudioFile]) -> Result<()> {
     if files.is_empty() {
-        return Err(AppError::InvalidInput("No files to process".to_string()));
+        return Err(MediaError::InvalidInput("No files to process".to_string()));
     }
 
     for file in files {
         if !file.is_ready() {
-            return Err(AppError::FileValidation(format!(
+            return Err(MediaError::FileValidation(format!(
                 "Invalid file: {} - {}",
                 sanitize_path_for_display(&file.path),
                 file.error.as_deref().unwrap_or("Unknown error")
@@ -21,7 +21,7 @@ fn validate_processing_inputs(files: &[AudioFile]) -> Result<()> {
         }
         let source = crate::audio::path_validation::validate_input_audio_path(&file.path)?;
         let expected = file.chapter_plan.as_ref().ok_or_else(|| {
-            AppError::InvalidInput(
+            MediaError::InvalidInput(
                 "Audio source identity is missing. Remove and import it again.".into(),
             )
         })?;
@@ -53,7 +53,7 @@ pub(super) fn prepare(
     validate_processing_inputs(files)?;
     let workspace = Workspace::open(context)?;
     if context.is_cancelled() {
-        return Err(AppError::cancelled());
+        return Err(MediaError::cancelled());
     }
     Ok(ProcessingWorkflow {
         workspace,

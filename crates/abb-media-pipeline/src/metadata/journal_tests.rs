@@ -67,7 +67,7 @@ fn journaled_patch_recovers_after_simulated_mid_write_crash_including_shrunk_tai
         &fp,
         || {},
         || {
-            Err(AppError::General(
+            Err(MediaError::General(
                 "simulated power loss after set_len".into(),
             ))
         },
@@ -183,7 +183,7 @@ fn rollback_and_fail_error_redacts_parent_directory_paths() {
         &jpath,
         &target,
         &parsed,
-        AppError::General("write boom".to_string()),
+        MediaError::General("write boom".to_string()),
     )
     .expect_err("rollback must fail on read-only fd");
     let msg = err.to_string();

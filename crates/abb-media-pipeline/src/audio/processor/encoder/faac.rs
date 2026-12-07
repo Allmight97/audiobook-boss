@@ -1,5 +1,5 @@
 use crate::audio::{BitrateMode, EncoderSettings, FaacProfile};
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use abb_ffmpeg::{AacStream, AudioFrame, Packet, SampleFormat};
 use faac_sys as faac;
 use std::{
@@ -34,7 +34,7 @@ fn check(status: faac::faac_status, action: &str) -> Result<()> {
     if status == faac::FAAC_OK {
         Ok(())
     } else {
-        Err(AppError::General(format!(
+        Err(MediaError::General(format!(
             "FAAC {action} failed (status {status})."
         )))
     }
@@ -49,7 +49,7 @@ impl FaacEncoder {
             &crate::audio::SampleRateConfig::Explicit(rate),
         )?;
         if ![1, 2].contains(&channels) {
-            return Err(AppError::InvalidInput(
+            return Err(MediaError::InvalidInput(
                 "FAAC requires mono or stereo output.".into(),
             ));
         }
@@ -61,7 +61,7 @@ impl FaacEncoder {
             "open",
         )?;
         let handle = NonNull::new(raw)
-            .ok_or_else(|| AppError::General("FAAC open returned a null handle.".into()))?;
+            .ok_or_else(|| MediaError::General("FAAC open returned a null handle.".into()))?;
         let mut encoder = Self {
             handle,
             rate,
@@ -109,7 +109,7 @@ impl FaacEncoder {
                 params.quality = u32::from(quality);
                 params.rate_control = faac::FAAC_RC_VBR;
             }
-            _ => return Err(AppError::InvalidInput("FAAC supports ABR or VBR.".into())),
+            _ => return Err(MediaError::InvalidInput("FAAC supports ABR or VBR.".into())),
         }
         params.input_format = faac::FAAC_INPUT_FLOAT;
         params.stream_format = faac::FAAC_STREAM_RAW;
@@ -126,7 +126,7 @@ impl FaacEncoder {
             faac::FAAC_OBJ_LC => (1024, 1024),
             faac::FAAC_OBJ_HE_AAC_V1 => (2048, CORE_PRIMING),
             _ => {
-                return Err(AppError::General(
+                return Err(MediaError::General(
                     "FAAC returned an unsupported profile.".into(),
                 ))
             }
@@ -140,7 +140,7 @@ impl FaacEncoder {
             || (params.rate_control == faac::FAAC_RC_VBR && self.info.quality != params.quality)
             || i64::from(self.info.encoder_delay) != delay
         {
-            return Err(AppError::InvalidInput("FAAC cannot honor the requested profile, rate, bitrate or quality. Choose a supported output configuration.".into()));
+            return Err(MediaError::InvalidInput("FAAC cannot honor the requested profile, rate, bitrate or quality. Choose a supported output configuration.".into()));
         }
         let mut asc = ptr::null();
         let mut length = 0;
@@ -150,7 +150,7 @@ impl FaacEncoder {
             "read stream configuration",
         )?;
         if asc.is_null() || length < 2 {
-            return Err(AppError::General(
+            return Err(MediaError::General(
                 "FAAC returned no AAC stream configuration.".into(),
             ));
         }
@@ -158,7 +158,7 @@ impl FaacEncoder {
         // `length` is its byte count. The handle is still open, and the bytes are copied into `self.asc` here.
         self.asc = unsafe { std::slice::from_raw_parts(asc, length as usize) }.to_vec();
         if (self.asc[1] >> 3) & 15 != params.channels as u8 {
-            return Err(AppError::General(
+            return Err(MediaError::General(
                 "FAAC did not declare the requested output channels.".into(),
             ));
         }
@@ -209,8 +209,9 @@ impl FaacEncoder {
     }
 
     pub fn encode(&mut self, frame: &AudioFrame) -> Result<Option<Packet>> {
-        let mismatch =
-            || AppError::General("FAAC input does not match its opened PCM configuration.".into());
+        let mismatch = || {
+            MediaError::General("FAAC input does not match its opened PCM configuration.".into())
+        };
         if frame.format() != SampleFormat::F32_PLANAR
             || frame.rate() != self.rate
             || u32::from(frame.channels()) != self.channels
@@ -257,7 +258,7 @@ impl FaacEncoder {
             return Ok(None);
         }
         let mut packet = Packet::copy_of(&self.output[..written as usize])
-            .map_err(|error| AppError::General(format!("Cannot hold a FAAC packet: {error}")))?;
+            .map_err(|error| MediaError::General(format!("Cannot hold a FAAC packet: {error}")))?;
         let pts = self.next_packet * i64::from(self.info.frame_samples) - self.priming();
         self.next_packet += 1;
         packet.set_pts(Some(pts));

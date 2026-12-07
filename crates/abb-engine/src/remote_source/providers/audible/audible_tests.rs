@@ -59,7 +59,7 @@ fn license_request_matches_aaxc_adaptive_license_shape() {
 use super::auth::{Auth, Locale, Registration};
 use crate::remote_source::test_support::{keychain_locked, MemoryVault};
 use crate::remote_source::vault::SecretVault;
-use abb_media_pipeline::errors::AppError;
+use crate::AppError;
 use secrecy::ExposeSecret;
 use serde_json::json;
 use std::collections::HashMap;
@@ -123,7 +123,7 @@ fn persist_auth_propagates_vault_write_error() {
 
     let error = AudibleProvider::persist_auth(&vault, &auth).expect_err("propagated");
 
-    assert!(matches!(error, AppError::ResourceCleanup(_)));
+    assert!(matches!(error, AppError::SecureStorage(_)));
     assert_eq!(vault.set_calls(), vec![AUTH_SECRET_KEY.to_string()]);
 }
 
@@ -180,7 +180,7 @@ fn account_state_propagates_vault_read_error_instead_of_needs_auth() {
 
     let error = AudibleProvider::account_state(&vault).expect_err("propagated");
 
-    assert!(matches!(error, AppError::ResourceCleanup(_)));
+    assert!(matches!(error, AppError::SecureStorage(_)));
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn auth_from_vault_propagates_vault_read_error() {
 
     let error = auth_from_vault(&vault).expect_err("propagated");
 
-    assert!(matches!(error, AppError::ResourceCleanup(_)));
+    assert!(matches!(error, AppError::SecureStorage(_)));
 }
 
 #[test]
@@ -259,5 +259,5 @@ fn mark_sign_in_rejected_reports_vault_write_error() {
     seed_auth(&vault, AUTH_SECRET_KEY, &fixture_auth());
 
     let error = AudibleProvider::mark_sign_in_rejected(&vault).expect_err("write failure reported");
-    assert!(matches!(error, AppError::ResourceCleanup(_)));
+    assert!(matches!(error, AppError::SecureStorage(_)));
 }

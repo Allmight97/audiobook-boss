@@ -48,12 +48,12 @@ describe('encoding owner', () => {
 			state.audio.defaults.facts.allowedModes = ['abr', 'vbr'];
 		});
 
-		defaults(app).choose('bitrate', '96');
-		defaults(app).choose('sampleRate', '48000');
-		defaults(app).choose('sampleRate', 'auto');
-		defaults(app).choose('rateControl', 'vbr');
-		defaults(app).choose('bitrate', 'fast');
-		defaults(app).choose('format', 'wav');
+		await defaults(app).choose('bitrate', '96');
+		await defaults(app).choose('sampleRate', '48000');
+		await defaults(app).choose('sampleRate', 'auto');
+		await defaults(app).choose('rateControl', 'vbr');
+		await defaults(app).choose('bitrate', 'fast');
+		await defaults(app).choose('format', 'wav');
 
 		await vi.waitFor(() =>
 			expect(engine.sessionIntents.filter((intent) => intent.kind === 'setDefaultAudio')).toEqual([
@@ -74,7 +74,7 @@ describe('encoding owner', () => {
 		);
 	});
 
-	it('checks each control value against the lists the engine offers', async () => {
+	it('forwards valid wire choices to the engine instead of filtering them against facts in TS', async () => {
 		const app = await open();
 		engine.change((state) => {
 			state.audio.defaults.facts.channelOptions = ['auto', 'mono'];
@@ -82,22 +82,18 @@ describe('encoding owner', () => {
 			state.audio.defaults.facts.intentOptions = ['auto', 'encode'];
 		});
 
-		defaults(app).choose('channels', 'stereo');
-		defaults(app).choose('channels', 'mono');
-		defaults(app).choose('nativeSpeed', '2');
-		defaults(app).choose('nativeSpeed', '1');
-		defaults(app).choose('intent', 'preserve');
-		defaults(app).choose('intent', 'encode');
-		defaults(app).choose('encoder', 'opus');
-		defaults(app).choose('rateControl', 'cbr');
+		await defaults(app).choose('channels', 'stereo');
+		await defaults(app).choose('nativeSpeed', '2');
+		await defaults(app).choose('intent', 'preserve');
+		await defaults(app).choose('encoder', 'opus');
+		await defaults(app).choose('rateControl', 'cbr');
 
-		await vi.waitFor(() =>
-			expect(engine.sessionIntents.filter((intent) => intent.kind === 'setDefaultAudio')).toEqual([
-				{ kind: 'setDefaultAudio', edit: { field: 'channels', value: 'mono' } },
-				{ kind: 'setDefaultAudio', edit: { field: 'nativeSpeed', value: 1 } },
-				{ kind: 'setDefaultAudio', edit: { field: 'intent', value: 'encode' } },
-			]),
-		);
+		expect(engine.sessionIntents.filter((intent) => intent.kind === 'setDefaultAudio')).toEqual([
+			{ kind: 'setDefaultAudio', edit: { field: 'channels', value: 'stereo' } },
+			{ kind: 'setDefaultAudio', edit: { field: 'nativeSpeed', value: 2 } },
+			{ kind: 'setDefaultAudio', edit: { field: 'intent', value: 'preserve' } },
+			{ kind: 'setDefaultAudio', edit: { field: 'encoder', value: 'opus' } },
+		]);
 	});
 
 	it('shows the bitrate, speeds, channels and codec family the engine publishes', async () => {
@@ -171,7 +167,7 @@ describe('encoding owner', () => {
 		const app = await open();
 		const [alpha, beta] = titles(app);
 
-		selection(app, [alpha, beta]).choose('channels', 'mono');
+		await selection(app, [alpha, beta]).choose('channels', 'mono');
 		app.encoding.applyDefaultsToTitles([beta]);
 
 		await vi.waitFor(() =>

@@ -1,5 +1,5 @@
 use super::types::{OutputCollision, OutputCollisionKind};
-use crate::errors::{sanitize_path_for_display, AppError, Result};
+use crate::errors::{sanitize_path_for_display, MediaError, Result};
 use abb_output_artifact_core::RenameOption;
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
@@ -50,7 +50,7 @@ impl OutputCollisionCache {
                                 sanitize_path_for_display(dir),
                                 error
                             );
-                            AppError::FileValidation(format!(
+                            MediaError::FileValidation(format!(
                                 "Failed to inspect output directory '{}'. See logs for details.",
                                 sanitize_path_for_display(dir),
                             ))
@@ -64,7 +64,7 @@ impl OutputCollisionCache {
                         sanitize_path_for_display(dir),
                         error
                     );
-                    return Err(AppError::FileValidation(format!(
+                    return Err(MediaError::FileValidation(format!(
                         "Failed to inspect output directory '{}'. See logs for details.",
                         sanitize_path_for_display(dir),
                     )));
@@ -140,7 +140,7 @@ pub(crate) fn path_entry_exists(path: &Path) -> Result<bool> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(AppError::FileValidation(format!(
+        Err(error) => Err(MediaError::FileValidation(format!(
             "Failed to inspect output path '{}': {}",
             sanitize_path_for_display(path),
             error
@@ -152,7 +152,7 @@ fn find_disk_entry(candidate: &Path, cache: &mut OutputCollisionCache) -> Result
     let parent = candidate.parent().unwrap_or_else(|| Path::new("."));
     let candidate_name = candidate
         .file_name()
-        .ok_or_else(|| AppError::InvalidInput("Invalid output filename".to_string()))?;
+        .ok_or_else(|| MediaError::InvalidInput("Invalid output filename".to_string()))?;
     let folded_name = candidate_name.to_string_lossy().to_lowercase();
     let entries = cache.disk_entries_for_dir(parent)?;
 
@@ -274,11 +274,11 @@ pub(crate) fn next_rename_candidate(
     let stem = requested_path
         .file_stem()
         .map(|value| value.to_string_lossy())
-        .ok_or_else(|| AppError::InvalidInput("Invalid output filename".to_string()))?;
+        .ok_or_else(|| MediaError::InvalidInput("Invalid output filename".to_string()))?;
     let ext = requested_path
         .extension()
         .map(|value| value.to_string_lossy())
-        .ok_or_else(|| AppError::InvalidInput("Invalid output filename".to_string()))?;
+        .ok_or_else(|| MediaError::InvalidInput("Invalid output filename".to_string()))?;
 
     for idx in 1..=99 {
         let candidate = parent.join(format!("{stem}-{idx}.{ext}"));

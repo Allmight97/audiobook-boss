@@ -1,4 +1,4 @@
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use crate::processing::{classify_run_terminal, ProcessResultEntry, RunTerminalClass};
 
 pub(in crate::processing) fn batch_results(
@@ -7,7 +7,7 @@ pub(in crate::processing) fn batch_results(
     let summary =
         abb_processing_core::summarize_result_statuses(results.iter().map(|entry| entry.status));
     if classify_run_terminal(&summary) == RunTerminalClass::Cancelled {
-        return Err(AppError::cancelled());
+        return Err(MediaError::cancelled());
     }
     Ok(results)
 }

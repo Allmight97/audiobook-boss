@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     audio::EncoderType,
-    errors::{AppError, Result},
+    errors::{MediaError, Result},
 };
 use abb_ffmpeg::{AudioFrame, ChannelLayout, CodecId, Muxer, Rational, SampleFormat};
 
@@ -29,7 +29,7 @@ impl Backend {
     pub fn channel_layout(&self) -> Result<ChannelLayout> {
         match self {
             Self::Ffmpeg(e) => e.layout().ok_or_else(|| {
-                AppError::General("The opened encoder reports no usable channel layout.".into())
+                MediaError::General("The opened encoder reports no usable channel layout.".into())
             }),
             Self::Faac(e) => Ok(ChannelLayout::default_for(e.channels as u16)),
         }
@@ -53,7 +53,7 @@ impl Backend {
             }),
             Self::Faac(e) => output.add_aac_stream(&e.stream()),
         };
-        added.map_err(|e| AppError::General(format!("Add output stream failed: {e}")))
+        added.map_err(|e| MediaError::General(format!("Add output stream failed: {e}")))
     }
 }
 
@@ -125,7 +125,7 @@ impl EncoderSession {
             .as_mut()
             .filter(|_| frame.pts() == Some(self.submitted_samples))
         else {
-            return Err(AppError::General(
+            return Err(MediaError::General(
                 "Encoder input must follow the contiguous submitted sample timeline.".into(),
             ));
         };
@@ -159,7 +159,7 @@ impl EncoderSession {
 
     pub(crate) fn finish(&mut self) -> Result<()> {
         let Some(mut output) = self.output.take() else {
-            return Err(AppError::General("The encoder already finished.".into()));
+            return Err(MediaError::General("The encoder already finished.".into()));
         };
         match &mut self.backend {
             Backend::Ffmpeg(encoder) => write::flush_encoder(
@@ -188,7 +188,7 @@ impl EncoderSession {
         }
         output
             .finish()
-            .map_err(|e| AppError::General(format!("Write trailer failed: {e}")))?;
+            .map_err(|e| MediaError::General(format!("Write trailer failed: {e}")))?;
         self.finished = true;
         Ok(())
     }

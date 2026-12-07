@@ -1,6 +1,6 @@
 use super::plan_signature;
 use crate::audio::FileListInfo;
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use crate::metadata::{
     plan_metadata_outcome, CoverArtPassthroughPolicy, MetadataOutcomePlan, NamingMetadata,
 };
@@ -242,7 +242,7 @@ fn build_title_processing_jobs(
     file_info: &FileListInfo,
 ) -> Result<Vec<PlannedProcessingJob>> {
     if payload.input_files.is_empty() {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "No input files provided for processing".to_string(),
         ));
     }
@@ -322,12 +322,12 @@ pub(super) fn title_file_info(all: &FileListInfo, paths: &[PathBuf]) -> Result<F
                 .iter()
                 .find(|file| &file.path == path)
                 .cloned()
-                .ok_or_else(|| AppError::InvalidInput("A title source was not inspected.".into()))
+                .ok_or_else(|| MediaError::InvalidInput("A title source was not inspected.".into()))
         })
         .collect::<Result<Vec<_>>>()?;
     let info = FileListInfo::from_files(files);
     if info.invalid_count > 0 {
-        return Err(AppError::InvalidInput("Every source in an output title must be valid. Remove or replace invalid files before processing.".into()));
+        return Err(MediaError::InvalidInput("Every source in an output title must be valid. Remove or replace invalid files before processing.".into()));
     }
     Ok(info)
 }

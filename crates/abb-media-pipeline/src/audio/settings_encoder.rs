@@ -1,4 +1,4 @@
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -173,7 +173,7 @@ pub fn validate_encoder_settings(settings: &EncoderSettings) -> Result<()> {
     if (settings.encoder_type == EncoderType::Opus)
         != (settings.bitrate_mode == BitrateMode::VbrTarget)
     {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "Opus uses a VBR target bitrate.".into(),
         ));
     }
@@ -181,7 +181,7 @@ pub fn validate_encoder_settings(settings: &EncoderSettings) -> Result<()> {
     if !matches!(settings.bitrate_mode, BitrateMode::Vbr(_))
         && !bitrate_range.contains(&settings.bitrate_kbps)
     {
-        return Err(AppError::InvalidInput(format!(
+        return Err(MediaError::InvalidInput(format!(
             "Target bitrate must be {}..={} kbps; the encoder, sample rate and channels may lower this ceiling.",
             bitrate_range.start(),
             bitrate_range.end()
@@ -192,7 +192,7 @@ pub fn validate_encoder_settings(settings: &EncoderSettings) -> Result<()> {
         EncoderType::NativeAac | EncoderType::Auto
     ) && settings.native_aac_speed > NATIVE_SPEED_MAX
     {
-        return Err(AppError::InvalidInput(format!(
+        return Err(MediaError::InvalidInput(format!(
             "NMR speed must be 0..={NATIVE_SPEED_MAX}"
         )));
     }
@@ -209,7 +209,7 @@ pub(super) fn validate_native_target_bitrate(
 ) -> Result<()> {
     let max_bps = 6 * u64::from(sample_rate) * u64::from(channels);
     if u64::from(bitrate_kbps) * 1000 > max_bps {
-        return Err(AppError::InvalidInput(format!(
+        return Err(MediaError::InvalidInput(format!(
             "Native target bitrate exceeds {} kbps at {sample_rate} Hz / {channels} channel(s)",
             max_bps / 1000
         )));
@@ -224,7 +224,7 @@ fn validate_bitrate_mode(encoder: EncoderType, mode: BitrateMode) -> Result<()> 
     if encoder == EncoderType::Faac && FAAC_QUALITY_PRESETS.contains(&quality) {
         return Ok(());
     }
-    Err(AppError::InvalidInput(format!(
+    Err(MediaError::InvalidInput(format!(
         "Unsupported VBR quality {quality} for {encoder}."
     )))
 }
@@ -235,7 +235,7 @@ fn validate_encoder_mode_combo(encoder_type: EncoderType, mode: BitrateMode) -> 
     if allowed {
         Ok(())
     } else {
-        Err(AppError::InvalidInput(format!(
+        Err(MediaError::InvalidInput(format!(
             "Bitrate mode {:?} is not supported for encoder {:?}",
             mode, encoder_type
         )))
@@ -279,7 +279,7 @@ pub(super) fn validate_encoder_available(requested: EncoderType, available: bool
             unreachable!("{requested} is not a linked encoder")
         }
     };
-    Err(AppError::InvalidInput(message.into()))
+    Err(MediaError::InvalidInput(message.into()))
 }
 
 pub fn resolve_encoder_name(encoder_type: EncoderType) -> &'static str {

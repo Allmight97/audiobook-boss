@@ -5,6 +5,7 @@ use thiserror::Error;
 #[serde(rename_all = "snake_case")]
 pub enum AppErrorCategory {
     Validation,
+    Conflict,
     Cancellation,
     Toolchain,
     Processing,
@@ -18,10 +19,12 @@ pub enum AppErrorCategory {
 pub enum AppErrorCode {
     FileValidationFailed,
     InvalidInput,
+    StaleIntent,
     IoError,
     FfmpegError,
     TempDirectoryCreationFailed,
     ResourceCleanupFailed,
+    SecureStorageFailed,
     InternalError,
     ImageProcessingError,
     ProcessingCancelled,
@@ -37,7 +40,7 @@ pub struct AppErrorEnvelope {
 }
 
 #[derive(Error, Debug)]
-pub enum AppError {
+pub enum MediaError {
     #[error("File validation failed: {0}")]
     FileValidation(String),
 
@@ -64,17 +67,11 @@ pub enum AppError {
 
     #[error("{0}")]
     Cancellation(String),
-
-    #[error("Operation failed: ABB is closing.")]
-    Closing,
-
-    #[error("ABB is already running: another copy is using {}", .0.display())]
-    AlreadyRunning(std::path::PathBuf),
 }
 
-pub type Result<T> = std::result::Result<T, AppError>;
+pub type Result<T> = std::result::Result<T, MediaError>;
 
-impl AppError {
+impl MediaError {
     pub fn cancelled() -> Self {
         Self::Cancellation("Processing was cancelled".to_string())
     }
@@ -85,10 +82,12 @@ impl AppErrorCode {
         match self {
             Self::FileValidationFailed => "file_validation_failed",
             Self::InvalidInput => "invalid_input",
+            Self::StaleIntent => "stale_intent",
             Self::IoError => "io_error",
             Self::FfmpegError => "ffmpeg_error",
             Self::TempDirectoryCreationFailed => "temp_directory_creation_failed",
             Self::ResourceCleanupFailed => "resource_cleanup_failed",
+            Self::SecureStorageFailed => "secure_storage_failed",
             Self::InternalError => "internal_error",
             Self::ImageProcessingError => "image_processing_error",
             Self::ProcessingCancelled => "processing_cancelled",
@@ -100,6 +99,7 @@ impl AppErrorCategory {
     pub(crate) fn log_label(self) -> &'static str {
         match self {
             Self::Validation => "validation",
+            Self::Conflict => "conflict",
             Self::Cancellation => "cancellation",
             Self::Toolchain => "toolchain",
             Self::Processing => "processing",
@@ -110,70 +110,64 @@ impl AppErrorCategory {
     }
 }
 
-impl From<AppError> for AppErrorEnvelope {
-    fn from(error: AppError) -> Self {
+impl From<MediaError> for AppErrorEnvelope {
+    fn from(error: MediaError) -> Self {
         Self::from(&error)
     }
 }
 
-impl From<&AppError> for AppErrorEnvelope {
-    fn from(error: &AppError) -> Self {
+impl From<&MediaError> for AppErrorEnvelope {
+    fn from(error: &MediaError) -> Self {
         match error {
-            AppError::FileValidation(message) => Self::new(
+            MediaError::FileValidation(message) => Self::new(
                 AppErrorCode::FileValidationFailed,
                 AppErrorCategory::Validation,
                 format!("File validation failed: {message}"),
                 None,
             ),
-            AppError::InvalidInput(message) => Self::new(
+            MediaError::InvalidInput(message) => Self::new(
                 AppErrorCode::InvalidInput,
                 AppErrorCategory::Validation,
                 format!("Invalid input: {message}"),
                 None,
             ),
-            AppError::Io(error) => Self::new(
+            MediaError::Io(error) => Self::new(
                 AppErrorCode::IoError,
                 AppErrorCategory::Io,
                 format!("IO operation failed: {}", error),
                 Some(error.to_string()),
             ),
-            AppError::Ffmpeg(error) => Self::new(
+            MediaError::Ffmpeg(error) => Self::new(
                 AppErrorCode::FfmpegError,
                 AppErrorCategory::Toolchain,
                 format!("FFmpeg error: {}", error),
                 Some(error.to_string()),
             ),
-            AppError::TempDirectoryCreation(message) => Self::new(
+            MediaError::TempDirectoryCreation(message) => Self::new(
                 AppErrorCode::TempDirectoryCreationFailed,
                 AppErrorCategory::Resource,
                 format!("Temporary directory creation failed: {message}"),
                 None,
             ),
-            AppError::ResourceCleanup(message) => Self::new(
+            MediaError::ResourceCleanup(message) => Self::new(
                 AppErrorCode::ResourceCleanupFailed,
                 AppErrorCategory::Resource,
                 format!("Resource cleanup failed: {message}"),
                 None,
             ),
-            AppError::General(message) => Self::new(
+            MediaError::General(message) => Self::new(
                 AppErrorCode::InternalError,
                 AppErrorCategory::Internal,
                 format!("Operation failed: {message}"),
                 None,
             ),
-            AppError::Closing | AppError::AlreadyRunning(_) => Self::new(
-                AppErrorCode::InternalError,
-                AppErrorCategory::Internal,
-                error.to_string(),
-                None,
-            ),
-            AppError::ImageProcessing(message) => Self::new(
+            MediaError::ImageProcessing(message) => Self::new(
                 AppErrorCode::ImageProcessingError,
                 AppErrorCategory::Processing,
                 format!("Image processing error: {message}"),
                 None,
             ),
-            AppError::Cancellation(message) => Self::new(
+            MediaError::Cancellation(message) => Self::new(
                 AppErrorCode::ProcessingCancelled,
                 AppErrorCategory::Cancellation,
                 message.clone(),
@@ -221,7 +215,7 @@ pub fn sanitize_path_str_for_display(path: &str) -> String {
     sanitize_path_for_display(Path::new(path))
 }
 
-impl specta::Type for AppError {
+impl specta::Type for MediaError {
     fn definition(types: &mut specta::Types) -> specta::datatype::DataType {
         <String as specta::Type>::definition(types)
     }

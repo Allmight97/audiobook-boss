@@ -6,7 +6,7 @@ use abb_engine::{DiscardEvents, Engine, EngineConfig};
 use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
 use tauri::{App, Manager, Url};
 
-use super::{import_held, open, HeldFiles};
+use super::{collect_launch_paths, import_held, open, open_launch_args, HeldFiles};
 
 struct Fixture {
     root: PathBuf,
@@ -86,5 +86,32 @@ fn a_file_opened_before_the_engine_starts_reaches_the_session() {
     let engine = start_engine(&fixture.root);
     import_held(fixture.app.handle(), &engine);
 
+    assert_import_reached(&engine);
+}
+
+#[test]
+fn launch_args_extract_plain_paths_and_file_urls_while_skipping_flags() {
+    let fixture = fixture("launch-args");
+    let plain = fixture.root.join("chapter1.m4b");
+    let url = unsupported_file(&fixture.root);
+    let dash_named = fixture.root.join("-odd.m4b");
+    let paths = collect_launch_paths([
+        std::ffi::OsString::from("--flag"),
+        plain.clone().into_os_string(),
+        std::ffi::OsString::from(url.as_str()),
+        std::ffi::OsString::from("--"),
+        dash_named.clone().into_os_string(),
+    ]);
+    assert_eq!(
+        paths,
+        vec![plain, url.to_file_path().expect("file path"), dash_named]
+    );
+
+    open_launch_args(
+        fixture.app.handle(),
+        [std::ffi::OsString::from(url.as_str())],
+    );
+    let engine = start_engine(&fixture.root);
+    import_held(fixture.app.handle(), &engine);
     assert_import_reached(&engine);
 }

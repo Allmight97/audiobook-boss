@@ -6,7 +6,6 @@ use abb_media_pipeline::audio::{
     apply_chapter_plans, resolve_title_audio, AudioFile, AudioIntent, AudioPlanField, FileListInfo,
     TitleAudioPlan, TitleAudioRequest,
 };
-use abb_media_pipeline::errors::AppError;
 use abb_media_pipeline::metadata::ChapterPlan;
 use abb_media_pipeline::processing::AudioHandling;
 
@@ -38,7 +37,7 @@ pub(crate) fn chapter_plans_for(
     sources: &[AudioFile],
 ) -> Result<HashMap<String, ChapterPlan>, String> {
     FileListInfo::check_cue_chapters(sources).map_err(|error| match error {
-        AppError::InvalidInput(message) => message,
+        abb_media_pipeline::errors::MediaError::InvalidInput(message) => message,
         other => other.to_string(),
     })?;
     Ok(sources

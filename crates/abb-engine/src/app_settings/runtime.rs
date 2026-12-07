@@ -10,8 +10,8 @@ use super::{
     SettingsRecovery, StartupBehavior,
 };
 use crate::ManagedJobRegistry;
+use crate::{AppError, AppErrorEnvelope};
 use abb_media_pipeline::audio::AacDecoder;
-use abb_media_pipeline::errors::{AppError, AppErrorEnvelope};
 use abb_media_pipeline::power::PowerManager;
 use abb_media_pipeline::processing::{JobRegistry, MaxConcurrentJobsCapabilities};
 
@@ -58,6 +58,7 @@ pub struct SettingsSnapshot {
     #[serde(skip)]
     pub(crate) applied_edits: EditStamp,
     pub recovery: Option<SettingsRecovery>,
+    pub keep_awake_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -178,7 +179,7 @@ impl State {
         &mut self,
         set_aside_first: bool,
         kept: Option<String>,
-        saved: abb_media_pipeline::errors::Result<()>,
+        saved: crate::Result<()>,
     ) {
         let kept_aside = kept.is_some();
         let kept = kept.or_else(|| self.persistence.kept());
@@ -206,6 +207,12 @@ fn startup_defaults(settings: &AppSettings) -> PinnedDefaults {
         (StartupBehavior::PinnedDefaults, Some(pinned)) => pinned.clone(),
         _ => settings.launch(),
     }
+}
+
+fn not_read(error: &std::io::Error) -> AppError {
+    AppError::General(format!(
+        "ABB couldn't read settings.toml, so it kept the file in place and used defaults: {error}"
+    ))
 }
 
 fn not_kept(error: &std::io::Error) -> AppError {
@@ -249,11 +256,18 @@ impl SettingsRuntime {
             reset,
             set_aside_as: None,
         };
-        match loaded.set_aside {
-            Some(Ok(kept)) => recovery.set_aside_as = kept,
-            Some(Err(error)) => {
+        match loaded.issue {
+            Some(storage::LoadIssue::CorruptSetAside(Ok(kept))) => recovery.set_aside_as = kept,
+            Some(storage::LoadIssue::CorruptSetAside(Err(error))) => {
                 state.persistence = Persistence::Pending {
                     error: Some(AppErrorEnvelope::from(&not_kept(&error))),
+                    set_aside_first: true,
+                    kept: None,
+                };
+            }
+            Some(storage::LoadIssue::ReadFailed(error)) => {
+                state.persistence = Persistence::Pending {
+                    error: Some(AppErrorEnvelope::from(&not_read(&error))),
                     set_aside_first: true,
                     kept: None,
                 };
@@ -320,7 +334,14 @@ impl SettingsRuntime {
             startup_defaults: startup_defaults(&state.accepted),
             applied_edits: state.applied,
             recovery: state.recovery.clone(),
+            keep_awake_warning: self.inner.power.hold_error(),
         }
+    }
+
+    pub(crate) async fn bump_and_snapshot(&self) -> SettingsSnapshot {
+        let mut state = self.inner.state.lock().await;
+        state.revision += 1;
+        self.snapshot_of(&state)
     }
 
     pub(crate) fn begin(
@@ -598,7 +619,7 @@ impl SettingsRuntime {
         let requested = preference.requested_value(JobRegistry::default_max());
         let effective = match self.inner.jobs.update_max_concurrent(requested) {
             Ok(effective) => effective,
-            Err(error) => return rejected(&error),
+            Err(error) => return rejected(&AppError::from(error)),
         };
         let accepted = preference.accepted(effective);
         self.accept(

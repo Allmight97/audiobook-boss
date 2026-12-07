@@ -1,6 +1,6 @@
 use super::support::encoders::native_encoder_settings;
 use crate::audio::{AacDecoder, AudioIntent, OutputAudio, SampleRateConfig, TitleAudioRequest};
-use crate::errors::AppError;
+use crate::errors::MediaError;
 use crate::power::PowerManager;
 use crate::processing::run::{
     inspect_processing_plan, preflight_title_outputs, process_inspected_with_options, ExportTitle,
@@ -113,7 +113,7 @@ async fn a_cancel_during_the_encode_reports_one_cancelled_event_after_the_staged
     };
 
     assert!(
-        matches!(result, Err(AppError::Cancellation(_))),
+        matches!(result, Err(MediaError::Cancellation(_))),
         "a run whose only title was cancelled ends as a cancellation: {result:?}"
     );
     assert_eq!(

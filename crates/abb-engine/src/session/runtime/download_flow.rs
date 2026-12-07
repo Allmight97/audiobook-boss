@@ -10,8 +10,8 @@ use crate::remote_source::{
 use crate::session::output::OutputPlan;
 use crate::session::state::SessionState;
 use crate::work_runtime::OperationSnapshot;
+use crate::{AppError, AppErrorEnvelope};
 use abb_media_pipeline::audio;
-use abb_media_pipeline::errors::{AppError, AppErrorEnvelope};
 use abb_media_pipeline::output_artifact::{
     publish_supplemental_pdf, SupplementalOutputAssetCommitRequest, SupplementalProcessingAsset,
 };
@@ -79,12 +79,12 @@ impl Session {
         );
         let saved = blocking(move || {
             let destination = plan.pdf_destination(&title)?;
-            publish_supplemental_pdf(
+            Ok(publish_supplemental_pdf(
                 &records,
                 &destination.output_root,
                 SupplementalOutputAssetCommitRequest::new(&source, destination.path)
                     .with_expected_identity(size_bytes, &sha256),
-            )
+            )?)
         })
         .await;
         match saved {
@@ -292,7 +292,7 @@ fn analyze_acquired_title(
     title_id: &str,
     paths: &[PathBuf],
     aac_decoder: abb_media_pipeline::audio::AacDecoder,
-) -> abb_media_pipeline::errors::Result<Vec<abb_media_pipeline::audio::AudioFile>> {
+) -> crate::Result<Vec<abb_media_pipeline::audio::AudioFile>> {
     let discovery = audio::discover_audio_import_paths(paths);
     if let Some((_, error)) = discovery.skipped.into_iter().next() {
         return Err(AppError::FileValidation(format!(
