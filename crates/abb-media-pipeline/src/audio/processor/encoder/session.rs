@@ -23,7 +23,7 @@ impl Backend {
     pub fn format(&self) -> SampleFormat {
         match self {
             Self::Ffmpeg(e) => e.format(),
-            Self::Faac(_) => SampleFormat::F32_PLANAR,
+            Self::Faac(_) => SampleFormat::F32,
         }
     }
     pub fn channel_layout(&self) -> Result<ChannelLayout> {

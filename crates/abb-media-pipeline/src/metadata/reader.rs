@@ -19,6 +19,12 @@ pub fn read_metadata<P: AsRef<Path>>(file_path: P) -> Result<AudiobookMetadata> 
 
     super::journal::recover_if_present(path)?;
 
+    if mp4::looks_like_mp4_family_file(path)? {
+        let mut metadata = mp4::read_metadata(path)?;
+        metadata.cover_art = normalize_cover_art(metadata.cover_art);
+        return Ok(metadata);
+    }
+
     let ictx = crate::metadata::open_input(path)?;
 
     if Container::of_input(&ictx).is_mp4_family() {

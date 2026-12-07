@@ -1,9 +1,7 @@
 use super::super::ilst::TITLE_ATOM;
 use super::*;
-use crate::metadata::verify::verify_streaming_mp4;
-use abb_test_fixtures::media::{assert_ffprobe_tag, ffmpeg, ffprobe_format_tags};
 use std::io::Write;
-use tempfile::{NamedTempFile, TempDir};
+use tempfile::NamedTempFile;
 
 fn make_stco_moov(chunk_offset: u32, title: &str, quicktime_meta: bool) -> Vec<u8> {
     let mut stco_body = vec![0, 0, 0, 0];
@@ -86,14 +84,12 @@ fn moov_at_eof_grows_and_shrinks_without_moving_mdat() {
     let grow_stats = write_tag_with_stats(tmp.path(), &grow_tag).expect("grow at eof");
     assert_eq!(grow_stats.layout_before, "moov_end");
     assert_eq!(grow_stats.layout_after, "moov_end");
-    assert!(!grow_stats.mdat_shifted);
     assert_eq!(read_mdat_bytes(tmp.path()), b"AUDIO-PAYLOAD");
     assert_eq!(read_stco_first_offset(tmp.path()), mdat_chunk_off);
 
     let mut shrink_tag = Mp4Tag::default();
     shrink_tag.set_fourcc_utf8(TITLE_ATOM, "X");
-    let shrink_stats = write_tag_with_stats(tmp.path(), &shrink_tag).expect("shrink at eof");
-    assert!(!shrink_stats.mdat_shifted);
+    let _shrink_stats = write_tag_with_stats(tmp.path(), &shrink_tag).expect("shrink at eof");
     assert_eq!(
         read_tag(tmp.path())
             .expect("read")
@@ -116,10 +112,7 @@ fn absorb_into_free_covers_exact_surplus_and_falls_back_on_sub8_gap() {
     let tmp_surplus = write_temp(&bytes);
     let mut fits_with_free = Mp4Tag::default();
     fits_with_free.set_fourcc_utf8(TITLE_ATOM, "MediumTitle");
-    let plan = plan_mp4_patch_for_tag(tmp_surplus.path(), &fits_with_free).expect("plan");
-    let Mp4PatchPlan::Surgical(patch) = plan else {
-        panic!("expected surgical absorb");
-    };
+    let patch = plan_mp4_patch_for_tag(tmp_surplus.path(), &fits_with_free).expect("plan");
     assert_eq!(patch.layout_before, "moov_front");
     assert_eq!(patch.layout_after, "moov_front");
     write_tag_with_stats(tmp_surplus.path(), &fits_with_free).expect("write");
@@ -137,7 +130,6 @@ fn absorb_into_free_covers_exact_surplus_and_falls_back_on_sub8_gap() {
     let tmp_exact = write_temp(&bytes);
     let exact_stats = write_tag_with_stats(tmp_exact.path(), &exact_tag).expect("exact absorb");
     assert_eq!(exact_stats.layout_after, "moov_front");
-    assert!(!exact_stats.mdat_shifted);
 
     let sub8_title: String = "B".repeat(exact_title_len - 3);
     let mut sub8_tag = Mp4Tag::default();
@@ -146,7 +138,6 @@ fn absorb_into_free_covers_exact_surplus_and_falls_back_on_sub8_gap() {
     let sub8_stats = write_tag_with_stats(tmp_sub8.path(), &sub8_tag).expect("relocate");
     assert_eq!(sub8_stats.layout_before, "moov_front");
     assert_eq!(sub8_stats.layout_after, "moov_end");
-    assert!(!sub8_stats.mdat_shifted);
     assert_eq!(read_mdat_bytes(tmp_sub8.path()), b"AUDIO-PAYLOAD");
     assert_eq!(read_stco_first_offset(tmp_sub8.path()), mdat_payload_offset);
 }
@@ -168,7 +159,6 @@ fn relocates_faststart_moov_with_explicit_zero_mdat_then_edits_at_eof() {
     let stats1 = write_tag_with_stats(tmp.path(), &bigger).expect("relocate");
     assert_eq!(stats1.layout_before, "moov_front");
     assert_eq!(stats1.layout_after, "moov_end");
-    assert!(!stats1.mdat_shifted);
     assert_eq!(read_mdat_bytes(tmp.path()), b"QT-OPEN-ENDED-AUDIO");
     assert_eq!(read_stco_first_offset(tmp.path()), mdat_off);
 
@@ -177,7 +167,6 @@ fn relocates_faststart_moov_with_explicit_zero_mdat_then_edits_at_eof() {
     let stats2 = write_tag_with_stats(tmp.path(), &second).expect("eof edit");
     assert_eq!(stats2.layout_before, "moov_end");
     assert_eq!(stats2.layout_after, "moov_end");
-    assert!(!stats2.mdat_shifted);
     assert_eq!(
         read_tag(tmp.path())
             .expect("read")
@@ -215,30 +204,14 @@ fn fragmented_mp4_refuses_overflowing_shift_and_allows_in_place_free_fit() {
     let mut small = Mp4Tag::default();
     small.set_fourcc_utf8(TITLE_ATOM, "Slightly Longer");
     let stats = write_tag_with_stats(padded.path(), &small).expect("fits in free");
-    assert!(!stats.mdat_shifted);
+    assert_eq!(stats.layout_after, "moov_front");
     assert_eq!(read_mdat_bytes(padded.path()), b"FRAG-AUDIO");
 }
 
 #[test]
-fn stabilize_shifted_moov_adds_eight_bytes_for_upgraded_open_ended_mdat_over_4gib() {
+fn refuses_in_place_relocation_when_open_ended_final_box_exceeds_4gib() {
     let ftyp = encode_box(*b"ftyp", b"isom\0\0\0\0");
-    let mut co64_body = vec![0, 0, 0, 0];
-    co64_body.extend_from_slice(&2u32.to_be_bytes());
-    let early_offset = 100u64;
-    let mdat_header_offset = u64::from(u32::MAX) - 100;
-    let mdat_payload_offset = mdat_header_offset + 8;
-    co64_body.extend_from_slice(&early_offset.to_be_bytes());
-    co64_body.extend_from_slice(&mdat_payload_offset.to_be_bytes());
-    let co64 = encode_box(*b"co64", &co64_body);
-    let stbl = encode_box(*b"stbl", &co64);
-    let minf = encode_box(*b"minf", &stbl);
-    let mdia = encode_box(*b"mdia", &minf);
-    let trak = encode_box(*b"trak", &mdia);
-    let mut tag = Mp4Tag::default();
-    tag.set_fourcc_utf8(TITLE_ATOM, "Before");
-    let meta = build_fresh_udta_with_ilst(&tag.encode_ilst());
-    let old_moov_bytes = encode_box(*b"moov", &[trak.clone(), meta].concat());
-
+    let old_moov_bytes = make_stco_moov(100, "Before", false);
     let moov_offset = ftyp.len() as u64;
     let old_moov = BoxHeader {
         fourcc: *b"moov",
@@ -254,106 +227,25 @@ fn stabilize_shifted_moov_adds_eight_bytes_for_upgraded_open_ended_mdat_over_4gi
         header_len: 8,
         explicit_zero_size: true,
     };
-
-    tag.set_fourcc_utf8(TITLE_ATOM, "Much Longer Streaming Shift Title");
+    let mut tag = Mp4Tag::default();
+    tag.set_fourcc_utf8(TITLE_ATOM, "Much Longer Title That Cannot Fit In Place");
     let updated_content =
         rebuild_moov_with_ilst(&old_moov_bytes[8..], &tag.encode_ilst()).expect("rebuild");
-    let stabilized = stabilize_shifted_moov(
-        &[
-            BoxHeader {
-                fourcc: *b"ftyp",
-                offset: 0,
-                size: ftyp.len() as u64,
-                header_len: 8,
-                explicit_zero_size: false,
-            },
-            old_moov,
-            open_ended_mdat,
-        ],
-        1,
-        &updated_content,
-    )
-    .expect("stabilize");
-
-    let delta = i128::from(stabilized.len() as u64) - i128::from(old_moov.size);
-    let moov_children = parse_child_slices(&stabilized[8..]).expect("moov children");
-    let trak_body = moov_children[0].content(&stabilized[8..]);
-    let mdia_c = parse_child_slices(trak_body).expect("mdia");
-    let minf_c = parse_child_slices(mdia_c[0].content(trak_body)).expect("minf");
-    let stbl_c = parse_child_slices(minf_c[0].content(mdia_c[0].content(trak_body))).expect("stbl");
-    let co64_c =
-        parse_child_slices(stbl_c[0].content(minf_c[0].content(mdia_c[0].content(trak_body))))
-            .expect("co64");
-    let body =
-        co64_c[0].content(stbl_c[0].content(minf_c[0].content(mdia_c[0].content(trak_body))));
-    let shifted_early = u64::from_be_bytes(body[8..16].try_into().expect("8"));
-    let shifted_mdat = u64::from_be_bytes(body[16..24].try_into().expect("8"));
-    assert_eq!(shifted_early, early_offset);
-    assert_eq!(
-        i128::from(shifted_mdat),
-        i128::from(mdat_payload_offset) + delta + 8
-    );
-}
-
-#[test]
-fn streaming_shift_preserves_decodable_aac_packets_and_passes_verify_streaming_mp4() {
-    let dir = TempDir::new().expect("temp dir");
-    let original = dir.path().join("original-faststart.m4b");
-    ffmpeg([
-        "-v",
-        "error",
-        "-f",
-        "lavfi",
-        "-i",
-        "sine=frequency=440:sample_rate=44100:duration=0.4",
-        "-c:a",
-        "aac",
-        "-movflags",
-        "+faststart",
-        "-f",
-        "mp4",
-        original.to_str().expect("utf8 path"),
-    ]);
-    let copy = dir.path().join("streamed.m4b");
-    std::fs::copy(&original, &copy).expect("copy");
-
-    let mut file = File::open(&copy).expect("open");
-    let file_len = file.seek(SeekFrom::End(0)).expect("len");
-    let boxes = scan_top_level_strict(&mut file, file_len).expect("scan");
-    let moov_idx = boxes
-        .iter()
-        .position(|item| &item.fourcc == b"moov")
-        .expect("moov");
-    assert_eq!(layout_name(&boxes, moov_idx), "moov_front");
-    let old_moov_content = read_box_bytes(&mut file, &boxes[moov_idx]).expect("moov bytes");
-    drop(file);
-
-    let mut tag = read_tag(&copy).expect("read tag");
-    tag.set_fourcc_utf8(
-        TITLE_ATOM,
-        "Streaming Shift Title That Expands Moov Before Mdat",
-    );
-    let updated_content =
-        rebuild_moov_with_ilst(&old_moov_content, &tag.encode_ilst()).expect("rebuild");
-    let plan = StreamingPlan {
-        moov_idx,
-        base_moov_content: updated_content,
-        boxes,
-        file_len,
-        layout_before: "moov_front",
-    };
-
-    let stats = execute_streaming_shift(&copy, &plan).expect("streaming shift");
-    assert!(stats.mdat_shifted);
-    let src_sha = stats.streamed_source_mdat_sha256.expect("source mdat hash");
-    let verified_bytes = verify_streaming_mp4(&original, &copy, stats.expected_output_len, src_sha)
-        .expect("verify streaming");
-    assert!(verified_bytes > 0);
-    assert_ffprobe_tag(
-        &ffprobe_format_tags(&copy),
-        "title",
-        "Streaming Shift Title That Expands Moov Before Mdat",
-    );
+    let boxes = [
+        BoxHeader {
+            fourcc: *b"ftyp",
+            offset: 0,
+            size: ftyp.len() as u64,
+            header_len: 8,
+            explicit_zero_size: false,
+        },
+        old_moov,
+        open_ended_mdat,
+    ];
+    let file_len = open_ended_mdat.end();
+    let patch = compute_surgical_patch(file_len, &boxes, 1, &old_moov_bytes[8..], &updated_content)
+        .expect("plan check");
+    assert!(patch.is_none());
 }
 
 #[test]

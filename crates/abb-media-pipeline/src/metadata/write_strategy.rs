@@ -4,11 +4,11 @@ use super::journal::{
 };
 use super::mp4::metadata::apply_write_plan;
 use super::mp4::writer::{
-    execute_patch_plan, plan_mp4_patch_for_tag, read_tag_strict, Mp4PatchPlan, WriteTagStats,
+    execute_patch_plan, plan_mp4_patch_for_tag, read_tag_strict, SurgicalPatch, WriteTagStats,
 };
 use super::plan_log::log_write_plan;
 use super::remux;
-use super::verify::{commit_checked_save, verify_streaming_mp4, verify_surgical_mp4};
+use super::verify::{commit_checked_save, verify_surgical_mp4};
 use super::{source_fingerprint, tag_support, validate_source_fingerprint, MetadataWritePlan};
 use crate::diagnostics::{artifact_id, stage, stage_with};
 use crate::errors::{MediaError, Result};
@@ -73,26 +73,24 @@ fn save_mp4_with_strategy(
     apply_write_plan(&mut tag, plan)?;
     let mp4_plan = plan_mp4_patch_for_tag(path, &tag)?;
     if single_link {
-        if let Mp4PatchPlan::Surgical(patch) = &mp4_plan {
-            if let Some(locked_file) = try_lock_for_patch(path)? {
-                drop(saved);
-                let journal_stats = CopyStats {
-                    strategy: "journaled_patch",
-                    fs,
-                    bytes_written: 0,
-                };
-                stage_with("metadata_copy_source", path, || {
-                    Ok(((), journal_stats.log_fields(0)))
-                })?;
-                log_write_plan(plan, "mp4_native", &artifact_id(path));
-                return apply_journaled_patch_locked(
-                    locked_file,
-                    path,
-                    patch,
-                    expected_fingerprint,
-                    before_commit,
-                );
-            }
+        if let Some(locked_file) = try_lock_for_patch(path)? {
+            drop(saved);
+            let journal_stats = CopyStats {
+                strategy: "journaled_patch",
+                fs,
+                bytes_written: 0,
+            };
+            stage_with("metadata_copy_source", path, || {
+                Ok(((), journal_stats.log_fields(0)))
+            })?;
+            log_write_plan(plan, "mp4_native", &artifact_id(path));
+            return apply_journaled_patch_locked(
+                locked_file,
+                path,
+                &mp4_plan,
+                expected_fingerprint,
+                before_commit,
+            );
         }
     }
 
@@ -137,7 +135,7 @@ fn commit_temp_mp4_with_plan(
     saved: SiblingTemp,
     original: &Path,
     plan: &MetadataWritePlan,
-    mp4_plan: &Mp4PatchPlan,
+    mp4_plan: &SurgicalPatch,
     expected_fingerprint: &str,
     before_commit: impl FnOnce(),
 ) -> Result<()> {
@@ -165,23 +163,8 @@ fn verify_and_replace_temp(
 ) -> Result<()> {
     before_commit();
     stage_with("metadata_verify_audio", original, || {
-        let (mode, bytes_read) = if let Some(src_sha) = write_stats.streamed_source_mdat_sha256 {
-            (
-                "mdat_sha256_and_packets",
-                verify_streaming_mp4(
-                    original,
-                    saved.path(),
-                    write_stats.expected_output_len,
-                    src_sha,
-                )?,
-            )
-        } else {
-            (
-                "structural",
-                verify_surgical_mp4(saved.path(), &write_stats.mdat_ranges)?,
-            )
-        };
-        Ok(((), format!("mode={mode} bytes_read={bytes_read}")))
+        let bytes_read = verify_surgical_mp4(saved.path(), &write_stats.mdat_ranges)?;
+        Ok(((), format!("mode=structural bytes_read={bytes_read}")))
     })?;
     let stat = std::fs::metadata(original).map_err(MediaError::Io)?;
     validate_source_fingerprint(&stat, expected_fingerprint)?;

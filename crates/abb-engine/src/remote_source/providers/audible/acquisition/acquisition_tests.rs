@@ -218,19 +218,6 @@ fn item_staged_paths_do_not_use_provider_title_id() {
 }
 
 #[test]
-fn sha256_file_streams_expected_digest() {
-    let root = tempfile::TempDir::new().expect("temp root");
-    let path = root.path().join("book.m4b");
-    let bytes = b"materialized-audio";
-    std::fs::write(&path, bytes).expect("write source");
-
-    assert_eq!(
-        paths::sha256_file(&path).expect("hash file"),
-        abb_media_core::sha256_hex(bytes)
-    );
-}
-
-#[test]
 fn an_encrypted_download_is_refused_because_it_does_not_decode_as_audio() {
     let root = tempfile::TempDir::new().expect("temp root");
     let encrypted = root.path().join("book.aax");

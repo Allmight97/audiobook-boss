@@ -537,31 +537,39 @@ pub(super) fn open_best_audio_decoder(
     let he = matches!(aac_object_type_from_parameters(&params), Some(5 | 29));
     let decode_window =
         super::he_timing::HeDecodeWindow::from_input(&inspect_ctx, he, sbr_delay_owner)?;
-    drop(inspect_ctx);
     let selected_candidate = if decode_window.is_some() {
+        drop(inspect_ctx);
         let candidate = if faad_forced {
             DecoderCandidate::Faad
         } else {
             DecoderCandidate::Default
         };
         probe_decoder_candidate(path, candidate)?;
-        candidate
-    } else {
-        select_decoder_candidate(path, &params, aac_decoder)?
-    };
-
-    let input = if decode_window.is_some() {
         let he_access_units =
             |error| MediaError::General(format!("Cannot open HE-AAC access units: {error}"));
         let mut options = abb_ffmpeg::SecretOptions::default();
         options
             .push("ignore_editlist", "1")
             .map_err(he_access_units)?;
-        Input::open(path, &options).map_err(he_access_units)?.input
+        let input = Input::open(path, &options).map_err(he_access_units)?.input;
+        let params = best_audio_stream(&input, path)?;
+        let decoder = open_audio_decoder_from_parameters(&input, &params, candidate, path)?;
+        let codec_label = derive_codec_label(&params, decoder.profile());
+        return Ok(OpenedAudioInput {
+            input,
+            decoder,
+            stream_index: params.index,
+            time_base: params.time_base,
+            selected_decoder: candidate.selection(),
+            codec_label,
+            codec_id: params.codec,
+            decode_window,
+        });
     } else {
-        open_input_context(path)?
+        select_decoder_candidate(path, &params, aac_decoder)?
     };
-    let params = best_audio_stream(&input, path)?;
+
+    let input = inspect_ctx;
     let decoder = open_audio_decoder_from_parameters(&input, &params, selected_candidate, path)?;
     let codec_label = derive_codec_label(&params, decoder.profile());
 

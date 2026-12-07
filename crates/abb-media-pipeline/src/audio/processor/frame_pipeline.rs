@@ -180,12 +180,12 @@ fn process_decoded_frames(
     let encoder_channel_layout = encoder.channel_layout();
     let encoder_sample_rate = encoder.rate();
 
+    let mut frame = AudioFrame::empty()
+        .map_err(|e| MediaError::General(format!("Decoder receive failed: {e}")))?;
     loop {
         if ctx.context.is_cancelled() {
             return Err(MediaError::cancelled());
         }
-        let mut frame = AudioFrame::empty()
-            .map_err(|e| MediaError::General(format!("Decoder receive failed: {e}")))?;
         match decoder.receive_frame(&mut frame) {
             Ok(Progress::Ready) => {
                 let decoder_matches_encoder = frame.format() == encoder_format
@@ -255,35 +255,18 @@ pub(crate) fn process_input_packets(
     let read_failure = |error| MediaError::General(format!("Input packet read failed: {error}"));
     let mut packet = Packet::new().map_err(read_failure)?;
     while ictx.read_packet(&mut packet).map_err(read_failure)? {
-        let stream_index = packet.stream_index();
-        if log::log_enabled!(log::Level::Debug) {
-            log::debug!("Processing packet from stream {}", stream_index);
-        }
         if ctx.context.is_cancelled() {
-            if log::log_enabled!(log::Level::Warn) {
-                log::warn!("Processing was cancelled during packet processing");
-            }
+            log::warn!("Processing was cancelled during packet processing");
             return Err(MediaError::cancelled());
         }
-        if stream_index != ctx.current_stream_index {
-            log::debug!(
-                "Skipping packet from stream {} (expecting {})",
-                stream_index,
-                ctx.current_stream_index
-            );
+        if packet.stream_index() != ctx.current_stream_index {
             continue;
         }
-
         packet_count += 1;
-        if packet_count % 100 == 0 && log::log_enabled!(log::Level::Debug) {
-            log::debug!("Processed {} packets so far", packet_count);
-        }
-
         if let Some(window) = decode_window {
             window.apply(&mut packet, decoder.packet_time_base())?;
         }
         send_packet_to_decoder(decoder, &packet, packet_count)?;
-
         final_action =
             process_packet_frames(decoder, encoder, resampler, ctx, accumulator, packet_count)?;
         if final_action != PreviewAction::Continue {
@@ -291,21 +274,33 @@ pub(crate) fn process_input_packets(
         }
     }
 
-    if final_action == PreviewAction::Continue {
-        log::debug!("Sending decoder EOF after packet processing");
-        decoder
-            .send_eof()
-            .map_err(|error| MediaError::General(format!("Decoder flush failed: {error}")))?;
-        log::debug!("Draining decoder after EOF");
-        let drain_action = process_decoded_frames(decoder, encoder, resampler, ctx, accumulator)?;
-        if drain_action == PreviewAction::Continue {
-            flush_resampler_tail(resampler, encoder, ctx, accumulator)?;
-        }
-    } else {
-        log::debug!("Skipping decoder drain after preview boundary");
-    }
+    drain_after_packets(final_action, decoder, encoder, resampler, ctx, accumulator)?;
 
     log::info!("✓ Processed {} packets total", packet_count);
+    Ok(())
+}
+
+fn drain_after_packets(
+    final_action: PreviewAction,
+    decoder: &mut super::decoder::AudioDecoder,
+    encoder: &mut super::encoder::EncoderSession,
+    resampler: &mut Resampler,
+    ctx: &mut FramePipelineCtx,
+    accumulator: &mut crate::audio::buffer::SampleAccumulator,
+) -> Result<()> {
+    if final_action != PreviewAction::Continue {
+        log::debug!("Skipping decoder drain after preview boundary");
+        return Ok(());
+    }
+    log::debug!("Sending decoder EOF after packet processing");
+    decoder.send_eof().map_err(|error| {
+        crate::errors::MediaError::General(format!("Decoder flush failed: {error}"))
+    })?;
+    log::debug!("Draining decoder after EOF");
+    let drain_action = process_decoded_frames(decoder, encoder, resampler, ctx, accumulator)?;
+    if drain_action == PreviewAction::Continue {
+        flush_resampler_tail(resampler, encoder, ctx, accumulator)?;
+    }
     Ok(())
 }
 

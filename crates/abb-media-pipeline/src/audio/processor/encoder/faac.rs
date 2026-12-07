@@ -17,7 +17,6 @@ pub(super) struct FaacEncoder {
     pub channels: u32,
     rate_control: faac::faac_rate_control,
     asc: Vec<u8>,
-    pcm: Vec<f32>,
     output: Vec<u8>,
     next_packet: i64,
 }
@@ -72,7 +71,6 @@ impl FaacEncoder {
                 ..Default::default()
             },
             asc: Vec::new(),
-            pcm: Vec::new(),
             output: Vec::new(),
             next_packet: 0,
         };
@@ -163,8 +161,6 @@ impl FaacEncoder {
             ));
         }
         self.output.resize(self.info.max_output_bytes as usize, 0);
-        self.pcm
-            .reserve(self.info.frame_samples as usize * self.channels as usize);
         Ok(())
     }
 
@@ -212,41 +208,31 @@ impl FaacEncoder {
         let mismatch = || {
             MediaError::General("FAAC input does not match its opened PCM configuration.".into())
         };
-        if frame.format() != SampleFormat::F32_PLANAR
+        if frame.format() != SampleFormat::F32
             || frame.rate() != self.rate
             || u32::from(frame.channels()) != self.channels
             || frame.samples() > self.info.frame_samples as usize
         {
             return Err(mismatch());
         }
-        let planes = (0..self.channels as usize)
-            .map(|channel| frame.plane_f32(channel))
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|_| mismatch())?;
-        self.pcm.clear();
-        for sample in 0..frame.samples() {
-            for plane in &planes {
-                self.pcm.push(plane[sample]);
-            }
-        }
-        self.encode_pcm()
+        let samples = frame.packed_f32().map_err(|_| mismatch())?;
+        self.encode_pcm(samples)
     }
 
     pub fn flush(&mut self) -> Result<Option<Packet>> {
-        self.pcm.clear();
-        self.encode_pcm()
+        self.encode_pcm(&[])
     }
 
-    fn encode_pcm(&mut self) -> Result<Option<Packet>> {
+    fn encode_pcm(&mut self, samples: &[f32]) -> Result<Option<Packet>> {
         let mut written = 0;
         check(
-            // SAFETY: `self.pcm` and `self.output` are live buffers passed with their exact lengths;
+            // SAFETY: `samples` and `self.output` are live buffers passed with their exact lengths;
             // `in_samples == 0` is FAAC's documented flush request.
             unsafe {
                 faac::faac_encoder_encode(
                     self.handle.as_ptr(),
-                    self.pcm.as_ptr().cast(),
-                    self.pcm.len() as u32,
+                    samples.as_ptr().cast(),
+                    samples.len() as u32,
                     self.output.as_mut_ptr(),
                     self.output.len() as u32,
                     &mut written,

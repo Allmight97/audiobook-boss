@@ -63,6 +63,33 @@ fn open_source(file: &AudioFile) -> Result<(Input, StreamFacts, Configuration)> 
     Ok((input, stream, configuration))
 }
 
+fn advance_packet_timeline(
+    packet: &Packet,
+    end: i64,
+    frame_duration: &mut Option<i64>,
+) -> Result<i64> {
+    if packet.dts() != Some(end) || packet.pts() != Some(end) || packet.duration() <= 0 {
+        return Err(incompatible(
+            "a source has priming, gaps, or overlapping timestamps",
+        ));
+    }
+    let step = *frame_duration.get_or_insert(packet.duration());
+    let trimmed = !matches!(
+        packet.skip_samples(),
+        Ok(None
+            | Some(abb_ffmpeg::SkipSamples {
+                start: 0,
+                end: 0,
+                ..
+            }))
+    );
+    if step != packet.duration() || trimmed {
+        return Err(incompatible("a source has trimmed or padded audio frames"));
+    }
+    end.checked_add(step)
+        .ok_or_else(|| incompatible("the audio timeline is too long"))
+}
+
 fn visit_packets(
     input: &mut Input,
     stream: &StreamFacts,
@@ -81,27 +108,7 @@ fn visit_packets(
         if packet.stream_index() != stream.index {
             continue;
         }
-        if packet.dts() != Some(end) || packet.pts() != Some(end) || packet.duration() <= 0 {
-            return Err(incompatible(
-                "a source has priming, gaps, or overlapping timestamps",
-            ));
-        }
-        let step = *frame_duration.get_or_insert(packet.duration());
-        let trimmed = !matches!(
-            packet.skip_samples(),
-            Ok(None
-                | Some(abb_ffmpeg::SkipSamples {
-                    start: 0,
-                    end: 0,
-                    ..
-                }))
-        );
-        if step != packet.duration() || trimmed {
-            return Err(incompatible("a source has trimmed or padded audio frames"));
-        }
-        end = end
-            .checked_add(step)
-            .ok_or_else(|| incompatible("the audio timeline is too long"))?;
+        end = advance_packet_timeline(&packet, end, &mut frame_duration)?;
         visit(&mut packet)?;
     }
     if end != duration {

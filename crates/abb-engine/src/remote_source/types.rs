@@ -273,7 +273,6 @@ pub struct MaterializedSourceFile {
     pub path: PathBuf,
     #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
-    pub sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

@@ -1,7 +1,6 @@
 use std::fs;
 use std::path::Path;
 
-use super::paths::sha256_file;
 use super::progress::title_progress;
 use super::TitleAcquisitionCtx;
 use crate::remote_source::MaterializedSourceFile;
@@ -55,7 +54,6 @@ pub(super) fn materialized_file_from_path(
     path: &Path,
 ) -> Result<MaterializedSourceFile> {
     let metadata = fs::metadata(path)?;
-    let sha256 = sha256_file(path)?;
 
     match audio::get_file_list_info(std::slice::from_ref(&path), READABILITY_PROBE_DECODER) {
         Ok(info) if info.valid_count == 1 => {
@@ -65,7 +63,6 @@ pub(super) fn materialized_file_from_path(
                 title_id: title_id.to_string(),
                 path: accepted_file.path.clone(),
                 size_bytes: metadata.len(),
-                sha256,
             })
         }
         Ok(_) => Err(AppError::FileValidation(format!(

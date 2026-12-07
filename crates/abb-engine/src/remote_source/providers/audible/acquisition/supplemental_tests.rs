@@ -35,7 +35,6 @@ fn materialized_source_file(path: std::path::PathBuf) -> MaterializedSourceFile 
         title_id: "B000000001".to_string(),
         path,
         size_bytes: b"audio-bytes".len() as u64,
-        sha256: abb_media_core::sha256_hex(b"audio-bytes"),
     }
 }
 

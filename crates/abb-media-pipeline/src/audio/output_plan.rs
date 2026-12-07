@@ -144,11 +144,9 @@ impl From<TitleAudioError> for MediaError {
     }
 }
 
-pub fn resolve_title_audio(
-    request: &TitleAudioRequest,
+fn source_audio_facts(
     info: &FileListInfo,
-    preview: bool,
-) -> std::result::Result<TitleAudioPlan, TitleAudioError> {
+) -> std::result::Result<(u32, u8, String), TitleAudioError> {
     let first = info
         .files
         .first()
@@ -172,6 +170,15 @@ pub fn resolve_title_audio(
     } else {
         "mixed audio".into()
     };
+    Ok((source_rate, first.channels.unwrap_or(0) as u8, source_codec))
+}
+
+pub fn resolve_title_audio(
+    request: &TitleAudioRequest,
+    info: &FileListInfo,
+    preview: bool,
+) -> std::result::Result<TitleAudioPlan, TitleAudioError> {
+    let (source_rate, channels, source_codec) = source_audio_facts(info)?;
     let format = request.format();
     if preview && request.intent == AudioIntent::Preserve {
         return Err(MediaError::InvalidInput(
@@ -192,7 +199,7 @@ pub fn resolve_title_audio(
                 format,
                 handling: AudioHandling::Preserve,
                 sample_rate: source_rate,
-                channels: first.channels.unwrap_or(0) as u8,
+                channels,
                 source_codec,
                 reason: None,
             });

@@ -1,18 +1,14 @@
 use super::boxes::{
     default_meta_hdlr_box, encode_box, encode_free_header, is_fragmented_moov, meta_header_len,
-    parse_child_slices, read_box_bytes, scan_top_level, scan_top_level_strict,
-    shift_moov_chunk_offsets, BoxHeader, ChildSlice,
+    parse_child_slices, read_box_bytes, scan_top_level, scan_top_level_strict, BoxHeader,
+    ChildSlice,
 };
 use super::ilst::Mp4Tag;
 use crate::errors::{MediaError, Result};
-use crate::file_replace::SiblingTemp;
-use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::Instant;
-
-const STREAM_CHUNK_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ByteEdit {
@@ -30,41 +26,19 @@ pub(crate) struct SurgicalPatch {
     pub(crate) bytes_written: u64,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct StreamingPlan {
-    pub(crate) moov_idx: usize,
-    pub(crate) base_moov_content: Vec<u8>,
-    pub(crate) boxes: Vec<BoxHeader>,
-    pub(crate) file_len: u64,
-    pub(crate) layout_before: &'static str,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) enum Mp4PatchPlan {
-    Surgical(SurgicalPatch),
-    StreamingShift(StreamingPlan),
-}
-
 pub(crate) struct WriteTagStats {
     pub(crate) layout_before: &'static str,
     pub(crate) layout_after: &'static str,
-    pub(crate) mdat_shifted: bool,
     pub(crate) bytes_written: u64,
-    pub(crate) expected_output_len: u64,
     pub(crate) close_ms: u128,
     pub(crate) mdat_ranges: Vec<(u64, u64)>,
-    pub(crate) streamed_source_mdat_sha256: Option<[u8; 32]>,
 }
 
 impl WriteTagStats {
     pub(crate) fn log_fields(&self) -> String {
         format!(
-            "layout_before={} layout_after={} mdat_shifted={} close_ms={} bytes_written={}",
-            self.layout_before,
-            self.layout_after,
-            self.mdat_shifted,
-            self.close_ms,
-            self.bytes_written
+            "layout_before={} layout_after={} mdat_shifted=false close_ms={} bytes_written={}",
+            self.layout_before, self.layout_after, self.close_ms, self.bytes_written
         )
     }
 }
@@ -123,7 +97,7 @@ pub(crate) fn write_tag_with_stats(path: &Path, tag: &Mp4Tag) -> Result<WriteTag
     execute_patch_plan(path, &plan)
 }
 
-pub(crate) fn plan_mp4_patch_for_tag(path: &Path, tag: &Mp4Tag) -> Result<Mp4PatchPlan> {
+pub(crate) fn plan_mp4_patch_for_tag(path: &Path, tag: &Mp4Tag) -> Result<SurgicalPatch> {
     let ilst_box = tag.encode_ilst();
     plan_moov_patch_with(path, |moov_content| {
         rebuild_moov_with_ilst(moov_content, &ilst_box)
@@ -133,7 +107,7 @@ pub(crate) fn plan_mp4_patch_for_tag(path: &Path, tag: &Mp4Tag) -> Result<Mp4Pat
 fn plan_moov_patch_with(
     path: &Path,
     transform: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
-) -> Result<Mp4PatchPlan> {
+) -> Result<SurgicalPatch> {
     let mut file = File::open(path)
         .map_err(|error| MediaError::General(format!("Failed to open MP4: {error}")))?;
     let file_len = file
@@ -149,7 +123,6 @@ fn plan_moov_patch_with(
     let updated_content = transform(&old_moov_content)?;
     drop(file);
 
-    let layout_before = layout_name(&boxes, moov_idx);
     if let Some(patch) = compute_surgical_patch(
         file_len,
         &boxes,
@@ -157,7 +130,7 @@ fn plan_moov_patch_with(
         &old_moov_content,
         &updated_content,
     )? {
-        return Ok(Mp4PatchPlan::Surgical(patch));
+        return Ok(patch);
     }
 
     let is_fragmented =
@@ -169,20 +142,14 @@ fn plan_moov_patch_with(
         ));
     }
 
-    Ok(Mp4PatchPlan::StreamingShift(StreamingPlan {
-        moov_idx,
-        base_moov_content: updated_content,
-        boxes,
-        file_len,
-        layout_before,
-    }))
+    Err(MediaError::FileValidation(
+        "Cannot save metadata in place for an MP4 over 4 GB whose final box has no explicit size. Re-export or remux this title first."
+            .to_string(),
+    ))
 }
 
-pub(crate) fn execute_patch_plan(path: &Path, plan: &Mp4PatchPlan) -> Result<WriteTagStats> {
-    match plan {
-        Mp4PatchPlan::Surgical(patch) => execute_surgical_patch(path, patch),
-        Mp4PatchPlan::StreamingShift(streaming) => execute_streaming_shift(path, streaming),
-    }
+pub(crate) fn execute_patch_plan(path: &Path, patch: &SurgicalPatch) -> Result<WriteTagStats> {
+    execute_surgical_patch(path, patch)
 }
 
 fn compute_surgical_patch(
@@ -361,219 +328,10 @@ fn execute_surgical_patch(path: &Path, patch: &SurgicalPatch) -> Result<WriteTag
     Ok(WriteTagStats {
         layout_before: patch.layout_before,
         layout_after: patch.layout_after,
-        mdat_shifted: false,
         bytes_written: patch.bytes_written,
-        expected_output_len: patch.final_len,
         close_ms,
         mdat_ranges: patch.mdat_ranges.clone(),
-        streamed_source_mdat_sha256: None,
     })
-}
-
-fn box_header_growth(item: &BoxHeader) -> u64 {
-    if item.explicit_zero_size && item.size > u64::from(u32::MAX) {
-        8
-    } else {
-        0
-    }
-}
-
-fn execute_streaming_shift(path: &Path, streaming: &StreamingPlan) -> Result<WriteTagStats> {
-    let stabilized_moov = stabilize_shifted_moov(
-        &streaming.boxes,
-        streaming.moov_idx,
-        &streaming.base_moov_content,
-    )?;
-    let expected_output_len: u64 = streaming
-        .boxes
-        .iter()
-        .enumerate()
-        .map(|(idx, item)| {
-            if idx == streaming.moov_idx {
-                stabilized_moov.len() as u64
-            } else {
-                item.size + box_header_growth(item)
-            }
-        })
-        .sum();
-
-    let mut source = File::open(path).map_err(MediaError::Io)?;
-    let temp = SiblingTemp::beside(path, "mp4", ".tmp").map_err(MediaError::Io)?;
-    let mut writer = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(temp.path())
-        .map_err(MediaError::Io)?;
-    let mut source_hasher = Sha256::new();
-    let mut output_mdat_ranges = Vec::new();
-
-    for (idx, item) in streaming.boxes.iter().enumerate() {
-        if idx == streaming.moov_idx {
-            writer.write_all(&stabilized_moov).map_err(MediaError::Io)?;
-            continue;
-        }
-        if let Some(range) = stream_single_box(
-            &mut source,
-            &mut writer,
-            item,
-            streaming.file_len,
-            &mut source_hasher,
-        )? {
-            output_mdat_ranges.push(range);
-        }
-    }
-    let written_len = writer.stream_position().map_err(MediaError::Io)?;
-    drop(writer);
-    drop(source);
-    if written_len != expected_output_len {
-        return Err(MediaError::FileValidation(format!(
-            "Streamed MP4 output length mismatch ({written_len} vs expected {expected_output_len})"
-        )));
-    }
-
-    let timings = temp.commit_timed(path).map_err(MediaError::Io)?;
-    let source_hash: [u8; 32] = source_hasher.finalize().into();
-    Ok(WriteTagStats {
-        layout_before: streaming.layout_before,
-        layout_after: streaming.layout_before,
-        mdat_shifted: true,
-        bytes_written: expected_output_len,
-        expected_output_len,
-        close_ms: timings.sync_ms + timings.chmod_ms + timings.rename_ms,
-        mdat_ranges: output_mdat_ranges,
-        streamed_source_mdat_sha256: Some(source_hash),
-    })
-}
-
-fn stream_single_box(
-    source: &mut File,
-    writer: &mut File,
-    item: &BoxHeader,
-    file_len: u64,
-    source_hasher: &mut Sha256,
-) -> Result<Option<(u64, u64)>> {
-    let is_mdat = &item.fourcc == b"mdat";
-    if item.explicit_zero_size {
-        write_explicit_box_copy(source, writer, item, file_len, source_hasher)
-    } else if is_mdat {
-        copy_range(source, writer, item.offset, item.content_offset(), None)?;
-        let start = writer.stream_position().map_err(MediaError::Io)?;
-        copy_range(
-            source,
-            writer,
-            item.content_offset(),
-            item.end(),
-            Some(source_hasher),
-        )?;
-        let end = writer.stream_position().map_err(MediaError::Io)?;
-        Ok(Some((start, end)))
-    } else {
-        copy_range(source, writer, item.offset, item.end(), None)?;
-        Ok(None)
-    }
-}
-
-fn write_explicit_box_copy(
-    source: &mut File,
-    writer: &mut File,
-    last_box: &BoxHeader,
-    file_len: u64,
-    source_hasher: &mut Sha256,
-) -> Result<Option<(u64, u64)>> {
-    let actual_size = file_len.saturating_sub(last_box.offset);
-    if box_header_growth(last_box) == 0 {
-        writer
-            .write_all(&(actual_size as u32).to_be_bytes())
-            .map_err(MediaError::Io)?;
-        writer.write_all(&last_box.fourcc).map_err(MediaError::Io)?;
-    } else {
-        let payload_len = file_len.saturating_sub(last_box.content_offset());
-        writer
-            .write_all(&1u32.to_be_bytes())
-            .map_err(MediaError::Io)?;
-        writer.write_all(&last_box.fourcc).map_err(MediaError::Io)?;
-        writer
-            .write_all(&(16 + payload_len).to_be_bytes())
-            .map_err(MediaError::Io)?;
-    }
-    let is_mdat = &last_box.fourcc == b"mdat";
-    let start = writer.stream_position().map_err(MediaError::Io)?;
-    copy_range(
-        source,
-        writer,
-        last_box.content_offset(),
-        file_len,
-        is_mdat.then_some(source_hasher),
-    )?;
-    let end = writer.stream_position().map_err(MediaError::Io)?;
-    Ok(is_mdat.then_some((start, end)))
-}
-
-fn stabilize_shifted_moov(
-    boxes: &[BoxHeader],
-    moov_idx: usize,
-    base_moov_content: &[u8],
-) -> Result<Vec<u8>> {
-    let old_moov = boxes[moov_idx];
-    let header_growth_shifts: Vec<(u64, i128)> = boxes[moov_idx + 1..]
-        .iter()
-        .filter_map(|item| {
-            let growth = box_header_growth(item);
-            (growth > 0).then_some((item.content_offset(), i128::from(growth)))
-        })
-        .collect();
-    let mut candidate_box = encode_box(*b"moov", base_moov_content);
-    for _ in 0..16 {
-        let delta = i128::from(candidate_box.len() as u64) - i128::from(old_moov.size);
-        let mut shifts = Vec::with_capacity(1 + header_growth_shifts.len());
-        shifts.push((old_moov.end(), delta));
-        shifts.extend_from_slice(&header_growth_shifts);
-        let shifted = shift_moov_chunk_offsets(base_moov_content, &shifts)?;
-        let next_box = encode_box(*b"moov", &shifted);
-        if next_box.len() == candidate_box.len() {
-            return Ok(next_box);
-        }
-        candidate_box = next_box;
-    }
-    Err(MediaError::FileValidation(
-        "Failed to converge shifted MP4 chunk offsets".to_string(),
-    ))
-}
-
-fn copy_range(
-    source: &mut File,
-    writer: &mut File,
-    start: u64,
-    end: u64,
-    mut source_hasher: Option<&mut Sha256>,
-) -> Result<()> {
-    if start >= end {
-        return Ok(());
-    }
-    source
-        .seek(SeekFrom::Start(start))
-        .map_err(MediaError::Io)?;
-    let mut buf = vec![0u8; STREAM_CHUNK_BYTES];
-    let mut remaining = end - start;
-    while remaining > 0 {
-        let want = usize::try_from(remaining.min(buf.len() as u64)).unwrap_or(buf.len());
-        let read = match source.read(&mut buf[..want]) {
-            Ok(0) => {
-                return Err(MediaError::General(
-                    "Unexpected EOF while streaming MP4 data".to_string(),
-                ));
-            }
-            Ok(n) => n,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(MediaError::Io(error)),
-        };
-        if let Some(hasher) = source_hasher.as_deref_mut() {
-            hasher.update(&buf[..read]);
-        }
-        writer.write_all(&buf[..read]).map_err(MediaError::Io)?;
-        remaining -= read as u64;
-    }
-    Ok(())
 }
 
 pub(crate) fn layout_name(boxes: &[BoxHeader], moov_idx: usize) -> &'static str {
