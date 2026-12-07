@@ -1,9 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use abb_media_pipeline::metadata::{
-    AlbumSortPatchOp, AudiobookMetadata, MetadataIntentPatch, PatchOp,
-};
+use abb_media_pipeline::metadata::{AudiobookMetadata, MetadataIntentPatch, PatchOp};
 
 #[derive(Debug)]
 pub(crate) struct ReadTicket {
@@ -118,8 +116,8 @@ impl TagCache {
             .as_ref()
             .and_then(|p| p.patch.album_sort.as_ref())
         {
-            Some(AlbumSortPatchOp::Set(value)) => Some(value.as_str()),
-            Some(AlbumSortPatchOp::Clear) => None,
+            Some(PatchOp::Set(value)) => Some(value.as_str()),
+            Some(PatchOp::Clear) => None,
             None => entry
                 .known
                 .as_ref()

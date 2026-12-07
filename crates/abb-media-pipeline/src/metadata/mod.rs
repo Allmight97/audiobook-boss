@@ -34,8 +34,8 @@ pub(crate) use abb_metadata_core::MetadataWritePlan;
 pub use abb_metadata_core::{
     compute_album_sort, normalize_publication_date, processing_album_sort,
     publication_year_from_date, split_series_list, validate_metadata_intent_patch,
-    AlbumSortPatchOp, AudiobookMetadata, MetadataCoreError, MetadataIntentPatch,
-    MetadataIntentValidationField, MetadataIntentValidationResult, NamingMetadata, PatchOp,
+    AudiobookMetadata, MetadataCoreError, MetadataIntentPatch, MetadataIntentValidationField,
+    MetadataIntentValidationResult, NamingMetadata, PatchOp,
 };
 pub use chapter_count::{join_chapters, JoinedSource};
 pub use intent_plan::CoverArtPassthroughPolicy;

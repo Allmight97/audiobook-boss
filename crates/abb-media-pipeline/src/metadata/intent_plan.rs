@@ -94,7 +94,7 @@ fn processing_write_intent(
             .and_then(|(series, title)| {
                 crate::metadata::compute_album_sort(series, effective.series_part.as_deref(), title)
             })
-            .map(crate::metadata::AlbumSortPatchOp::Set);
+            .map(crate::metadata::PatchOp::Set);
     }
     (write_intent != MetadataIntentPatch::default()).then_some(write_intent)
 }

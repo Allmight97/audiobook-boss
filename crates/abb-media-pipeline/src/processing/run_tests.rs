@@ -372,7 +372,7 @@ async fn metadata_source_fixtures(
     root: &std::path::Path,
     workspace: &std::path::Path,
 ) -> Vec<std::path::PathBuf> {
-    use crate::metadata::{save_metadata_intent, AlbumSortPatchOp, MetadataIntentPatch, PatchOp};
+    use crate::metadata::{save_metadata_intent, MetadataIntentPatch, PatchOp};
     let wavs: Vec<_> = ["alpha.wav", "beta.wav"]
         .map(|name| {
             let path = root.join(name);
@@ -399,9 +399,9 @@ async fn metadata_source_fixtures(
                 series: Some(PatchOp::Set("Saga".into())),
                 series_part: Some(PatchOp::Set("2.5".into())),
                 album_sort: Some(if index == 0 {
-                    AlbumSortPatchOp::Set("Stale sort".into())
+                    PatchOp::Set("Stale sort".into())
                 } else {
-                    AlbumSortPatchOp::Clear
+                    PatchOp::Clear
                 }),
                 ..Default::default()
             },

@@ -18,6 +18,7 @@ mod processor;
 mod settings;
 mod settings_capabilities;
 mod settings_encoder;
+mod stream_copy;
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -210,3 +211,4 @@ pub use output_plan::{
 };
 
 pub use output_plan::resolve_title_audio;
+pub use stream_copy::stream_copy_to_mp4;

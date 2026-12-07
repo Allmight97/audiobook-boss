@@ -1,5 +1,5 @@
 use super::*;
-use crate::metadata::{AlbumSortPatchOp, MetadataIntentPatch};
+use crate::metadata::{MetadataIntentPatch, PatchOp};
 
 fn plan_of(metadata: AudiobookMetadata) -> MetadataWritePlan {
     MetadataWritePlan::from_metadata(&metadata)
@@ -202,7 +202,7 @@ fn an_mp3_album_sort_goes_under_the_id3_key_and_drops_the_old_one() {
         }),
         MetadataWritePlan::from_patch(
             &MetadataIntentPatch {
-                album_sort: Some(AlbumSortPatchOp::Set("Requested Sort".to_string())),
+                album_sort: Some(PatchOp::Set("Requested Sort".to_string())),
                 ..Default::default()
             },
             AudiobookMetadata::default(),

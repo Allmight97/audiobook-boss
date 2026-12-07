@@ -9,7 +9,6 @@ pub enum AppError {
     InvalidInput(String),
     StaleIntent(String),
     Io(std::io::Error),
-    Ffmpeg(abb_ffmpeg::Error),
     SecureStorage(String),
     General(String),
     Cancellation(String),
@@ -33,7 +32,6 @@ impl fmt::Display for AppError {
             Self::InvalidInput(message) => write!(f, "Invalid input: {message}"),
             Self::StaleIntent(message) => write!(f, "{message}"),
             Self::Io(error) => write!(f, "IO operation failed: {error}"),
-            Self::Ffmpeg(error) => write!(f, "FFmpeg error: {error}"),
             Self::SecureStorage(message) => write!(f, "Secure storage failed: {message}"),
             Self::General(message) => write!(f, "Operation failed: {message}"),
             Self::Cancellation(message) => write!(f, "{message}"),
@@ -54,7 +52,6 @@ impl std::error::Error for AppError {
         match self {
             Self::Media(error) => Some(error),
             Self::Io(error) => Some(error),
-            Self::Ffmpeg(error) => Some(error),
             _ => None,
         }
     }
@@ -66,7 +63,6 @@ impl From<MediaError> for AppError {
             MediaError::FileValidation(message) => Self::FileValidation(message),
             MediaError::InvalidInput(message) => Self::InvalidInput(message),
             MediaError::Io(error) => Self::Io(error),
-            MediaError::Ffmpeg(error) => Self::Ffmpeg(error),
             MediaError::Cancellation(message) => Self::Cancellation(message),
             other => Self::Media(other),
         }
@@ -76,12 +72,6 @@ impl From<MediaError> for AppError {
 impl From<std::io::Error> for AppError {
     fn from(error: std::io::Error) -> Self {
         Self::Io(error)
-    }
-}
-
-impl From<abb_ffmpeg::Error> for AppError {
-    fn from(error: abb_ffmpeg::Error) -> Self {
-        Self::Ffmpeg(error)
     }
 }
 
@@ -129,12 +119,6 @@ impl From<&AppError> for AppErrorEnvelope {
                 AppErrorCode::IoError,
                 AppErrorCategory::Io,
                 format!("IO operation failed: {error}"),
-                Some(error.to_string()),
-            ),
-            AppError::Ffmpeg(error) => Self::new(
-                AppErrorCode::FfmpegError,
-                AppErrorCategory::Toolchain,
-                format!("FFmpeg error: {error}"),
                 Some(error.to_string()),
             ),
             AppError::SecureStorage(message) => Self::new(

@@ -2,7 +2,7 @@ use super::media_fixtures::{audio_packet_bytes, picture_codecs, picture_payloads
 use crate::audio::{execute_audio_engine, get_file_list_info, AacDecoder, AudioExecutionRequest};
 use crate::metadata::{
     finalize_artifact_metadata, read_audio_cover_thumbnail, read_metadata,
-    remux_preserved_audio_container, save_metadata_intent, AlbumSortPatchOp, AudiobookMetadata,
+    remux_preserved_audio_container, save_metadata_intent, AudiobookMetadata,
     CoverArtPassthroughPolicy, MetadataIntentPatch, PatchOp,
 };
 use crate::processing::{AudioHandling, OutputConfig, ProcessingContext};
@@ -102,7 +102,7 @@ fn clearing_the_album_sort_on_an_mka_removes_the_tag_the_file_holds() {
     save_metadata_intent(
         &mka,
         &MetadataIntentPatch {
-            album_sort: Some(crate::metadata::AlbumSortPatchOp::Clear),
+            album_sort: Some(PatchOp::Clear),
             ..Default::default()
         },
     )
@@ -356,7 +356,7 @@ async fn artifact_fields_survive_normal_saves_and_clear_only_by_explicit_intent(
     assert_eq!(preserved.disk, Some((1, Some(2))));
 
     let clear_artifacts = MetadataIntentPatch {
-        album_sort: Some(AlbumSortPatchOp::Clear),
+        album_sort: Some(PatchOp::Clear),
         comment: Some(PatchOp::Clear),
         track: Some(PatchOp::Clear),
         disk: Some(PatchOp::Clear),
