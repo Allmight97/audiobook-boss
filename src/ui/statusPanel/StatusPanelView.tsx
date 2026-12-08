@@ -124,7 +124,7 @@ export function StatusPanelView(): JSX.Element {
 					</Button>
 					<Button
 						disabled={!processing.previewCancellable()}
-						onClick={() => processing.cancelAll()}
+						onClick={() => processing.cancelJob()}
 					>
 						Cancel
 					</Button>

@@ -42,7 +42,6 @@ export type InputOwner = {
 	toggleSort: () => void;
 	restoreImportOrder: () => void;
 	chooseCue: (inputId: string, choice: CueChoice) => void;
-	reset: () => void;
 };
 
 export type InputOwnerDeps = {
@@ -209,11 +208,6 @@ export function createInputOwner(deps: InputOwnerDeps): InputOwner {
 		},
 		restoreImportOrder() {
 			link.post({ kind: 'restoreImportOrder' });
-		},
-		reset() {
-			localError = '';
-			isDragOver = false;
-			changed();
 		},
 	};
 }

@@ -108,6 +108,22 @@ describe('app runtime', () => {
 		expect(second.input.view().titles.length).toBe(1);
 	});
 
+	it('sends no typed draft after disposal', async () => {
+		const engine = createFakeEngine();
+		const runtime = await createAppRuntime({ engine });
+		vi.useFakeTimers();
+		try {
+			runtime.metadata.setFieldValue({ field: 'title', value: 'Unsent' });
+			runtime.output.editNamingTemplate('{title}');
+			runtime.remoteSource.indexerConnection.patch({ baseUrlDraft: 'https://unsent.test' });
+			runtime.dispose();
+			await vi.advanceTimersByTimeAsync(1000);
+		} finally {
+			vi.useRealTimers();
+		}
+		expect(engine.sessionIntents).toEqual([]);
+	});
+
 	it('publishes nothing when the engine answers after disposal', async () => {
 		const held = createDeferred<void>();
 		const engine = createFakeEngine();

@@ -52,6 +52,7 @@ const STRIPS: ReadonlyArray<readonly [string, object, readonly string[]]> = [
 		'app/encoding',
 		encoding,
 		[
+			'bitrateEdit',
 			'bitrateModeLabel',
 			'codecFamilyLabel',
 			'createEncodingOwner',
@@ -60,7 +61,7 @@ const STRIPS: ReadonlyArray<readonly [string, object, readonly string[]]> = [
 			'intentLabel',
 		],
 	],
-	['app/engineLink', engineLink, ['attachEngineLink']],
+	['app/engineLink', engineLink, ['attachEngineLink', 'createDraft']],
 	[
 		'app/inputSession',
 		inputSession,

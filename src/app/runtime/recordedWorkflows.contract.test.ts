@@ -68,7 +68,7 @@ describe('workflows recorded from the real engine', () => {
 
 		runtime.metadata.setFieldValue({ field: 'genre', value: '' });
 		await vi.waitFor(() => expect(form(runtime).fields['meta-genre'].action).toBe('blank'));
-		runtime.metadata.setFieldAction({ field: 'author', action: 'blank' });
+		void runtime.metadata.setFieldAction({ field: 'author', action: 'blank' });
 		await vi.waitFor(() => expect(form(runtime).fields['meta-author'].action).toBe('blank'));
 		replay.finish();
 	});
@@ -85,7 +85,7 @@ describe('workflows recorded from the real engine', () => {
 		runtime.metadata.setFieldValue({ field: 'genre', value: '' });
 		expect(form(runtime).fields['meta-genre'].dirty).toBe(true);
 		void runtime.metadata.commitField('genre');
-		runtime.metadata.setFieldAction({ field: 'author', action: 'blank' });
+		void runtime.metadata.setFieldAction({ field: 'author', action: 'blank' });
 		runtime.input.clearSelection();
 
 		await vi.waitFor(() => expect(form(runtime).mode).toBe('single'));
@@ -212,11 +212,17 @@ describe('workflows recorded from the real engine', () => {
 		const replay = replayInvoke('settings', 'concurrency');
 		const runtime = await open();
 
-		await runtime.settings.setConcurrencySelection('2');
-		expect(runtime.settings.concurrency()).toMatchObject({ selection: '2', effective: 2 });
+		await runtime.settings.setConcurrency({ mode: 'fixed', value: 2 });
+		expect(runtime.settings.concurrency()).toMatchObject({
+			preference: { mode: 'fixed', value: 2 },
+			effective: 2,
+		});
 
-		await runtime.settings.setConcurrencySelection('99');
-		expect(runtime.settings.concurrency()).toMatchObject({ selection: '2', effective: 2 });
+		await runtime.settings.setConcurrency({ mode: 'fixed', value: 99 });
+		expect(runtime.settings.concurrency()).toMatchObject({
+			preference: { mode: 'fixed', value: 2 },
+			effective: 2,
+		});
 		expect(runtime.settings.concurrency().errorMessage).toContain('from 1 to 8');
 		replay.finish();
 	});

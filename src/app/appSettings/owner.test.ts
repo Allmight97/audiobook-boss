@@ -37,10 +37,9 @@ describe('settings owner', () => {
 		const app = await open();
 
 		expect(app.settings.concurrency()).toMatchObject({
-			selection: 'auto',
+			preference: { mode: 'auto' },
 			effective: 4,
 			autoEffective: 4,
-			autoSelection: 'auto',
 			label: 'Max jobs: 4 (Auto)',
 		});
 		engine.respondSettings = () => {
@@ -50,9 +49,9 @@ describe('settings owner', () => {
 			});
 			return undefined;
 		};
-		await app.settings.setConcurrencySelection('2');
+		await app.settings.setConcurrency({ mode: 'fixed', value: 2 });
 		expect(app.settings.concurrency()).toMatchObject({
-			selection: '2',
+			preference: { mode: 'fixed', value: 2 },
 			effective: 2,
 			label: 'Max jobs: 2',
 			errorMessage: '',

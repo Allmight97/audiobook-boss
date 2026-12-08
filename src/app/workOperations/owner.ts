@@ -1,4 +1,4 @@
-import { createSignal, type Accessor } from 'solid-js';
+import { createSignal, onCleanup, type Accessor } from 'solid-js';
 import type { EngineLink } from '../engineLink';
 import { toUserMessage } from '../../lib/tauri/appError';
 import { tauriClient } from '../../lib/tauri/client';
@@ -19,7 +19,6 @@ export type WorkOperationsOwner = {
 	readonly view: Accessor<WorkOperationsView>;
 	cancel: (operationId: OperationId, childJobId?: string) => Promise<void>;
 	revealOutput: (outputPath: string) => Promise<void>;
-	reset: () => void;
 };
 
 export function createWorkOperationsOwner(deps: {
@@ -29,6 +28,9 @@ export function createWorkOperationsOwner(deps: {
 	let error: WorkOperationsError | null = null;
 	let disposed = false;
 	const [rev, bump] = createSignal(0, { ownedWrite: true });
+	onCleanup(() => {
+		disposed = true;
+	});
 
 	function setError(next: WorkOperationsError | null): void {
 		if (disposed) return;
@@ -87,9 +89,6 @@ export function createWorkOperationsOwner(deps: {
 					message: `Failed to show the exported file: ${toUserMessage(cause)}`,
 				});
 			}
-		},
-		reset() {
-			disposed = true;
 		},
 	};
 }

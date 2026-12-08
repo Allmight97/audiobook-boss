@@ -105,7 +105,7 @@ describe('engine preview adapter', () => {
 		runtimes.push(replacement);
 		expect(replacement.processing.status().progressPercentage).toBe(42);
 		expect(replacement.processing.isProcessing()).toBe(true);
-		replacement.processing.cancelAll();
+		replacement.processing.cancelJob();
 		await vi.waitFor(() =>
 			expect(engine.sessionIntents).toContainEqual({
 				kind: 'cancelPreview',

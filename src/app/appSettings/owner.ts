@@ -22,8 +22,7 @@ type SettingsDurability = {
 
 type ConcurrencyView = {
 	readonly errorMessage: string;
-	readonly selection: string;
-	readonly autoSelection: string;
+	readonly preference: ConcurrencyPreference;
 	readonly effective: number;
 	readonly autoEffective: number;
 	readonly label: string;
@@ -57,7 +56,7 @@ export type SettingsOwner = {
 	readonly concurrency: Accessor<ConcurrencyView>;
 	readonly defaultAcquisitionLane: Accessor<AcquisitionLane>;
 	readonly dialog: Accessor<AppSettingsDialogState>;
-	setConcurrencySelection: (value: string) => Promise<void>;
+	setConcurrency: (preference: ConcurrencyPreference) => Promise<void>;
 	setDefaultAcquisitionLane: (lane: AcquisitionLane) => Promise<void>;
 	openDialog: () => void;
 	closeDialog: () => void;
@@ -106,18 +105,6 @@ const UNIT_LABELS: Record<SettingsUnit, string> = {
 	startupBehavior: 'startup settings',
 	pinnedDefaults: 'pinned defaults',
 };
-
-const AUTO_SELECTION = 'auto';
-
-function selectionOf(preference: ConcurrencyPreference): string {
-	return preference.mode === 'fixed' ? String(preference.value) : AUTO_SELECTION;
-}
-
-function preferenceFromSelection(value: string): ConcurrencyPreference {
-	return value === AUTO_SELECTION
-		? { mode: 'auto' }
-		: { mode: 'fixed', value: Number.parseInt(value, 10) };
-}
 
 export function createSettingsOwner(deps: SettingsOwnerDeps): SettingsOwner {
 	const { link } = deps;
@@ -221,8 +208,7 @@ export function createSettingsOwner(deps: SettingsOwnerDeps): SettingsOwner {
 			const { preference, effective, capabilities } = snapshot.concurrency;
 			return {
 				errorMessage: concurrencyError,
-				selection: selectionOf(preference),
-				autoSelection: AUTO_SELECTION,
+				preference,
 				effective,
 				autoEffective: capabilities.autoEffective,
 				label: concurrencyLabel(snapshot.concurrency),
@@ -235,11 +221,9 @@ export function createSettingsOwner(deps: SettingsOwnerDeps): SettingsOwner {
 			rev();
 			return { ...dialog, settings: link.settings().settings, quittingAvailable: runsOnMac() };
 		},
-		async setConcurrencySelection(value) {
+		async setConcurrency(preference) {
 			const request = ++latestConcurrencyRequest;
-			const error = failure(
-				await send({ kind: 'setConcurrency', preference: preferenceFromSelection(value) }),
-			);
+			const error = failure(await send({ kind: 'setConcurrency', preference }));
 			if (request !== latestConcurrencyRequest) return;
 			concurrencyError = error ?? '';
 			changed();

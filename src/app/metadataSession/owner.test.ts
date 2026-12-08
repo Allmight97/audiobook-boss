@@ -195,7 +195,7 @@ describe('metadata owner', () => {
 
 		app.metadata.setFieldValue({ field: 'title', value: 'Typed' });
 		await app.metadata.commitField('title');
-		app.metadata.setFieldAction({ field: 'author', action: 'blank' });
+		void app.metadata.setFieldAction({ field: 'author', action: 'blank' });
 
 		await vi.waitFor(() =>
 			expect(engine.sessionIntents.slice(-2)).toEqual([

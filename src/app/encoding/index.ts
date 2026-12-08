@@ -1,4 +1,4 @@
-export { createEncodingOwner } from './owner';
+export { bitrateEdit, createEncodingOwner } from './owner';
 export type {
 	EncodingField,
 	EncodingForm,

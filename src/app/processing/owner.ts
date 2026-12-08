@@ -32,11 +32,9 @@ export type ProcessingOwner = {
 	start: () => Promise<void>;
 	preview: () => Promise<void>;
 	previewTooltip: () => string;
-	cancelAll: () => void;
-	cancelJob: (childJobId: string) => void;
+	cancelJob: (childJobId?: string) => void;
 	previewCancellable: () => boolean;
 	isProcessing: () => boolean;
-	reset: () => void;
 };
 
 export type ProcessingOwnerDeps = {
@@ -45,7 +43,6 @@ export type ProcessingOwnerDeps = {
 };
 
 export function createProcessingOwner(deps: ProcessingOwnerDeps): ProcessingOwner {
-	const [rev, bump] = createSignal(0, { ownedWrite: true });
 	const [localError, setLocalError] = createSignal<LocalError | null>(null, { ownedWrite: true });
 	let disposed = false;
 	onCleanup(() => {
@@ -98,10 +95,7 @@ export function createProcessingOwner(deps: ProcessingOwnerDeps): ProcessingOwne
 
 	return {
 		restartOffers: () => deps.link.output().restartOffers,
-		restartPrompt: () => {
-			rev();
-			return disposed ? null : deps.link.output().restartPrompt;
-		},
+		restartPrompt: () => deps.link.output().restartPrompt,
 		restart: (offer) =>
 			send({ kind: 'restartTitle', titleId: offer.titleId, revision: offer.revision }),
 		keepLocation: (offer) =>
@@ -123,17 +117,10 @@ export function createProcessingOwner(deps: ProcessingOwnerDeps): ProcessingOwne
 					: `${shortestSeconds}- to ${longestSeconds}-second`;
 			return `Encode a ${length} sample of each title, split across its files, with its current audio settings and metadata, so you can listen before exporting.`;
 		},
-		cancelAll() {
-			cancelPreview();
-		},
 		cancelJob: cancelPreview,
 		previewCancellable: () => deps.link.output().previewRun?.operation.cancellable ?? false,
 		isProcessing() {
 			return deps.link.output().submissionInProgress;
-		},
-		reset() {
-			disposed = true;
-			bump((n) => n + 1);
 		},
 	};
 }

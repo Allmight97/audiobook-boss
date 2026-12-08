@@ -5,7 +5,7 @@ import type {
 	IndexerCategoryOption,
 	RemoteUiIntent,
 } from '../../lib/generated/tauri';
-import type { EngineLink } from '../engineLink';
+import { createDraft, type EngineLink } from '../engineLink';
 
 export type IndexerConnectionSettingsView = {
 	baseUrlDraft: string;
@@ -32,7 +32,6 @@ export type IndexerConnectionSettings = {
 	flush(): Promise<void>;
 	save(): Promise<void>;
 	testConnection(): Promise<void>;
-	reset(): void;
 };
 
 const DRAFT_DEBOUNCE_MS = 150;
@@ -52,38 +51,40 @@ function testView(
 	}
 }
 
+type ConnectionEdit = {
+	readonly baseUrl: string | null;
+	readonly apiKey: string | null;
+	readonly categoryIds: number[] | null;
+};
+
+const NO_EDIT: ConnectionEdit = { baseUrl: null, apiKey: null, categoryIds: null };
+
 export function createIndexerConnectionSettings(
 	link: EngineLink,
 	appliedReset: Accessor<number>,
 ): IndexerConnectionSettings {
 	const [revision, bump] = createSignal(0, { ownedWrite: true });
-	let baseUrlDraft: string | undefined;
 	let apiKeyDraft = '';
-	let apiKeyDirty = false;
 	let localError = '';
-	let draftTimer: ReturnType<typeof setTimeout> | undefined;
 	const changed = () => bump((value) => value + 1);
-
-	function clearDraftTimer(): void {
-		if (draftTimer !== undefined) {
-			clearTimeout(draftTimer);
-			draftTimer = undefined;
-		}
-	}
+	const edit = createDraft<ConnectionEdit>({
+		debounceMs: DRAFT_DEBOUNCE_MS,
+		send: (pending) =>
+			link.send({ kind: 'remote', intent: { kind: 'editConnection', ...pending } }),
+		refuse: (error) => {
+			localError = toUserMessage(error);
+			changed();
+		},
+	});
 
 	let seenReset = appliedReset();
-	function discardLocalEdits(): void {
-		clearDraftTimer();
-		baseUrlDraft = undefined;
-		apiKeyDraft = '';
-		apiKeyDirty = false;
-		localError = '';
-		changed();
-	}
 	createEffect(appliedReset, (generation) => {
 		if (generation === seenReset) return;
 		seenReset = generation;
-		discardLocalEdits();
+		edit.discard();
+		apiKeyDraft = '';
+		localError = '';
+		changed();
 	});
 
 	async function send(intent: RemoteUiIntent) {
@@ -98,44 +99,16 @@ export function createIndexerConnectionSettings(
 		}
 	}
 
-	async function flush(categoryIds?: number[]): Promise<void> {
-		clearDraftTimer();
-		const url = baseUrlDraft;
-		const key = apiKeyDirty ? apiKeyDraft : undefined;
-		if (url === undefined && key === undefined && categoryIds === undefined) return;
-		const sentKey = key;
-		if (sentKey !== undefined) apiKeyDirty = false;
-		try {
-			await link.send({
-				kind: 'remote',
-				intent: {
-					kind: 'editConnection',
-					baseUrl: url ?? null,
-					categoryIds: categoryIds ?? null,
-					apiKey: sentKey ?? null,
-				},
-			});
-		} catch (error) {
-			localError = toUserMessage(error);
-		} finally {
-			if (url !== undefined && baseUrlDraft === url) baseUrlDraft = undefined;
-			changed();
-		}
-	}
-
-	function scheduleFlush(): void {
-		clearDraftTimer();
-		draftTimer = setTimeout(() => {
-			draftTimer = undefined;
-			void flush();
-		}, DRAFT_DEBOUNCE_MS);
+	async function flush(): Promise<void> {
+		await edit.flush();
 	}
 
 	return {
 		view: () => {
 			revision();
 			const draft = link.remote().connection;
-			if (draft.save.kind === 'succeeded' && !draft.apiKeyEntered && !apiKeyDirty && apiKeyDraft) {
+			const keyPending = edit.value()?.apiKey != null;
+			if (draft.save.kind === 'succeeded' && !draft.apiKeyEntered && !keyPending && apiKeyDraft) {
 				apiKeyDraft = '';
 			}
 			const saveError =
@@ -145,7 +118,7 @@ export function createIndexerConnectionSettings(
 						? toUserMessage(draft.draftError)
 						: localError;
 			return {
-				baseUrlDraft: baseUrlDraft ?? draft.baseUrl,
+				baseUrlDraft: edit.value()?.baseUrl ?? draft.baseUrl,
 				usesHttp: draft.usesHttp,
 				categoryIdsDraft: draft.categoryIds,
 				categoryOptions: draft.categoryOptions,
@@ -167,23 +140,23 @@ export function createIndexerConnectionSettings(
 			await send({ kind: 'loadConnection' });
 		},
 		patch(patch) {
-			if (patch.baseUrlDraft !== undefined) baseUrlDraft = patch.baseUrlDraft;
-			if (patch.apiKeyDraft !== undefined) {
-				apiKeyDraft = patch.apiKeyDraft;
-				apiKeyDirty = true;
-			}
+			const pending = edit.value() ?? NO_EDIT;
+			if (patch.apiKeyDraft !== undefined) apiKeyDraft = patch.apiKeyDraft;
 			localError = '';
 			changed();
-			if (patch.categoryIdsDraft !== undefined) void flush(patch.categoryIdsDraft);
-			else scheduleFlush();
+			edit.set({
+				baseUrl: patch.baseUrlDraft ?? pending.baseUrl,
+				apiKey: patch.apiKeyDraft ?? pending.apiKey,
+				categoryIds: patch.categoryIdsDraft ?? pending.categoryIds,
+			});
+			if (patch.categoryIdsDraft !== undefined) void flush();
 		},
-		flush: () => flush(),
+		flush,
 		async save() {
 			await flush();
 			const outcome = await send({ kind: 'saveConnection' });
 			if (outcome?.kind === 'remoteSaved') {
 				apiKeyDraft = '';
-				apiKeyDirty = false;
 				changed();
 			}
 		},
@@ -191,6 +164,5 @@ export function createIndexerConnectionSettings(
 			await flush();
 			await send({ kind: 'testConnection' });
 		},
-		reset: discardLocalEdits,
 	};
 }

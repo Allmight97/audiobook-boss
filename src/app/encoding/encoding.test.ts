@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFakeEngine, type FakeEngine } from '../../test/fixtures/fakeEngine';
 import { createAppRuntime, type AppRuntime } from '../runtime';
 import type { AudioFile, AutoReading, SelectionAudio } from '../../lib/generated/tauri';
-import type { PanelView } from './owner';
+import { bitrateEdit, type PanelView } from './owner';
 import type { EncodingView } from './project';
 
 describe('encoding owner', () => {
@@ -39,18 +39,18 @@ describe('encoding owner', () => {
 		return app.input.view().titles.map((title) => title.anchor);
 	}
 
-	it('sends each control as a typed edit and drops values no control offers', async () => {
+	it('sends each control as a typed edit and drops bitrate text that is not a number', async () => {
 		const app = await open();
 		engine.change((state) => {
 			state.audio.defaults.facts.allowedModes = ['abr', 'vbr'];
 		});
 
-		await defaults(app).choose('bitrate', '96');
-		await defaults(app).choose('sampleRate', '48000');
-		await defaults(app).choose('sampleRate', 'auto');
-		await defaults(app).choose('rateControl', 'vbr');
-		await defaults(app).choose('bitrate', 'fast');
-		await defaults(app).choose('format', 'wav');
+		expect(bitrateEdit('fast')).toBeNull();
+		const bitrate = bitrateEdit('96');
+		if (bitrate) await defaults(app).choose(bitrate);
+		await defaults(app).choose({ field: 'sampleRate', value: { explicit: 48000 } });
+		await defaults(app).choose({ field: 'sampleRate', value: 'auto' });
+		await defaults(app).choose({ field: 'rateControl', value: 'vbr' });
 
 		await vi.waitFor(() =>
 			expect(engine.sessionIntents.filter((intent) => intent.kind === 'setDefaultAudio')).toEqual([
@@ -79,11 +79,10 @@ describe('encoding owner', () => {
 			state.audio.defaults.facts.intentOptions = ['auto', 'encode'];
 		});
 
-		await defaults(app).choose('channels', 'stereo');
-		await defaults(app).choose('nativeSpeed', '2');
-		await defaults(app).choose('intent', 'preserve');
-		await defaults(app).choose('encoder', 'opus');
-		await defaults(app).choose('rateControl', 'cbr');
+		await defaults(app).choose({ field: 'channels', value: 'stereo' });
+		await defaults(app).choose({ field: 'nativeSpeed', value: 2 });
+		await defaults(app).choose({ field: 'intent', value: 'preserve' });
+		await defaults(app).choose({ field: 'encoder', value: 'opus' });
 
 		expect(engine.sessionIntents.filter((intent) => intent.kind === 'setDefaultAudio')).toEqual([
 			{ kind: 'setDefaultAudio', edit: { field: 'channels', value: 'stereo' } },
@@ -164,7 +163,7 @@ describe('encoding owner', () => {
 		const app = await open();
 		const [alpha, beta] = titles(app);
 
-		await selection(app, [alpha, beta]).choose('channels', 'mono');
+		await selection(app, [alpha, beta]).choose({ field: 'channels', value: 'mono' });
 		app.encoding.applyDefaultsToTitles([beta]);
 
 		await vi.waitFor(() =>
@@ -188,10 +187,13 @@ describe('encoding owner', () => {
 		});
 
 		const view = defaultsView(app);
-		expect(view.sampleRate).toBe('22050');
+		expect(view.sampleRate).toEqual({ explicit: 22050 });
 		expect(view.sampleRateHint).toBe('Choose a supported sample rate for this encoder.');
 		const options = Object.fromEntries(
-			view.sampleRateOptions.map((option) => [option.value, Boolean(option.disabled)]),
+			view.sampleRateOptions.map((option) => [
+				option.value === 'auto' ? 'auto' : option.value.explicit,
+				Boolean(option.disabled),
+			]),
 		);
 		expect(options['22050']).toBe(true);
 		expect(options['48000']).toBe(false);
@@ -333,7 +335,7 @@ describe('encoding owner', () => {
 			throw new Error('Stale audio choice');
 		};
 
-		await expect(defaults(app).choose('bitrate', '96')).resolves.toBeUndefined();
+		await expect(defaults(app).choose({ field: 'bitrate', value: 96 })).resolves.toBeUndefined();
 		expect(app.engine.refusal()).toContain('Stale audio choice');
 	});
 });

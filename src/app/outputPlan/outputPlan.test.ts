@@ -51,7 +51,7 @@ describe('output plan owner', () => {
 				? new Promise<SessionOutcome>((resolve) => replies.push(resolve))
 				: undefined;
 
-		app.output.selectNamingPreset('customTemplate');
+		void app.output.selectNamingPreset('customTemplate');
 		app.output.setAbsIncludeYear(true);
 		app.output.editNamingTemplate('{author}');
 		app.output.editNamingTemplate('{author}/{title}');
