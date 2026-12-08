@@ -1,4 +1,4 @@
-import { createEffect, createSignal, type Accessor } from 'solid-js';
+import { createEffect, createSignal, onCleanup, type Accessor } from 'solid-js';
 import { toUserMessage } from '../../lib/tauri/appError';
 import type {
 	ConnectionTest,
@@ -64,13 +64,31 @@ export function createIndexerConnectionSettings(
 	appliedReset: Accessor<number>,
 ): IndexerConnectionSettings {
 	const [revision, bump] = createSignal(0, { ownedWrite: true });
+	let disposed = false;
 	let apiKeyDraft = '';
 	let localError = '';
-	const changed = () => bump((value) => value + 1);
+	let unsent: ConnectionEdit = NO_EDIT;
+	let sentBaseUrl: string | null = null;
+	let sentKeyCount = 0;
+	onCleanup(() => {
+		disposed = true;
+	});
+	const changed = () => {
+		if (!disposed) bump((value) => value + 1);
+	};
 	const edit = createDraft<ConnectionEdit>({
 		debounceMs: DRAFT_DEBOUNCE_MS,
-		send: (pending) =>
-			link.send({ kind: 'remote', intent: { kind: 'editConnection', ...pending } }),
+		send: async (pending) => {
+			unsent = NO_EDIT;
+			if (pending.baseUrl !== null) sentBaseUrl = pending.baseUrl;
+			if (pending.apiKey !== null) sentKeyCount += 1;
+			try {
+				return await link.send({ kind: 'remote', intent: { kind: 'editConnection', ...pending } });
+			} finally {
+				if (pending.baseUrl !== null && sentBaseUrl === pending.baseUrl) sentBaseUrl = null;
+				if (pending.apiKey !== null && sentKeyCount > 0) sentKeyCount -= 1;
+			}
+		},
 		refuse: (error) => {
 			localError = toUserMessage(error);
 			changed();
@@ -81,6 +99,9 @@ export function createIndexerConnectionSettings(
 	createEffect(appliedReset, (generation) => {
 		if (generation === seenReset) return;
 		seenReset = generation;
+		unsent = NO_EDIT;
+		sentBaseUrl = null;
+		sentKeyCount = 0;
 		edit.discard();
 		apiKeyDraft = '';
 		localError = '';
@@ -107,8 +128,15 @@ export function createIndexerConnectionSettings(
 		view: () => {
 			revision();
 			const draft = link.remote().connection;
-			const keyPending = edit.value()?.apiKey != null;
-			if (draft.save.kind === 'succeeded' && !draft.apiKeyEntered && !keyPending && apiKeyDraft) {
+			const keyPending = edit.value()?.apiKey != null || sentKeyCount > 0;
+			if (
+				draft.save.kind === 'succeeded' &&
+				!draft.apiKeyEntered &&
+				!keyPending &&
+				!localError &&
+				!draft.draftError &&
+				apiKeyDraft
+			) {
 				apiKeyDraft = '';
 			}
 			const saveError =
@@ -118,7 +146,7 @@ export function createIndexerConnectionSettings(
 						? toUserMessage(draft.draftError)
 						: localError;
 			return {
-				baseUrlDraft: edit.value()?.baseUrl ?? draft.baseUrl,
+				baseUrlDraft: edit.value()?.baseUrl ?? sentBaseUrl ?? draft.baseUrl,
 				usesHttp: draft.usesHttp,
 				categoryIdsDraft: draft.categoryIds,
 				categoryOptions: draft.categoryOptions,
@@ -140,28 +168,30 @@ export function createIndexerConnectionSettings(
 			await send({ kind: 'loadConnection' });
 		},
 		patch(patch) {
-			const pending = edit.value() ?? NO_EDIT;
 			if (patch.apiKeyDraft !== undefined) apiKeyDraft = patch.apiKeyDraft;
 			localError = '';
 			changed();
-			edit.set({
-				baseUrl: patch.baseUrlDraft ?? pending.baseUrl,
-				apiKey: patch.apiKeyDraft ?? pending.apiKey,
-				categoryIds: patch.categoryIdsDraft ?? pending.categoryIds,
-			});
+			unsent = {
+				baseUrl: patch.baseUrlDraft ?? unsent.baseUrl,
+				apiKey: patch.apiKeyDraft ?? unsent.apiKey,
+				categoryIds: patch.categoryIdsDraft ?? unsent.categoryIds,
+			};
+			edit.set(unsent);
 			if (patch.categoryIdsDraft !== undefined) void flush();
 		},
 		flush,
 		async save() {
 			await flush();
+			if (disposed) return;
 			const outcome = await send({ kind: 'saveConnection' });
-			if (outcome?.kind === 'remoteSaved') {
+			if (!disposed && outcome?.kind === 'remoteSaved') {
 				apiKeyDraft = '';
 				changed();
 			}
 		},
 		async testConnection() {
 			await flush();
+			if (disposed) return;
 			await send({ kind: 'testConnection' });
 		},
 	};

@@ -133,6 +133,7 @@ export function createMetadataOwner(deps: MetadataOwnerDeps): MetadataOwner {
 	const { link } = deps;
 	const capabilityValue = deps.capability ?? liveMetadataCapability;
 	const [rev, bump] = createSignal(0, { ownedWrite: true });
+	let disposed = false;
 	let isHovered = false;
 	let isDragOver = false;
 	let urlInputValue = '';
@@ -141,12 +142,13 @@ export function createMetadataOwner(deps: MetadataOwnerDeps): MetadataOwner {
 	let engineSerial: number | null = null;
 	let engineTimer: ReturnType<typeof setTimeout> | undefined;
 	onCleanup(() => {
+		disposed = true;
 		clearTimeout(localTimer);
 		clearTimeout(engineTimer);
 	});
 
 	function changed(): void {
-		bump((n) => n + 1);
+		if (!disposed) bump((n) => n + 1);
 	}
 
 	function fieldDraft(field: MetadataField): FieldDraft {
@@ -176,6 +178,7 @@ export function createMetadataOwner(deps: MetadataOwnerDeps): MetadataOwner {
 	}
 
 	function showLocalMessage(message: CoverArtMessage | null): void {
+		if (disposed) return;
 		clearTimeout(localTimer);
 		localMessage = message;
 		changed();
@@ -184,6 +187,7 @@ export function createMetadataOwner(deps: MetadataOwnerDeps): MetadataOwner {
 	}
 
 	function showEngineNotice(serial: number | null, hides: boolean): void {
+		if (disposed) return;
 		clearTimeout(engineTimer);
 		engineSerial = serial;
 		changed();
@@ -295,7 +299,7 @@ export function createMetadataOwner(deps: MetadataOwnerDeps): MetadataOwner {
 				});
 				return;
 			}
-			if (selected) await loadCoverFromFile(selected);
+			if (!disposed && selected) await loadCoverFromFile(selected);
 		},
 		loadCoverArtFromUrl(rawInput) {
 			const url = rawInput.trim();
@@ -323,7 +327,10 @@ export function createMetadataOwner(deps: MetadataOwnerDeps): MetadataOwner {
 				link.post({ kind: 'save' });
 				return;
 			}
-			void flushPendingEdits().then(() => link.post({ kind: 'save' }));
+			void (async () => {
+				await flushPendingEdits();
+				if (!disposed) link.post({ kind: 'save' });
+			})();
 		},
 	};
 }

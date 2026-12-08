@@ -56,8 +56,6 @@ describe('MetadataLookup cover preview', () => {
 				<MetadataLookupView />
 			</AppRuntimeProvider>
 		));
-		await runtime.input.importIntent({ type: 'importPaths', paths: ['/books/alpha.m4b'] });
-		runtime.input.selectAll();
 		await runtime.lookup.run({ type: 'open' });
 
 		await waitFor(() => {

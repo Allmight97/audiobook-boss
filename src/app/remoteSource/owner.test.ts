@@ -160,7 +160,6 @@ it('shows a new engine refusal instead of hiding it under an older acquisition r
 });
 
 const title = {
-	providerId: 'audible' as const,
 	titleId: 'book-1',
 	title: 'Restored book',
 	authors: ['Writer'],
@@ -202,7 +201,6 @@ it('restores cached library rows and selections during accepted acquisition with
 it('routes authentication, library refresh, and disconnect intents and opens the initiating auth reply once', async () => {
 	const { owner, engine, runtime, openAuthorizationUrl } = await open();
 	const authorization = {
-		providerId: 'audible' as const,
 		authorizationUrl: 'https://auth.test',
 	};
 	engine.respond = (intent) =>
@@ -241,7 +239,6 @@ it('does not open a late authorization reply after the runtime is disposed', asy
 	engine.respond = () => ({
 		kind: 'remoteAuthStarted',
 		authorization: {
-			providerId: 'audible',
 			authorizationUrl: 'https://auth.test',
 		},
 	});

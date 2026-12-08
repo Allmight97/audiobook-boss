@@ -133,7 +133,7 @@ export type FakeEngine = EngineCapability & {
 	) => SettingsOutcome | Promise<SettingsOutcome | undefined> | undefined;
 	seedSettings(patch: Partial<SettingsSnapshot>): void;
 	seedAppSettings(patch: Partial<AppSettings>, saveError?: SettingsSnapshot['saveError']): void;
-	restore(scenario: string, through?: number): SessionOutcome;
+	restore(scenario: string, through: number): SessionOutcome;
 	settings(): SettingsSnapshot;
 	change(mutate: (state: SessionParts) => void): void;
 };
@@ -306,9 +306,13 @@ export function createFakeEngine(initialSettings: AppSettings = defaultAppSettin
 		restore(scenario, through) {
 			const recorded = RECORDED.find((candidate) => candidate.name === scenario);
 			if (!recorded) throw new Error(`no recorded scenario named ${scenario}`);
-			const steps = recorded.steps.slice(0, through ?? recorded.steps.length);
-			const last = steps.at(-1);
-			if (!last) throw new Error(`${scenario} has no step ${through}`);
+			if (!Number.isInteger(through) || through < 1 || through > recorded.steps.length) {
+				throw new Error(
+					`${scenario} has no step ${String(through)} (valid: 1..${recorded.steps.length})`,
+				);
+			}
+			const steps = recorded.steps.slice(0, through);
+			const last = steps.at(-1)!;
 			Object.assign(state, freshSession());
 			for (const { update } of steps) {
 				for (const [name, part] of Object.entries(update)) {

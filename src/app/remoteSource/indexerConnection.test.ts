@@ -239,3 +239,119 @@ it('flushes a pending URL draft before saveConnection without waiting for deboun
 		remoteIntents.indexOf('saveConnection'),
 	);
 });
+
+it('does not re-send an in-flight category refusal when the user edits the URL', async () => {
+	const owner = await open();
+	let answerCategory!: (outcome: { kind: 'applied' }) => void;
+	engine.respond = (intent) => {
+		if (
+			intent.kind === 'remote' &&
+			intent.intent.kind === 'editConnection' &&
+			intent.intent.categoryIds !== null
+		) {
+			return new Promise((resolve) => {
+				answerCategory = resolve;
+			});
+		}
+		return { kind: 'applied' };
+	};
+
+	owner.indexerConnection.patch({ categoryIdsDraft: [] });
+	owner.indexerConnection.patch({ baseUrlDraft: 'https://good.test' });
+	answerCategory({ kind: 'applied' });
+
+	await vi.waitFor(() => {
+		const edits = engine.sessionIntents.filter(
+			(intent) => intent.kind === 'remote' && intent.intent.kind === 'editConnection',
+		);
+		expect(edits).toHaveLength(2);
+		expect(edits[1]).toEqual({
+			kind: 'remote',
+			intent: {
+				kind: 'editConnection',
+				baseUrl: 'https://good.test',
+				apiKey: null,
+				categoryIds: null,
+			},
+		});
+	});
+});
+
+it('does not resurrect a refusal when an in-flight edit rejects after settings reset', async () => {
+	const owner = await open();
+	const reason = {
+		code: 'invalid_input',
+		category: 'validation',
+		message: 'The Indexer API key has a character that cannot be sent in a request.',
+		detail: null,
+	} as const;
+	let answerEdit!: (outcome: { kind: 'rejected'; error: typeof reason }) => void;
+	engine.respond = (intent) => {
+		if (intent.kind === 'remote' && intent.intent.kind === 'editConnection') {
+			return new Promise((resolve) => {
+				answerEdit = resolve;
+			});
+		}
+		return { kind: 'applied' };
+	};
+
+	owner.indexerConnection.patch({ apiKeyDraft: 'bad key' });
+	const pending = owner.indexerConnection.flush();
+	engine.respondSettings = () => ({ kind: 'applied' });
+	await runtime!.settings.resetAllAppSettings();
+	answerEdit({ kind: 'rejected', error: reason });
+	await pending;
+
+	expect(owner.indexerConnection.view()).toMatchObject({
+		apiKeyDraft: '',
+		saveError: '',
+		saveState: 'idle',
+	});
+});
+
+it('keeps a typed API key while its editConnection send is still in flight during a save succeeded snapshot', async () => {
+	const owner = await open();
+	let answerEdit!: (outcome: { kind: 'applied' }) => void;
+	engine.respond = (intent) => {
+		if (intent.kind === 'remote' && intent.intent.kind === 'editConnection') {
+			return new Promise((resolve) => {
+				answerEdit = resolve;
+			});
+		}
+		return { kind: 'applied' };
+	};
+
+	owner.indexerConnection.patch({ apiKeyDraft: 'pending-key' });
+	const pending = owner.indexerConnection.flush();
+	engine.change((state) => {
+		state.remote.connection.save = { kind: 'succeeded' };
+		state.remote.connection.apiKeyEntered = false;
+	});
+	expect(owner.indexerConnection.view().apiKeyDraft).toBe('pending-key');
+	answerEdit({ kind: 'applied' });
+	await pending;
+});
+
+it('keeps a refused API key visible after a prior successful save', async () => {
+	const owner = await open();
+	engine.change((state) => {
+		state.remote.connection.save = { kind: 'succeeded' };
+		state.remote.connection.apiKeyEntered = false;
+	});
+	const reason = {
+		code: 'invalid_input',
+		category: 'validation',
+		message: 'Bad key',
+		detail: null,
+	} as const;
+	engine.respond = () => ({ kind: 'rejected', error: reason });
+
+	owner.indexerConnection.patch({ apiKeyDraft: 'bad-key' });
+	await owner.indexerConnection.flush();
+
+	expect(owner.indexerConnection.view()).toMatchObject({
+		apiKeyDraft: 'bad-key',
+		saveState: 'error',
+		saveError: 'Bad key',
+	});
+});

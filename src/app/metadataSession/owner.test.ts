@@ -70,6 +70,29 @@ describe('metadata owner', () => {
 		]);
 	});
 
+	it('debounces metadata fields independently per field', async () => {
+		vi.useFakeTimers();
+		try {
+			const app = await open();
+			app.metadata.setFieldValue({ field: 'title', value: 'First' });
+			vi.advanceTimersByTime(100);
+			app.metadata.setFieldValue({ field: 'author', value: 'Writer' });
+
+			vi.advanceTimersByTime(50);
+			expect(engine.sessionIntents.filter((intent) => intent.kind === 'setField')).toEqual([
+				{ kind: 'setField', binding: 1, field: 'title', value: 'First' },
+			]);
+
+			vi.advanceTimersByTime(100);
+			expect(engine.sessionIntents.filter((intent) => intent.kind === 'setField')).toEqual([
+				{ kind: 'setField', binding: 1, field: 'title', value: 'First' },
+				{ kind: 'setField', binding: 1, field: 'author', value: 'Writer' },
+			]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('shows a refused edit and drops its typed text', async () => {
 		const app = await open();
 		engine.respond = (intent): SessionOutcome | undefined =>

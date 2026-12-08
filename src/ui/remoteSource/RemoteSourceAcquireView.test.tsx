@@ -403,7 +403,6 @@ describe('RemoteSourceAcquireView', () => {
 
 	it('sends the clicked release key and renders the engine’s selected and failed rows', async () => {
 		const releases: RemoteRelease[] = [7, 8].map((indexerId) => ({
-			providerId: 'indexer',
 			key: `release-${indexerId}`,
 			guid: 'same-guid',
 			indexerId,
@@ -652,7 +651,6 @@ describe('RemoteSourceAcquireView during a download', () => {
 				message: null,
 			};
 			state.remote.indexer.releases = Array.from({ length: 40 }, (_, index) => ({
-				providerId: 'indexer' as const,
 				key: `guid-${index}`,
 				guid: `guid-${index}`,
 				indexerId: 1,
