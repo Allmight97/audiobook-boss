@@ -488,9 +488,9 @@ fn a_failed_save_leaves_no_temporary_file() {
     assert_eq!(leftovers, 0);
 }
 
-fn rejection(patch: AppSettingsPatch) -> String {
+fn rejection(change: impl FnOnce(&mut AppSettings)) -> String {
     AppSettings::default()
-        .merge(patch)
+        .changed(change)
         .expect_err("change must be refused")
         .to_string()
 }
@@ -500,18 +500,16 @@ fn invalid_choices_are_refused_in_last_used_and_pinned_defaults() {
     let mut encoder_defaults = EncoderDefaults::default();
     encoder_defaults.settings.encoder_type = EncoderType::NativeAac;
     encoder_defaults.settings.bitrate_mode = BitrateMode::Vbr(3);
-    assert!(rejection(AppSettingsPatch {
-        encoder_defaults: Some(encoder_defaults.clone()),
-        ..Default::default()
+    assert!(rejection(|settings: &mut AppSettings| {
+        settings.encoder_defaults = encoder_defaults.clone();
     })
     .contains("not supported"));
-    assert!(rejection(AppSettingsPatch {
-        pinned_defaults: Some(PinnedDefaults {
+    assert!(rejection(|settings: &mut AppSettings| {
+        settings.pinned_defaults = Some(PinnedDefaults {
             max_concurrent_jobs: ConcurrencyPreference::Auto,
             encoder_defaults,
             output_defaults: OutputDefaults::default(),
-        }),
-        ..Default::default()
+        });
     })
     .contains("not supported"));
 
@@ -519,9 +517,8 @@ fn invalid_choices_are_refused_in_last_used_and_pinned_defaults() {
         sample_rate: SampleRateConfig::Explicit(12345),
         ..Default::default()
     };
-    assert!(rejection(AppSettingsPatch {
-        encoder_defaults: Some(odd_rate),
-        ..Default::default()
+    assert!(rejection(|settings: &mut AppSettings| {
+        settings.encoder_defaults = odd_rate;
     })
     .contains("Unsupported sample rate"));
 
@@ -529,15 +526,13 @@ fn invalid_choices_are_refused_in_last_used_and_pinned_defaults() {
         format: AudiobookFormat::M4aOpus,
         ..Default::default()
     };
-    assert!(rejection(AppSettingsPatch {
-        encoder_defaults: Some(opus_into_m4b),
-        ..Default::default()
+    assert!(rejection(|settings: &mut AppSettings| {
+        settings.encoder_defaults = opus_into_m4b;
     })
     .contains("must match"));
 
-    assert!(rejection(AppSettingsPatch {
-        max_concurrent_jobs: Some(ConcurrencyPreference::Fixed(0)),
-        ..Default::default()
+    assert!(rejection(|settings: &mut AppSettings| {
+        settings.max_concurrent_jobs = ConcurrencyPreference::Fixed(0);
     })
     .contains("Max concurrent jobs"));
 }
@@ -547,9 +542,8 @@ fn fixed_concurrency_accepts_the_scheduler_maximum() {
     let max =
         abb_media_pipeline::processing::JobRegistry::max_concurrent_jobs_capabilities().fixed_max;
     let settings = AppSettings::default()
-        .merge(AppSettingsPatch {
-            max_concurrent_jobs: Some(ConcurrencyPreference::Fixed(max)),
-            ..Default::default()
+        .changed(|settings: &mut AppSettings| {
+            settings.max_concurrent_jobs = ConcurrencyPreference::Fixed(max);
         })
         .expect("maximum accepted");
     assert_eq!(
@@ -561,38 +555,35 @@ fn fixed_concurrency_accepts_the_scheduler_maximum() {
 #[test]
 fn a_blank_output_folder_means_no_folder() {
     let settings = AppSettings::default()
-        .merge(AppSettingsPatch {
-            output_defaults: Some(OutputDefaults {
+        .changed(|settings: &mut AppSettings| {
+            settings.output_defaults = OutputDefaults {
                 output_directory: Some("   ".to_string()),
                 ..OutputDefaults::default()
-            }),
-            ..Default::default()
+            };
         })
         .expect("blank folder accepted");
     assert_eq!(settings.output_defaults.output_directory, None);
 }
 
-fn indexer_patch(base_url: Option<&str>, category_ids: &[u32]) -> AppSettingsPatch {
-    AppSettingsPatch {
-        indexer_connection: Some(IndexerConnection {
-            base_url: base_url.map(str::to_string),
-            category_ids: category_ids.to_vec(),
-        }),
-        ..Default::default()
-    }
+fn indexer_patch(base_url: Option<&str>, category_ids: &[u32]) -> impl FnOnce(&mut AppSettings) {
+    let connection = IndexerConnection {
+        base_url: base_url.map(str::to_string),
+        category_ids: category_ids.to_vec(),
+    };
+    move |settings| settings.indexer_connection = connection
 }
 
 #[test]
 fn an_indexer_url_is_kept_in_one_form_and_one_with_credentials_is_refused() {
     let settings = AppSettings::default()
-        .merge(indexer_patch(Some(" http://one.test/proxy/ "), &[3030]))
+        .changed(indexer_patch(Some(" http://one.test/proxy/ "), &[3030]))
         .expect("url accepted");
     assert_eq!(
         settings.indexer_connection.base_url.as_deref(),
         Some("http://one.test/proxy")
     );
     let blank = AppSettings::default()
-        .merge(indexer_patch(Some("  "), &[3030]))
+        .changed(indexer_patch(Some("  "), &[3030]))
         .expect("a blank url means none");
     assert_eq!(blank.indexer_connection.base_url, None);
 
@@ -613,7 +604,7 @@ fn an_indexer_url_is_kept_in_one_form_and_one_with_credentials_is_refused() {
 #[test]
 fn indexer_categories_are_sorted_without_repeats_and_never_empty() {
     let settings = AppSettings::default()
-        .merge(indexer_patch(None, &[3040, 3030, 3030, 0]))
+        .changed(indexer_patch(None, &[3040, 3030, 3030, 0]))
         .expect("categories accepted");
     assert_eq!(settings.indexer_connection.category_ids, [3030, 3040]);
 

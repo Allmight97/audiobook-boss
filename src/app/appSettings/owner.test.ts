@@ -140,11 +140,11 @@ describe('settings owner', () => {
 		};
 
 		const saving = app.settings.setDefaultAcquisitionLane('indexer');
-		expect(app.settings.dialog().status.lane.state).toBe('saving');
+		expect(app.settings.dialog().status.lane.kind).toBe('saving');
 
 		release();
 		await saving;
-		expect(app.settings.dialog().status.lane.state).toBe('saved');
+		expect(app.settings.dialog().status.lane.kind).toBe('idle');
 		expect(app.settings.defaultAcquisitionLane()).toBe('indexer');
 	});
 
@@ -166,8 +166,8 @@ describe('settings owner', () => {
 		await app.settings.setDefaultAcquisitionLane('indexer');
 
 		expect(app.settings.dialog().status.lane).toEqual({
-			state: 'error',
-			error: 'Indexer is not set up.',
+			kind: 'failed',
+			message: 'Indexer is not set up.',
 		});
 	});
 
@@ -181,7 +181,7 @@ describe('settings owner', () => {
 		};
 		await app.settings.setStartupBehavior('pinnedDefaults');
 		expect(app.settings.dialog().settings?.startupBehavior).toBe('pinnedDefaults');
-		expect(app.settings.dialog().status.startup.state).not.toBe('error');
+		expect(app.settings.dialog().status.startup.kind).not.toBe('failed');
 		expect(app.settings.durability()).toEqual({ state: 'error', message: 'Read-only' });
 
 		engine.respondSettings = () => {
@@ -204,7 +204,7 @@ describe('settings owner', () => {
 			return undefined;
 		};
 		await app.settings.resetAllAppSettings();
-		expect(app.settings.dialog().status.reset.state).toBe('saved');
+		expect(app.settings.dialog().status.reset.kind).toBe('idle');
 		expect(app.settings.dialog().settings?.pinnedDefaults).toBeNull();
 	});
 
@@ -222,11 +222,11 @@ describe('settings owner', () => {
 
 		replies[0]?.();
 		await first;
-		expect(app.settings.dialog().status.lane.state).toBe('saving');
+		expect(app.settings.dialog().status.lane.kind).toBe('saving');
 
 		replies[1]?.();
 		await second;
-		expect(app.settings.dialog().status.lane.state).toBe('saved');
+		expect(app.settings.dialog().status.lane.kind).toBe('idle');
 	});
 
 	it('shows only the latest change refusal when an earlier one is refused after it', async () => {
@@ -249,6 +249,6 @@ describe('settings owner', () => {
 		});
 		await first;
 
-		expect(app.settings.dialog().status.lane).toEqual({ state: 'saved', error: '' });
+		expect(app.settings.dialog().status.lane).toEqual({ kind: 'idle' });
 	});
 });

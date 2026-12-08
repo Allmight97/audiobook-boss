@@ -31,15 +31,16 @@ type ConcurrencyView = {
 	readonly fixedOptions: ReadonlyArray<number>;
 };
 
-type SettingsSaveState = 'idle' | 'saving' | 'saved' | 'error';
-
-type SettingStatus = { readonly state: SettingsSaveState; readonly error: string };
+export type SettingStatus =
+	| { readonly kind: 'idle' }
+	| { readonly kind: 'saving' }
+	| { readonly kind: 'failed'; readonly message: string };
 
 type DialogSetting = 'reset' | 'keepAwake' | 'pressQuitTwice' | 'aacDecoder' | 'startup' | 'lane';
 
 const RETRY_DROPPED = "Retry didn't reach ABB.";
 
-const IDLE: SettingStatus = { state: 'idle', error: '' };
+const IDLE: SettingStatus = { kind: 'idle' };
 
 type AppSettingsDialogState = {
 	isOpen: boolean;
@@ -165,13 +166,10 @@ export function createSettingsOwner(deps: SettingsOwnerDeps): SettingsOwner {
 
 	async function runDialogAction(setting: DialogSetting, intent: SettingsIntent): Promise<boolean> {
 		const request = ++latestRequest[setting];
-		setStatus(setting, { state: 'saving', error: '' });
+		setStatus(setting, { kind: 'saving' });
 		const error = failure(await send(intent));
 		if (request === latestRequest[setting]) {
-			setStatus(
-				setting,
-				error === null ? { state: 'saved', error: '' } : { state: 'error', error },
-			);
+			setStatus(setting, error === null ? IDLE : { kind: 'failed', message: error });
 		}
 		return error === null;
 	}

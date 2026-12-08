@@ -196,7 +196,7 @@ it('drops a refused key and its error when settings reset applies', async () => 
 		},
 	});
 	await runtime!.settings.resetAllAppSettings();
-	expect(runtime!.settings.dialog().status.reset.state).toBe('error');
+	expect(runtime!.settings.dialog().status.reset.kind).toBe('failed');
 	expect(owner.indexerConnection.view().saveError).toBe(reason.message);
 
 	engine.respondSettings = () => ({ kind: 'applied' });
