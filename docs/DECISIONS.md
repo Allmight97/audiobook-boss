@@ -34,6 +34,7 @@ runner label, because a moving image changes tools and the Rust cache key.
 A skipped `gate` counts as a successful required check.
 
 The concurrency group is the workflow name plus the pull request number, and
-the ref and event name when there is no pull request. On main, a push run
-cancels only an older push run, never the scheduled full run that keeps
-main's caches from expiring.
+the ref and event name when there is no pull request (`.github/workflows/ci.yml`).
+Pull request runs cancel older runs for the same pull request, while pushes to
+main and scheduled runs never cancel an in-progress run (GitHub still replaces
+a queued pending run when a third push arrives before the second starts).

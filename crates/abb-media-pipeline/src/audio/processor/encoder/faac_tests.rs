@@ -53,21 +53,23 @@ fn normalized_input_decodes_at_the_same_level() {
     let mut packets = Vec::new();
     for index in 0..frames {
         let mut frame = AudioFrame::allocate(
-            SampleFormat::F32_PLANAR,
+            SampleFormat::F32,
             ChannelLayout::default_for(2),
             rate,
             frame_samples,
         )
         .expect("frame");
-        for channel in 0..2 {
-            for (offset, sample) in frame
-                .plane_f32_mut(channel)
-                .expect("plane")
-                .iter_mut()
-                .enumerate()
-            {
-                *sample = tone(index * frame_samples + offset);
-            }
+        for (offset, pair) in frame
+            .packed_f32_mut()
+            .expect("packed")
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            let sample = tone(index * frame_samples + offset);
+            pair[0] = sample;
+            pair[1] = sample;
         }
         packets.extend(encoder.encode(&frame).expect("encode"));
     }

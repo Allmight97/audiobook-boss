@@ -52,20 +52,8 @@ pub(super) fn strip_region_overrides(query: &str) -> String {
     output.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-pub(super) fn region_to_tld(region: &str) -> &str {
-    match region {
-        "au" => "com.au",
-        "ca" => "ca",
-        "de" => "de",
-        "es" => "es",
-        "fr" => "fr",
-        "in" => "in",
-        "it" => "it",
-        "jp" => "co.jp",
-        "uk" => "co.uk",
-        "us" => "com",
-        _ => "com",
-    }
+pub(super) fn region_to_tld(region: &str) -> &'static str {
+    abb_audible_core::audible_region_domain(region)
 }
 
 pub(super) fn parse_publication_date(value: Option<&str>) -> Option<String> {

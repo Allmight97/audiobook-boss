@@ -461,9 +461,7 @@ fn the_list_lock_follows_every_submission_transition() {
     desk.state.finish_submission(
         &preview,
         SubmissionStatus::Failed {
-            error: abb_media_pipeline::errors::AppErrorEnvelope::from(
-                &abb_media_pipeline::errors::AppError::Closing,
-            ),
+            error: crate::AppErrorEnvelope::from(&crate::AppError::Closing),
         },
     );
     assert_gate(&desk, false, false, "preview ended");

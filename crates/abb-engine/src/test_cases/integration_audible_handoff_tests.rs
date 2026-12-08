@@ -29,7 +29,6 @@ fn downloads_one_wav(seconds: u32, title: Option<&'static str>) -> AcquireTitles
                     title_id: TITLE_ID.into(),
                     path,
                     size_bytes: 0,
-                    sha256: String::new(),
                 }],
                 ..TitlesOutcome::default()
             }

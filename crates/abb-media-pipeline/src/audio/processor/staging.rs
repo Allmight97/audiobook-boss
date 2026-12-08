@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::errors::{sanitize_path_for_display, AppError, Result};
+use crate::errors::{sanitize_path_for_display, MediaError, Result};
 use crate::owned_dir::OwnedRoot;
 use uuid::Uuid;
 
@@ -17,7 +17,7 @@ pub(crate) fn create_processing_workspace_dir(
     workspace_root: &Path,
 ) -> Result<PathBuf> {
     std::fs::create_dir_all(workspace_root).map_err(|error| {
-        AppError::TempDirectoryCreation(format!(
+        MediaError::TempDirectoryCreation(format!(
             "Cannot create processing workspace '{}': {}",
             sanitize_path_for_display(workspace_root),
             error
@@ -26,7 +26,7 @@ pub(crate) fn create_processing_workspace_dir(
 
     let staging_dir = workspace_root.join(format!("{STAGING_DIR_PREFIX}{session_id}"));
     std::fs::create_dir(&staging_dir).map_err(|error| {
-        AppError::TempDirectoryCreation(format!(
+        MediaError::TempDirectoryCreation(format!(
             "Cannot create processing session workspace '{}': {}",
             sanitize_path_for_display(&staging_dir),
             error

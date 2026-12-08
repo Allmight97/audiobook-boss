@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 use abb_media_pipeline::owned_dir::OwnedRoot;
 
 const REMOTE_SOURCE_DIR: &str = "remote-source";
@@ -42,11 +42,11 @@ impl RemoteSourceStaging {
     }
 
     pub(super) fn cleanup_abandoned_sessions(&self) -> Result<()> {
-        self.with_sessions_root(|root| root.remove_root())
+        self.with_sessions_root(|root| Ok(root.remove_root()?))
     }
 
     pub(super) fn purge_session(&self, job_id: &str) -> Result<()> {
-        self.with_sessions_root(|root| root.remove_child(&root.path.join(job_id)))
+        self.with_sessions_root(|root| Ok(root.remove_child(&root.path.join(job_id))?))
     }
 
     fn with_sessions_root(&self, remove: impl FnOnce(OwnedRoot<'_>) -> Result<()>) -> Result<()> {

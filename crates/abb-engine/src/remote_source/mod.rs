@@ -45,7 +45,7 @@ use types::{
 };
 use vault::{KeyringSecretVault, SecretVault};
 
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 
 pub(crate) struct RemoteSourceConfig {
     pub(crate) cache_dir: PathBuf,

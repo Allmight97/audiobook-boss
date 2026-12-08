@@ -19,16 +19,7 @@ describe('toUserMessage', () => {
 		expect(toUserMessage(envelope({ message: '' }), { fallback: 'fallback' })).toBe('fallback');
 	});
 
-	it('collapses unknown-coded errors to the fallback when suppressUnknown is set', () => {
-		expect(
-			toUserMessage(new Error('internal detail'), {
-				fallback: 'Friendly message',
-				suppressUnknown: true,
-			}),
-		).toBe('Friendly message');
-	});
-
-	it('keeps the message for unknown errors when suppressUnknown is not set', () => {
+	it('keeps the real message for Error instances instead of hiding it behind a fallback', () => {
 		expect(toUserMessage(new Error('raw detail'), { fallback: 'Friendly message' })).toBe(
 			'raw detail',
 		);

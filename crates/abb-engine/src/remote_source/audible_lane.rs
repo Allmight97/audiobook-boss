@@ -421,7 +421,9 @@ impl UiState {
         title_id: String,
         output_folder_set: bool,
     ) -> Result<UiAction> {
-        self.accept()?;
+        self.accept(&super::RemoteUiIntent::SavePdf {
+            title_id: title_id.clone(),
+        })?;
         self.audible.refuse_while_changing()?;
         if self.acquisition.busy() {
             return Err(AppError::InvalidInput(ACQUIRE_DURING_ACQUISITION.into()));

@@ -79,12 +79,6 @@ pub enum PatchOp<T> {
     Clear,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AlbumSortPatchOp {
-    Set(String),
-    Clear,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MetadataIntentValidationField {
     Date,
@@ -126,7 +120,7 @@ pub struct MetadataIntentPatch {
     pub series_part: Option<PatchOp<String>>,
     pub subseries: Option<PatchOp<String>>,
     pub subseries_part: Option<PatchOp<String>>,
-    pub album_sort: Option<AlbumSortPatchOp>,
+    pub album_sort: Option<PatchOp<String>>,
     pub cover_art: Option<PatchOp<Vec<u8>>>,
     pub comment: Option<PatchOp<String>>,
     pub track: Option<PatchOp<(u32, Option<u32>)>>,
@@ -203,13 +197,9 @@ impl MetadataIntentPatch {
                 PatchOp::Clear => "clear",
             })
         }
-        let album_sort = self.album_sort.as_ref().map(|op| match op {
-            AlbumSortPatchOp::Set(_) => "set",
-            AlbumSortPatchOp::Clear => "clear",
-        });
         [
             ("album", name(self.album.as_ref())),
-            ("album_sort", album_sort),
+            ("album_sort", name(self.album_sort.as_ref())),
             ("artist", name(self.artist.as_ref())),
             ("comment", name(self.comment.as_ref())),
             ("composer", name(self.composer.as_ref())),
@@ -278,10 +268,7 @@ impl MetadataIntentPatch {
             series_part: op(&from.series_part, &to.series_part),
             subseries: op(&from.subseries, &to.subseries),
             subseries_part: op(&from.subseries_part, &to.subseries_part),
-            album_sort: op(&from.album_sort, &to.album_sort).map(|op| match op {
-                PatchOp::Set(value) => AlbumSortPatchOp::Set(value),
-                PatchOp::Clear => AlbumSortPatchOp::Clear,
-            }),
+            album_sort: op(&from.album_sort, &to.album_sort),
             cover_art: op(&from.cover_art, &to.cover_art),
             comment: op(&from.comment, &to.comment),
             track: op(&from.track, &to.track),
@@ -292,11 +279,7 @@ impl MetadataIntentPatch {
     pub fn overlay(&self, base: &AudiobookMetadata) -> AudiobookMetadata {
         let mut metadata = base.clone();
         apply_shared_metadata_patch_fields(self, &mut metadata);
-        match &self.album_sort {
-            Some(AlbumSortPatchOp::Set(value)) => metadata.album_sort = Some(value.clone()),
-            Some(AlbumSortPatchOp::Clear) => metadata.album_sort = None,
-            None => {}
-        }
+        apply_text_patch(self.album_sort.as_ref(), &mut metadata.album_sort);
         metadata
     }
 
@@ -626,19 +609,19 @@ fn apply_text_patch(patch: Option<&PatchOp<String>>, output: &mut Option<String>
     }
 }
 
-fn apply_album_sort_patch(patch: &Option<AlbumSortPatchOp>, metadata: &mut AudiobookMetadata) {
+fn apply_album_sort_patch(patch: &Option<PatchOp<String>>, metadata: &mut AudiobookMetadata) {
     let Some(patch) = patch else {
         return;
     };
     match patch {
-        AlbumSortPatchOp::Set(value) => {
+        PatchOp::Set(value) => {
             if value.trim().is_empty() {
                 metadata.album_sort = None;
             } else {
                 metadata.album_sort = Some(value.clone());
             }
         }
-        AlbumSortPatchOp::Clear => {
+        PatchOp::Clear => {
             metadata.album_sort = None;
         }
     }

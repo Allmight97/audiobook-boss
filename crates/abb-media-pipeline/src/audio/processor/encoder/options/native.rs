@@ -1,5 +1,5 @@
 use crate::audio::settings_encoder::EncoderSettings;
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 
 use super::EncoderOptions;
 
@@ -28,7 +28,7 @@ pub(in crate::audio::processor::encoder) fn validate_native_options(
     ] {
         let actual = native_option(encoder, name)?;
         if actual != expected {
-            return Err(AppError::General(format!(
+            return Err(MediaError::General(format!(
                 "NMR AAC requires {name}={expected}; opened encoder reports {actual}"
             )));
         }
@@ -36,7 +36,7 @@ pub(in crate::audio::processor::encoder) fn validate_native_options(
     let uses_target = !encoder.uses_quality_scale();
     let bitrate = encoder.bit_rate();
     if !uses_target || bitrate != i64::from(settings.bitrate_kbps) * 1000 {
-        return Err(AppError::General(format!("Native AAC opened target differs from request: target_mode={uses_target} bitrate={bitrate}")));
+        return Err(MediaError::General(format!("Native AAC opened target differs from request: target_mode={uses_target} bitrate={bitrate}")));
     }
     log::info!(
         "Native AAC opened: coder=nmr rc=cbr speed={} bitrate={bitrate}",
@@ -48,7 +48,7 @@ pub(in crate::audio::processor::encoder) fn validate_native_options(
 fn native_option(encoder: &abb_ffmpeg::AudioEncoder, name: &str) -> Result<i64> {
     encoder
         .option_int(name)
-        .map_err(|error| AppError::General(format!("NMR AAC cannot verify {name}: {error}")))
+        .map_err(|error| MediaError::General(format!("NMR AAC cannot verify {name}: {error}")))
 }
 
 #[cfg(test)]

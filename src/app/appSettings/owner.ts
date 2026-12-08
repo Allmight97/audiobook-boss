@@ -51,6 +51,7 @@ type AppSettingsDialogState = {
 export type SettingsOwner = {
 	readonly durability: Accessor<SettingsDurability>;
 	readonly recoveryNotice: Accessor<string>;
+	readonly keepAwakeWarning: Accessor<string>;
 	retryPersistence: () => Promise<void>;
 	readonly concurrency: Accessor<ConcurrencyView>;
 	readonly defaultAcquisitionLane: Accessor<AcquisitionLane>;
@@ -203,6 +204,7 @@ export function createSettingsOwner(deps: SettingsOwnerDeps): SettingsOwner {
 				parts.push('A saved Indexer API key stays stored; enter the same URL to use it.');
 			return parts.join(' ');
 		},
+		keepAwakeWarning: () => link.settings().keepAwakeWarning ?? '',
 		async retryPersistence() {
 			writesInFlight += 1;
 			retryDropped = false;

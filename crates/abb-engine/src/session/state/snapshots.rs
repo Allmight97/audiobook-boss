@@ -18,6 +18,7 @@ pub(super) struct Parts {
     selection: SelectionSnapshot,
     metadata: MetadataSnapshot,
     lookup: LookupSnapshot,
+    lookup_changes: u64,
     audio: AudioSnapshot,
     output: OutputSnapshot,
 }
@@ -50,6 +51,7 @@ impl Parts {
                 has_pending_edits: false,
             },
             lookup: lookup.snapshot(0),
+            lookup_changes: lookup.changes(),
             audio: AudioSnapshot {
                 revision: 0,
                 capabilities: None,
@@ -122,13 +124,16 @@ impl SessionState {
             };
             changed = true;
         }
-        let lookup = self.lookup.snapshot(self.parts.lookup.revision);
-        if lookup != self.parts.lookup {
-            self.parts.lookup = LookupSnapshot {
-                revision: next,
-                ..lookup
-            };
-            changed = true;
+        if self.lookup.changes() != self.parts.lookup_changes {
+            self.parts.lookup_changes = self.lookup.changes();
+            let lookup = self.lookup.snapshot(self.parts.lookup.revision);
+            if lookup != self.parts.lookup {
+                self.parts.lookup = LookupSnapshot {
+                    revision: next,
+                    ..lookup
+                };
+                changed = true;
+            }
         }
         let audio = self.audio_snapshot(self.parts.audio.revision);
         if audio != self.parts.audio {
@@ -227,8 +232,9 @@ impl SessionState {
     }
 
     fn tag_preview(&self) -> TagPreview {
-        let metadata = self.form.metadata();
+        let mut metadata = self.form.metadata();
         let text = |value: &Option<String>| value.clone().unwrap_or_default();
+        let album_sort = self.album_sort_preview(&mut metadata).unwrap_or_default();
         TagPreview {
             title: text(&metadata.title),
             album: text(&metadata.title),
@@ -239,22 +245,21 @@ impl SessionState {
             series_part: text(&metadata.series_part),
             subseries: text(&metadata.subseries),
             subseries_part: text(&metadata.subseries_part),
-            album_sort: self
-                .album_sort_preview(metadata.clone())
-                .unwrap_or_default(),
+            album_sort,
             year: text(&metadata.date),
             genre: text(&metadata.genre),
         }
     }
 
-    fn album_sort_preview(&self, shown: AudiobookMetadata) -> Option<String> {
-        let single = match self.bound.as_slice() {
-            [title] => self.tags.effective(&title.path),
+    fn album_sort_preview(&self, shown: &mut AudiobookMetadata) -> Option<String> {
+        let single_sort = match self.bound.as_slice() {
+            [title] => self
+                .tags
+                .effective_album_sort(&title.path)
+                .map(str::to_owned),
             _ => None,
         };
-        processing_album_sort(&AudiobookMetadata {
-            album_sort: single.and_then(|metadata| metadata.album_sort),
-            ..shown
-        })
+        shown.album_sort = single_sort;
+        processing_album_sort(shown)
     }
 }

@@ -1,45 +1,76 @@
-import type { AudioChoiceFacts, AudioEdit } from '../../lib/generated/tauri';
+import type { AudioEdit } from '../../lib/generated/tauri';
 
 export type EncodingField = AudioEdit['field'];
 
-function offered<T extends string>(list: readonly T[], value: string): T | null {
+type FieldValue<F extends EncodingField> = Extract<AudioEdit, { field: F }>['value'];
+
+function exhaustiveValues<T extends string>(map: Record<T, T>): readonly T[] {
+	return Object.values(map);
+}
+
+const FORMATS = exhaustiveValues<FieldValue<'format'>>({
+	m4b: 'm4b',
+	m4aOpus: 'm4aOpus',
+	mkaOpus: 'mkaOpus',
+});
+const INTENTS = exhaustiveValues<FieldValue<'intent'>>({
+	auto: 'auto',
+	preserve: 'preserve',
+	encode: 'encode',
+});
+const ENCODERS = exhaustiveValues<FieldValue<'encoder'>>({
+	auto: 'auto',
+	aac_at: 'aac_at',
+	native_aac: 'native_aac',
+	faac: 'faac',
+	opus: 'opus',
+});
+const FAAC_PROFILES = exhaustiveValues<FieldValue<'faacProfile'>>({
+	auto: 'auto',
+	aac_lc: 'aac_lc',
+	he_aac_v1: 'he_aac_v1',
+});
+const RATE_CONTROLS = exhaustiveValues<FieldValue<'rateControl'>>({
+	abr: 'abr',
+	vbr: 'vbr',
+});
+const CHANNELS = exhaustiveValues<FieldValue<'channels'>>({
+	auto: 'auto',
+	mono: 'mono',
+	stereo: 'stereo',
+});
+
+function oneOf<T extends string>(list: readonly T[], value: string): T | null {
 	return list.find((item) => item === value) ?? null;
 }
 
 function listedEdit(
 	field: 'format' | 'intent' | 'encoder' | 'faacProfile' | 'rateControl' | 'channels',
 	value: string,
-	facts: AudioChoiceFacts,
 ): AudioEdit | null {
 	switch (field) {
 		case 'format': {
-			const format = offered(
-				facts.formatOptions.map((option) => option.format),
-				value,
-			);
+			const format = oneOf(FORMATS, value);
 			return format ? { field, value: format } : null;
 		}
 		case 'intent': {
-			const intent = offered(facts.intentOptions, value);
+			const intent = oneOf(INTENTS, value);
 			return intent ? { field, value: intent } : null;
 		}
 		case 'encoder': {
-			const encoder = offered(
-				facts.encoderOptions.map((option) => option.encoder),
-				value,
-			);
+			const encoder = oneOf(ENCODERS, value);
 			return encoder ? { field, value: encoder } : null;
 		}
 		case 'faacProfile': {
-			const profile = offered(facts.faacProfiles, value);
+			const profile = oneOf(FAAC_PROFILES, value);
 			return profile ? { field, value: profile } : null;
 		}
 		case 'rateControl': {
-			const mode = offered(['abr', 'vbr'] as const, value);
-			return mode && facts.allowedModes.includes(mode) ? { field, value: mode } : null;
+			const mode = oneOf(RATE_CONTROLS, value);
+			return mode ? { field, value: mode } : null;
 		}
 		case 'channels': {
-			const channels = offered(facts.channelOptions, value);
+			const channels = oneOf(CHANNELS, value);
 			return channels ? { field, value: channels } : null;
 		}
 	}
@@ -48,7 +79,6 @@ function listedEdit(
 function numberEdit(
 	field: 'quality' | 'nativeSpeed' | 'bitrate' | 'sampleRate',
 	value: string,
-	facts: AudioChoiceFacts,
 ): AudioEdit | null {
 	if (field === 'sampleRate' && value === 'auto') return { field, value };
 	const number = Number(value);
@@ -57,25 +87,20 @@ function numberEdit(
 		case 'sampleRate':
 			return { field, value: { explicit: number } };
 		case 'nativeSpeed':
-			return facts.nativeSpeedOptions.includes(number) ? { field, value: number } : null;
 		case 'quality':
 		case 'bitrate':
 			return { field, value: number };
 	}
 }
 
-export function editFor(
-	field: EncodingField,
-	value: string,
-	facts: AudioChoiceFacts,
-): AudioEdit | null {
+export function editFor(field: EncodingField, value: string): AudioEdit | null {
 	switch (field) {
 		case 'quality':
 		case 'nativeSpeed':
 		case 'bitrate':
 		case 'sampleRate':
-			return numberEdit(field, value, facts);
+			return numberEdit(field, value);
 		default:
-			return listedEdit(field, value, facts);
+			return listedEdit(field, value);
 	}
 }

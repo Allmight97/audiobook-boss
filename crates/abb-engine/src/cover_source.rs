@@ -1,5 +1,5 @@
+use crate::{AppError, Result};
 use abb_media_pipeline::audio::validate_input_image_path;
-use abb_media_pipeline::errors::{AppError, Result};
 use abb_media_pipeline::metadata::optimize_cover_art;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::CONTENT_TYPE;
@@ -33,7 +33,7 @@ pub(crate) async fn load_cover_art_file(file_path: String) -> Result<Vec<u8>> {
     tokio::task::spawn_blocking(move || {
         let validated_path = validate_input_image_path(&PathBuf::from(&file_path))?;
         let image_data = read_bounded_image(&validated_path)?;
-        optimize_cover_art(&image_data)
+        Ok(optimize_cover_art(&image_data)?)
     })
     .await
     .map_err(|e| AppError::General(format!("Cover art load task failed: {e}")))?

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::metadata::{read_metadata, save_metadata_intent, AlbumSortPatchOp, MetadataIntentPatch};
+use crate::metadata::{read_metadata, save_metadata_intent, MetadataIntentPatch, PatchOp};
 use tempfile::TempDir;
 
 use super::id3_frames::{id3v2_text, id3v2_txxx_descriptions};
@@ -10,7 +10,7 @@ fn mp3_with_tag(path: &Path, key_and_value: &str) {
     write_sine_mp3_with(path, 0.5, 440.0, &["-metadata", key_and_value]);
 }
 
-fn album_sort_patch(op: AlbumSortPatchOp) -> MetadataIntentPatch {
+fn album_sort_patch(op: PatchOp<String>) -> MetadataIntentPatch {
     MetadataIntentPatch {
         album_sort: Some(op),
         ..Default::default()
@@ -55,7 +55,7 @@ fn saving_an_mp3_album_sort_writes_the_tsoa_frame_and_replaces_the_old_text_fram
 
     save_metadata_intent(
         &mp3,
-        &album_sort_patch(AlbumSortPatchOp::Set("Dune 01 - Dune".into())),
+        &album_sort_patch(PatchOp::Set("Dune 01 - Dune".into())),
     )
     .expect("set the album sort");
 
@@ -69,7 +69,7 @@ fn saving_an_mp3_album_sort_writes_the_tsoa_frame_and_replaces_the_old_text_fram
         Some("Dune 01 - Dune")
     );
 
-    save_metadata_intent(&mp3, &album_sort_patch(AlbumSortPatchOp::Clear)).expect("clear");
+    save_metadata_intent(&mp3, &album_sort_patch(PatchOp::Clear)).expect("clear");
 
     assert_eq!(id3v2_text(&mp3, "TSOA"), None);
     assert_eq!(read_metadata(&mp3).expect("reread").album_sort, None);

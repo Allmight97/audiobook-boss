@@ -7,7 +7,7 @@ use crate::remote_source::{
     AcquisitionSnapshot, ProviderId, RemoteAcquisitionFailureKind, RemoteLibraryResponse,
     RemoteSourceAccountState,
 };
-use abb_media_pipeline::errors::{AppError, AppErrorEnvelope};
+use crate::{AppError, AppErrorEnvelope};
 use abb_remote_source_core::AcquisitionStage;
 
 const WARNING: &str = "Sign-in won't be remembered after a restart.";

@@ -1,7 +1,5 @@
 use super::{plan_metadata_outcome, plan_metadata_outcome_from, plan_metadata_write_for_path};
-use crate::metadata::{
-    AlbumSortPatchOp, AudiobookMetadata, CoverArtPassthroughPolicy, MetadataIntentPatch, PatchOp,
-};
+use crate::metadata::{AudiobookMetadata, CoverArtPassthroughPolicy, MetadataIntentPatch, PatchOp};
 use crate::output_artifact::build_output_path_preview;
 use crate::output_artifact::OutputNamingConfig;
 use std::path::Path;
@@ -33,9 +31,9 @@ fn processing_outputs_carry_series_album_sort_unless_intent_states_one() {
     };
 
     assert_eq!(album_sort(None).as_deref(), Some("Skyward 02.5 - Sunreach"));
-    assert_eq!(album_sort(Some(AlbumSortPatchOp::Clear)), None);
+    assert_eq!(album_sort(Some(PatchOp::Clear)), None);
     assert_eq!(
-        album_sort(Some(AlbumSortPatchOp::Set("Custom".to_string()))).as_deref(),
+        album_sort(Some(PatchOp::Set("Custom".to_string()))).as_deref(),
         Some("Custom")
     );
 }
@@ -55,16 +53,16 @@ fn write_intent_carries_the_processing_album_sort_for_source_tag_routes() {
     };
     assert_eq!(
         plan(Some(&series)).and_then(|intent| intent.album_sort),
-        Some(AlbumSortPatchOp::Set("Skyward 02.5 - Sunreach".to_string()))
+        Some(PatchOp::Set("Skyward 02.5 - Sunreach".to_string()))
     );
 
     let cleared = MetadataIntentPatch {
-        album_sort: Some(AlbumSortPatchOp::Clear),
+        album_sort: Some(PatchOp::Clear),
         ..series
     };
     assert_eq!(
         plan(Some(&cleared)).and_then(|intent| intent.album_sort),
-        Some(AlbumSortPatchOp::Clear)
+        Some(PatchOp::Clear)
     );
     assert_eq!(plan(None), None, "nothing to write without intent or a key");
 

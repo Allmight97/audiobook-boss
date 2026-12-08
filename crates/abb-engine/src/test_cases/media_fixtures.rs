@@ -92,8 +92,12 @@ pub(crate) fn preflight_payload(
     metadata: Option<HashMap<String, MetadataIntentPatch>>,
     preview: bool,
 ) -> crate::Result<ProcessingPreflightPlan> {
-    inspect_processing_plan(&payload, metadata.as_ref(), preview)
-        .map(|run| run.inspected().plan.to_public())
+    Ok(
+        inspect_processing_plan(&payload, metadata.as_ref(), preview)?
+            .inspected()
+            .plan
+            .to_public(),
+    )
 }
 
 pub(crate) struct MediaLane {

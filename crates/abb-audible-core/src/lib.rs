@@ -1,5 +1,6 @@
 mod demuxer_options;
 mod download;
+mod endpoints;
 mod json_probe;
 mod library_item;
 mod license;
@@ -12,6 +13,10 @@ mod title_metadata;
 
 pub use demuxer_options::{demuxer_options, file_matches_decrypt_kind, DemuxerOption};
 pub use download::{classify_download_response, DownloadResponseError, ParsedContentRange};
+pub use endpoints::{
+    audible_api_base_url, audible_region_domain, audible_website_base_url, audible_website_domain,
+    AUDIBLE_API_HOST_PREFIX, AUDIBLE_WEBSITE_HOST_PREFIX,
+};
 pub use json_probe::{find_first_string_for_key, OwnedPathStep};
 pub use library_item::{library_items_from_page, LibraryItem};
 pub use license::{

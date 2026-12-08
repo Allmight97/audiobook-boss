@@ -289,7 +289,7 @@ fn no_file_loads_as_defaults() {
     let loaded = storage::load(temp.path());
     assert_eq!(loaded.settings, AppSettings::default());
     assert!(loaded.reset.is_empty());
-    assert!(loaded.set_aside.is_none());
+    assert!(loaded.issue.is_none());
 }
 
 fn sample_edited(from: &str, to: &str) -> String {
@@ -437,7 +437,7 @@ fn a_file_that_is_not_toml_is_set_aside_before_defaults_are_used() {
 
     let kept = set_aside_files(temp.path());
     assert_eq!(kept.len(), 1, "{kept:?}");
-    let Some(Ok(Some(name))) = loaded.set_aside else {
+    let Some(storage::LoadIssue::CorruptSetAside(Ok(Some(name)))) = loaded.issue else {
         panic!("the file was kept aside");
     };
     assert_eq!(kept[0], temp.path().join(name));
@@ -450,7 +450,7 @@ fn a_file_that_is_not_toml_is_set_aside_before_defaults_are_used() {
 
 #[cfg(unix)]
 #[test]
-fn a_file_abb_may_not_read_is_set_aside_before_defaults_are_used() {
+fn a_file_abb_may_not_read_stays_in_place_and_reports_a_read_failure() {
     use std::os::unix::fs::PermissionsExt;
     let temp = TempDir::new().expect("temp dir");
     let path = temp.path().join("settings.toml");
@@ -460,11 +460,14 @@ fn a_file_abb_may_not_read_is_set_aside_before_defaults_are_used() {
         return;
     }
 
-    assert_eq!(storage::load(temp.path()).settings, AppSettings::default());
-
-    let kept = set_aside_files(temp.path());
-    assert_eq!(kept.len(), 1, "{kept:?}");
-    assert!(!path.exists());
+    let loaded = storage::load(temp.path());
+    assert_eq!(loaded.settings, AppSettings::default());
+    assert!(matches!(
+        loaded.issue,
+        Some(storage::LoadIssue::ReadFailed(_))
+    ));
+    assert!(path.exists());
+    assert!(set_aside_files(temp.path()).is_empty());
 }
 
 #[test]

@@ -105,7 +105,7 @@ export function createInputOwner(deps: InputOwnerDeps): InputOwner {
 		try {
 			return await open();
 		} catch (cause) {
-			localError = toUserMessage(cause, { fallback, suppressUnknown: true });
+			localError = toUserMessage(cause, { fallback });
 			changed();
 			return undefined;
 		}

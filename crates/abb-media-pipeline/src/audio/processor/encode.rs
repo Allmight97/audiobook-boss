@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use crate::audio::constants::TEMP_MERGED_FILENAME;
 use crate::audio::{AudioFile, EncoderSettings};
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use crate::execution::ProcessingContext;
 
 use super::engine;
@@ -50,7 +50,7 @@ pub(super) fn encode(
     })?;
 
     if context.is_cancelled() {
-        return Err(AppError::cancelled());
+        return Err(MediaError::cancelled());
     }
 
     Ok(temp_output)

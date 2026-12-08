@@ -28,7 +28,6 @@ tokio-util = { version = "0.7.20", features = ["rt"] }
 uuid = { version = "1.28.0", features = ["v4"] }
 log = "0.4.29"
 env_logger = "0.11.10"
-abb-ffmpeg = { path = "../abb-ffmpeg" }
 reqwest = { version = "0.13.4", default-features = false, features = ["rustls", "http2", "stream", "json", "query", "form"] }
 url = "2.5.8"
 percent-encoding = "2.3.2"
@@ -49,10 +48,11 @@ linux-keyutils-keyring-store = "1.0.0"
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-async-io-crypto-rust"] }
 
 [features]
-default = []
-bundled-ffmpeg = ["abb-media-pipeline/bundled-ffmpeg", "abb-ffmpeg/bundled-ffmpeg"]
+default = ["bundled-ffmpeg"]
+bundled-ffmpeg = ["abb-media-pipeline/bundled-ffmpeg"]
 
 [dev-dependencies]
+abb-ffmpeg = { path = "../abb-ffmpeg" }
 abb-test-fixtures = { path = "../abb-test-fixtures" }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 tempfile = "3.27.0"

@@ -1,4 +1,4 @@
-import { recordedFresh } from '../../lib/tauri/recordedFresh';
+import { recordedFresh } from './recordedFresh';
 import type { EngineCapability } from '../../lib/tauri/capabilities/engine';
 import type {
 	AppSettings,

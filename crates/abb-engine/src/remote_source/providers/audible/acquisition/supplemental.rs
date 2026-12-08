@@ -12,8 +12,8 @@ use crate::remote_source::{
     MaterializedSourceFile, RemoteAcquisitionFailureKind, RemoteSourceDiagnostic, StagedPdf,
     SupplementalAsset,
 };
+use crate::AppError;
 use abb_audible_core::supplemental_pdf_display_file_name;
-use abb_media_pipeline::errors::AppError;
 
 pub(super) struct SupplementalPdfAcquisitionRequest<'a> {
     pub(super) auth: &'a Auth,

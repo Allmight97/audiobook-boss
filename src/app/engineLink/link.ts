@@ -3,7 +3,6 @@ import { logFrontendFailure } from '../../lib/frontendLogBridge';
 import { isCancellation, toUserMessage } from '../../lib/tauri/appError';
 import { liveEngineCapability, type EngineCapability } from '../../lib/tauri/capabilities/engine';
 import type {
-	AudioFile,
 	AudioSnapshot,
 	LookupSnapshot,
 	MetadataSnapshot,
@@ -59,90 +58,6 @@ function outcomeNotice(outcome: SessionOutcome): string | null {
 	return outcome.kind === 'editLost' ? EDIT_LOST_NOTICE : null;
 }
 
-function shareUnchangedFiles(previous: TitlesSnapshot, next: TitlesSnapshot): TitlesSnapshot {
-	const known = new Map<string, { file: AudioFile; content: string }>();
-	const remember = (file: AudioFile) =>
-		known.set(file.inputId, {
-			file,
-			content: JSON.stringify(file),
-		});
-	previous.files.forEach(remember);
-	Object.values(previous.titleSourcesByIdentity).flat().forEach(remember);
-	const share = (file: AudioFile): AudioFile => {
-		const existing = known.get(file.inputId);
-		return existing && existing.content === JSON.stringify(file) ? existing.file : file;
-	};
-	return {
-		...next,
-		files: next.files.map(share),
-		titleSourcesByIdentity: Object.fromEntries(
-			Object.entries(next.titleSourcesByIdentity).map(([id, sources]) => [id, sources.map(share)]),
-		),
-	};
-}
-
-function shareUnchangedResults(previous: LookupSnapshot, next: LookupSnapshot): LookupSnapshot {
-	const known = new Map(previous.results.map((result) => [JSON.stringify(result), result]));
-	return {
-		...next,
-		results: next.results.map((result) => known.get(JSON.stringify(result)) ?? result),
-	};
-}
-
-const sameText = (left: readonly string[], right: readonly string[]): boolean =>
-	left.length === right.length && left.every((value, index) => value === right[index]);
-
-function sameRecord<T>(left: Record<string, T>, right: Record<string, T>): boolean {
-	const keys = Object.keys(right);
-	return (
-		keys.length === Object.keys(left).length &&
-		keys.every((key) => key in left && JSON.stringify(left[key]) === JSON.stringify(right[key]))
-	);
-}
-
-function shareUnchangedRemote(
-	previous: RemoteUiSnapshot,
-	next: RemoteUiSnapshot,
-): RemoteUiSnapshot {
-	const known = new Map(
-		previous.indexer.releases.map((release) => [
-			release.key,
-			{ release, content: JSON.stringify(release) },
-		]),
-	);
-	const releases = next.indexer.releases.map((release) => {
-		const existing = known.get(release.key);
-		return existing && existing.content === JSON.stringify(release) ? existing.release : release;
-	});
-	const previousReleases = previous.indexer.releases;
-	return {
-		...next,
-		selectedTitleIds: sameText(previous.selectedTitleIds, next.selectedTitleIds)
-			? previous.selectedTitleIds
-			: next.selectedTitleIds,
-		includePdfByTitleId: sameRecord(previous.includePdfByTitleId, next.includePdfByTitleId)
-			? previous.includePdfByTitleId
-			: next.includePdfByTitleId,
-		indexer: {
-			...next.indexer,
-			releases:
-				releases.length === previousReleases.length &&
-				releases.every((release, index) => release === previousReleases[index])
-					? previousReleases
-					: releases,
-			selectedReleaseKeys: sameText(
-				previous.indexer.selectedReleaseKeys,
-				next.indexer.selectedReleaseKeys,
-			)
-				? previous.indexer.selectedReleaseKeys
-				: next.indexer.selectedReleaseKeys,
-			releaseGrabs: sameRecord(previous.indexer.releaseGrabs, next.indexer.releaseGrabs)
-				? previous.indexer.releaseGrabs
-				: next.indexer.releaseGrabs,
-		},
-	};
-}
-
 type Attachment = Awaited<ReturnType<EngineCapability['attach']>>;
 
 type Inbound = {
@@ -157,10 +72,7 @@ type Part<T> = {
 	apply(next: T | null | undefined): void;
 };
 
-function sessionPart<T extends { readonly revision: number }>(
-	initial: T,
-	share: (current: T, next: T) => T = (_current, next) => next,
-): Part<T> {
+function sessionPart<T extends { readonly revision: number }>(initial: T): Part<T> {
 	let value = initial;
 	const [revision, bump] = createSignal(0, { ownedWrite: true });
 	return {
@@ -170,7 +82,7 @@ function sessionPart<T extends { readonly revision: number }>(
 		},
 		apply(next) {
 			if (!next || next.revision <= value.revision) return;
-			value = share(value, next);
+			value = next;
 			bump((n) => n + 1);
 		},
 	};
@@ -187,13 +99,13 @@ function createLink(
 	stopListening: () => void,
 ): { readonly link: EngineLink; readonly inbound: Inbound } {
 	const { client, session } = attachment;
-	const titles = sessionPart(present(session.titles, 'titles'), shareUnchangedFiles);
+	const titles = sessionPart(present(session.titles, 'titles'));
 	const selection = sessionPart(present(session.selection, 'selection'));
 	const metadata = sessionPart(present(session.metadata, 'metadata'));
-	const lookup = sessionPart(present(session.lookup, 'lookup'), shareUnchangedResults);
+	const lookup = sessionPart(present(session.lookup, 'lookup'));
 	const audio = sessionPart(present(session.audio, 'audio'));
 	const output = sessionPart(present(session.output, 'output'));
-	const remote = sessionPart(present(session.remote, 'remote'), shareUnchangedRemote);
+	const remote = sessionPart(present(session.remote, 'remote'));
 	const remoteLibrary = sessionPart(present(session.remoteLibrary, 'remote library'));
 	const remoteAcquisition = sessionPart(present(session.remoteAcquisition, 'remote acquisition'));
 	const settings = sessionPart(attachment.settings);
@@ -201,6 +113,9 @@ function createLink(
 	let operations: ReadonlyArray<OperationSnapshot> = visibleOperations(work);
 	const part = () => createSignal(0, { ownedWrite: true });
 	const [workRev, bumpWork] = part();
+	const [concurrencyLocked, setConcurrencyLocked] = createSignal(work.concurrencyLocked, {
+		ownedWrite: true,
+	});
 	const [refusalRev, bumpRefusal] = part();
 	let refusal: string | null = null;
 	const [quitReminder, setQuitReminder] = createSignal(false, { ownedWrite: true });
@@ -237,8 +152,10 @@ function createLink(
 		if (disposed) return;
 		const next = applyWorkOperations(work, incoming);
 		if (next === work) return;
+		const lockChanged = next.concurrencyLocked !== work.concurrencyLocked;
 		work = next;
 		operations = visibleOperations(work);
+		if (lockChanged) setConcurrencyLocked(work.concurrencyLocked);
 		bumpWork((n) => n + 1);
 	}
 
@@ -289,10 +206,7 @@ function createLink(
 			workRev();
 			return operations;
 		},
-		concurrencyLocked: () => {
-			workRev();
-			return work.concurrencyLocked;
-		},
+		concurrencyLocked,
 		cancelWork: capability.cancelWorkOperation,
 		send,
 		openPreview: (runId) =>

@@ -99,12 +99,12 @@ describe('encoder panel behavior controls', () => {
 			</AppRuntimeProvider>
 		));
 		const bitrate = await screen.findByTestId<HTMLInputElement>('bitrate-input');
-		expect(bitrate.value).toBe('');
+		await vi.waitFor(() => expect(bitrate.value).toBe(''));
 
 		bitrate.value = '0';
 		bitrate.dispatchEvent(new Event('change', { bubbles: true }));
 
-		expect(bitrate.value).toBe('');
+		await vi.waitFor(() => expect(bitrate.value).toBe(''));
 	});
 
 	it('shows the engine encoder after a pick the engine did not take', async () => {
@@ -124,7 +124,7 @@ describe('encoder panel behavior controls', () => {
 		changeSelectValue(select, other!.value);
 
 		await vi.waitFor(() => expect(sent()).toHaveLength(1));
-		expect(select.value).toBe(held);
+		await vi.waitFor(() => expect(select.value).toBe(held));
 	});
 
 	it('renders option ranges from the engine facts and capabilities', async () => {

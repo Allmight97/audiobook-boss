@@ -36,7 +36,7 @@ fn fixture_auth_with_cookies(cookies: &[(&str, &str)], store_cookie: &str) -> Au
 
 #[test]
 fn companion_file_url_uses_https_www_endpoint_and_encodes_title_id() {
-    let url = companion_file_url("B000/unsafe title").expect("url");
+    let url = companion_file_url("B000/unsafe title", "com").expect("url");
 
     assert_eq!(url.scheme(), "https");
     assert_eq!(url.host_str(), Some("www.audible.com"));

@@ -1,6 +1,6 @@
 use super::container::Container;
 use super::MetadataWritePlan;
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use abb_metadata_core::{PositionField, TagField, TextField};
 
 const RAW_AAC_REFUSAL: &str =
@@ -81,7 +81,7 @@ pub(super) fn refuse_unholdable_edits(
     let edited = edited(plan);
     match container {
         Container::Adts if !edited.is_empty() => {
-            Err(AppError::FileValidation(RAW_AAC_REFUSAL.to_string()))
+            Err(MediaError::FileValidation(RAW_AAC_REFUSAL.to_string()))
         }
         Container::Wav => {
             let lost: Vec<&str> = edited
@@ -93,7 +93,7 @@ pub(super) fn refuse_unholdable_edits(
                 return Ok(());
             }
             let keep = if lost.len() == 1 { "it" } else { "them" };
-            Err(AppError::FileValidation(format!(
+            Err(MediaError::FileValidation(format!(
                 "WAV files can't hold {}. Export the title to M4B to keep {keep}.",
                 join_labels(&lost)
             )))

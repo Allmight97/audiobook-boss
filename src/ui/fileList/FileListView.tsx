@@ -209,32 +209,32 @@ export function FileListView(props: {
 						handleFileListClick(index, event);
 					}}
 				>
-					<For each={view().files}>
+					<For each={view().files} keyed={(file) => file.inputId}>
 						{(file, index) => {
 							const [expanded, setExpanded] = createSignal(false);
-							const sources = () => input.sourcesFor(file);
+							const sources = () => input.sourcesFor(file());
 							const grouped = () => sources().length > 1;
-							const failed = () => file.status === 'failed';
-							const selected = () => input.isSelected(file);
+							const failed = () => file().status === 'failed';
+							const selected = () => input.isSelected(file());
 							return (
 								<div
 									data-file-index={index()}
-									data-file-key={fileIdentityKey(file)}
+									data-file-key={fileIdentityKey(file())}
 									class={[
 										'file-list-item',
 										{
 											valid: !failed(),
 											invalid: failed(),
 											selected: selected(),
-											dragging: isDraggingRow(drag(), fileIdentityKey(file)),
-											'drag-over': dropEdgeForRow(drag(), fileIdentityKey(file)) !== undefined,
+											dragging: isDraggingRow(drag(), fileIdentityKey(file())),
+											'drag-over': dropEdgeForRow(drag(), fileIdentityKey(file())) !== undefined,
 										},
 									]}
-									data-drop-edge={dropEdgeForRow(drag(), fileIdentityKey(file))}
+									data-drop-edge={dropEdgeForRow(drag(), fileIdentityKey(file()))}
 									role="option"
-									data-state={file.status}
+									data-state={file().status}
 									aria-selected={selected() ? 'true' : 'false'}
-									aria-label={file.label}
+									aria-label={file().label}
 									tabindex={-1}
 								>
 									<div class={['file-item-content', { expanded: grouped() && expanded() }]}>
@@ -242,9 +242,9 @@ export function FileListView(props: {
 											type="button"
 											class="file-reorder-grip"
 											tabindex={-1}
-											aria-label={`Reorder ${file.label}`}
+											aria-label={`Reorder ${file().label}`}
 											onPointerDown={(event) =>
-												reorderHandlers.onGripPointerDown(fileIdentityKey(file), event)
+												reorderHandlers.onGripPointerDown(fileIdentityKey(file()), event)
 											}
 											onClick={(event) => event.stopPropagation()}
 										>
@@ -252,7 +252,7 @@ export function FileListView(props: {
 										</button>
 										<div class="file-cover-thumbnail" aria-hidden="true">
 											<CoverImage
-												src={file.cover ? coverSrc(file.cover) : null}
+												src={((cover) => (cover ? coverSrc(cover) : null))(file().cover)}
 												alt=""
 												missing={<span>Art</span>}
 											/>
@@ -304,7 +304,7 @@ export function FileListView(props: {
 														</svg>
 														<span aria-hidden="true">{expanded() ? '⌄' : '›'}</span>
 													</Show>
-													<span class="title-disclosure-label">{file.label}</span>
+													<span class="title-disclosure-label">{file().label}</span>
 													<Show when={grouped()}>
 														<span class="title-source-count">{sources().length} files</span>
 													</Show>
@@ -315,23 +315,23 @@ export function FileListView(props: {
 													</span>
 												) : null}
 												<AudioHandlingControl
-													file={file}
+													file={file()}
 													index={index()}
 													orderLocked={view().orderLocked}
 												/>
 											</div>
-											<div class="file-details">{input.detailsFor(file)}</div>
+											<div class="file-details">{input.detailsFor(file())}</div>
 											<div class="file-audio-row">
-												<Show when={file.status === 'ready' && !grouped()}>
+												<Show when={file().status === 'ready' && !grouped()}>
 													<div class="file-details file-audio-details">
-														{formatAudioProperties(file)}
+														{formatAudioProperties(file())}
 													</div>
 												</Show>
 											</div>
 											<Show when={grouped() && expanded()}>
-												<TitleSources file={file} id={`title-sources-${index()}`} />
+												<TitleSources file={file()} id={`title-sources-${index()}`} />
 											</Show>
-											<Show when={input.cueNoticeFor(file)}>
+											<Show when={input.cueNoticeFor(file())}>
 												{(cue) => (
 													<div class="file-cue-details">
 														<Show when={cue().summary}>
@@ -350,7 +350,7 @@ export function FileListView(props: {
 																	disabled={view().orderLocked}
 																	onClick={(event) => {
 																		event.stopPropagation();
-																		runtime.input.chooseCue(file.inputId, action().choice);
+																		runtime.input.chooseCue(file().inputId, action().choice);
 																	}}
 																>
 																	{action().label}
@@ -389,7 +389,7 @@ export function FileListView(props: {
 											disabled={view().orderLocked}
 											onClick={(event) => {
 												event.stopPropagation();
-												removeFile(file);
+												removeFile(file());
 											}}
 										>
 											×

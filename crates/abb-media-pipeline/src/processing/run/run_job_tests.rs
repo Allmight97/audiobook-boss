@@ -73,7 +73,7 @@ fn failed_processing_job_record_includes_stable_typed_error_fields() {
 
 #[test]
 fn the_requested_fields_are_logged_alphabetically_with_their_operation() {
-    use crate::metadata::{AlbumSortPatchOp, MetadataIntentPatch, PatchOp};
+    use crate::metadata::{MetadataIntentPatch, PatchOp};
 
     let set = |value: &str| Some(PatchOp::Set(value.to_string()));
     let every_field = MetadataIntentPatch {
@@ -88,7 +88,7 @@ fn the_requested_fields_are_logged_alphabetically_with_their_operation() {
         series_part: Some(PatchOp::Clear),
         subseries: set("SS"),
         subseries_part: Some(PatchOp::Clear),
-        album_sort: Some(AlbumSortPatchOp::Clear),
+        album_sort: Some(PatchOp::Clear),
         cover_art: Some(PatchOp::Set(vec![1, 2, 3])),
         comment: set("C"),
         track: Some(PatchOp::Set((1, None))),

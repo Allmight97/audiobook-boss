@@ -5,7 +5,7 @@ use super::lookup::{LookupApplyMode, LookupSource};
 use super::metadata_form::{FieldAction, MetadataField};
 use super::state::SessionUpdate;
 use super::working_set::{MoveDirection, SelectionModifiers};
-use abb_media_pipeline::errors::AppErrorEnvelope;
+use crate::AppErrorEnvelope;
 use abb_media_pipeline::metadata::CueChoice;
 use abb_media_pipeline::output_artifact::{CollisionPolicy, NamingPreset};
 

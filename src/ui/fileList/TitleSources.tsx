@@ -45,12 +45,12 @@ export function TitleSources(props: {
 				}}
 				aria-label="Files in output order"
 			>
-				<For each={sources()}>
+				<For each={sources()} keyed={(source) => source.inputId}>
 					{(source, index) => (
 						<li
-							data-source-key={fileIdentityKey(source)}
-							class={[{ dragging: isDraggingRow(drag(), fileIdentityKey(source)) }]}
-							data-drop-edge={dropEdgeForRow(drag(), fileIdentityKey(source))}
+							data-source-key={fileIdentityKey(source())}
+							class={[{ dragging: isDraggingRow(drag(), fileIdentityKey(source())) }]}
+							data-drop-edge={dropEdgeForRow(drag(), fileIdentityKey(source()))}
 						>
 							<button
 								type="button"
@@ -59,16 +59,16 @@ export function TitleSources(props: {
 								disabled={input.view().orderLocked}
 								onPointerDown={(event) => {
 									event.stopPropagation();
-									reorder.onGripPointerDown(fileIdentityKey(source), event);
+									reorder.onGripPointerDown(fileIdentityKey(source()), event);
 								}}
 							>
 								⋮⋮
 							</button>
 							<span class="source-ordinal">{index() + 1}</span>
 							<div class="source-facts">
-								<strong>{pathBasename(source.path, { fallback: 'path' })}</strong>
+								<strong>{pathBasename(source().path, { fallback: 'path' })}</strong>
 								<span>
-									{formatFileDetails(source)} · {formatAudioProperties(source)}
+									{formatFileDetails(source())} · {formatAudioProperties(source())}
 								</span>
 							</div>
 							<button

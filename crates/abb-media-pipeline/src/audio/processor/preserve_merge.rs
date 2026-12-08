@@ -1,13 +1,13 @@
 use super::workspace::Workspace;
 use crate::audio::AudioFile;
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use crate::execution::ProcessingContext;
 use crate::metadata::{AudiobookMetadata, CoverArtPassthroughPolicy};
 use abb_ffmpeg::{CodecId, Input, Medium, Packet, Rational, StreamFacts};
 use std::path::{Path, PathBuf};
 
-fn incompatible(detail: &str) -> AppError {
-    AppError::InvalidInput(format!("Pass-through is unavailable: {detail}."))
+fn incompatible(detail: &str) -> MediaError {
+    MediaError::InvalidInput(format!("Pass-through is unavailable: {detail}."))
 }
 
 #[derive(PartialEq, Eq)]
@@ -63,6 +63,33 @@ fn open_source(file: &AudioFile) -> Result<(Input, StreamFacts, Configuration)> 
     Ok((input, stream, configuration))
 }
 
+fn advance_packet_timeline(
+    packet: &Packet,
+    end: i64,
+    frame_duration: &mut Option<i64>,
+) -> Result<i64> {
+    if packet.dts() != Some(end) || packet.pts() != Some(end) || packet.duration() <= 0 {
+        return Err(incompatible(
+            "a source has priming, gaps, or overlapping timestamps",
+        ));
+    }
+    let step = *frame_duration.get_or_insert(packet.duration());
+    let trimmed = !matches!(
+        packet.skip_samples(),
+        Ok(None
+            | Some(abb_ffmpeg::SkipSamples {
+                start: 0,
+                end: 0,
+                ..
+            }))
+    );
+    if step != packet.duration() || trimmed {
+        return Err(incompatible("a source has trimmed or padded audio frames"));
+    }
+    end.checked_add(step)
+        .ok_or_else(|| incompatible("the audio timeline is too long"))
+}
+
 fn visit_packets(
     input: &mut Input,
     stream: &StreamFacts,
@@ -81,27 +108,7 @@ fn visit_packets(
         if packet.stream_index() != stream.index {
             continue;
         }
-        if packet.dts() != Some(end) || packet.pts() != Some(end) || packet.duration() <= 0 {
-            return Err(incompatible(
-                "a source has priming, gaps, or overlapping timestamps",
-            ));
-        }
-        let step = *frame_duration.get_or_insert(packet.duration());
-        let trimmed = !matches!(
-            packet.skip_samples(),
-            Ok(None
-                | Some(abb_ffmpeg::SkipSamples {
-                    start: 0,
-                    end: 0,
-                    ..
-                }))
-        );
-        if step != packet.duration() || trimmed {
-            return Err(incompatible("a source has trimmed or padded audio frames"));
-        }
-        end = end
-            .checked_add(step)
-            .ok_or_else(|| incompatible("the audio timeline is too long"))?;
+        end = advance_packet_timeline(&packet, end, &mut frame_duration)?;
         visit(&mut packet)?;
     }
     if end != duration {
@@ -158,7 +165,7 @@ fn remux(files: &[AudioFile], destination: &Path, context: &ProcessingContext) -
         }
         let duration = visit_packets(&mut input, &stream, |packet| {
             if context.is_cancelled() {
-                return Err(AppError::cancelled());
+                return Err(MediaError::cancelled());
             }
             let timestamp = packet
                 .dts()
@@ -209,7 +216,7 @@ pub(super) fn write_fresh_mux(
         file.duration = Some(duration);
     }
     if context.is_cancelled() {
-        return Err(AppError::cancelled());
+        return Err(MediaError::cancelled());
     }
     let sources = super::passthrough_sources_from_audio_files(&copies);
     let mut extracted = crate::metadata::extract_passthrough_metadata(&sources);

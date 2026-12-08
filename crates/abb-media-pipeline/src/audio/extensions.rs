@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SupportedAudioFormat {
@@ -44,12 +44,12 @@ pub fn audio_format_for_path(path: &Path) -> Result<&'static SupportedAudioForma
         .extension()
         .and_then(|s| s.to_str())
         .map(|s| s.to_ascii_lowercase())
-        .ok_or_else(|| AppError::InvalidInput("File has no extension".to_string()))?;
+        .ok_or_else(|| MediaError::InvalidInput("File has no extension".to_string()))?;
 
     SUPPORTED_AUDIO_FORMATS
         .iter()
         .find(|format| format.extension == ext)
-        .ok_or_else(|| AppError::InvalidInput(format!("Unsupported audio format: {ext}")))
+        .ok_or_else(|| MediaError::InvalidInput(format!("Unsupported audio format: {ext}")))
 }
 
 #[cfg(test)]

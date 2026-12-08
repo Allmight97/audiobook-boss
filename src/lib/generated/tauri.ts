@@ -64,9 +64,9 @@ export type AcquisitionSnapshot = {
 
 export type AcquisitionStage = "license" | "download" | "decryption" | "validation" | "importHandoff";
 
-export type AppErrorCategory = "validation" | "cancellation" | "toolchain" | "processing" | "resource" | "io" | "internal";
+export type AppErrorCategory = "validation" | "conflict" | "cancellation" | "toolchain" | "processing" | "resource" | "io" | "internal";
 
-export type AppErrorCode = "file_validation_failed" | "invalid_input" | "io_error" | "ffmpeg_error" | "temp_directory_creation_failed" | "resource_cleanup_failed" | "internal_error" | "image_processing_error" | "processing_cancelled";
+export type AppErrorCode = "file_validation_failed" | "invalid_input" | "stale_intent" | "io_error" | "ffmpeg_error" | "temp_directory_creation_failed" | "resource_cleanup_failed" | "secure_storage_failed" | "internal_error" | "image_processing_error" | "processing_cancelled";
 
 export type AppErrorEnvelope = {
 	code: AppErrorCode,
@@ -811,6 +811,7 @@ export type SettingsSnapshot = {
 	saveError: AppErrorEnvelope | null,
 	concurrency: ConcurrencySnapshot,
 	recovery: SettingsRecovery | null,
+	keepAwakeWarning: string | null,
 };
 
 export type SettingsUnit = "keepAwake" | "pressQuitTwice" | "jobLimit" | "acquisitionLane" | "aacDecoder" | "indexerConnection" | "encoderDefaults" | "outputDefaults" | "startupBehavior" | "pinnedDefaults";

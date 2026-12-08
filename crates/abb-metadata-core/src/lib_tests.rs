@@ -43,7 +43,7 @@ fn between_sets_changed_fields_clears_removed_ones_and_reapplies_to_the_target()
     assert_eq!(patch.series, Some(PatchOp::Set("Series".into())));
     assert_eq!(
         patch.album_sort,
-        Some(AlbumSortPatchOp::Set("Series 1 - New".into()))
+        Some(PatchOp::Set("Series 1 - New".into()))
     );
     assert_eq!(patch.cover_art, Some(PatchOp::Set(vec![2])));
     assert_eq!(patch.track, None, "an unchanged field is left alone");
@@ -304,7 +304,7 @@ fn requested_ops_name_each_set_or_cleared_field_in_field_name_order() {
     let patch = MetadataIntentPatch {
         title: Some(PatchOp::Set("T".into())),
         series_part: Some(PatchOp::Clear),
-        album_sort: Some(AlbumSortPatchOp::Set("S".into())),
+        album_sort: Some(PatchOp::Set("S".into())),
         cover_art: Some(PatchOp::Set(vec![1, 2, 3])),
         track: Some(PatchOp::Clear),
         ..Default::default()

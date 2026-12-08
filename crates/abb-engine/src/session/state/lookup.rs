@@ -29,6 +29,7 @@ pub(crate) struct LookupState {
     index: usize,
     results: Option<Vec<OnlineMetadataResult>>,
     request: u64,
+    changes: u64,
 }
 
 pub(crate) struct ChosenResult {
@@ -97,6 +98,14 @@ impl LookupState {
             .any(|result| result.cover_url.as_deref() == Some(url))
     }
 
+    pub(crate) fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    fn mark_changed(&mut self) {
+        self.changes += 1;
+    }
+
     pub(crate) fn is_latest(&self, request: u64) -> bool {
         self.request == request
     }
@@ -134,24 +143,29 @@ impl LookupState {
     pub(crate) fn edit_title_query(&mut self, value: String) {
         self.title_query = value;
         self.supersede_search_or_apply();
+        self.mark_changed();
     }
 
     pub(crate) fn edit_author_query(&mut self, value: String) {
         self.author_query = value;
         self.supersede_search_or_apply();
+        self.mark_changed();
     }
 
     pub(crate) fn edit_source(&mut self, source: LookupSource) {
         self.source = source;
         self.supersede_search_or_apply();
+        self.mark_changed();
     }
 
     pub(crate) fn set_apply_mode(&mut self, mode: LookupApplyMode) {
         self.apply_mode = mode;
+        self.mark_changed();
     }
 
     pub(crate) fn set_replace_cover(&mut self, replace: bool) {
         self.replace_cover = replace;
+        self.mark_changed();
     }
 
     pub(crate) fn close(&mut self) {
@@ -163,6 +177,7 @@ impl LookupState {
         ) {
             self.status = None;
         }
+        self.mark_changed();
     }
 
     pub(crate) fn begin_search(&mut self) -> u64 {
@@ -197,6 +212,7 @@ impl LookupState {
                 self.status = Some(LookupStatus::NoValidTitle);
             }
         }
+        self.mark_changed();
         request
     }
 
@@ -207,16 +223,18 @@ impl LookupState {
         let query = self.search_query();
         if query.is_empty() {
             self.status = Some(LookupStatus::QueryRequired { after });
+            self.mark_changed();
             return None;
         }
         self.status = Some(LookupStatus::Searching);
+        self.mark_changed();
         Some((query, self.source.sources()))
     }
 
     fn finish_search(
         &mut self,
         after: Option<QueueStep>,
-        response: abb_media_pipeline::errors::Result<MetadataLookupResponse>,
+        response: crate::Result<MetadataLookupResponse>,
         elapsed: std::time::Duration,
     ) {
         match response {
@@ -235,6 +253,7 @@ impl LookupState {
                 self.status = Some(LookupStatus::SearchFailed { after });
             }
         }
+        self.mark_changed();
     }
 
     fn begin_apply(&mut self, index: usize, binding: u64) -> ApplyStart {
@@ -248,10 +267,12 @@ impl LookupState {
         };
         let Some(title) = self.current().cloned() else {
             self.status = Some(LookupStatus::NoTitleQueued);
+            self.mark_changed();
             return ApplyStart::NoTitleQueued;
         };
         self.status = Some(LookupStatus::Applying);
         let request = self.supersede();
+        self.mark_changed();
         ApplyStart::Begun(
             request,
             Box::new(ChosenResult {
@@ -270,11 +291,13 @@ impl LookupState {
             (true, LookupApplyMode::Queue) => LookupStatus::Applying,
             (true, _) => LookupStatus::Applied { cover_failed },
         });
+        self.mark_changed();
     }
 
     fn stop_apply(&mut self) {
         if self.status == Some(LookupStatus::Applying) {
             self.status = Some(LookupStatus::ApplySuperseded);
+            self.mark_changed();
         }
     }
 
@@ -287,6 +310,7 @@ impl LookupState {
             self.status = Some(LookupStatus::QueueComplete {
                 cover_failed: step == QueueStep::AppliedWithoutCover,
             });
+            self.mark_changed();
             return Some(NextTitle::Stay);
         };
         Some(NextTitle::Move {
@@ -300,6 +324,7 @@ impl LookupState {
         self.status = Some(LookupStatus::NextTitleRejected {
             cover_failed: step == QueueStep::AppliedWithoutCover,
         });
+        self.mark_changed();
     }
 
     fn move_to(&mut self, index: usize, title: &QueuedTitle, known: Option<&AudiobookMetadata>) {
@@ -307,6 +332,7 @@ impl LookupState {
         self.title_query = title_query(known, &title.path);
         self.author_query = author_query(known);
         self.reset_results();
+        self.mark_changed();
     }
 }
 
@@ -343,7 +369,7 @@ impl SessionState {
         &mut self,
         request: u64,
         after: Option<QueueStep>,
-        response: abb_media_pipeline::errors::Result<MetadataLookupResponse>,
+        response: crate::Result<MetadataLookupResponse>,
         elapsed: std::time::Duration,
     ) -> Option<()> {
         self.lookup

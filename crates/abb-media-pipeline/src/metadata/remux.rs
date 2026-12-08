@@ -1,7 +1,7 @@
 use super::container::Container;
 use super::passthrough::PassthroughMetadata;
 use super::{AudiobookMetadata, MetadataWritePlan};
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use abb_ffmpeg::{
     CodecId, Disposition, Input, Medium, Muxer, Output, Packet, Rational, StreamFacts, Tags, Text,
 };
@@ -42,7 +42,7 @@ pub(crate) fn rewrite_metadata_with_ffmpeg_plan_as(
         output_format,
     )?;
     crate::diagnostics::stage_with("metadata_replace", input_path, || {
-        let timings = temp.commit_timed(input_path).map_err(AppError::Io)?;
+        let timings = temp.commit_timed(input_path).map_err(MediaError::Io)?;
         Ok(((), timings.log_fields()))
     })
 }
@@ -52,7 +52,7 @@ pub(super) fn meta_temp(input_path: &std::path::Path) -> Result<SiblingTemp> {
         .extension()
         .and_then(|value| value.to_str())
         .unwrap_or("m4b");
-    SiblingTemp::beside(input_path, "meta", &format!(".{ext}")).map_err(AppError::Io)
+    SiblingTemp::beside(input_path, "meta", &format!(".{ext}")).map_err(MediaError::Io)
 }
 
 pub(super) fn remux_into(
@@ -76,7 +76,7 @@ pub(super) fn remux_into(
     );
 
     let mut octx = stage("metadata_create_output", temp_path, || {
-        Output::create(temp_path, output_format.muxer_name()).map_err(AppError::Ffmpeg)
+        Output::create(temp_path, output_format.muxer_name()).map_err(MediaError::Ffmpeg)
     })?;
     let route = Route {
         input: Container::of_input(&ictx),
@@ -138,7 +138,7 @@ pub(super) fn remux_into(
         })?;
     }
     stage("metadata_write_trailer", temp_path, || {
-        muxer.finish().map_err(AppError::Ffmpeg)
+        muxer.finish().map_err(MediaError::Ffmpeg)
     })?;
 
     log::info!(
@@ -303,26 +303,26 @@ fn stream_copy_packets(
         let in_index = packet.stream_index();
         let input_stream = streams
             .get(in_index)
-            .ok_or_else(|| AppError::General("Remux input stream is missing.".into()))?;
+            .ok_or_else(|| MediaError::General("Remux input stream is missing.".into()))?;
         let Some(out_index) = stream_mapping.get(in_index).copied().flatten() else {
             continue;
         };
         let out_tb = muxer
             .stream_time_base(out_index)
-            .map_err(|_| AppError::General("Remux audio stream is missing.".into()))?;
+            .map_err(|_| MediaError::General("Remux audio stream is missing.".into()))?;
         packet.set_stream_index(out_index);
         if exact_opus_clock && input_stream.codec == CodecId::OPUS {
             let position =
                 opus_positions[in_index].get_or_insert(-i64::from(input_stream.initial_padding));
             let pts = packet.pts().ok_or_else(|| {
-                AppError::InvalidInput(
+                MediaError::InvalidInput(
                     "Opus source timestamps are missing. Use encoding settings for this title."
                         .into(),
                 )
             })?;
             let source_pts = Rational::rescale(pts, input_stream.time_base, opus_clock);
             if source_pts.abs_diff(*position) > 48 {
-                return Err(AppError::InvalidInput("Opus source has a discontinuous timeline. Use encoding settings for this title.".into()));
+                return Err(MediaError::InvalidInput("Opus source has a discontinuous timeline. Use encoding settings for this title.".into()));
             }
             let duration = opus_packet_samples(packet.data())?;
             packet.set_pts(Some(*position));
@@ -375,14 +375,14 @@ fn copy_hidden_trailing_units(
             .get(in_index)
             .copied()
             .flatten()
-            .ok_or_else(|| AppError::General("Remux audio stream is missing.".into()))?;
+            .ok_or_else(|| MediaError::General("Remux audio stream is missing.".into()))?;
         let in_tb = time_bases
             .get(in_index)
             .copied()
-            .ok_or_else(|| AppError::General("Remux input stream is missing.".into()))?;
+            .ok_or_else(|| MediaError::General("Remux input stream is missing.".into()))?;
         let out_tb = muxer
             .stream_time_base(out_index)
-            .map_err(|_| AppError::General("Remux audio stream is missing.".into()))?;
+            .map_err(|_| MediaError::General("Remux audio stream is missing.".into()))?;
         packet.set_pts(Some(last.end));
         packet.set_dts(Some(last.end));
         last.end += packet.duration();
@@ -400,7 +400,7 @@ fn copy_hidden_trailing_units(
 }
 
 fn opus_packet_samples(data: &[u8]) -> Result<i64> {
-    let invalid = || crate::errors::AppError::InvalidInput("Invalid Opus packet framing.".into());
+    let invalid = || crate::errors::MediaError::InvalidInput("Invalid Opus packet framing.".into());
     let toc = *data.first().ok_or_else(invalid)?;
     let config = toc >> 3;
     let frame_samples = match config {

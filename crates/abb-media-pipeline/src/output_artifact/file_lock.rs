@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Condvar, LazyLock, Mutex, PoisonError};
 use std::time::SystemTime;
 
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 
 static WRITERS: LazyLock<(Mutex<HashSet<PathBuf>>, Condvar)> =
     LazyLock::new(|| (Mutex::new(HashSet::new()), Condvar::new()));
@@ -59,7 +59,7 @@ pub struct FileIdentity {
 
 impl FileIdentity {
     pub(crate) fn of(path: &Path) -> Result<Self> {
-        let metadata = std::fs::metadata(path).map_err(AppError::Io)?;
+        let metadata = std::fs::metadata(path).map_err(MediaError::Io)?;
         Ok(Self {
             len: metadata.len(),
             modified: metadata.modified().ok(),

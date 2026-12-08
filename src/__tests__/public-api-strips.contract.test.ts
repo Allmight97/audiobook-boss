@@ -60,7 +60,7 @@ const STRIPS: ReadonlyArray<readonly [string, object, readonly string[]]> = [
 			'intentLabel',
 		],
 	],
-	['app/engineLink', engineLink, ['attachEngineLink', 'createTypingEcho']],
+	['app/engineLink', engineLink, ['attachEngineLink']],
 	[
 		'app/inputSession',
 		inputSession,

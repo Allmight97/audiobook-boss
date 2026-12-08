@@ -1,4 +1,4 @@
-use crate::errors::{AppError, AppErrorCategory, AppErrorEnvelope, Result};
+use crate::errors::{AppErrorCategory, AppErrorEnvelope, MediaError, Result};
 use crate::output_artifact::OutputFolderRecords;
 use crate::power::PowerManager;
 use crate::processing::plan::{
@@ -58,7 +58,7 @@ pub async fn process_inspected_with_options(
                 .map(|plan| (payload, plan))
         })
         .await
-        .map_err(|error| AppError::General(format!("Execution preparation failed: {error}")))??;
+        .map_err(|error| MediaError::General(format!("Execution preparation failed: {error}")))??;
         run_dispatch::dispatch_title_jobs(
             power,
             registry,
@@ -97,7 +97,7 @@ pub fn inspect_processing_plan(
     ))
 }
 
-fn processing_request_rejected_record(error: &AppError) -> Option<String> {
+fn processing_request_rejected_record(error: &MediaError) -> Option<String> {
     let envelope = AppErrorEnvelope::from(error);
     if envelope.category == AppErrorCategory::Cancellation {
         return None;

@@ -52,10 +52,7 @@ fn journaled_patch_runs_cleanly_on_single_link_and_breaks_multi_hardlink() {
         &plan_metadata_write_for_path(&single, &patch).expect("plan"),
     )
     .expect("apply");
-    let Mp4PatchPlan::Surgical(surgical) = plan_mp4_patch_for_tag(&single, &tag).expect("plan")
-    else {
-        panic!("expected surgical");
-    };
+    let surgical = plan_mp4_patch_for_tag(&single, &tag).expect("plan");
     let fp = source_fingerprint(&single).expect("fp");
     apply_journaled_patch(&single, &surgical, &fp, || {}).expect("journaled patch");
     assert_eq!(
@@ -168,11 +165,7 @@ fn save_metadata_intent_and_read_metadata_recover_leftover_journal_end_to_end() 
 
     let mut corrupt_tag = read_tag(&read_target).expect("read tag");
     corrupt_tag.set_fourcc_utf8(TITLE_ATOM, "Corrupt Mid Write Title");
-    let Mp4PatchPlan::Surgical(patch) =
-        plan_mp4_patch_for_tag(&read_target, &corrupt_tag).expect("plan")
-    else {
-        panic!("expected surgical");
-    };
+    let patch = plan_mp4_patch_for_tag(&read_target, &corrupt_tag).expect("plan");
     plant_interrupted_patch_for_test(&read_target, &patch);
     assert!(journal_path_for(&read_target).expect("jpath").exists());
 
@@ -271,9 +264,7 @@ fn import_file_list_recovers_journal_before_capturing_fingerprint() {
 
     let mut dirty = read_tag(&book).expect("read");
     dirty.set_fourcc_utf8(TITLE_ATOM, "Interrupted Title");
-    let Mp4PatchPlan::Surgical(patch) = plan_mp4_patch_for_tag(&book, &dirty).expect("plan") else {
-        panic!("expected surgical");
-    };
+    let patch = plan_mp4_patch_for_tag(&book, &dirty).expect("plan");
     plant_interrupted_patch_for_test(&book, &patch);
     assert!(journal_path_for(&book).expect("jpath").exists());
 

@@ -232,9 +232,9 @@ function EncoderPanel(props: {
 												max={view().bitrateKbpsMax}
 												step="1"
 												value={value('bitrate', view().bitrate)}
-												onChange={(event) => {
+												onChange={async (event) => {
 													const input = event.currentTarget;
-													form().choose('bitrate', input.value);
+													await form().choose('bitrate', input.value);
 													input.value = String(value('bitrate', view().bitrate));
 												}}
 											/>

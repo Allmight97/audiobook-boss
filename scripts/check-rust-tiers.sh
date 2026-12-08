@@ -37,6 +37,7 @@ check abb-media-pipeline '^(abb-engine|abb-audible-core|abb-remote-source-core|t
 check audiobook-boss "$test_fixtures"
 check abb-test-fixtures '^(abb-engine|abb-media-pipeline|abb-ffmpeg|abb-.*-core|audiobook-boss)$'
 check_direct abb-engine '^ffmpeg-(sys-)?next$' "$call_ffmpeg"
+check_direct abb-engine '^abb-ffmpeg$' 'reach media operations through abb_media_pipeline.'
 check_direct abb-media-pipeline '^ffmpeg-(sys-)?next$' "$call_ffmpeg"
 check_direct audiobook-boss '^ffmpeg-(sys-)?next$' "$call_ffmpeg"
 check_direct audiobook-boss '^abb-media-pipeline$' 'reach media through abb_engine.'

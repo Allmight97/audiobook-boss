@@ -11,7 +11,7 @@ use crate::remote_source::types::{
     RemoteReleaseSearchResponse, RemoteSourceAccountState, RemoteSourceProviderCapabilities,
 };
 use crate::remote_source::vault::{account_message, SecretVault};
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 
 use connection::{api_key_configured, apply_key_change, configured_connection, draft_credentials};
 use prowlarr::{build_search_params, ProwlarrSearchOutcome};
@@ -117,9 +117,11 @@ impl IndexerProvider {
             )
             .await;
         let outcome = match &result {
-            Ok(outcome) if outcome.accepted => "handoff_confirmed",
-            Ok(outcome) if outcome.unconfirmed => "unconfirmed",
-            Ok(_) => "rejected",
+            Ok(outcome) => match outcome.delivery {
+                prowlarr::GrabDelivery::Sent => "handoff_confirmed",
+                prowlarr::GrabDelivery::Unconfirmed => "unconfirmed",
+                prowlarr::GrabDelivery::Failed => "rejected",
+            },
             Err(_) => "failed",
         };
         log::info!(
@@ -157,8 +159,8 @@ fn map_search_outcome(outcome: ProwlarrSearchOutcome) -> RemoteReleaseSearchResp
 fn map_grab_outcome(outcome: prowlarr::ProwlarrGrabOutcome) -> RemoteReleaseGrabResponse {
     RemoteReleaseGrabResponse {
         provider_id: ProviderId::Indexer,
-        accepted: outcome.accepted,
-        unconfirmed: outcome.unconfirmed,
+        accepted: outcome.delivery == prowlarr::GrabDelivery::Sent,
+        unconfirmed: outcome.delivery == prowlarr::GrabDelivery::Unconfirmed,
         message: outcome.message,
         diagnostics: outcome.diagnostics,
     }

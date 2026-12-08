@@ -1,4 +1,4 @@
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,7 @@ mod processor;
 mod settings;
 mod settings_capabilities;
 mod settings_encoder;
+mod stream_copy;
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -177,7 +178,7 @@ pub use settings::validate_sample_rate_config;
 
 pub(crate) fn validate_preservation_source(file: &AudioFile) -> Result<()> {
     if !file.is_ready() || !file.preservation.is_some_and(|value| value.can_preserve) {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "Source audio is not a supported AAC or Opus container for preservation.".to_string(),
         ));
     }
@@ -210,3 +211,4 @@ pub use output_plan::{
 };
 
 pub use output_plan::resolve_title_audio;
+pub use stream_copy::stream_copy_to_mp4;

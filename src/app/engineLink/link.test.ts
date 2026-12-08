@@ -1,10 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-	audioFile,
-	createFakeEngine,
-	sessionUpdate,
-	type FakeEngine,
-} from '../../test/fixtures/fakeEngine';
+import { createFakeEngine, sessionUpdate, type FakeEngine } from '../../test/fixtures/fakeEngine';
 import type {
 	OperationSnapshot,
 	SessionIntent,
@@ -146,24 +141,6 @@ describe('engine link', () => {
 		expect(link.remoteAcquisition().revision).toBe(11);
 	});
 
-	it('keeps the object of every file whose content did not change', async () => {
-		const engine = createFakeEngine();
-		engine.loadTitles([
-			audioFile('/books/a.m4b', { status: 'ready' }),
-			audioFile('/books/b.m4b', { status: 'ready' }),
-		]);
-		const link = await linkTo(engine);
-		const [first, second] = link.titles().files;
-
-		engine.change((state) => {
-			state.titles.files = [{ ...state.titles.files[0], label: 'Renamed' }, state.titles.files[1]];
-		});
-
-		expect(link.titles().files[0]).not.toBe(first);
-		expect(link.titles().files[0]?.label).toBe('Renamed');
-		expect(link.titles().files[1]).toBe(second);
-	});
-
 	it('keeps a selection when a newer download tick arrives before its remote part', async () => {
 		const engine = createFakeEngine();
 		let publish!: (update: SessionUpdate) => void;
@@ -194,47 +171,6 @@ describe('engine link', () => {
 			}),
 		);
 		expect(link.remoteAcquisition().revision).toBe(31);
-	});
-
-	it('keeps unchanged remote choices and releases when another remote fact changes', async () => {
-		const release = (guid: string, seeders: number) => ({
-			providerId: 'indexer' as const,
-			key: guid,
-			guid,
-			indexerId: 1,
-			title: guid,
-			indexer: 'Indexer',
-			sizeBytes: 1,
-			protocol: 'torrent' as const,
-			detailUrl: null,
-			seeders,
-			categories: [],
-		});
-		const engine = createFakeEngine();
-		engine.change((state) => {
-			state.remote.selectedTitleIds = ['a'];
-			state.remote.includePdfByTitleId = { a: true, b: false };
-			state.remote.indexer.releases = [release('one', 1), release('two', 2)];
-			state.remote.indexer.releaseGrabs = {
-				x: { status: 'sent', message: '' },
-			};
-		});
-		const link = await linkTo(engine);
-		const before = link.remote();
-
-		engine.change((state) => {
-			state.remote.indexer.message = 'Searching';
-			state.remote.indexer.releases = [release('one', 1), release('two', 9)];
-		});
-
-		const after = link.remote();
-		expect(after.indexer.message).toBe('Searching');
-		expect(after.selectedTitleIds).toBe(before.selectedTitleIds);
-		expect(after.includePdfByTitleId).toBe(before.includePdfByTitleId);
-		expect(after.indexer.releaseGrabs).toBe(before.indexer.releaseGrabs);
-		expect(after.indexer.releases[0]).toBe(before.indexer.releases[0]);
-		expect(after.indexer.releases[1]).not.toBe(before.indexer.releases[1]);
-		expect(after.indexer.releases[1]?.seeders).toBe(9);
 	});
 
 	function holdAttachReply(engine: FakeEngine): {

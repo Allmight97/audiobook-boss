@@ -3,7 +3,6 @@ pub(super) mod audnexus;
 pub(super) mod openlibrary;
 
 const AUDNEXUS_BASE_URL: &str = "https://api.audnex.us";
-const AUDIBLE_BASE_URL: &str = "https://api.audible.{tld}";
 const OPENLIBRARY_BASE_URL: &str = "https://openlibrary.org";
 
 #[derive(Clone, Debug)]
@@ -15,7 +14,11 @@ pub(in crate::metadata_lookup) struct ProviderEndpoints {
 
 impl ProviderEndpoints {
     pub(in crate::metadata_lookup) fn production() -> Self {
-        Self::at(AUDNEXUS_BASE_URL, AUDIBLE_BASE_URL, OPENLIBRARY_BASE_URL)
+        Self::at(
+            AUDNEXUS_BASE_URL,
+            format!("{}{{tld}}", abb_audible_core::AUDIBLE_API_HOST_PREFIX),
+            OPENLIBRARY_BASE_URL,
+        )
     }
 
     pub(in crate::metadata_lookup) fn at(

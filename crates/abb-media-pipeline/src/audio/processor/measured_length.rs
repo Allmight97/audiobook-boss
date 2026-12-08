@@ -5,7 +5,7 @@ use abb_ffmpeg::{AudioFrame, Input, Packet, Progress, Rational};
 use super::decoder::AudioDecoder;
 use super::faad_decoder::packet_trim;
 use crate::audio::AacDecoder;
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 
 pub(in crate::audio) fn measured_length_seconds(
     path: &Path,
@@ -26,8 +26,8 @@ pub(in crate::audio) fn measured_length_seconds(
     Ok(seconds.filter(|seconds| *seconds > 0.0))
 }
 
-fn cannot_measure(error: abb_ffmpeg::Error) -> AppError {
-    AppError::InvalidInput(format!(
+fn cannot_measure(error: abb_ffmpeg::Error) -> MediaError {
+    MediaError::InvalidInput(format!(
         "Cannot read the audio to measure its length: {error}"
     ))
 }
@@ -86,7 +86,7 @@ fn drain(decoder: &mut AudioDecoder, frame: &mut AudioFrame) -> Result<u64> {
             Ok(Progress::Ready) => samples += frame.samples() as u64,
             Ok(Progress::NeedsInput | Progress::Finished) => return Ok(samples),
             Err(error) => {
-                return Err(AppError::InvalidInput(format!(
+                return Err(MediaError::InvalidInput(format!(
                     "Cannot decode the audio to measure its length: {error}"
                 )))
             }

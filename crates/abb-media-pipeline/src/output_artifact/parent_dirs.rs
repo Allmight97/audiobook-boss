@@ -1,6 +1,6 @@
 use super::folder_records::{CreatedFolder, OutputFolderRecords};
 use super::types::ResolvedOutputPlan;
-use crate::errors::{sanitize_path_for_display, AppError, Result};
+use crate::errors::{sanitize_path_for_display, MediaError, Result};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -151,7 +151,7 @@ pub fn ensure_output_parent_dirs<'a>(
     let existing_anchor = nearest_existing_ancestor(output_root)?
         .and_then(|path| path.canonicalize().ok())
         .ok_or_else(|| {
-            AppError::FileValidation(format!(
+            MediaError::FileValidation(format!(
                 "Cannot validate output root '{}'.",
                 sanitize_path_for_display(output_root)
             ))
@@ -160,7 +160,7 @@ pub fn ensure_output_parent_dirs<'a>(
     let mut owned = ownership();
     create_missing_dirs(records, output_root, &mut cleanup, &mut owned)?;
     let output_root = output_root.canonicalize().map_err(|error| {
-        AppError::FileValidation(format!(
+        MediaError::FileValidation(format!(
             "Cannot validate output root '{}': {}",
             sanitize_path_for_display(output_root),
             error
@@ -193,7 +193,7 @@ fn create_missing_dirs(
     let mut missing_dirs = Vec::new();
     let mut current = Some(target);
     while let Some(path) = current {
-        if path.try_exists().map_err(AppError::Io)? {
+        if path.try_exists().map_err(MediaError::Io)? {
             break;
         }
         missing_dirs.push(path.to_path_buf());
@@ -212,7 +212,7 @@ fn create_missing_dirs(
             }
             Err(error) => {
                 folder.forget();
-                return Err(AppError::FileValidation(format!(
+                return Err(MediaError::FileValidation(format!(
                     "Cannot create output directory '{}': {}",
                     sanitize_path_for_display(&dir),
                     error
@@ -226,13 +226,13 @@ fn create_missing_dirs(
 
 fn ensure_output_parent_under_root(output_root: &Path, parent: &Path) -> Result<()> {
     let Some(existing_ancestor) = nearest_existing_ancestor(parent)? else {
-        return Err(AppError::FileValidation(format!(
+        return Err(MediaError::FileValidation(format!(
             "Cannot validate output directory '{}'.",
             sanitize_path_for_display(parent)
         )));
     };
     let existing_ancestor = existing_ancestor.canonicalize().map_err(|error| {
-        AppError::FileValidation(format!(
+        MediaError::FileValidation(format!(
             "Cannot validate output directory '{}': {}",
             sanitize_path_for_display(&existing_ancestor),
             error
@@ -243,7 +243,7 @@ fn ensure_output_parent_under_root(output_root: &Path, parent: &Path) -> Result<
         return Ok(());
     }
 
-    Err(AppError::FileValidation(format!(
+    Err(MediaError::FileValidation(format!(
         "Output directory '{}' escapes the configured output root.",
         sanitize_path_for_display(parent)
     )))
@@ -252,7 +252,7 @@ fn ensure_output_parent_under_root(output_root: &Path, parent: &Path) -> Result<
 fn nearest_existing_ancestor(path: &Path) -> Result<Option<PathBuf>> {
     let mut current = Some(path);
     while let Some(path) = current {
-        if path.try_exists().map_err(AppError::Io)? {
+        if path.try_exists().map_err(MediaError::Io)? {
             return Ok(Some(path.to_path_buf()));
         }
         current = path.parent();
@@ -261,22 +261,22 @@ fn nearest_existing_ancestor(path: &Path) -> Result<Option<PathBuf>> {
 }
 
 pub(super) fn remove_created_empty_dir(existing_anchor: &Path, dir: &Path) -> Result<()> {
-    if !dir.try_exists().map_err(AppError::Io)? {
+    if !dir.try_exists().map_err(MediaError::Io)? {
         return Ok(());
     }
 
-    let metadata = std::fs::symlink_metadata(dir).map_err(AppError::Io)?;
+    let metadata = std::fs::symlink_metadata(dir).map_err(MediaError::Io)?;
     if metadata.file_type().is_symlink() {
-        return Err(AppError::ResourceCleanup(
+        return Err(MediaError::ResourceCleanup(
             "Refusing to cleanup symlinked output directory".to_string(),
         ));
     }
 
     let canonical_dir = dir.canonicalize().map_err(|error| {
-        AppError::ResourceCleanup(format!("Invalid output cleanup directory: {error}"))
+        MediaError::ResourceCleanup(format!("Invalid output cleanup directory: {error}"))
     })?;
     if canonical_dir == existing_anchor || !canonical_dir.starts_with(existing_anchor) {
-        return Err(AppError::ResourceCleanup(
+        return Err(MediaError::ResourceCleanup(
             "Refusing to cleanup output directory outside configured output root".to_string(),
         ));
     }
@@ -294,7 +294,7 @@ pub(super) fn remove_created_empty_dir(existing_anchor: &Path, dir: &Path) -> Re
         {
             Ok(())
         }
-        Err(error) => Err(AppError::ResourceCleanup(format!(
+        Err(error) => Err(MediaError::ResourceCleanup(format!(
             "Failed to remove output directory '{}': {}",
             sanitize_path_for_display(dir),
             error

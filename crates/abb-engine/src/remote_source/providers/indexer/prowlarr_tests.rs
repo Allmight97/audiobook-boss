@@ -330,7 +330,7 @@ async fn grab_posts_guid_and_indexer_id() {
         request.json_body(),
         serde_json::json!({"guid":"release-guid", "indexerId":42})
     );
-    assert!(outcome.accepted);
+    assert_eq!(outcome.delivery, GrabDelivery::Sent);
 }
 
 pub(super) fn release(indexer: &str, protocol: RemoteReleaseProtocol) -> RemoteRelease {
@@ -538,7 +538,7 @@ async fn a_server_error_grab_asks_prowlarr_which_downloader_is_down() {
     assert!(requests
         .iter()
         .all(|request| request.header("x-api-key").as_deref() == Some("secret-key")));
-    assert!(!outcome.accepted);
+    assert_eq!(outcome.delivery, GrabDelivery::Failed);
     let line = "qBittorrent is not responding. Check that it is running, then Retry.";
     assert_eq!(outcome.message, line);
     assert_eq!(outcome.diagnostics.len(), 1);
@@ -570,7 +570,7 @@ async fn a_grab_that_cannot_ask_prowlarr_about_its_downloaders_points_to_the_log
         .expect("grab");
 
     stub.finished().await;
-    assert!(!outcome.accepted);
+    assert_eq!(outcome.delivery, GrabDelivery::Failed);
     assert_eq!(
         outcome.message,
         "Prowlarr could not send this release. Details are in the log."
@@ -610,7 +610,7 @@ async fn grab_failures_that_name_their_own_side_ask_nothing_more() {
             stub.nothing_more_arrives().await,
             "{status} must not trigger a downloader check"
         );
-        assert!(!outcome.accepted);
+        assert_eq!(outcome.delivery, GrabDelivery::Failed);
         assert_eq!(outcome.message, expected, "{status}");
     }
 }
@@ -633,7 +633,7 @@ async fn an_accepted_grab_never_asks_about_downloaders() {
 
     stub.finished().await;
     assert!(stub.nothing_more_arrives().await, "no second request");
-    assert!(outcome.accepted);
+    assert_eq!(outcome.delivery, GrabDelivery::Sent);
     assert_eq!(outcome.message, "Release sent to downloader.");
 }
 
@@ -651,7 +651,7 @@ async fn a_grab_that_cannot_connect_to_prowlarr_says_it_is_not_responding() {
         .await
         .expect("grab");
 
-    assert!(!outcome.accepted);
+    assert_eq!(outcome.delivery, GrabDelivery::Failed);
     assert_eq!(
         outcome.message,
         "Prowlarr is not responding. Check that it is running, then Retry."
@@ -762,8 +762,7 @@ async fn a_grab_that_times_out_may_already_be_sent_so_it_is_unconfirmed() {
         .await
         .expect("a timeout is an outcome");
 
-    assert!(!outcome.accepted);
-    assert!(outcome.unconfirmed);
+    assert_eq!(outcome.delivery, GrabDelivery::Unconfirmed);
     assert_eq!(
         outcome.diagnostics[0].message,
         "Prowlarr did not answer in time, so this release may already be sent. Check your downloader before you Retry."

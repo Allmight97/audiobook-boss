@@ -1,6 +1,6 @@
 use abb_ffmpeg::{AudioFrame, ChannelLayout, SampleFormat};
 
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 
 enum SampleStorage {
     F32Planar(Vec<Vec<f32>>),
@@ -14,7 +14,7 @@ pub(super) fn allocated_audio_frame(
     samples: usize,
 ) -> Result<AudioFrame> {
     AudioFrame::allocate(format, channel_layout, sample_rate, samples)
-        .map_err(|error| AppError::General(format!("Cannot allocate an audio frame: {error}")))
+        .map_err(|error| MediaError::General(format!("Cannot allocate an audio frame: {error}")))
 }
 
 pub struct SampleAccumulator {
@@ -46,7 +46,7 @@ impl SampleAccumulator {
         format: SampleFormat,
     ) -> Result<Self> {
         if frame_size == 0 {
-            return Err(AppError::General(
+            return Err(MediaError::General(
                 "Encoder reported frame_size=0; SampleAccumulator requires a fixed non-zero frame size"
                     .to_string(),
             ));
@@ -72,7 +72,7 @@ impl SampleAccumulator {
                     "SampleAccumulator received unsupported format {:?}; only F32(Planar/Packed) and I16(Packed) are supported",
                     unsupported
                 );
-                return Err(AppError::General(format!(
+                return Err(MediaError::General(format!(
                     "Unsupported encoder sample format {:?}; SampleAccumulator supports only F32(Planar/Packed) and I16(Packed)",
                     unsupported
                 )));
@@ -320,8 +320,8 @@ impl SampleAccumulator {
     }
 }
 
-fn frame_shape(error: abb_ffmpeg::Error) -> AppError {
-    AppError::General(format!("Audio frame does not match its format: {error}"))
+fn frame_shape(error: abb_ffmpeg::Error) -> MediaError {
+    MediaError::General(format!("Audio frame does not match its format: {error}"))
 }
 
 const CLIP_WARN_PEAK: f32 = 1.122;

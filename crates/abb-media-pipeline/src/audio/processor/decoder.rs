@@ -1,5 +1,5 @@
 use super::faad_decoder::FaadDecoder;
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use abb_ffmpeg::{
     AudioFrame, AudioShape, ChannelLayout, CodecId, Packet, Progress, Rational, Resampler,
     SampleFormat, Tags,
@@ -177,7 +177,7 @@ impl AudioDecoder {
         let result = match &mut self.backend {
             Backend::Ffmpeg(decoder) => decoder
                 .send_packet(packet)
-                .map_err(|error| AppError::General(error.to_string())),
+                .map_err(|error| MediaError::General(error.to_string())),
             Backend::Faad(decoder) => decoder.send_packet(packet),
         };
         self.stats.decode_time += started.elapsed();
@@ -188,7 +188,7 @@ impl AudioDecoder {
         match &mut self.backend {
             Backend::Ffmpeg(decoder) => decoder
                 .send_end()
-                .map_err(|error| AppError::General(error.to_string())),
+                .map_err(|error| MediaError::General(error.to_string())),
             Backend::Faad(decoder) => {
                 decoder.send_eof();
                 Ok(())

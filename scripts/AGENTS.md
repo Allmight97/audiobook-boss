@@ -7,8 +7,8 @@
   function in `verify.sh` with a test-name filter.
 - `scripts/golden-path/run.sh corpus` runs only when `ABB_CORPUS_DIR` names
   a folder, because it reads the owner's audiobooks; it works only on copies.
-- CI sets `ABB_FILE_SIZE_BASE` to the pull-request base, because a PR
-  checkout makes the index and HEAD the same commit.
+- CI sets `ABB_FILE_SIZE_BASE` to the pull-request base or the push's previous
+  commit, because a checkout makes the index and HEAD the same commit.
 - A change to CI or validation speed quotes before and after numbers from
   `bun run ci:timing` in its commit message, so every comparison uses one
   recipe.

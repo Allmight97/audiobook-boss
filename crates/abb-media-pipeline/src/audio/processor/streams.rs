@@ -1,7 +1,7 @@
 use super::decoder::AudioDecoder;
 use super::faad_decoder::FaadDecoder;
 use crate::audio::{AacDecoder, AudioPreservation, DecoderSelection};
-use crate::errors::{sanitize_path_for_display, AppError, Result};
+use crate::errors::{sanitize_path_for_display, MediaError, Result};
 use abb_ffmpeg::{profile, AudioFrame, AudioShape, CodecId, Input, Packet, Progress, Rational};
 use std::path::Path;
 
@@ -87,7 +87,7 @@ fn open_input_with(path: &Path, options: &abb_ffmpeg::SecretOptions) -> Result<I
     Input::open(path, options)
         .map(|opened| opened.input)
         .map_err(|e| {
-            AppError::General(format!(
+            MediaError::General(format!(
                 "Failed to open input file '{}': {}",
                 sanitize_path_for_display(path),
                 e
@@ -112,7 +112,7 @@ pub(super) fn best_audio_stream(input: &Input, path: &Path) -> Result<AudioStrea
             })
         })
         .ok_or_else(|| {
-            AppError::InvalidInput(format!(
+            MediaError::InvalidInput(format!(
                 "No audio stream found in input file: {}",
                 sanitize_path_for_display(path)
             ))
@@ -238,7 +238,7 @@ fn open_ffmpeg_decoder(
     path: &Path,
 ) -> Result<abb_ffmpeg::AudioDecoder> {
     abb_ffmpeg::AudioDecoder::open(input, stream_index, named).map_err(|e| {
-        AppError::General(match (named, &e) {
+        MediaError::General(match (named, &e) {
             (Some(name), abb_ffmpeg::Error::CodecNotFound { .. }) => {
                 format!("Requested decoder '{name}' is not available")
             }
@@ -385,8 +385,8 @@ fn derive_codec_label(params: &AudioStreamParams, profile: i32) -> Option<String
     friendly_codec_label_from_id(codec_id)
 }
 
-fn layer_failure(error: abb_ffmpeg::Error) -> AppError {
-    AppError::General(error.to_string())
+fn layer_failure(error: abb_ffmpeg::Error) -> MediaError {
+    MediaError::General(error.to_string())
 }
 
 fn count_ready_frames(
@@ -422,7 +422,7 @@ fn probe_decoder_candidate(path: &Path, candidate: DecoderCandidate) -> Result<(
 
         packets_seen += 1;
         decoder.send_packet(&packet).map_err(|e| {
-            AppError::General(format!(
+            MediaError::General(format!(
                 "Decoder '{}' rejected packet {} for '{}': {}",
                 candidate.stable_id(),
                 packets_seen,
@@ -432,7 +432,7 @@ fn probe_decoder_candidate(path: &Path, candidate: DecoderCandidate) -> Result<(
         })?;
 
         decoded_frames += count_ready_frames(&mut decoder, &mut frame).map_err(|e| {
-            AppError::General(format!(
+            MediaError::General(format!(
                 "Decoder '{}' failed receiving frames for '{}': {}",
                 candidate.stable_id(),
                 sanitize_path_for_display(path),
@@ -452,7 +452,7 @@ fn probe_decoder_candidate(path: &Path, candidate: DecoderCandidate) -> Result<(
     )]
     let _ = decoder.send_eof();
     decoded_frames += count_ready_frames(&mut decoder, &mut frame).map_err(|e| {
-        AppError::General(format!(
+        MediaError::General(format!(
             "Decoder '{}' failed during drain for '{}': {}",
             candidate.stable_id(),
             sanitize_path_for_display(path),
@@ -463,7 +463,7 @@ fn probe_decoder_candidate(path: &Path, candidate: DecoderCandidate) -> Result<(
     if decoded_frames >= AAC_DECODER_PROBE_MIN_FRAMES || (!hit_packet_limit && decoded_frames > 0) {
         Ok(())
     } else {
-        Err(AppError::General(format!(
+        Err(MediaError::General(format!(
             "Decoder '{}' only decoded {} frames within {} packets for '{}'",
             candidate.stable_id(),
             decoded_frames,
@@ -513,7 +513,7 @@ fn select_decoder_candidate(
     let codec_label = aac_label_from_parameters(params)
         .map(str::to_owned)
         .or_else(|| friendly_codec_label_from_id(params.codec));
-    Err(AppError::General(format_decoder_selection_failure(
+    Err(MediaError::General(format_decoder_selection_failure(
         path,
         codec_label.as_deref(),
         &attempted_labels,
@@ -545,22 +545,31 @@ pub(super) fn open_best_audio_decoder(
             DecoderCandidate::Default
         };
         probe_decoder_candidate(path, candidate)?;
-        candidate
-    } else {
-        select_decoder_candidate(path, &params, aac_decoder)?
-    };
-
-    let input = if decode_window.is_some() {
         let he_access_units =
-            |error| AppError::General(format!("Cannot open HE-AAC access units: {error}"));
+            |error| MediaError::General(format!("Cannot open HE-AAC access units: {error}"));
         let mut options = abb_ffmpeg::SecretOptions::default();
         options
             .push("ignore_editlist", "1")
             .map_err(he_access_units)?;
-        Input::open(path, &options).map_err(he_access_units)?.input
+        let input = Input::open(path, &options).map_err(he_access_units)?.input;
+        let params = best_audio_stream(&input, path)?;
+        let decoder = open_audio_decoder_from_parameters(&input, &params, candidate, path)?;
+        let codec_label = derive_codec_label(&params, decoder.profile());
+        return Ok(OpenedAudioInput {
+            input,
+            decoder,
+            stream_index: params.index,
+            time_base: params.time_base,
+            selected_decoder: candidate.selection(),
+            codec_label,
+            codec_id: params.codec,
+            decode_window,
+        });
     } else {
-        open_input_context(path)?
+        select_decoder_candidate(path, &params, aac_decoder)?
     };
+
+    let input = open_input_context(path)?;
     let params = best_audio_stream(&input, path)?;
     let decoder = open_audio_decoder_from_parameters(&input, &params, selected_candidate, path)?;
     let codec_label = derive_codec_label(&params, decoder.profile());
@@ -639,7 +648,7 @@ pub(crate) fn setup_decoder_and_resampler(
     );
 
     if !input_path.exists() {
-        return Err(AppError::FileValidation(format!(
+        return Err(MediaError::FileValidation(format!(
             "Input file does not exist: {}",
             sanitize_path_for_display(input_path)
         )));
@@ -668,7 +677,7 @@ pub(crate) fn setup_decoder_and_resampler(
         rate: encoder.rate(),
     };
     let resampler = create_resampler(&mut decoder, output).map_err(|e| {
-        AppError::General(format!(
+        MediaError::General(format!(
             "Failed to create resampler for '{}': {}",
             sanitize_path_for_display(input_path),
             e

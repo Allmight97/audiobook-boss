@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::metadata_save::Rewrite;
+use crate::AppErrorEnvelope;
 use abb_media_pipeline::audio::{AudioFile, TitleAudioRequest, TitleStatus};
-use abb_media_pipeline::errors::AppErrorEnvelope;
 use abb_media_pipeline::metadata::{CueChoice, CueStatus, MetadataIntentPatch, PatchOp};
 use abb_media_pipeline::natural_order::natural_cmp;
 
@@ -426,10 +426,6 @@ impl WorkingSet {
             titles_changes: self.titles_changes + 1,
             ..Self::default()
         };
-    }
-
-    pub(crate) fn title_index(&self, title_id: &str) -> Option<usize> {
-        self.files.iter().position(|file| file.input_id == title_id)
     }
 
     pub(crate) fn move_file(&mut self, index: usize, direction: MoveDirection) {

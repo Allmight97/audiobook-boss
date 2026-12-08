@@ -17,6 +17,7 @@ export function MetadataFormView(): JSX.Element {
 	const metadata = useAppRuntime().metadata;
 	const view = metadata.view;
 	const setFieldValue = metadata.setFieldValue;
+	const commitField = metadata.commitField;
 	const setFieldAction = metadata.setFieldAction;
 	const saveMetadata = metadata.save;
 	const openLookup = useAppRuntime().lookup.run;
@@ -61,6 +62,7 @@ export function MetadataFormView(): JSX.Element {
 										onInput={(event) =>
 											setFieldValue({ field: field.field, value: event.currentTarget.value })
 										}
+										onBlur={() => void commitField(field.field)}
 									/>
 								) : (
 									<input
@@ -73,6 +75,7 @@ export function MetadataFormView(): JSX.Element {
 										onInput={(event) =>
 											setFieldValue({ field: field.field, value: event.currentTarget.value })
 										}
+										onBlur={() => void commitField(field.field)}
 									/>
 								)}
 								{field.inputId === 'meta-series-part' && (

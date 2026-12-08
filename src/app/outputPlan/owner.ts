@@ -7,7 +7,7 @@ import type {
 } from '../../lib/generated/tauri';
 import { formatFileSize } from '../../lib/format/audio';
 import { tauriClient } from '../../lib/tauri/client';
-import { createTypingEcho, type EngineLink } from '../engineLink';
+import type { EngineLink } from '../engineLink';
 import { collisionView, type CollisionView } from './collision';
 import { EMPTY_PREVIEW_TEXT, EMPTY_PREVIEW_TITLE, type OutputView } from './types';
 
@@ -19,6 +19,7 @@ export type OutputPlanOwner = {
 	selectNamingPreset: (value: NamingPreset) => void;
 	setAbsIncludeYear: (value: boolean) => void;
 	editNamingTemplate: (value: string) => void;
+	commitNamingTemplate: () => Promise<void>;
 	chooseCollisionPolicy: (reviewId: number, policy: CollisionPolicy) => void;
 	cancelCollisionReview: (reviewId: number) => void;
 	reset: () => void;
@@ -27,6 +28,8 @@ export type OutputPlanOwner = {
 export type OutputOwnerDeps = {
 	readonly link: EngineLink;
 };
+
+const TEMPLATE_DEBOUNCE_MS = 150;
 
 function previewText(preview: OutputPreview, directory: string | null): string {
 	switch (preview.kind) {
@@ -44,10 +47,35 @@ function previewText(preview: OutputPreview, directory: string | null): string {
 export function createOutputOwner(deps: OutputOwnerDeps): OutputPlanOwner {
 	const { link } = deps;
 	const [rev, bump] = createSignal(0, { ownedWrite: true });
-	const typed = createTypingEcho<'template'>({
-		scopeOf: () => [],
-		changed: () => bump((n) => n + 1),
-	});
+	let templateDraft: string | undefined;
+	let draftTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function changed(): void {
+		bump((n) => n + 1);
+	}
+
+	function clearDraftTimer(): void {
+		if (draftTimer !== undefined) {
+			clearTimeout(draftTimer);
+			draftTimer = undefined;
+		}
+	}
+
+	async function commitNamingTemplate(): Promise<void> {
+		clearDraftTimer();
+		const template = templateDraft;
+		if (template === undefined) return;
+		try {
+			await link.send({ kind: 'setNamingTemplate', template });
+		} catch (error) {
+			link.refuse('setNamingTemplate', error);
+		} finally {
+			if (templateDraft === template) {
+				templateDraft = undefined;
+				changed();
+			}
+		}
+	}
 
 	const view: Accessor<OutputView> = () => {
 		rev();
@@ -56,7 +84,7 @@ export function createOutputOwner(deps: OutputOwnerDeps): OutputPlanOwner {
 		return {
 			outputDirectory: output.directory ?? '',
 			namingPreset: output.preset,
-			namingTemplate: typed.valueOf('template') ?? output.template,
+			namingTemplate: templateDraft ?? output.template,
 			absIncludeYear: output.includeYear,
 			previewText: text,
 			previewTitle: output.preview.kind === 'noDirectory' ? EMPTY_PREVIEW_TITLE : text,
@@ -84,18 +112,26 @@ export function createOutputOwner(deps: OutputOwnerDeps): OutputPlanOwner {
 			}
 		},
 		selectNamingPreset(value) {
+			clearDraftTimer();
+			if (templateDraft !== undefined) {
+				templateDraft = undefined;
+				changed();
+			}
 			link.post({ kind: 'setNamingPreset', preset: value });
 		},
 		setAbsIncludeYear(includeYear) {
 			link.post({ kind: 'setIncludeYear', includeYear });
 		},
 		editNamingTemplate(template) {
-			typed.show('template', template, () =>
-				link
-					.send({ kind: 'setNamingTemplate', template })
-					.catch((error: unknown) => link.refuse('setNamingTemplate', error)),
-			);
+			templateDraft = template;
+			changed();
+			clearDraftTimer();
+			draftTimer = setTimeout(() => {
+				draftTimer = undefined;
+				void commitNamingTemplate();
+			}, TEMPLATE_DEBOUNCE_MS);
 		},
+		commitNamingTemplate,
 		chooseCollisionPolicy(reviewId, policy) {
 			link.post({ kind: 'chooseCollisionPolicy', reviewId, policy });
 		},
@@ -103,7 +139,9 @@ export function createOutputOwner(deps: OutputOwnerDeps): OutputPlanOwner {
 			link.post({ kind: 'cancelCollisionReview', reviewId });
 		},
 		reset() {
-			typed.clear();
+			clearDraftTimer();
+			templateDraft = undefined;
+			changed();
 		},
 	};
 }

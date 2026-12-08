@@ -11,8 +11,8 @@ use crate::session::submission::{SubmissionStatus, SubmitRefusal};
 use crate::session::tag_cache::ReadTicket;
 use crate::session::working_set::SelectionModifiers;
 use crate::work_runtime::ChildJobStatus;
+use crate::AppError;
 use abb_media_pipeline::audio::{AudioFile, AudioIntent, TitleAudioRequest};
-use abb_media_pipeline::errors::AppError;
 use abb_media_pipeline::metadata::PatchOp;
 
 const ONE: SelectionModifiers = SelectionModifiers {

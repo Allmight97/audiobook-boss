@@ -4,7 +4,7 @@ use super::collision::{
 };
 use super::derive_output_artifact_path;
 use super::types::{CollisionPolicy, OutputKind, PlannedOutputAction, ResolvedOutputPlan};
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use abb_output_artifact_core::RenameOption;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -143,10 +143,10 @@ fn resolve_output_plan_with_cache(
 fn renamed_path(rename: &RenameOption, requested_path: &Path) -> Result<PathBuf> {
     match rename {
         RenameOption::Free(path) => Ok(path.clone()),
-        RenameOption::TooLong => Err(AppError::InvalidInput(
+        RenameOption::TooLong => Err(MediaError::InvalidInput(
             "A renamed output name would be too long for a file name. Shorten the title or the naming template, or choose another way to handle the collision.".to_string(),
         )),
-        RenameOption::Unneeded => Err(AppError::General(
+        RenameOption::Unneeded => Err(MediaError::General(
             "A rename was planned for an output with no collision.".to_string(),
         )),
         RenameOption::Exhausted => {
@@ -158,7 +158,7 @@ fn renamed_path(rename: &RenameOption, requested_path: &Path) -> Result<PathBuf>
                 .extension()
                 .map(|value| value.to_string_lossy())
                 .unwrap_or_default();
-            Err(AppError::FileValidation(format!(
+            Err(MediaError::FileValidation(format!(
                 "Every renamed name from \"{stem}-1.{ext}\" to \"{stem}-99.{ext}\" is already taken. Choose another way to handle the collision, or change the title or naming template."
             )))
         }

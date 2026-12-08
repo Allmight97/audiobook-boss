@@ -34,7 +34,7 @@ pub struct ProcessPayload {
 impl ProcessPayload {
     pub(crate) fn accepted_aac_decoder(&self) -> crate::errors::Result<audio::AacDecoder> {
         self.aac_decoder.ok_or_else(|| {
-            crate::errors::AppError::InvalidInput(
+            crate::errors::MediaError::InvalidInput(
                 "This export did not record its AAC decoder when it was accepted.".into(),
             )
         })
@@ -60,20 +60,20 @@ impl ProcessPayload {
     }
 
     pub(crate) fn validate_title_sources(&self) -> crate::errors::Result<()> {
-        use crate::errors::AppError;
+        use crate::errors::MediaError;
         if self.title_sources.as_ref().is_some_and(|groups| {
             groups
                 .keys()
                 .any(|anchor| !self.input_files.contains(anchor))
         }) {
-            return Err(AppError::InvalidInput(
+            return Err(MediaError::InvalidInput(
                 "Title sources must belong to a requested output title.".into(),
             ));
         }
         for (index, anchor) in self.input_files.iter().enumerate() {
             let sources = self.sources_for(index);
             if !sources.iter().any(|source| &source.path == anchor) {
-                return Err(AppError::InvalidInput(
+                return Err(MediaError::InvalidInput(
                     "Every title needs its metadata source among its ordered audio sources.".into(),
                 ));
             }
@@ -83,7 +83,7 @@ impl ProcessPayload {
 
     pub(crate) fn validate_audio_requests(&self) -> crate::errors::Result<()> {
         if self.audio_requests.len() != self.input_files.len() {
-            return Err(crate::errors::AppError::InvalidInput(
+            return Err(crate::errors::MediaError::InvalidInput(
                 "Audio requests must align with output titles.".into(),
             ));
         }

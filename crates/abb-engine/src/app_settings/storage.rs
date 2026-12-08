@@ -8,35 +8,59 @@ use crate::app_settings::{
     AcquisitionLane, AppSettings, ConcurrencyPreference, EncoderDefaults, IndexerConnection,
     OutputDefaults, PinnedDefaults, SettingsUnit, StartupBehavior,
 };
+use crate::{AppError, Result};
 use abb_media_pipeline::audio::{
     AacDecoder, AudioIntent, AudiobookFormat, BitrateMode, ChannelConfig, EncoderSettings,
     EncoderType, FaacProfile, SampleRateConfig,
 };
-use abb_media_pipeline::errors::{AppError, Result};
 use abb_media_pipeline::output_artifact::{NamingPreset, OutputNamingConfig};
 
 const SETTINGS_FILE_NAME: &str = "settings.toml";
 
+pub(super) enum LoadIssue {
+    CorruptSetAside(io::Result<Option<String>>),
+    ReadFailed(io::Error),
+}
+
 pub(super) struct Loaded {
     pub(super) settings: AppSettings,
     pub(super) reset: Vec<SettingsUnit>,
-    pub(super) set_aside: Option<io::Result<Option<String>>>,
+    pub(super) issue: Option<LoadIssue>,
 }
 
 pub(super) fn load(config_dir: &Path) -> Loaded {
-    let table = match std::fs::read_to_string(settings_path(config_dir)) {
-        Ok(content) => toml::from_str::<toml::Table>(&content).map_err(|error| error.to_string()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(toml::Table::new()),
-        Err(error) => Err(error.to_string()),
+    let content = match std::fs::read_to_string(settings_path(config_dir)) {
+        Ok(content) => content,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return recover(&toml::Table::new());
+        }
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+            log::warn!("App settings file is unusable; using defaults: {error}");
+            return Loaded {
+                settings: AppSettings::default(),
+                reset: Vec::new(),
+                issue: Some(LoadIssue::CorruptSetAside(set_aside(config_dir))),
+            };
+        }
+        Err(error) => {
+            log::warn!(
+                "App settings file could not be read; using defaults without moving it: {error}"
+            );
+            return Loaded {
+                settings: AppSettings::default(),
+                reset: Vec::new(),
+                issue: Some(LoadIssue::ReadFailed(error)),
+            };
+        }
     };
-    match table {
+    match toml::from_str::<toml::Table>(&content) {
         Ok(table) => recover(&table),
         Err(error) => {
             log::warn!("App settings file is unusable; using defaults: {error}");
             Loaded {
                 settings: AppSettings::default(),
                 reset: Vec::new(),
-                set_aside: Some(set_aside(config_dir)),
+                issue: Some(LoadIssue::CorruptSetAside(set_aside(config_dir))),
             }
         }
     }
@@ -85,7 +109,7 @@ fn recover(table: &toml::Table) -> Loaded {
     Loaded {
         settings,
         reset,
-        set_aside: None,
+        issue: None,
     }
 }
 

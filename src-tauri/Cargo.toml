@@ -45,7 +45,7 @@ tokio = { version = "1.53.3", features = ["macros", "rt-multi-thread", "sync", "
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 
-default = []
+default = ["bundled-ffmpeg"]
 binding-export = ["dep:serde_json"]
 bundled-ffmpeg = ["abb-engine/bundled-ffmpeg"]
 

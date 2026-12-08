@@ -31,7 +31,7 @@ use crate::remote_source::{
     ProviderId, RemoteAccountStatus, RemoteLibraryResponse, RemoteSourceAccountState,
     RemoteSourceProviderCapabilities, RemoteTitle,
 };
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 
 const COUNTRY_CODE: &str = "us";
 const DOMAIN: &str = "com";
@@ -123,7 +123,7 @@ impl AudibleProvider {
             return Ok(());
         };
         let mut auth = serde_json::from_str::<Auth>(secret.expose_secret()).map_err(|error| {
-            AppError::ResourceCleanup(format!("Stored Audible auth is invalid: {error}"))
+            AppError::SecureStorage(format!("Stored Audible auth is invalid: {error}"))
         })?;
         if auth.sign_in_rejected {
             return Ok(());
@@ -148,7 +148,7 @@ impl AudibleProvider {
         };
 
         let auth = serde_json::from_str::<Auth>(secret.expose_secret()).map_err(|error| {
-            AppError::ResourceCleanup(format!("Stored Audible auth is invalid: {error}"))
+            AppError::SecureStorage(format!("Stored Audible auth is invalid: {error}"))
         })?;
 
         if auth.sign_in_rejected {
@@ -302,7 +302,7 @@ pub(super) fn auth_from_vault(vault: &dyn SecretVault) -> Result<Auth> {
         .get_secret(AUTH_SECRET_KEY)?
         .ok_or_else(|| AppError::InvalidInput("Audible account is not connected.".to_string()))?;
     serde_json::from_str(secret.expose_secret()).map_err(|error| {
-        AppError::ResourceCleanup(format!("Stored Audible auth is invalid: {error}"))
+        AppError::SecureStorage(format!("Stored Audible auth is invalid: {error}"))
     })
 }
 

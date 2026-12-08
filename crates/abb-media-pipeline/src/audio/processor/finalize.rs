@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::errors::{sanitize_path_for_display, AppError, Result};
+use crate::errors::{sanitize_path_for_display, MediaError, Result};
 use crate::execution::{ProcessingContext, PublishedOutput};
 use crate::metadata::AudiobookMetadata;
 use crate::output_artifact::{
@@ -12,7 +12,7 @@ use super::ProcessingWorkflow;
 
 fn ensure_not_cancelled_before_commit(context: &ProcessingContext) -> Result<()> {
     if context.is_cancelled() {
-        return Err(AppError::cancelled());
+        return Err(MediaError::cancelled());
     }
 
     Ok(())

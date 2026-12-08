@@ -43,7 +43,8 @@ fn empty_cover_is_dropped() {
 fn passthrough_embed_failure_warns_and_continues() {
     let passthrough = passthrough_with_cover(vec![9, 9, 9]);
     let selection = ResolvedCover::select(None, Some(&passthrough)).expect("selected");
-    let result = selection.handle_embed_failure(AppError::General("boom".to_string()), "cover art");
+    let result =
+        selection.handle_embed_failure(MediaError::General("boom".to_string()), "cover art");
     assert!(result.is_ok());
 }
 
@@ -51,7 +52,8 @@ fn passthrough_embed_failure_warns_and_continues() {
 fn explicit_embed_failure_propagates() {
     let explicit = set_cover(vec![1, 2, 3]);
     let selection = ResolvedCover::select(Some(&explicit), None).expect("selected");
-    let result = selection.handle_embed_failure(AppError::General("boom".to_string()), "cover art");
+    let result =
+        selection.handle_embed_failure(MediaError::General("boom".to_string()), "cover art");
     assert!(result.is_err());
 }
 

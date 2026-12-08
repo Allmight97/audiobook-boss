@@ -15,8 +15,8 @@ use crate::session::{
     Session, SessionDeps, SessionIntent, SessionReply, SessionRun, SessionUpdate,
 };
 use crate::work_runtime::{OperationId, OperationSnapshot, WorkOperationsSnapshot, WorkRuntime};
+use crate::{AppError, Result};
 use abb_media_pipeline::audio;
-use abb_media_pipeline::errors::{AppError, Result};
 use abb_media_pipeline::metadata::AudiobookMetadata;
 use abb_media_pipeline::output_artifact::OutputFolderRecords;
 use abb_media_pipeline::power::PowerManager;
@@ -95,9 +95,12 @@ enum StoppedWork {
 
 impl Engine {
     pub fn start(config: EngineConfig) -> Result<Self> {
+        Self::start_with_power(config, PowerManager::default())
+    }
+
+    pub(crate) fn start_with_power(config: EngineConfig, power: PowerManager) -> Result<Self> {
         let cache_dir_lock = lock_cache_dir(&config.cache_dir)?;
         audio::limit_ffmpeg_logging();
-        let power = PowerManager::default();
         let host = Host::new(config.events, power.clone());
         let tasks = EngineTasks::default();
         if let Err(error) = OutputFolderRecords::for_cache(&config.cache_dir).remove_abandoned() {
@@ -107,6 +110,30 @@ impl Engine {
             log::warn!("Abandoned processing files were left in place: {error}");
         }
         let (settings, jobs, startup) = SettingsRuntime::start(config.config_dir, power.clone());
+        {
+            let host = host.clone();
+            let settings = settings.downgrade();
+            let tasks = tasks.clone();
+            power.set_on_hold_error(Arc::new(move |_| {
+                let Some(settings) = settings.upgrade() else {
+                    return;
+                };
+                let host = host.clone();
+                let tasks_inner = tasks.clone();
+                if tokio::runtime::Handle::try_current().is_ok()
+                    && tasks
+                        .admit(|| {
+                            tasks_inner.spawn(async move {
+                                let snapshot = settings.bump_and_snapshot().await;
+                                host.emit(crate::EngineEvent::Settings(Box::new(snapshot)));
+                            });
+                        })
+                        .is_err()
+                {
+                    log::debug!("skipping keep-awake status emit while closing");
+                }
+            }));
+        }
         let remote_source = RemoteSourceRuntime::new(RemoteSourceConfig {
             cache_dir: config.cache_dir.clone(),
             settings: settings.clone(),
@@ -249,12 +276,6 @@ impl Engine {
                     engine.inner.remote_source.saved_connection_replaced().await;
                 }
                 drop(reset_lease);
-                engine
-                    .inner
-                    .host
-                    .emit(crate::EngineEvent::Settings(Box::new(
-                        reply.snapshot.clone(),
-                    )));
                 reply
             })
         });
@@ -315,7 +336,9 @@ impl Engine {
     pub async fn read_audio_metadata(&self, file_path: String) -> Result<AudiobookMetadata> {
         tokio::task::spawn_blocking(move || {
             let validated_path = audio::validate_input_audio_path(&PathBuf::from(&file_path))?;
-            abb_media_pipeline::metadata::read_metadata(validated_path.to_string_lossy().as_ref())
+            Ok(abb_media_pipeline::metadata::read_metadata(
+                validated_path.to_string_lossy().as_ref(),
+            )?)
         })
         .await
         .map_err(|e| AppError::General(format!("Metadata read task failed: {e}")))?

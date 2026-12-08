@@ -1,4 +1,4 @@
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 
 pub mod reader;
 
@@ -34,8 +34,8 @@ pub(crate) use abb_metadata_core::MetadataWritePlan;
 pub use abb_metadata_core::{
     compute_album_sort, normalize_publication_date, processing_album_sort,
     publication_year_from_date, split_series_list, validate_metadata_intent_patch,
-    AlbumSortPatchOp, AudiobookMetadata, MetadataCoreError, MetadataIntentPatch,
-    MetadataIntentValidationField, MetadataIntentValidationResult, NamingMetadata, PatchOp,
+    AudiobookMetadata, MetadataCoreError, MetadataIntentPatch, MetadataIntentValidationField,
+    MetadataIntentValidationResult, NamingMetadata, PatchOp,
 };
 pub use chapter_count::{join_chapters, JoinedSource};
 pub use intent_plan::CoverArtPassthroughPolicy;
@@ -44,10 +44,10 @@ pub(crate) use intent_plan::{
     MetadataOutcomePlan,
 };
 
-impl From<MetadataCoreError> for AppError {
+impl From<MetadataCoreError> for MediaError {
     fn from(error: MetadataCoreError) -> Self {
         match error {
-            MetadataCoreError::InvalidInput(message) => AppError::InvalidInput(message),
+            MetadataCoreError::InvalidInput(message) => MediaError::InvalidInput(message),
         }
     }
 }
@@ -153,7 +153,7 @@ pub(crate) fn remux_preserved_audio_container(
     chapters: &[ChapterSpec],
 ) -> Result<()> {
     let target = Container::from_extension(extension).ok_or_else(|| {
-        crate::errors::AppError::InvalidInput("Unsupported audiobook container.".into())
+        crate::errors::MediaError::InvalidInput("Unsupported audiobook container.".into())
     })?;
     let source = extract_passthrough_metadata(&[PassthroughSource {
         path: path.into(),

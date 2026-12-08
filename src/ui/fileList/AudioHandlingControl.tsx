@@ -56,7 +56,6 @@ export function AudioHandlingControl(props: {
 			setLinkError(
 				toUserMessage(cause, {
 					fallback: 'Could not open the compatibility page.',
-					suppressUnknown: true,
 				}),
 			);
 		}

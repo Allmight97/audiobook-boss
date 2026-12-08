@@ -1,5 +1,5 @@
 use super::*;
-use crate::metadata::mp4::writer::{plan_mp4_patch_for_tag, ByteEdit, Mp4PatchPlan};
+use crate::metadata::mp4::writer::{plan_mp4_patch_for_tag, ByteEdit};
 use crate::metadata::mp4::{self, ilst::TITLE_ATOM, AtomData, AtomIdent};
 use crate::metadata::{
     read_audio_cover_thumbnail, read_metadata, save_metadata_intent, source_fingerprint,
@@ -15,10 +15,7 @@ const UNTAGGED_M4B: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/u
 fn surgical_plan_for_title(path: &Path, title: &str) -> SurgicalPatch {
     let mut tag = mp4::read_tag(path).expect("read tag");
     tag.set_fourcc_utf8(TITLE_ATOM, title);
-    match plan_mp4_patch_for_tag(path, &tag).expect("plan") {
-        Mp4PatchPlan::Surgical(patch) => patch,
-        Mp4PatchPlan::StreamingShift(_) => panic!("expected surgical patch"),
-    }
+    plan_mp4_patch_for_tag(path, &tag).expect("plan")
 }
 
 #[test]
@@ -67,7 +64,7 @@ fn journaled_patch_recovers_after_simulated_mid_write_crash_including_shrunk_tai
         &fp,
         || {},
         || {
-            Err(AppError::General(
+            Err(MediaError::General(
                 "simulated power loss after set_len".into(),
             ))
         },
@@ -183,7 +180,7 @@ fn rollback_and_fail_error_redacts_parent_directory_paths() {
         &jpath,
         &target,
         &parsed,
-        AppError::General("write boom".to_string()),
+        MediaError::General("write boom".to_string()),
     )
     .expect_err("rollback must fail on read-only fd");
     let msg = err.to_string();

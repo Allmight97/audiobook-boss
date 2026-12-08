@@ -9,7 +9,7 @@ use crate::metadata::{
 };
 use crate::processing::{AudioHandling, OutputConfig, ProcessingContext, ProcessingSession};
 use crate::test_cases::support::session::idle_session;
-use crate::AppError;
+use crate::MediaError;
 use abb_test_fixtures::media::decode_pcm_f32;
 use abb_test_fixtures::wav::{write_sine_wav, write_stereo_sine_wav};
 use std::collections::HashMap;
@@ -65,7 +65,7 @@ pub(crate) async fn run_planned_title(
     payload: crate::processing::ProcessPayload,
     metadata: Option<std::collections::HashMap<String, MetadataIntentPatch>>,
     workspace: &Path,
-) -> Result<(PathBuf, crate::audio::AudioRunOutcome), AppError> {
+) -> Result<(PathBuf, crate::audio::AudioRunOutcome), MediaError> {
     let inspected =
         crate::processing::run::inspect_processing_plan(&payload, metadata.as_ref(), false)?
             .into_inspected();

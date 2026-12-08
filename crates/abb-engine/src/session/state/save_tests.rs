@@ -661,7 +661,7 @@ fn a_writer_error_ends_the_save_as_failed_and_frees_the_files() {
     assert_eq!(
         metadata.status,
         Some(MetadataStatus::SaveFailed {
-            error: abb_media_pipeline::errors::AppErrorEnvelope::from(&write_failed()),
+            error: crate::AppErrorEnvelope::from(&write_failed()),
         })
     );
     assert_eq!(desk.pending("alpha"), Some(genre_patch()));

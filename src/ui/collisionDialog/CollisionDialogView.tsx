@@ -73,24 +73,26 @@ function CollisionQuestion(props: { readonly reviewId: number }): JSX.Element {
 				</p>
 
 				<div id="collision-dialog-results" class="app-modal-results">
-					<For each={view().outputs}>
+					<For each={view().outputs} keyed={(item) => item.resolvedPath}>
 						{(outputItem) => (
 							<div
 								class="app-modal-result collision-dialog-result"
 								data-testid="collision-dialog-item"
 							>
 								<div class="collision-dialog-paths">
-									<div class="collision-dialog-filename" title={outputItem.resolvedPath}>
-										{pathBasename(outputItem.resolvedPath, { fallback: 'path' })}
+									<div class="collision-dialog-filename" title={outputItem().resolvedPath}>
+										{pathBasename(outputItem().resolvedPath, { fallback: 'path' })}
 									</div>
-									<div class="collision-dialog-parent-path" title={outputItem.resolvedPath}>
-										{parentPath(outputItem.resolvedPath)}
+									<div class="collision-dialog-parent-path" title={outputItem().resolvedPath}>
+										{parentPath(outputItem().resolvedPath)}
 									</div>
 								</div>
-								<Show when={outputItem.collision?.kind !== 'existing_file' && outputItem.collision}>
+								<Show
+									when={outputItem().collision?.kind !== 'existing_file' && outputItem().collision}
+								>
 									{(collision) => (
 										<div class="collision-dialog-summary" title={collision().detail ?? undefined}>
-											{formatOutputKind(outputItem.kind)} • {formatKind(collision().kind)}
+											{formatOutputKind(outputItem().kind)} • {formatKind(collision().kind)}
 										</div>
 									)}
 								</Show>

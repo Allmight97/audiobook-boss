@@ -8,9 +8,7 @@ use crate::audio::{
     get_file_list_info, AacDecoder, AudioIntent, AudiobookFormat, OutputAudio, SampleRateConfig,
     TitleAudioRequest,
 };
-use crate::metadata::{
-    read_metadata, save_metadata_intent, AlbumSortPatchOp, MetadataIntentPatch, PatchOp,
-};
+use crate::metadata::{read_metadata, save_metadata_intent, MetadataIntentPatch, PatchOp};
 use abb_ffmpeg::CodecId;
 use abb_test_fixtures::media::{
     assert_ffprobe_tag, audio_duration_ts, decode_pcm_f32, ffprobe_format_tags, mux_chapters,
@@ -57,7 +55,7 @@ fn seed(path: &Path) {
         &MetadataIntentPatch {
             series: Some(PatchOp::Set(SEEDED_SERIES.into())),
             series_part: Some(PatchOp::Set(SEEDED_PART.into())),
-            album_sort: Some(AlbumSortPatchOp::Set("Stale sort".into())),
+            album_sort: Some(PatchOp::Set("Stale sort".into())),
             ..Default::default()
         },
     )

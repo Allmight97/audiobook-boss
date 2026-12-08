@@ -47,7 +47,7 @@ fn refused(reason: Refused) -> AppErrorEnvelope {
             "This request arrived after later ones had already run, so it was not applied."
         }
     };
-    AppErrorEnvelope::from(&AppError::InvalidInput(message.to_string()))
+    AppErrorEnvelope::from(&AppError::StaleIntent(message.to_string()))
 }
 
 #[tauri::command]

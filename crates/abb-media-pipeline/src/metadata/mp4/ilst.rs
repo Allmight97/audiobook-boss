@@ -1,5 +1,5 @@
 use super::boxes::{encode_box, encode_full_box, parse_child_slices, parse_child_slices_strict};
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use std::fmt;
 
 pub(crate) const TITLE_ATOM: [u8; 4] = *b"\xa9nam";
@@ -469,7 +469,7 @@ pub(crate) fn parse_data_atom(content: &[u8]) -> Result<Option<AtomData>> {
         RESERVED_TYPE => AtomData::Reserved(payload.to_vec()),
         UTF8_TYPE => AtomData::Utf8(
             String::from_utf8(payload.to_vec())
-                .map_err(|error| AppError::General(format!("Invalid UTF-8 MP4 atom: {error}")))?,
+                .map_err(|error| MediaError::General(format!("Invalid UTF-8 MP4 atom: {error}")))?,
         ),
         UTF16_TYPE => AtomData::Utf16(decode_utf16_be(payload)?),
         JPEG_TYPE => AtomData::Jpeg(payload.to_vec()),
@@ -486,7 +486,7 @@ pub(crate) fn parse_data_atom(content: &[u8]) -> Result<Option<AtomData>> {
 
 fn decode_utf16_be(bytes: &[u8]) -> Result<String> {
     if !bytes.len().is_multiple_of(2) {
-        return Err(AppError::General(
+        return Err(MediaError::General(
             "Odd byte length in UTF-16 MP4 atom".to_string(),
         ));
     }
@@ -497,7 +497,7 @@ fn decode_utf16_be(bytes: &[u8]) -> Result<String> {
         .map(|&pair| u16::from_be_bytes(pair))
         .collect();
     String::from_utf16(&units)
-        .map_err(|error| AppError::General(format!("Invalid UTF-16 MP4 atom: {error}")))
+        .map_err(|error| MediaError::General(format!("Invalid UTF-16 MP4 atom: {error}")))
 }
 
 fn decode_be_signed(bytes: &[u8]) -> i64 {

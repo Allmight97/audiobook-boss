@@ -1,20 +1,23 @@
 use super::collision::path_entry_exists;
 use super::types::{OutputKind, PlannedOutputAction};
-use crate::errors::{sanitize_path_for_display, AppError, Result};
+use crate::errors::{sanitize_path_for_display, MediaError, Result};
 use crate::file_replace::SiblingTemp;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-fn collision_state_changed_error(final_path: &Path) -> AppError {
-    AppError::FileValidation(format!(
+fn collision_state_changed_error(final_path: &Path) -> MediaError {
+    MediaError::FileValidation(format!(
         "Output collision state changed for '{}'. Review collisions and try again.",
         sanitize_path_for_display(final_path)
     ))
 }
 
-fn destination_refused_commit_error(final_path: &Path, error: impl std::fmt::Display) -> AppError {
-    AppError::FileValidation(format!(
+fn destination_refused_commit_error(
+    final_path: &Path,
+    error: impl std::fmt::Display,
+) -> MediaError {
+    MediaError::FileValidation(format!(
         "The destination refused the final file commit for '{}': {error}. \
          If the output folder is a network share, external drive, or \
          cloud-synced folder, check write permissions and free space, or \
@@ -24,19 +27,17 @@ fn destination_refused_commit_error(final_path: &Path, error: impl std::fmt::Dis
 }
 
 fn copy_staged_output_to_new_file(temp_output: &Path, destination_path: &Path) -> Result<()> {
-    let mut source = std::fs::File::open(temp_output).map_err(|error| {
-        AppError::FileValidation(format!(
-            "Cannot open temporary output '{}' for final copy: {}",
-            sanitize_path_for_display(temp_output),
-            error
-        ))
-    })?;
-    std::fs::File::create_new(destination_path)
-        .and_then(|mut destination| {
-            std::io::copy(&mut source, &mut destination)?;
-            destination.sync_all()
+    crate::file_copy::copy_data_only(temp_output, destination_path)
+        .map(|_| ())
+        .map_err(|error| {
+            if error.kind() == ErrorKind::NotFound && !temp_output.exists() {
+                return MediaError::FileValidation(format!(
+                    "Staged output '{}' is missing before publishing: {error}",
+                    sanitize_path_for_display(temp_output)
+                ));
+            }
+            destination_refused_commit_error(destination_path, error)
         })
-        .map_err(|error| destination_refused_commit_error(destination_path, error))
 }
 
 fn flush_staged_output(temp_output: &Path) -> Result<()> {
@@ -45,7 +46,7 @@ fn flush_staged_output(temp_output: &Path) -> Result<()> {
         .open(temp_output)
         .and_then(|file| file.sync_all())
         .map_err(|error| {
-            AppError::FileValidation(format!(
+            MediaError::FileValidation(format!(
                 "Cannot flush temporary output '{}' before publishing: {}",
                 sanitize_path_for_display(temp_output),
                 error
@@ -152,6 +153,7 @@ pub(super) fn publish_copy_without_replacing(source: &Path, final_path: &Path) -
     let started = Instant::now();
     let destination_temp = replacement_temp(final_path)?;
     copy_staged_output_to_new_file(source, destination_temp.path())?;
+    flush_staged_output(destination_temp.path())?;
     let method = if link_without_replacing(destination_temp.path(), final_path)? {
         drop(destination_temp);
         "copy-link"
@@ -170,7 +172,7 @@ pub(super) fn publish_copy_without_replacing(source: &Path, final_path: &Path) -
 
 fn replacement_temp_tag(final_path: &Path) -> Result<String> {
     let file_name = final_path.file_name().ok_or_else(|| {
-        AppError::FileValidation(format!(
+        MediaError::FileValidation(format!(
             "Output path '{}' has no file name.",
             sanitize_path_for_display(final_path)
         ))
@@ -181,7 +183,7 @@ fn replacement_temp_tag(final_path: &Path) -> Result<String> {
 
 fn replacement_temp(final_path: &Path) -> Result<SiblingTemp> {
     SiblingTemp::beside(final_path, &replacement_temp_tag(final_path)?, "").map_err(|error| {
-        AppError::FileValidation(format!(
+        MediaError::FileValidation(format!(
             "Output path '{}' has no parent directory: {error}",
             sanitize_path_for_display(final_path)
         ))
@@ -287,7 +289,7 @@ fn commit_temp_output_to_artifact(
 ) -> Result<PathBuf> {
     if let Some(parent) = final_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| {
-            AppError::FileValidation(format!(
+            MediaError::FileValidation(format!(
                 "Cannot create output directory '{}': {e}",
                 sanitize_path_for_display(parent)
             ))
@@ -301,7 +303,7 @@ fn commit_temp_output_to_artifact(
             replace_existing_from_staged_output(&temp_output, final_path)
         }
         PlannedOutputAction::SkipExisting | PlannedOutputAction::ReviewRequired => {
-            Err(AppError::FileValidation(format!(
+            Err(MediaError::FileValidation(format!(
                 "Output commit is not allowed for '{}'. Review the output plan and retry.",
                 sanitize_path_for_display(final_path)
             )))
@@ -332,7 +334,7 @@ pub(crate) fn commit_output_artifact(
     commit_temp_output_to_artifact(temp_output, request.final_path, request.action)
 }
 
-pub(crate) fn cleanup_failure_warning(error: &AppError) -> String {
+pub(crate) fn cleanup_failure_warning(error: &MediaError) -> String {
     log::warn!("Final output committed; temporary cleanup will retry on drop: {error}");
     "The output is ready, but some temporary files could not be removed.".to_string()
 }

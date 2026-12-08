@@ -202,9 +202,9 @@ the GitHub Release with its `## [x.y.z]` changelog section as the notes.
   Before a version bump lands, judge what `check-bundled-licenses.ts`
   cannot: a recipient can get the matching source and rebuild the app, as
   each `vendor/*/ABB-PROVENANCE.md` describes.
-- Push nothing else to `main` until the release finishes. A later push
-  cancels the release push's `ci`, and the release then fails, or publishes
-  from the later push without the earlier push's lanes.
+- Push nothing else to `main` until the release finishes. A rapid follow-up push
+  can replace a pending release `ci` run or publish from the later push without
+  the earlier push's lanes.
 
 ## Review Guidelines
 
