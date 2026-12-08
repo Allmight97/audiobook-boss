@@ -260,10 +260,10 @@ const OXLINT_CASES: Case[] = [
 		rule: null,
 	},
 	{
-		name: 'a default case passes',
+		name: 'a default case in place of a union member fails',
 		file: 'src/lib/probe/switchDefault.ts',
 		source: `${kinds}export function label(kind: Kind): string {\n\tswitch (kind) {\n\t\tcase 'a':\n\t\t\treturn 'A';\n\t\tdefault:\n\t\t\treturn '';\n\t}\n}\n`,
-		rule: null,
+		rule: 'typescript(switch-exhaustiveness-check)',
 	},
 	{
 		name: 'a non-null assertion fails in src',
@@ -512,7 +512,6 @@ const TUNED_RULE_REASONS: Readonly<Record<string, string>> = {
 		"Each owner's import surface; overrides below repeat the whole list, since an override replaces it.",
 	'eslint/no-empty': 'A failure is handled, reported, or returned; an empty block drops it.',
 	'typescript/no-misused-promises': "Solid ignores an event handler's return value.",
-	'typescript/switch-exhaustiveness-check': 'A default branch counts as exhaustive.',
 	'jsx-a11y/label-has-associated-control':
 		"Solid JSX labels use `for`; the rule reads only React's `htmlFor`.",
 	'jsx-a11y/prefer-tag-over-role':

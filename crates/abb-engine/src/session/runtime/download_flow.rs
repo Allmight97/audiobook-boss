@@ -53,7 +53,7 @@ impl Session {
                         .map(|file| file.path.clone())
                         .chain(assets.iter().map(|asset| asset.path.clone()))
                         .collect(),
-                    _ => Vec::new(),
+                    AcquisitionHandoff::Titles(_) | AcquisitionHandoff::Pdf(_) => Vec::new(),
                 };
                 (outcome, leftovers)
             }

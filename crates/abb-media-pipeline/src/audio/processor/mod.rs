@@ -126,11 +126,16 @@ fn validate_output_target(
         crate::audio::EncoderType::Faac => {
             encoder::validate_faac_configuration(settings, rate, u32::from(channels))
         }
-        _ => crate::audio::settings_encoder::validate_native_target_bitrate(
-            settings.bitrate_kbps,
-            rate,
-            u32::from(channels),
-        ),
+        crate::audio::EncoderType::Auto
+        | crate::audio::EncoderType::AacAt
+        | crate::audio::EncoderType::NativeAac
+        | crate::audio::EncoderType::Opus => {
+            crate::audio::settings_encoder::validate_native_target_bitrate(
+                settings.bitrate_kbps,
+                rate,
+                u32::from(channels),
+            )
+        }
     }
 }
 

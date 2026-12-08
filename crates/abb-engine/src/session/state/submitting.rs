@@ -46,7 +46,7 @@ impl Submission {
     pub(super) fn review(&self) -> Option<&PendingReview> {
         match self {
             Self::AwaitingReview { review } => Some(review.as_ref()),
-            _ => None,
+            Self::Idle | Self::Preparing { .. } | Self::Previewing { .. } => None,
         }
     }
 
@@ -58,7 +58,10 @@ impl Submission {
             Self::AwaitingReview { review } if !review.draft.preview => {
                 Some(&review.draft.operation_id)
             }
-            _ => None,
+            Self::Idle
+            | Self::Preparing { .. }
+            | Self::AwaitingReview { .. }
+            | Self::Previewing { .. } => None,
         }
     }
 }

@@ -38,7 +38,14 @@ pub(crate) fn chapter_plans_for(
 ) -> Result<HashMap<String, ChapterPlan>, String> {
     FileListInfo::check_cue_chapters(sources).map_err(|error| match error {
         abb_media_pipeline::errors::MediaError::InvalidInput(message) => message,
-        other => other.to_string(),
+        other @ (abb_media_pipeline::errors::MediaError::FileValidation(_)
+        | abb_media_pipeline::errors::MediaError::Io(_)
+        | abb_media_pipeline::errors::MediaError::Ffmpeg(_)
+        | abb_media_pipeline::errors::MediaError::TempDirectoryCreation(_)
+        | abb_media_pipeline::errors::MediaError::ResourceCleanup(_)
+        | abb_media_pipeline::errors::MediaError::General(_)
+        | abb_media_pipeline::errors::MediaError::ImageProcessing(_)
+        | abb_media_pipeline::errors::MediaError::Cancellation(_)) => other.to_string(),
     })?;
     Ok(sources
         .iter()
@@ -208,7 +215,7 @@ pub(crate) fn estimate_size(
     }
     let resolved = match plan {
         TitlePlan::Resolved { plan } => Some(plan),
-        _ => None,
+        TitlePlan::Pending | TitlePlan::Failed { .. } | TitlePlan::ChoiceRequired => None,
     };
     let preserve = match request.intent {
         AudioIntent::Preserve => true,

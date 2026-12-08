@@ -99,7 +99,7 @@ impl Session {
             .emit(EngineEvent::Settings(Box::new(reply.snapshot)));
         match reply.outcome {
             SettingsOutcome::Rejected { error } => SessionOutcome::Rejected { error },
-            _ => SessionOutcome::Applied,
+            SettingsOutcome::Applied => SessionOutcome::Applied,
         }
     }
 }

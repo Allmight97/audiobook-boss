@@ -100,7 +100,12 @@ export function editFor(field: EncodingField, value: string): AudioEdit | null {
 		case 'bitrate':
 		case 'sampleRate':
 			return numberEdit(field, value);
-		default:
+		case 'format':
+		case 'intent':
+		case 'encoder':
+		case 'faacProfile':
+		case 'rateControl':
+		case 'channels':
 			return listedEdit(field, value);
 	}
 }

@@ -23,7 +23,9 @@ mod classification_tests {
                 assert_eq!(error.category, AppErrorCategory::Internal);
                 assert_eq!(error.message, "Operation failed: decoder unavailable");
             }
-            other => panic!("expected failure outcome, got {other:?}"),
+            other @ (TitleOutcome::Published { .. } | TitleOutcome::Cancelled { .. }) => {
+                panic!("expected failure outcome, got {other:?}")
+            }
         }
     }
 

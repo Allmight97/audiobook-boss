@@ -40,7 +40,10 @@ pub(in crate::audio) fn resolve_output_channels(
 pub(in crate::audio) fn resolve_linked_encoder(settings: &EncoderSettings) -> Result<EncoderType> {
     let encoder = match settings.encoder_type {
         EncoderType::Auto => AUTO_ENCODER,
-        explicit => explicit,
+        explicit @ (EncoderType::AacAt
+        | EncoderType::NativeAac
+        | EncoderType::Faac
+        | EncoderType::Opus) => explicit,
     };
     if encoder != EncoderType::Faac {
         validate_encoder_available(encoder, linked_encoder_available(encoder))?;

@@ -36,7 +36,7 @@ impl EventSink for Events {
         match event {
             EngineEvent::Session(update) => self.0.lock().expect("events").push(update),
             EngineEvent::Settings(snapshot) => self.1.lock().expect("events").push(*snapshot),
-            _ => {}
+            EngineEvent::WorkOperations(_) | EngineEvent::QuitPressAgain { .. } => {}
         }
     }
 }
@@ -588,7 +588,11 @@ fn output(rig: &Rig) -> crate::session::OutputSnapshot {
 fn preview_path(rig: &Rig) -> String {
     match output(rig).preview {
         crate::session::OutputPreview::Path { path } => path,
-        other => panic!("no preview path: {other:?}"),
+        other @ (crate::session::OutputPreview::NoDirectory
+        | crate::session::OutputPreview::NoTitle
+        | crate::session::OutputPreview::Unavailable { .. }) => {
+            panic!("no preview path: {other:?}")
+        }
     }
 }
 

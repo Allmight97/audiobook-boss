@@ -299,7 +299,15 @@ pub(super) fn closing() -> SubmissionStatus {
 pub(super) fn failed(error: &AppError) -> SubmissionStatus {
     match error {
         AppError::Cancellation(_) => SubmissionStatus::Cancelled,
-        error => SubmissionStatus::Failed {
+        error @ (AppError::Media(_)
+        | AppError::FileValidation(_)
+        | AppError::InvalidInput(_)
+        | AppError::StaleIntent(_)
+        | AppError::Io(_)
+        | AppError::SecureStorage(_)
+        | AppError::General(_)
+        | AppError::Closing
+        | AppError::AlreadyRunning(_)) => SubmissionStatus::Failed {
             error: AppErrorEnvelope::from(error),
         },
     }

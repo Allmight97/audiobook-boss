@@ -120,7 +120,9 @@ fn resolve_output_plan_with_cache(
             .as_ref()
             .and_then(|value| value.conflicting_path.clone())
             .unwrap_or_else(|| requested_path.clone()),
-        _ => requested_path.clone(),
+        PlannedOutputAction::Write
+        | PlannedOutputAction::SkipExisting
+        | PlannedOutputAction::ReviewRequired => requested_path.clone(),
     };
 
     let choices = abb_output_artifact_core::output_choices(

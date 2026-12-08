@@ -43,7 +43,9 @@ async fn plan_format(desk: &Desk, book: &Path) -> AudiobookFormat {
     .await;
     match desk.plan() {
         TitlePlan::Resolved { plan } => plan.format,
-        other => panic!("the imported title does not plan: {other:?}"),
+        other @ (TitlePlan::Pending | TitlePlan::Failed { .. } | TitlePlan::ChoiceRequired) => {
+            panic!("the imported title does not plan: {other:?}")
+        }
     }
 }
 

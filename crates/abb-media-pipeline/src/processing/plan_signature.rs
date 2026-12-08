@@ -83,7 +83,11 @@ pub(super) fn build(
         input.path(&output.resolved_path);
         match &output.rename {
             abb_output_artifact_core::RenameOption::Free(path) => input.path(path),
-            other => input.text(format!("{other:?}")),
+            other @ (abb_output_artifact_core::RenameOption::Unneeded
+            | abb_output_artifact_core::RenameOption::TooLong
+            | abb_output_artifact_core::RenameOption::Exhausted) => {
+                input.text(format!("{other:?}"))
+            }
         }
         input.text(format!("{:?}", output.kind));
         input.text(format!("{:?}", output.action));

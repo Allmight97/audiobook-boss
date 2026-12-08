@@ -19,7 +19,9 @@ fn output_audio(format: AudiobookFormat) -> OutputAudio {
         AudiobookFormat::M4b => OutputAudio::M4b {
             settings: native_encoder_settings(),
         },
-        other => OutputAudio::new(other, opus_encoder_settings()),
+        other @ (AudiobookFormat::M4aOpus | AudiobookFormat::MkaOpus) => {
+            OutputAudio::new(other, opus_encoder_settings())
+        }
     }
 }
 

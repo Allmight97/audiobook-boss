@@ -97,7 +97,7 @@ fn real_value(value: &Value, root: &Path, titles: &[String]) -> Value {
                 .map(|(key, entry)| (key.clone(), real_value(entry, root, titles)))
                 .collect::<Map<_, _>>(),
         ),
-        other => other.clone(),
+        other @ (Value::Null | Value::Bool(_) | Value::Number(_)) => other.clone(),
     }
 }
 

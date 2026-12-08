@@ -435,7 +435,7 @@ impl WorkingSet {
         let target = match direction {
             MoveDirection::Up if index > 0 => index - 1,
             MoveDirection::Down if index + 1 < self.files.len() => index + 1,
-            _ => return,
+            MoveDirection::Up | MoveDirection::Down => return,
         };
         self.touch();
         self.files.swap(index, target);

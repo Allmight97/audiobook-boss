@@ -290,7 +290,9 @@ fn every_collision_kind_under_every_policy_plans_reviews_and_publishes_as_pinned
                     .replaced
                     .clone()
                     .unwrap_or_else(|| scenario.requested.clone()),
-                _ => scenario.requested.clone(),
+                PlannedOutputAction::Write
+                | PlannedOutputAction::SkipExisting
+                | PlannedOutputAction::ReviewRequired => scenario.requested.clone(),
             };
             assert_eq!(plan.resolved_path, expected_path, "{label}: resolved path");
 
@@ -300,7 +302,12 @@ fn every_collision_kind_under_every_policy_plans_reviews_and_publishes_as_pinned
                     let review = public.review.expect("a review requirement");
                     assert_eq!(review.can_proceed, !scenario.hard_block(), "{label}");
                 }
-                _ => assert_eq!(public.review, None, "{label}: no review needed"),
+                PlannedOutputAction::Write
+                | PlannedOutputAction::ReplaceExisting
+                | PlannedOutputAction::RenameNew
+                | PlannedOutputAction::SkipExisting => {
+                    assert_eq!(public.review, None, "{label}: no review needed")
+                }
             }
 
             let reviewed = enforce_output_plan_review(

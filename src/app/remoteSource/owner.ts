@@ -68,7 +68,10 @@ function actionIntent(
 			return { kind: 'savePdf', titleId: action.titleId };
 		case 'cancelActiveAcquisition':
 			return job ? { kind: 'cancelAcquisition', jobId: job.jobId } : null;
-		default:
+		case 'startAuth':
+		case 'completeAuth':
+		case 'logout':
+		case 'loadLibrary':
 			return accountIntent(action.type, view.handoffPath);
 	}
 }

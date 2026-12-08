@@ -43,7 +43,7 @@ pub(crate) fn create_audio_encoder(
     let format = match resolved_encoder {
         EncoderType::Opus => SampleFormat::F32,
         EncoderType::AacAt => SampleFormat::S16,
-        _ => SampleFormat::F32_PLANAR,
+        EncoderType::Auto | EncoderType::NativeAac | EncoderType::Faac => SampleFormat::F32_PLANAR,
     };
 
     let options = match resolved_encoder {

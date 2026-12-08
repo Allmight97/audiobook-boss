@@ -155,6 +155,10 @@ stream_tags:stream_disposition=attached_pic:chapter=start_time,end_time:chapter_
 }
 
 fn without_muxer_stamp(mut value: Value) -> Value {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "serde_json::Value: scalars have nothing to strip"
+    )]
     fn strip(value: &mut Value) {
         match value {
             Value::Object(map) => {

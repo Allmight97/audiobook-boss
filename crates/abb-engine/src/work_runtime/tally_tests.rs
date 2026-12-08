@@ -40,7 +40,11 @@ fn places(snapshot: &OperationSnapshot) -> Vec<Option<(u32, u32)>> {
         .iter()
         .map(|child| match child.status {
             ChildJobStatus::Queued { position, of } => Some((position, of)),
-            _ => None,
+            ChildJobStatus::Running
+            | ChildJobStatus::Completed
+            | ChildJobStatus::Skipped
+            | ChildJobStatus::Cancelled
+            | ChildJobStatus::Failed => None,
         })
         .collect()
 }

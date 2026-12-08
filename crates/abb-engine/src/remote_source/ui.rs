@@ -425,7 +425,23 @@ impl RemoteSourceRuntime {
             RemoteUiIntent::SavePdf { title_id } => {
                 self.ui().begin_save_pdf(title_id, output_folder_set)
             }
-            intent => self.ui().begin(intent),
+            intent @ (RemoteUiIntent::StartAuth
+            | RemoteUiIntent::CompleteAuth { .. }
+            | RemoteUiIntent::Disconnect
+            | RemoteUiIntent::RefreshLibrary
+            | RemoteUiIntent::SelectLane { .. }
+            | RemoteUiIntent::ToggleTitle { .. }
+            | RemoteUiIntent::ClearTitles
+            | RemoteUiIntent::TogglePdf { .. }
+            | RemoteUiIntent::AcquireSelected
+            | RemoteUiIntent::CancelAcquisition { .. }
+            | RemoteUiIntent::SearchReleases { .. }
+            | RemoteUiIntent::SelectRelease { .. }
+            | RemoteUiIntent::GrabSelected
+            | RemoteUiIntent::GrabRelease { .. }
+            | RemoteUiIntent::LoadConnection
+            | RemoteUiIntent::EditConnection { .. }
+            | RemoteUiIntent::TestConnection) => self.ui().begin(intent),
         };
         RemoteUiRun {
             runtime: self.clone(),

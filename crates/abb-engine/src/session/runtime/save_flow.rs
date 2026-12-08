@@ -23,7 +23,9 @@ pub(super) async fn apply_published(title: &Arc<TitleOutput>) -> Result<()> {
 pub(super) fn output_update_failure(title: &TitleOutput) -> Option<String> {
     match title.update_state()?.status {
         OutputUpdateStatus::Failed { message } => Some(message),
-        _ => None,
+        OutputUpdateStatus::Waiting
+        | OutputUpdateStatus::Applied
+        | OutputUpdateStatus::NotApplied => None,
     }
 }
 

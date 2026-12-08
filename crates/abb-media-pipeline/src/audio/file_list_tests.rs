@@ -29,7 +29,14 @@ fn with_cue_status(mut file: AudioFile, status: CueStatus) -> AudioFile {
 fn refusal(files: &[AudioFile]) -> String {
     match FileListInfo::check_cue_chapters(files).expect_err("refused") {
         MediaError::InvalidInput(message) => message,
-        other => panic!("{other:?}"),
+        other @ (MediaError::FileValidation(_)
+        | MediaError::Io(_)
+        | MediaError::Ffmpeg(_)
+        | MediaError::TempDirectoryCreation(_)
+        | MediaError::ResourceCleanup(_)
+        | MediaError::General(_)
+        | MediaError::ImageProcessing(_)
+        | MediaError::Cancellation(_)) => panic!("{other:?}"),
     }
 }
 

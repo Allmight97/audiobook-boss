@@ -324,7 +324,7 @@ impl AcquisitionJobState {
             Self::Done {
                 ending: JobEnding::Handoff { handoff },
             } => Some(handoff),
-            _ => None,
+            Self::Running | Self::HandingOver | Self::Done { .. } => None,
         }
     }
 }

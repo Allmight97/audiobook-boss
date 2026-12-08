@@ -63,7 +63,7 @@ fn container_section(path: &Path, out: &mut String) {
             Medium::Audio => "audio",
             Medium::Video => "video",
             Medium::Attachment => "attachment",
-            _ => "other",
+            Medium::Data | Medium::Other => "other",
         };
         writeln!(
             out,

@@ -254,7 +254,7 @@ async fn fetch_library_page(
                 .to_string(),
         )
         .into(),
-        rejected => rejected,
+        rejected @ AudibleRequestError::AuthRejected => rejected,
     })
 }
 

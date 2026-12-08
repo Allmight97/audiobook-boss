@@ -142,7 +142,7 @@ impl Normalizer {
                     map.insert(key, entry);
                 }
             }
-            _ => {}
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
         }
     }
 

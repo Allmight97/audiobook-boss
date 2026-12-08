@@ -121,7 +121,14 @@ impl TitleAudioError {
     pub fn message(&self) -> String {
         match &self.error {
             MediaError::InvalidInput(message) => message.clone(),
-            error => error.to_string(),
+            error @ (MediaError::FileValidation(_)
+            | MediaError::Io(_)
+            | MediaError::Ffmpeg(_)
+            | MediaError::TempDirectoryCreation(_)
+            | MediaError::ResourceCleanup(_)
+            | MediaError::General(_)
+            | MediaError::ImageProcessing(_)
+            | MediaError::Cancellation(_)) => error.to_string(),
         }
     }
 }

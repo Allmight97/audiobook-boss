@@ -277,6 +277,10 @@ async fn shut_down(engine: &Engine) {
     }
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "the dev tool reports any other outcome as unexpected"
+)]
 async fn send(engine: &Engine, intent: SessionIntent) -> Result<(), String> {
     let description = format!("{intent:?}");
     match engine.session_dispatch(intent).await.outcome {
@@ -512,6 +516,10 @@ fn export_verdict(
     }
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "the dev tool reports any other outcome as unexpected"
+)]
 async fn produce(
     engine: &Engine,
     feed: &mut OperationFeed,

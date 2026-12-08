@@ -236,6 +236,10 @@ async fn remote(engine: &Engine, intent: RemoteUiIntent) -> SessionReply {
         .await
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "the dev tool reports any other outcome as unexpected"
+)]
 fn applied(reply: SessionReply) -> Result<(), String> {
     match reply.outcome {
         SessionOutcome::Applied => Ok(()),

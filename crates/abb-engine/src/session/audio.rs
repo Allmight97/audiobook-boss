@@ -161,7 +161,15 @@ fn auto_reading(
         AudioField::SampleRate => (AudioPlanField::SampleRate, |choice| {
             choice.sample_rate == SampleRateConfig::Auto
         }),
-        _ => (AudioPlanField::Channels, |choice| {
+        AudioField::Format
+        | AudioField::Intent
+        | AudioField::Encoder
+        | AudioField::FaacProfile
+        | AudioField::RateControl
+        | AudioField::Quality
+        | AudioField::NativeSpeed
+        | AudioField::Bitrate
+        | AudioField::Channels => (AudioPlanField::Channels, |choice| {
             choice.channels == ChannelConfig::Auto
         }),
     };
@@ -170,7 +178,10 @@ fn auto_reading(
             message,
             field: Some(failed),
         } if *failed == plan_field => Some(message.clone()),
-        _ => None,
+        TitlePlan::Pending
+        | TitlePlan::Resolved { .. }
+        | TitlePlan::Failed { .. }
+        | TitlePlan::ChoiceRequired => None,
     });
     if mixed.contains(&field) {
         return AutoReading {
@@ -185,7 +196,10 @@ fn auto_reading(
                 AudioPlanField::SampleRate => plan.sample_rate,
                 AudioPlanField::Channels => u32::from(plan.channels),
             }),
-            _ => None,
+            TitlePlan::Pending
+            | TitlePlan::Resolved { .. }
+            | TitlePlan::Failed { .. }
+            | TitlePlan::ChoiceRequired => None,
         })
         .collect();
     let outcome = match values {

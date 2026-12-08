@@ -225,7 +225,7 @@ fn applying(desk: &mut Desk) -> (u64, ChosenResult) {
     let revision = lookup(desk).revision;
     match desk.state.lookup_begin_apply(0, revision) {
         ApplyStart::Begun(request, chosen) => (request, *chosen),
-        _ => panic!("the apply begins"),
+        ApplyStart::Superseded | ApplyStart::NoTitleQueued => panic!("the apply begins"),
     }
 }
 

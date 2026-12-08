@@ -49,7 +49,9 @@ fn audible_pdf(calls: Arc<AtomicUsize>, download: Download) -> AcquireTitles {
             let download = download.unwrap_or(Download::Pdf);
             let sha256 = match download {
                 Download::Changed => abb_media_core::sha256_hex(b"other bytes"),
-                _ => abb_media_core::sha256_hex(PDF_BYTES),
+                Download::Pdf | Download::PdfAfter(_) | Download::Fails => {
+                    abb_media_core::sha256_hex(PDF_BYTES)
+                }
             };
             match download {
                 Download::Fails => {
@@ -201,7 +203,14 @@ impl Rig {
 fn refusal(outcome: SessionOutcome) -> String {
     match outcome {
         SessionOutcome::Rejected { error } => error.message,
-        other => panic!("expected a refusal, got {other:?}"),
+        other @ (SessionOutcome::Applied
+        | SessionOutcome::RemoteSaved
+        | SessionOutcome::RemoteAuthStarted { .. }
+        | SessionOutcome::DraftRejected { .. }
+        | SessionOutcome::CoverLoadFailed
+        | SessionOutcome::PreviewOutput { .. }
+        | SessionOutcome::Superseded
+        | SessionOutcome::EditLost) => panic!("expected a refusal, got {other:?}"),
     }
 }
 

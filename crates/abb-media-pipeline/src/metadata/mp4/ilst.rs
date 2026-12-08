@@ -78,14 +78,25 @@ impl AtomData {
     pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
             Self::Utf8(value) | Self::Utf16(value) => Some(value.as_str()),
-            _ => None,
+            Self::Reserved(_)
+            | Self::Jpeg(_)
+            | Self::Png(_)
+            | Self::BeSigned(_)
+            | Self::Bmp(_)
+            | Self::Unknown { .. }
+            | Self::RawBox(_) => None,
         }
     }
 
     pub(crate) fn image_bytes(&self) -> Option<&[u8]> {
         match self {
             Self::Jpeg(bytes) | Self::Png(bytes) | Self::Bmp(bytes) => Some(bytes.as_slice()),
-            _ => None,
+            Self::Reserved(_)
+            | Self::Utf8(_)
+            | Self::Utf16(_)
+            | Self::BeSigned(_)
+            | Self::Unknown { .. }
+            | Self::RawBox(_) => None,
         }
     }
 
@@ -259,7 +270,7 @@ impl Mp4Tag {
     pub(crate) fn add_data(&mut self, ident: AtomIdent, value: AtomData) {
         if let Some(existing) = self.entries.iter_mut().find_map(|entry| match entry {
             IlstEntry::Item(item) if item.ident == ident => Some(item),
-            _ => None,
+            IlstEntry::Item(_) | IlstEntry::Raw(_) => None,
         }) {
             existing.data.push(value);
         } else {
@@ -307,7 +318,15 @@ impl Mp4Tag {
                 AtomData::BeSigned(bytes) if !bytes.is_empty() && bytes.len() <= 8 => {
                     Some(decode_be_signed(bytes))
                 }
-                _ => None,
+                AtomData::Reserved(_)
+                | AtomData::Utf8(_)
+                | AtomData::Utf16(_)
+                | AtomData::Jpeg(_)
+                | AtomData::Png(_)
+                | AtomData::BeSigned(_)
+                | AtomData::Bmp(_)
+                | AtomData::Unknown { .. }
+                | AtomData::RawBox(_) => None,
             })
     }
 
@@ -343,7 +362,15 @@ impl Mp4Tag {
             .flat_map(|item| item.data.iter())
             .find_map(|datum| match datum {
                 AtomData::Reserved(bytes) if bytes.len() >= 6 => Some(bytes.as_slice()),
-                _ => None,
+                AtomData::Reserved(_)
+                | AtomData::Utf8(_)
+                | AtomData::Utf16(_)
+                | AtomData::Jpeg(_)
+                | AtomData::Png(_)
+                | AtomData::BeSigned(_)
+                | AtomData::Bmp(_)
+                | AtomData::Unknown { .. }
+                | AtomData::RawBox(_) => None,
             })
         else {
             return (None, None);

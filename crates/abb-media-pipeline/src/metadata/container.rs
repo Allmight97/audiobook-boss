@@ -64,7 +64,11 @@ impl Container {
     pub(crate) fn album_sort_key(&self) -> &'static str {
         match self {
             Container::Mp3 => ID3_ALBUM_SORT_KEY,
-            _ => MP4_ALBUM_SORT_KEY,
+            Container::Mp4
+            | Container::Matroska
+            | Container::Adts
+            | Container::Wav
+            | Container::Other(_) => MP4_ALBUM_SORT_KEY,
         }
     }
 

@@ -68,7 +68,8 @@ function outputUpdateText(child: ChildJobSnapshot): string | null {
 			return 'Tags updated.';
 		case 'failed':
 			return `Tags not updated: ${status.message}`;
-		default:
+		case 'notApplied':
+		case undefined:
 			return null;
 	}
 }

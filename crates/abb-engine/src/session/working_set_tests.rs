@@ -457,7 +457,7 @@ proptest! {
             let keeps_anchor = match &step {
                 Step::Remove(index) => id_at(&set, *index) != anchor_before,
                 Step::Move(..) | Step::Reorder(..) | Step::Sort | Step::RestoreOrder => true,
-                _ => false,
+                Step::Import(_) | Step::Select(..) | Step::SelectAll | Step::ClearSelection | Step::Group | Step::Ungroup(_) | Step::ReorderSources(..) | Step::Lock(_) | Step::ClearAll => false,
             };
             apply(&mut set, step);
             let snapshot = set.titles(0);

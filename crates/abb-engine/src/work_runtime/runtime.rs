@@ -618,7 +618,15 @@ fn terminalize_aborted_run(
 ) -> Result<OperationSnapshot> {
     match error {
         AppError::Cancellation(message) => state.cancel(operation_id, message.clone(), now_ms()),
-        error => state.fail(operation_id, error.to_string(), now_ms()),
+        error @ (AppError::Media(_)
+        | AppError::FileValidation(_)
+        | AppError::InvalidInput(_)
+        | AppError::StaleIntent(_)
+        | AppError::Io(_)
+        | AppError::SecureStorage(_)
+        | AppError::General(_)
+        | AppError::Closing
+        | AppError::AlreadyRunning(_)) => state.fail(operation_id, error.to_string(), now_ms()),
     }
 }
 

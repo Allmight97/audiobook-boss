@@ -359,7 +359,14 @@ fn the_form_reads_back_as_metadata_with_empty_fields_absent() {
         let expected = match field {
             MetadataField::Series => None,
             MetadataField::Genre => Some("Mystery".to_string()),
-            _ => read(&every_field_filled()).clone(),
+            MetadataField::Title
+            | MetadataField::Date
+            | MetadataField::Author
+            | MetadataField::Narrator
+            | MetadataField::SeriesPart
+            | MetadataField::Subseries
+            | MetadataField::SubseriesPart
+            | MetadataField::Description => read(&every_field_filled()).clone(),
         };
         assert_eq!(read(&metadata), &expected, "{field:?}");
     }

@@ -19,7 +19,7 @@ export function releaseProtocolLabel(protocol: RemoteReleaseProtocol): string {
 			return 'nzb';
 		case 'torrent':
 			return 'torrent';
-		default:
+		case 'unknown':
 			return 'unknown';
 	}
 }

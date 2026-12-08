@@ -121,6 +121,10 @@ fn registration_request_body(
     })
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "serde_json::Value: any non-string JSON shape is read as a number"
+)]
 fn registration_from_reply(reply: &Value, device_serial: &str) -> Result<Registration> {
     let success = &reply["response"]["success"];
     let tokens = &success["tokens"];

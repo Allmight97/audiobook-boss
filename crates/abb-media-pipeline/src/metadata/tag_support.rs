@@ -98,7 +98,11 @@ pub(super) fn refuse_unholdable_edits(
                 join_labels(&lost)
             )))
         }
-        _ => Ok(()),
+        Container::Mp4
+        | Container::Matroska
+        | Container::Mp3
+        | Container::Adts
+        | Container::Other(_) => Ok(()),
     }
 }
 

@@ -61,7 +61,9 @@ async fn export_to(desk: &Desk, folder: &str, edits: &[AudioEdit]) -> PathBuf {
     let wants_preserve = edits.contains(&AudioEdit::Intent(AudioIntent::Preserve));
     match plan_settled(desk).await {
         TitlePlan::Resolved { plan } => assert_eq!(plan.handling.preserves(), wants_preserve),
-        other => panic!("the chosen audio settings do not plan: {other:?}"),
+        other @ (TitlePlan::Pending | TitlePlan::Failed { .. } | TitlePlan::ChoiceRequired) => {
+            panic!("the chosen audio settings do not plan: {other:?}")
+        }
     }
     desk.send(SessionIntent::Submit).await;
     let operation_id = desk.finish_submitted_export().await;

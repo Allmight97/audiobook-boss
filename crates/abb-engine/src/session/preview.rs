@@ -254,7 +254,11 @@ impl Preview {
                     .expect("registered preview");
                 self.end_run(None);
             }
-            _ => {}
+            SubmissionStatus::Preparing { .. }
+            | SubmissionStatus::ReviewRequired
+            | SubmissionStatus::Submitted { .. }
+            | SubmissionStatus::Previewing
+            | SubmissionStatus::FinishedBeforeRestart { .. } => {}
         }
     }
 
