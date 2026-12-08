@@ -10,7 +10,7 @@ use crate::recording::{write_fixture, FixtureEngine, Normalizer};
 use crate::wav::{write_tagged, write_truncated, Tags};
 
 const SCENARIOS: &str = include_str!("scenarios.json");
-const UNRECORDED_KEYS: [&str; 2] = ["revision", "audio"];
+const UNRECORDED_KEYS: [&str; 1] = ["revision"];
 
 #[derive(Deserialize)]
 struct Scenarios {
@@ -154,7 +154,6 @@ fn record_session(scenario: &Scenario) -> Value {
         normalizer.apply(&mut outcome);
         let mut update = Map::new();
         update.insert("revision".into(), json!(revision));
-        update.insert("audio".into(), Value::Null);
         let parts = snapshot.as_object().expect("session snapshot is an object");
         for (part, current) in parts {
             if UNRECORDED_KEYS.contains(&part.as_str()) {

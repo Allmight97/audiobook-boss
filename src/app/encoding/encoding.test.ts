@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { audioFile, createFakeEngine, type FakeEngine } from '../../test/fixtures/fakeEngine';
+import { createFakeEngine, type FakeEngine } from '../../test/fixtures/fakeEngine';
 import { createAppRuntime, type AppRuntime } from '../runtime';
 import type { AudioFile, AutoReading, SelectionAudio } from '../../lib/generated/tauri';
 import type { PanelView } from './owner';
@@ -16,10 +16,7 @@ describe('encoding owner', () => {
 
 	async function open(): Promise<AppRuntime> {
 		engine = createFakeEngine();
-		engine.loadTitles([
-			audioFile('/books/alpha.m4b', { status: 'ready', sampleRate: 44100, channels: 2 }),
-			audioFile('/books/beta.m4b', { status: 'ready', sampleRate: 22050, channels: 1 }),
-		]);
+		engine.restore('grouping', 1);
 		runtime = await createAppRuntime({ engine });
 		return runtime;
 	}

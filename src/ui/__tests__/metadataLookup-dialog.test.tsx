@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@solidjs/testing-library';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { LookupSnapshot, SessionIntent } from '../../lib/generated/tauri';
-import { audioFile, createFakeEngine, type FakeEngine } from '../../test/fixtures/fakeEngine';
+import { createFakeEngine, type FakeEngine } from '../../test/fixtures/fakeEngine';
 import { lookupResult } from '../../test/fixtures/lookup';
 import { renderApp } from '../../test/fixtures/renderApp';
 
@@ -35,15 +35,12 @@ describe('metadata lookup dialog', () => {
 		answers: Partial<Record<SessionIntent['kind'], Partial<LookupSnapshot>>> = {},
 	) {
 		engine = createFakeEngine();
-		engine.analyze = (paths) =>
-			paths.map((path) =>
-				audioFile(path, { status: 'ready', label: path.includes('beta') ? 'Beta' : 'Alpha' }),
-			);
 		const lookupAfter: Partial<Record<SessionIntent['kind'], Partial<LookupSnapshot>>> = {
 			lookupOpen: queued(0),
 			...answers,
 		};
 		engine.respond = (intent) => {
+			if (intent.kind === 'import') return engine.restore('pair', 1);
 			const lookup = lookupAfter[intent.kind];
 			if (!lookup) return undefined;
 			engine.change((state) => {

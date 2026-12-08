@@ -1,7 +1,7 @@
 import { coverSrc } from '../../lib/tauri/coverSrc';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { audioFile, createFakeEngine, type FakeEngine } from '../../test/fixtures/fakeEngine';
-import type { SessionOutcome } from '../../lib/generated/tauri';
+import { createFakeEngine, type FakeEngine } from '../../test/fixtures/fakeEngine';
+import type { CoverNotice, MetadataStatus, SessionOutcome } from '../../lib/generated/tauri';
 import { createAppRuntime, type AppRuntime } from '../runtime';
 
 describe('metadata owner', () => {
@@ -16,10 +16,33 @@ describe('metadata owner', () => {
 
 	async function open(): Promise<AppRuntime> {
 		engine = createFakeEngine();
-		engine.loadTitles([audioFile('/books/alpha.m4b', { status: 'ready' })], [0]);
-		engine.seedForm({ title: 'Alpha', author: 'Author' });
+		engine.restore('duplicates', 1);
 		runtime = await createAppRuntime({ engine });
 		return runtime;
+	}
+
+	function showStatus(status: MetadataStatus): void {
+		engine.change((state) => {
+			state.metadata.status = status;
+		});
+	}
+
+	function showCover(image: string): void {
+		engine.change((state) => {
+			state.metadata.cover.image = image;
+			state.metadata.cover.custom = true;
+		});
+	}
+
+	function showCoverNotice(notice: CoverNotice, noticeSerial: number, image?: string): void {
+		engine.change((state) => {
+			if (image) {
+				state.metadata.cover.image = image;
+				state.metadata.cover.custom = true;
+			}
+			state.metadata.cover.notice = notice;
+			state.metadata.cover.noticeSerial = noticeSerial;
+		});
 	}
 
 	function title(app: AppRuntime) {
@@ -43,7 +66,7 @@ describe('metadata owner', () => {
 		replies[0]?.({ kind: 'applied' });
 		await Promise.resolve();
 		expect(engine.sessionIntents.filter((intent) => intent.kind === 'setField')).toEqual([
-			{ kind: 'setField', binding: 0, field: 'title', value: 'Alp' },
+			{ kind: 'setField', binding: 1, field: 'title', value: 'Alp' },
 		]);
 	});
 
@@ -107,7 +130,7 @@ describe('metadata owner', () => {
 		});
 		expect(app.metadata.view().statusMessage).toBe('Bad number');
 
-		engine.status({
+		showStatus({
 			kind: 'saveComplete',
 			succeeded: 1,
 			failed: 0,
@@ -123,13 +146,13 @@ describe('metadata owner', () => {
 				' 2 exports updated. 1 export would move; choose whether to restart.',
 		);
 
-		engine.status({
+		showStatus({
 			kind: 'saveFailed',
 			error: { code: 'io_error', category: 'io', message: 'The disk is read-only.', detail: null },
 		});
 		expect(app.metadata.view().statusMessage).toBe('The disk is read-only.');
 
-		engine.status({ kind: 'deferredWritesFinished', written: 1, failed: 2 });
+		showStatus({ kind: 'deferredWritesFinished', written: 1, failed: 2 });
 		expect(app.metadata.view().statusMessage).toBe(
 			'1 file saved after the export reading it finished.' +
 				' 2 files could not be saved after the export finished. Save again to retry titles still in the list.',
@@ -139,12 +162,12 @@ describe('metadata owner', () => {
 	it('names the titles whose tags could not be read beside the form that stands in for them', async () => {
 		const app = await open();
 
-		engine.status({ kind: 'tagReadFailed', label: 'alpha.m4b', more: 0 });
+		showStatus({ kind: 'tagReadFailed', label: 'alpha.m4b', more: 0 });
 		expect(app.metadata.view().statusMessage).toBe(
 			'Could not read the tags of alpha.m4b. The fields shown are not its tags.',
 		);
 
-		engine.status({ kind: 'tagReadFailed', label: 'alpha.m4b', more: 2 });
+		showStatus({ kind: 'tagReadFailed', label: 'alpha.m4b', more: 2 });
 		expect(app.metadata.view().statusMessage).toBe(
 			'Could not read the tags of alpha.m4b and 2 other files. The fields shown are not their tags.',
 		);
@@ -186,7 +209,7 @@ describe('metadata owner', () => {
 		const app = await open();
 		engine.respond = (intent) => {
 			if (intent.kind !== 'loadCoverFromDrop') return undefined;
-			engine.seedCover();
+			showCover('session/1/');
 			return { kind: 'applied' };
 		};
 
@@ -203,7 +226,7 @@ describe('metadata owner', () => {
 		await vi.waitFor(() => expect(app.metadata.view().form.fields['meta-genre'].dirty).toBe(true));
 		expect(app.metadata.view().cover.imageSrc).toBe(shown);
 
-		engine.seedCover();
+		showCover('session/2/');
 		await vi.waitFor(() => expect(app.metadata.view().cover.imageSrc).not.toBe(shown));
 	});
 
@@ -212,7 +235,7 @@ describe('metadata owner', () => {
 		vi.useFakeTimers();
 		engine.respond = (intent) => {
 			if (intent.kind !== 'loadCoverFromUrl') return undefined;
-			engine.seedCover({ kind: 'loadedFromUrl' });
+			showCoverNotice({ kind: 'loadedFromUrl' }, 1, 'session/1/');
 			return { kind: 'applied' };
 		};
 
@@ -242,7 +265,7 @@ describe('metadata owner', () => {
 	it('hides a local cover error on its own time without bringing back an earlier notice', async () => {
 		const app = await open();
 		vi.useFakeTimers();
-		engine.seedCover({ kind: 'loadedFromUrl' });
+		showCoverNotice({ kind: 'loadedFromUrl' }, 1, 'session/1/');
 		await vi.advanceTimersByTimeAsync(0);
 		expect(app.metadata.view().cover.message.kind).toBe('success');
 
@@ -265,7 +288,7 @@ describe('metadata owner', () => {
 		expect(app.metadata.view().cover.message.kind).toBe('error');
 
 		await vi.advanceTimersByTimeAsync(1000);
-		engine.seedCover({ kind: 'notAnImageUrl' });
+		showCoverNotice({ kind: 'notAnImageUrl' }, 1);
 		await vi.advanceTimersByTimeAsync(0);
 		expect(app.metadata.view().cover.message).toEqual({
 			kind: 'error',
@@ -279,14 +302,14 @@ describe('metadata owner', () => {
 	it('keeps asking for a URL until another cover message replaces it', async () => {
 		const app = await open();
 		vi.useFakeTimers();
-		engine.seedCover({ kind: 'urlRequired' });
+		showCoverNotice({ kind: 'urlRequired' }, 1);
 		await vi.advanceTimersByTimeAsync(10_000);
 		expect(app.metadata.view().cover.message).toEqual({
 			kind: 'error',
 			text: 'Paste an image URL first.',
 		});
 
-		engine.seedCover({ kind: 'loadedFromUrl' });
+		showCoverNotice({ kind: 'loadedFromUrl' }, 2, 'session/2/');
 		await vi.advanceTimersByTimeAsync(4000);
 		expect(app.metadata.view().cover.message).toEqual({ kind: 'hidden' });
 	});
@@ -294,7 +317,7 @@ describe('metadata owner', () => {
 	it('asks for a URL again once a local cover error it replaced has hidden', async () => {
 		const app = await open();
 		vi.useFakeTimers();
-		engine.seedCover({ kind: 'urlRequired' });
+		showCoverNotice({ kind: 'urlRequired' }, 1);
 		await vi.advanceTimersByTimeAsync(0);
 		failCoverDrops();
 		await app.metadata.applyCoverArtDrop(['/covers/broken.jpg']);
@@ -320,7 +343,7 @@ describe('metadata owner', () => {
 		const app = await open();
 		engine.respond = (intent) => {
 			if (intent.kind !== 'loadCoverFromUrl') return undefined;
-			engine.seedCover({ kind: 'noTitleForCover' });
+			showCoverNotice({ kind: 'noTitleForCover' }, 1);
 			return { kind: 'coverLoadFailed' };
 		};
 

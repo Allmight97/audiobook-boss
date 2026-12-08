@@ -148,17 +148,7 @@ describe('encoder panel behavior controls', () => {
 
 	it('keeps default source hints independent of the selected title', async () => {
 		await renderEncoder(() => undefined);
-		engine.loadTitles(
-			[
-				audioFile('/books/source.m4b', {
-					status: 'ready',
-					label: 'source.m4b',
-					sampleRate: 44100,
-					channels: 2,
-				}),
-			],
-			[0],
-		);
+		engine.restore('selection', 2);
 
 		await vi.waitFor(() => {
 			const shown = (id: string) =>
