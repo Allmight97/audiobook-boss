@@ -28,8 +28,12 @@ pub(super) fn inspect_and_validate_external_processing_contract(
             "An audio source can belong to only one output title.".into(),
         ));
     }
-    let chapter_plans: HashMap<String, crate::metadata::ChapterPlan> = sources()
-        .filter_map(|source| Some((source.path.clone(), source.chapter_plan.clone()?)))
+    let chapter_plans: HashMap<String, crate::metadata::ChapterPlan> = input_paths
+        .iter()
+        .zip(sources())
+        .filter_map(|(canonical, source)| {
+            Some((canonical.to_str()?.to_owned(), source.chapter_plan.clone()?))
+        })
         .collect();
     let mut file_info = audio::get_file_list_info(&input_paths, payload.accepted_aac_decoder()?)?;
     audio::apply_chapter_plans(&mut file_info, Some(&chapter_plans))?;

@@ -105,7 +105,7 @@ pub(crate) fn create_audio_encoder(
     clippy::too_many_lines,
     reason = "Sequential codec/container/cover/chapter setup with fallible handoffs"
 )]
-pub(crate) fn setup_encoder(
+pub(in crate::audio::processor) fn setup_encoder(
     output_path: &std::path::Path,
     encoder_settings: &EncoderSettings,
     target_sample_rate: u32,

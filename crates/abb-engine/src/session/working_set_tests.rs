@@ -608,8 +608,23 @@ fn a_removed_download_stays_as_finished_history_and_leaves_other_rows_alone() {
     set.select_file(0, NO_MODIFIERS);
     set.select_file(2, MULTI);
     assert!(set.group_selected());
+    set.attach_companions(
+        "c",
+        vec![
+            abb_media_pipeline::output_artifact::SupplementalProcessingAsset {
+                path: PathBuf::from("/books/c.pdf"),
+                file_name: "c.pdf".to_string(),
+                size_bytes: 128,
+                sha256: "abc".to_string(),
+            },
+        ],
+    );
 
-    set.sources_removed(&[PathBuf::from("/books/c"), PathBuf::from("/books/b")]);
+    set.sources_removed(&[
+        PathBuf::from("/books/c"),
+        PathBuf::from("/books/c.pdf"),
+        PathBuf::from("/books/b"),
+    ]);
 
     let snapshot = set.snapshot(0);
     let removed = |file: &AudioFile| {
@@ -622,6 +637,7 @@ fn a_removed_download_stays_as_finished_history_and_leaves_other_rows_alone() {
     let sources = &snapshot.titles[0].sources;
     assert!(sources[0].file.is_ready());
     assert!(removed(&sources[1].file));
+    assert!(sources[1].companions.is_empty());
 }
 
 #[test]

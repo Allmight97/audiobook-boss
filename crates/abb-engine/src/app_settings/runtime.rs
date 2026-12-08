@@ -573,7 +573,7 @@ impl SettingsRuntime {
             let aside = match aside {
                 Aside::Needed => match storage::set_aside(&config_dir) {
                     Ok(Some(name)) => Aside::Kept(name),
-                    Ok(None) => Aside::Needed,
+                    Ok(None) => Aside::NotNeeded,
                     Err(error) => return (Aside::Needed, Err(not_kept(&error))),
                 },
                 kept @ (Aside::NotNeeded | Aside::Kept(_)) => kept,

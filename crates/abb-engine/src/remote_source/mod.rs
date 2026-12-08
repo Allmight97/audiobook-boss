@@ -361,9 +361,13 @@ impl RemoteSourceRuntime {
 }
 
 fn read_audible_response_url(path: Option<String>) -> Result<String> {
-    let path = path.ok_or_else(|| {
-        AppError::InvalidInput("Paste the address Amazon opened after sign-in.".to_string())
-    })?;
+    let path = path
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            AppError::InvalidInput("Paste the address Amazon opened after sign-in.".to_string())
+        })?;
     let response_url = read_handoff_url(PathBuf::from(path))?;
     AudibleProvider::check_response_url(&response_url)?;
     Ok(response_url)
