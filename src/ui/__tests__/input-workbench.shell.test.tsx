@@ -140,6 +140,10 @@ describe('Solid input workbench', () => {
 		const user = userEvent.setup();
 		const { runtime } = await start({ imported: ['grouping', 2] });
 		await importBooks(runtime, THREE_BOOKS);
+		engine.change((state) => {
+			state.audio.titles['title-1'].plan = { kind: 'pending' };
+			state.audio.titles['title-1'].estimate = null;
+		});
 		const indicator = await screen.findByRole('button', {
 			name: 'Audio plan for Alpha',
 		});
@@ -272,7 +276,7 @@ describe('Solid input workbench', () => {
 				edit: { field: 'format', value: 'm4aOpus' },
 			}),
 		);
-		await user.click(within(popup).getByText('Audio plan'));
+		await user.click(within(popup).getByText('Using AAC with M4B'));
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect(popup).toBeInTheDocument();
 		await user.keyboard('{Escape}');

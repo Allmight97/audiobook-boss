@@ -1,7 +1,8 @@
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use abb_engine::app_settings::SettingsIntent;
-use abb_engine::session::SessionIntent;
+use abb_engine::session::{SessionIntent, SessionUpdate, TitlePlan};
 use abb_engine::Engine;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -132,6 +133,27 @@ fn without_revision(part: &Value) -> Value {
     copy
 }
 
+fn settled_session_snapshot(engine: &Engine, scenario: &str, step: usize) -> SessionUpdate {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let snapshot = engine.session_snapshot();
+        let pending = snapshot.audio.as_ref().is_some_and(|audio| {
+            audio
+                .titles
+                .values()
+                .any(|title| matches!(title.plan, TitlePlan::Pending))
+        });
+        if !pending {
+            return snapshot;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "scenario '{scenario}' step {step} left audio plans pending"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 fn record_session(scenario: &Scenario) -> Value {
     let fixture = FixtureEngine::start(&scenario.name, scenario.settings_toml.as_deref());
     write_media(&fixture.root);
@@ -147,8 +169,12 @@ fn record_session(scenario: &Scenario) -> Value {
         let intent: SessionIntent =
             serde_json::from_value(real).expect("the step is a session intent");
         let reply = tauri::async_runtime::block_on(fixture.engine.session_dispatch(intent));
-        let mut snapshot = serde_json::to_value(fixture.engine.session_snapshot())
-            .expect("session snapshot serializes");
+        let mut snapshot = serde_json::to_value(settled_session_snapshot(
+            &fixture.engine,
+            &scenario.name,
+            index,
+        ))
+        .expect("session snapshot serializes");
         normalizer.apply(&mut snapshot);
         let mut outcome = serde_json::to_value(&reply.outcome).expect("outcome serializes");
         normalizer.apply(&mut outcome);

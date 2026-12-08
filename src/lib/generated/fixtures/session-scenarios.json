@@ -7153,13 +7153,15 @@
               "title-2": {
                 "autoChannels": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 1
                   },
                   "problem": null
                 },
                 "autoSampleRate": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 44100
                   },
                   "problem": null
                 },
@@ -7176,7 +7178,10 @@
                   "opusBitrateKbps": 64,
                   "sampleRate": "auto"
                 },
-                "estimate": null,
+                "estimate": {
+                  "bytes": 8369,
+                  "kind": "bytes"
+                },
                 "facts": {
                   "allowedModes": [
                     "cbr"
@@ -7255,7 +7260,25 @@
                   "sampleRateSupported": true
                 },
                 "plan": {
-                  "kind": "pending"
+                  "kind": "resolved",
+                  "plan": {
+                    "channels": 1,
+                    "format": "m4b",
+                    "handling": "encode",
+                    "reason": "Encoding is required for the selected M4B output.",
+                    "sampleRate": 44100,
+                    "settings": {
+                      "bitrateKbps": 65,
+                      "bitrateMode": {
+                        "mode": "cbr"
+                      },
+                      "channels": "mono",
+                      "encoderType": "native_aac",
+                      "faacProfile": "auto",
+                      "nativeAacSpeed": 0
+                    },
+                    "sourceCodec": "PCM S16LE"
+                  }
                 },
                 "request": {
                   "format": "m4b",
@@ -11818,13 +11841,15 @@
               "title-1": {
                 "autoChannels": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 1
                   },
                   "problem": null
                 },
                 "autoSampleRate": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 44100
                   },
                   "problem": null
                 },
@@ -11923,7 +11948,25 @@
                   "sampleRateSupported": true
                 },
                 "plan": {
-                  "kind": "pending"
+                  "kind": "resolved",
+                  "plan": {
+                    "channels": 1,
+                    "format": "m4b",
+                    "handling": "encode",
+                    "reason": null,
+                    "sampleRate": 44100,
+                    "settings": {
+                      "bitrateKbps": 65,
+                      "bitrateMode": {
+                        "mode": "cbr"
+                      },
+                      "channels": "mono",
+                      "encoderType": "native_aac",
+                      "faacProfile": "auto",
+                      "nativeAacSpeed": 0
+                    },
+                    "sourceCodec": "PCM S16LE"
+                  }
                 },
                 "request": {
                   "format": "m4b",
@@ -11944,13 +11987,15 @@
               "title-2": {
                 "autoChannels": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 1
                   },
                   "problem": null
                 },
                 "autoSampleRate": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 44100
                   },
                   "problem": null
                 },
@@ -12049,7 +12094,25 @@
                   "sampleRateSupported": true
                 },
                 "plan": {
-                  "kind": "pending"
+                  "kind": "resolved",
+                  "plan": {
+                    "channels": 1,
+                    "format": "m4b",
+                    "handling": "encode",
+                    "reason": null,
+                    "sampleRate": 44100,
+                    "settings": {
+                      "bitrateKbps": 65,
+                      "bitrateMode": {
+                        "mode": "cbr"
+                      },
+                      "channels": "mono",
+                      "encoderType": "native_aac",
+                      "faacProfile": "auto",
+                      "nativeAacSpeed": 0
+                    },
+                    "sourceCodec": "PCM S16LE"
+                  }
                 },
                 "request": {
                   "format": "m4b",
@@ -12387,13 +12450,15 @@
               "title-1": {
                 "autoChannels": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 1
                   },
                   "problem": null
                 },
                 "autoSampleRate": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 44100
                   },
                   "problem": null
                 },
@@ -12497,7 +12562,25 @@
                   "sampleRateSupported": true
                 },
                 "plan": {
-                  "kind": "pending"
+                  "kind": "resolved",
+                  "plan": {
+                    "channels": 1,
+                    "format": "m4b",
+                    "handling": "encode",
+                    "reason": null,
+                    "sampleRate": 44100,
+                    "settings": {
+                      "bitrateKbps": 65,
+                      "bitrateMode": {
+                        "mode": "abr"
+                      },
+                      "channels": "mono",
+                      "encoderType": "faac",
+                      "faacProfile": "auto",
+                      "nativeAacSpeed": 0
+                    },
+                    "sourceCodec": "PCM S16LE"
+                  }
                 },
                 "request": {
                   "format": "m4b",
@@ -12518,13 +12601,15 @@
               "title-2": {
                 "autoChannels": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 1
                   },
                   "problem": null
                 },
                 "autoSampleRate": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 44100
                   },
                   "problem": null
                 },
@@ -12628,7 +12713,25 @@
                   "sampleRateSupported": true
                 },
                 "plan": {
-                  "kind": "pending"
+                  "kind": "resolved",
+                  "plan": {
+                    "channels": 1,
+                    "format": "m4b",
+                    "handling": "encode",
+                    "reason": null,
+                    "sampleRate": 44100,
+                    "settings": {
+                      "bitrateKbps": 65,
+                      "bitrateMode": {
+                        "mode": "abr"
+                      },
+                      "channels": "mono",
+                      "encoderType": "faac",
+                      "faacProfile": "auto",
+                      "nativeAacSpeed": 0
+                    },
+                    "sourceCodec": "PCM S16LE"
+                  }
                 },
                 "request": {
                   "format": "m4b",
@@ -12971,7 +13074,8 @@
                 },
                 "autoSampleRate": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 44100
                   },
                   "problem": null
                 },
@@ -13075,7 +13179,25 @@
                   "sampleRateSupported": true
                 },
                 "plan": {
-                  "kind": "pending"
+                  "kind": "resolved",
+                  "plan": {
+                    "channels": 1,
+                    "format": "m4b",
+                    "handling": "encode",
+                    "reason": null,
+                    "sampleRate": 44100,
+                    "settings": {
+                      "bitrateKbps": 65,
+                      "bitrateMode": {
+                        "mode": "abr"
+                      },
+                      "channels": "mono",
+                      "encoderType": "faac",
+                      "faacProfile": "auto",
+                      "nativeAacSpeed": 0
+                    },
+                    "sourceCodec": "PCM S16LE"
+                  }
                 },
                 "request": {
                   "format": "m4b",
@@ -13719,7 +13841,8 @@
                 },
                 "autoSampleRate": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 44100
                   },
                   "problem": null
                 },
@@ -13823,7 +13946,25 @@
                   "sampleRateSupported": true
                 },
                 "plan": {
-                  "kind": "pending"
+                  "kind": "resolved",
+                  "plan": {
+                    "channels": 2,
+                    "format": "m4b",
+                    "handling": "encode",
+                    "reason": null,
+                    "sampleRate": 44100,
+                    "settings": {
+                      "bitrateKbps": 65,
+                      "bitrateMode": {
+                        "mode": "abr"
+                      },
+                      "channels": "stereo",
+                      "encoderType": "faac",
+                      "faacProfile": "auto",
+                      "nativeAacSpeed": 0
+                    },
+                    "sourceCodec": "PCM S16LE"
+                  }
                 },
                 "request": {
                   "format": "m4b",
@@ -14166,7 +14307,8 @@
                 },
                 "autoSampleRate": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 44100
                   },
                   "problem": null
                 },
@@ -14270,7 +14412,25 @@
                   "sampleRateSupported": true
                 },
                 "plan": {
-                  "kind": "pending"
+                  "kind": "resolved",
+                  "plan": {
+                    "channels": 1,
+                    "format": "m4b",
+                    "handling": "encode",
+                    "reason": null,
+                    "sampleRate": 44100,
+                    "settings": {
+                      "bitrateKbps": 65,
+                      "bitrateMode": {
+                        "mode": "abr"
+                      },
+                      "channels": "mono",
+                      "encoderType": "faac",
+                      "faacProfile": "aac_lc",
+                      "nativeAacSpeed": 0
+                    },
+                    "sourceCodec": "PCM S16LE"
+                  }
                 },
                 "request": {
                   "format": "m4b",
@@ -14913,7 +15073,8 @@
                 },
                 "autoSampleRate": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 44100
                   },
                   "problem": null
                 },
@@ -15007,7 +15168,25 @@
                   "sampleRateSupported": true
                 },
                 "plan": {
-                  "kind": "pending"
+                  "kind": "resolved",
+                  "plan": {
+                    "channels": 2,
+                    "format": "m4b",
+                    "handling": "encode",
+                    "reason": null,
+                    "sampleRate": 44100,
+                    "settings": {
+                      "bitrateKbps": 65,
+                      "bitrateMode": {
+                        "mode": "abr"
+                      },
+                      "channels": "stereo",
+                      "encoderType": "faac",
+                      "faacProfile": "he_aac_v1",
+                      "nativeAacSpeed": 0
+                    },
+                    "sourceCodec": "PCM S16LE"
+                  }
                 },
                 "request": {
                   "format": "m4b",
@@ -19156,13 +19335,15 @@
             "selection": {
               "autoChannels": {
                 "outcome": {
-                  "kind": "unresolved"
+                  "kind": "value",
+                  "value": 1
                 },
                 "problem": null
               },
               "autoSampleRate": {
                 "outcome": {
-                  "kind": "unresolved"
+                  "kind": "value",
+                  "value": 44100
                 },
                 "problem": null
               },
@@ -19262,13 +19443,15 @@
               "title-1": {
                 "autoChannels": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 1
                   },
                   "problem": null
                 },
                 "autoSampleRate": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 44100
                   },
                   "problem": null
                 },
@@ -19367,7 +19550,25 @@
                   "sampleRateSupported": true
                 },
                 "plan": {
-                  "kind": "pending"
+                  "kind": "resolved",
+                  "plan": {
+                    "channels": 1,
+                    "format": "m4b",
+                    "handling": "encode",
+                    "reason": null,
+                    "sampleRate": 44100,
+                    "settings": {
+                      "bitrateKbps": 65,
+                      "bitrateMode": {
+                        "mode": "cbr"
+                      },
+                      "channels": "mono",
+                      "encoderType": "native_aac",
+                      "faacProfile": "auto",
+                      "nativeAacSpeed": 0
+                    },
+                    "sourceCodec": "PCM S16LE"
+                  }
                 },
                 "request": {
                   "format": "m4b",
@@ -20356,13 +20557,15 @@
               "title-1": {
                 "autoChannels": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 1
                   },
                   "problem": null
                 },
                 "autoSampleRate": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 48000
                   },
                   "problem": null
                 },
@@ -20379,7 +20582,10 @@
                   "opusBitrateKbps": 64,
                   "sampleRate": "auto"
                 },
-                "estimate": null,
+                "estimate": {
+                  "bytes": 8240,
+                  "kind": "bytes"
+                },
                 "facts": {
                   "allowedModes": [
                     "vbr"
@@ -20442,7 +20648,25 @@
                   "sampleRateSupported": true
                 },
                 "plan": {
-                  "kind": "pending"
+                  "kind": "resolved",
+                  "plan": {
+                    "channels": 1,
+                    "format": "m4aOpus",
+                    "handling": "encode",
+                    "reason": "Encoding is required for the selected M4A output.",
+                    "sampleRate": 48000,
+                    "settings": {
+                      "bitrateKbps": 64,
+                      "bitrateMode": {
+                        "mode": "vbr_target"
+                      },
+                      "channels": "mono",
+                      "encoderType": "opus",
+                      "faacProfile": "auto",
+                      "nativeAacSpeed": 0
+                    },
+                    "sourceCodec": "PCM S16LE"
+                  }
                 },
                 "request": {
                   "format": "m4aOpus",
@@ -23278,13 +23502,15 @@
             "selection": {
               "autoChannels": {
                 "outcome": {
-                  "kind": "unresolved"
+                  "kind": "value",
+                  "value": 1
                 },
                 "problem": null
               },
               "autoSampleRate": {
                 "outcome": {
-                  "kind": "unresolved"
+                  "kind": "value",
+                  "value": 44100
                 },
                 "problem": null
               },
@@ -23384,13 +23610,15 @@
               "title-1": {
                 "autoChannels": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 1
                   },
                   "problem": null
                 },
                 "autoSampleRate": {
                   "outcome": {
-                    "kind": "unresolved"
+                    "kind": "value",
+                    "value": 44100
                   },
                   "problem": null
                 },
@@ -23407,7 +23635,10 @@
                   "opusBitrateKbps": 64,
                   "sampleRate": "auto"
                 },
-                "estimate": null,
+                "estimate": {
+                  "bytes": 16738,
+                  "kind": "bytes"
+                },
                 "facts": {
                   "allowedModes": [
                     "cbr"
@@ -23486,7 +23717,25 @@
                   "sampleRateSupported": true
                 },
                 "plan": {
-                  "kind": "pending"
+                  "kind": "resolved",
+                  "plan": {
+                    "channels": 1,
+                    "format": "m4b",
+                    "handling": "encode",
+                    "reason": "Encoding is required for the selected M4B output.",
+                    "sampleRate": 44100,
+                    "settings": {
+                      "bitrateKbps": 65,
+                      "bitrateMode": {
+                        "mode": "cbr"
+                      },
+                      "channels": "mono",
+                      "encoderType": "native_aac",
+                      "faacProfile": "auto",
+                      "nativeAacSpeed": 0
+                    },
+                    "sourceCodec": "PCM S16LE"
+                  }
                 },
                 "request": {
                   "format": "m4b",
