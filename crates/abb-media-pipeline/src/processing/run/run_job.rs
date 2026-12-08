@@ -1,6 +1,6 @@
 use crate::audio;
 use crate::audio::{AudioExecutionRequest, FileListInfo};
-use crate::errors::{AppError, AppErrorEnvelope, Result};
+use crate::errors::{AppErrorEnvelope, MediaError, Result};
 use crate::execution::{CancellationChecker, PublishGate};
 use crate::metadata::CoverArtPassthroughPolicy;
 use crate::output_artifact::{
@@ -212,7 +212,7 @@ pub(crate) async fn commit_supplemental_assets(
         commit_supplemental_output_assets_for_output(request)
     })
     .await
-    .map_err(|error| AppError::General(format!("Companion publish stopped: {error}")))?
+    .map_err(|error| MediaError::General(format!("Companion publish stopped: {error}")))?
 }
 
 pub(crate) async fn title_outcome(
@@ -270,7 +270,7 @@ pub(crate) async fn register_job_and_validate_output(
         crate::audio::validate_output_target(&checked_path, format)
     })
     .await
-    .map_err(|error| AppError::General(format!("Output check stopped: {error}")))
+    .map_err(|error| MediaError::General(format!("Output check stopped: {error}")))
     .and_then(|validation| validation);
     if let Err(error) = validation {
         let envelope = AppErrorEnvelope::from(&error);

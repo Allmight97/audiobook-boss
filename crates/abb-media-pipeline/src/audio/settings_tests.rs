@@ -4,7 +4,7 @@ use crate::errors::{AppErrorCode, AppErrorEnvelope};
 use std::path::PathBuf;
 use tempfile::TempDir;
 
-fn code_of(error: &AppError) -> AppErrorCode {
+fn code_of(error: &MediaError) -> AppErrorCode {
     AppErrorEnvelope::from(error).code
 }
 

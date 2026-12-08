@@ -1,5 +1,5 @@
 use super::collision::path_entry_exists;
-use crate::errors::{sanitize_path_for_display, AppError, Result};
+use crate::errors::{sanitize_path_for_display, MediaError, Result};
 use abb_media_core::{
     SupplementalPdfIdentity, SupplementalPdfIdentityBuilder, MAX_SUPPLEMENTAL_PDF_BYTES,
 };
@@ -95,7 +95,7 @@ fn next_available_supplemental_path(candidate: &Path) -> Result<PathBuf> {
         }
     }
 
-    Err(AppError::FileValidation(format!(
+    Err(MediaError::FileValidation(format!(
         "Could not find an available Supplemental PDF destination next to '{}'.",
         sanitize_path_for_display(candidate)
     )))
@@ -103,19 +103,19 @@ fn next_available_supplemental_path(candidate: &Path) -> Result<PathBuf> {
 
 fn inspect_supplemental_pdf_source(source_path: &Path) -> Result<u64> {
     let metadata = std::fs::symlink_metadata(source_path).map_err(|error| {
-        AppError::FileValidation(format!(
+        MediaError::FileValidation(format!(
             "Cannot inspect Supplemental PDF source '{}': {}",
             sanitize_path_for_display(source_path),
             error
         ))
     })?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err(AppError::FileValidation(
+        return Err(MediaError::FileValidation(
             "Supplemental PDF source must be a regular file.".to_string(),
         ));
     }
     if metadata.len() > MAX_SUPPLEMENTAL_PDF_BYTES {
-        return Err(AppError::FileValidation(format!(
+        return Err(MediaError::FileValidation(format!(
             "Supplemental PDF source exceeds the {} MiB size limit.",
             MAX_SUPPLEMENTAL_PDF_BYTES / (1024 * 1024)
         )));
@@ -128,7 +128,7 @@ fn supplemental_pdf_identity_from_inspected_file(
     inspected_size: u64,
 ) -> Result<SupplementalPdfIdentity> {
     let mut file = std::fs::File::open(source_path).map_err(|error| {
-        AppError::FileValidation(format!(
+        MediaError::FileValidation(format!(
             "Cannot read Supplemental PDF source '{}': {}",
             sanitize_path_for_display(source_path),
             error
@@ -138,7 +138,7 @@ fn supplemental_pdf_identity_from_inspected_file(
     let mut buffer = [0_u8; FILE_HASH_BUFFER_BYTES];
     loop {
         let bytes_read = file.read(&mut buffer).map_err(|error| {
-            AppError::FileValidation(format!(
+            MediaError::FileValidation(format!(
                 "Cannot read Supplemental PDF source '{}': {}",
                 sanitize_path_for_display(source_path),
                 error
@@ -149,14 +149,14 @@ fn supplemental_pdf_identity_from_inspected_file(
         }
         identity.update(&buffer[..bytes_read]);
         if identity.size_bytes() > inspected_size {
-            return Err(AppError::FileValidation(
+            return Err(MediaError::FileValidation(
                 "Supplemental PDF source size changed before output commit.".to_string(),
             ));
         }
     }
     let identity = identity.finalize();
     if identity.size_bytes != inspected_size {
-        return Err(AppError::FileValidation(
+        return Err(MediaError::FileValidation(
             "Supplemental PDF source size changed before output commit.".to_string(),
         ));
     }
@@ -174,25 +174,25 @@ fn inspect_and_verify_pdf(
         .map(|value| value.eq_ignore_ascii_case("pdf"))
         != Some(true)
     {
-        return Err(AppError::FileValidation(
+        return Err(MediaError::FileValidation(
             "Supplemental asset must have a .pdf extension.".to_string(),
         ));
     }
 
     if expected_identity.is_some_and(|expected| inspected_size != expected.size_bytes) {
-        return Err(AppError::FileValidation(
+        return Err(MediaError::FileValidation(
             "Supplemental PDF source size changed before output commit.".to_string(),
         ));
     }
 
     let identity = supplemental_pdf_identity_from_inspected_file(source_path, inspected_size)?;
     if !identity.has_pdf_magic {
-        return Err(AppError::FileValidation(
+        return Err(MediaError::FileValidation(
             "Supplemental asset did not pass PDF magic-byte validation.".to_string(),
         ));
     }
     if expected_identity.is_some_and(|expected| identity.sha256 != expected.sha256) {
-        return Err(AppError::FileValidation(
+        return Err(MediaError::FileValidation(
             "Supplemental PDF source hash changed before output commit.".to_string(),
         ));
     }
@@ -217,7 +217,7 @@ pub(crate) fn commit_supplemental_output_asset(
     let requested = &request.destination;
     if let Some(parent) = requested.parent() {
         std::fs::create_dir_all(parent).map_err(|error| {
-            AppError::FileValidation(format!(
+            MediaError::FileValidation(format!(
                 "Cannot create Supplemental PDF output directory '{}': {}",
                 sanitize_path_for_display(parent),
                 error
@@ -255,12 +255,12 @@ pub fn publish_supplemental_pdf(
     Ok(published)
 }
 
-fn supplemental_commit_failure(final_audio_path: &Path, error: AppError) -> AppError {
+fn supplemental_commit_failure(final_audio_path: &Path, error: MediaError) -> MediaError {
     let detail = match error {
-        AppError::FileValidation(message) => message,
+        MediaError::FileValidation(message) => message,
         other => other.to_string(),
     };
-    AppError::FileValidation(format!(
+    MediaError::FileValidation(format!(
         "Audiobook output '{}' was created, but one or more requested Supplemental PDFs could not be committed: {detail}",
         sanitize_path_for_display(final_audio_path)
     ))

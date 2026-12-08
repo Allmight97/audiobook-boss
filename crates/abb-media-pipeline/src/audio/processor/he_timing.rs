@@ -1,4 +1,4 @@
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use abb_ffmpeg::{CodecId, Input, Packet, Rational, SkipSamples};
 
 pub(super) const ENCODING_TOOL: &str = "AudioBook Boss FAAC HE-AAC timing-2";
@@ -73,10 +73,10 @@ fn audio_clock(input: &Input) -> Result<AudioClock> {
     let stream = input
         .best_audio_stream()
         .and_then(|index| input.streams().into_iter().nth(index))
-        .ok_or_else(|| AppError::InvalidInput("HE-AAC file has no audio stream.".into()))?;
+        .ok_or_else(|| MediaError::InvalidInput("HE-AAC file has no audio stream.".into()))?;
     let rate = stream.sample_rate;
     if stream.codec != CodecId::AAC || rate <= 0 {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "HE-AAC file has no valid playable sample interval.".into(),
         ));
     }
@@ -142,7 +142,7 @@ impl HeDecodeWindow {
     fn abb_faac(input: &Input, priming: i64, sbr_delay_owner: SbrDelayOwner) -> Result<Self> {
         let clock = audio_clock(input)?;
         if clock.duration <= 0 {
-            return Err(AppError::InvalidInput(
+            return Err(MediaError::InvalidInput(
                 "HE-AAC file has no valid playable sample interval.".into(),
             ));
         }
@@ -163,7 +163,7 @@ impl HeDecodeWindow {
             .checked_add(samples)
             .filter(|end| *end > start_sample)
             .ok_or_else(|| {
-                AppError::InvalidInput("HE-AAC playable interval is out of range.".into())
+                MediaError::InvalidInput("HE-AAC playable interval is out of range.".into())
             })?;
         Ok(Self {
             start_sample,
@@ -176,11 +176,11 @@ impl HeDecodeWindow {
         let samples = Rational::new(1, self.rate as i32);
         let pts = packet
             .pts()
-            .ok_or_else(|| AppError::InvalidInput("HE-AAC packet has no timestamp.".into()))?;
+            .ok_or_else(|| MediaError::InvalidInput("HE-AAC packet has no timestamp.".into()))?;
         let start = Rational::rescale(pts, time_base, samples);
         let length = Rational::rescale(packet.duration(), time_base, samples);
         if start < 0 || length <= 0 || start > i64::MAX - length {
-            return Err(AppError::InvalidInput(
+            return Err(MediaError::InvalidInput(
                 "HE-AAC packet has an invalid access-unit interval.".into(),
             ));
         }
@@ -196,7 +196,7 @@ impl HeDecodeWindow {
                 end: trailing,
                 ..SkipSamples::default()
             })
-            .map_err(|_| AppError::General("Cannot allocate HE-AAC trim metadata.".into()))?;
+            .map_err(|_| MediaError::General("Cannot allocate HE-AAC trim metadata.".into()))?;
         Ok(())
     }
 }

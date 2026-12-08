@@ -1,4 +1,4 @@
-use crate::errors::{sanitize_path_for_display, AppError, Result};
+use crate::errors::{sanitize_path_for_display, MediaError, Result};
 use abb_ffmpeg::{AudioFrame, ChannelLayout, Packet, Progress, SampleFormat};
 use faac_sys as faad;
 use std::collections::VecDeque;
@@ -130,7 +130,7 @@ fn open_handle(asc: Option<&[u8]>) -> Result<Handle> {
         faad::faad_config_init(&mut cfg, std::mem::size_of::<faad::faad_config>() as u32)
     };
     if status != faad::FAAD_OK {
-        return Err(AppError::General(format!(
+        return Err(MediaError::General(format!(
             "FAAD3 configuration failed: {}",
             status_text(status)
         )));
@@ -146,14 +146,14 @@ fn open_handle(asc: Option<&[u8]>) -> Result<Handle> {
     // SAFETY: cfg and the ASC slice outlive the call; FAAD copies what it keeps.
     let status = unsafe { faad::faad_decoder_open(&cfg, asc_ptr, asc_len, &mut raw) };
     if status != faad::FAAD_OK {
-        return Err(AppError::General(format!(
+        return Err(MediaError::General(format!(
             "FAAD3 could not open this stream: {}",
             status_text(status)
         )));
     }
     NonNull::new(raw)
         .map(Handle)
-        .ok_or_else(|| AppError::General("FAAD3 open returned a null handle.".into()))
+        .ok_or_else(|| MediaError::General("FAAD3 open returned a null handle.".into()))
 }
 
 fn stream_info(handle: &Handle) -> Result<faad::faad_stream_info> {
@@ -164,7 +164,7 @@ fn stream_info(handle: &Handle) -> Result<faad::faad_stream_info> {
     // SAFETY: the handle is open and info carries its own size.
     let status = unsafe { faad::faad_decoder_get_info(handle.0.as_ptr(), &mut info) };
     if status != faad::FAAD_OK {
-        return Err(AppError::General(format!(
+        return Err(MediaError::General(format!(
             "FAAD3 stream info failed: {}",
             status_text(status)
         )));
@@ -193,13 +193,13 @@ fn decode_unit(handle: &Handle, data: &[u8], output: &mut [u8]) -> Result<Decode
         )
     };
     if status != faad::FAAD_OK {
-        return Err(AppError::General(format!(
+        return Err(MediaError::General(format!(
             "FAAD3 decode failed: {}",
             status_text(status)
         )));
     }
     if consumed as usize != data.len() {
-        return Err(AppError::General(format!(
+        return Err(MediaError::General(format!(
             "FAAD3 decoded {consumed} of {} packet bytes; ABB passes one access unit per packet",
             data.len()
         )));
@@ -233,7 +233,7 @@ fn speaker_layout(format: &FaadFormat) -> Result<ChannelLayout> {
     ChannelLayout::from_mask(u64::from(format.channel_mask))
         .filter(|layout| u32::from(layout.channels()) == format.channels)
         .ok_or_else(|| {
-            AppError::General(format!(
+            MediaError::General(format!(
                 "FAAD3 reports no speaker layout for this {}-channel stream (mask {:#x}). Choose Auto decoding for this file.",
                 format.channels, format.channel_mask
             ))
@@ -254,7 +254,7 @@ fn format_from(info: &faad::faad_stream_info) -> FaadFormat {
 fn discover_format(path: &Path, stream_index: usize, asc: Option<&[u8]>) -> Result<FaadFormat> {
     let handle = open_handle(asc)?;
     let mut output = vec![0u8; stream_info(&handle)?.max_output_bytes as usize];
-    let reopen = |error| AppError::General(format!("FAAD3 cannot reopen input: {error}"));
+    let reopen = |error| MediaError::General(format!("FAAD3 cannot reopen input: {error}"));
     let mut input = abb_ffmpeg::Input::open(path, &abb_ffmpeg::SecretOptions::default())
         .map_err(reopen)?
         .input;
@@ -274,7 +274,7 @@ fn discover_format(path: &Path, stream_index: usize, asc: Option<&[u8]>) -> Resu
             return Ok(format_from(&stream_info(&handle)?));
         }
     }
-    Err(AppError::General(format!(
+    Err(MediaError::General(format!(
         "FAAD3 emitted no audio within {FORMAT_DISCOVERY_PACKET_LIMIT} audio packets of '{}'",
         sanitize_path_for_display(path)
     )))
@@ -352,7 +352,7 @@ impl FaadDecoder {
         if flags & faad::FAAD_FRAME_FORMAT_CHANGED != 0 {
             let emitted = format_from(&stream_info(&self.handle)?);
             if emitted != self.format {
-                return Err(AppError::General(format!(
+                return Err(MediaError::General(format!(
                     "FAAD3 output changed mid-stream from {:?} to {emitted:?}; ABB decodes one format per input",
                     self.format
                 )));

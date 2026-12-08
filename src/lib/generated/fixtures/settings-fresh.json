@@ -18,6 +18,7 @@
       "mode": "auto"
     }
   },
+  "keepAwakeWarning": null,
   "recovery": null,
   "revision": 0,
   "saveError": null,

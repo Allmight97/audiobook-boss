@@ -46,6 +46,6 @@ fn native_rejects_target_that_ffmpeg_would_silently_clamp() {
         .err()
         .expect("reject a target above the resolved mono ceiling");
     assert!(
-        matches!(error, AppError::InvalidInput(message) if message.contains("Native target bitrate exceeds 132 kbps"))
+        matches!(error, MediaError::InvalidInput(message) if message.contains("Native target bitrate exceeds 132 kbps"))
     );
 }

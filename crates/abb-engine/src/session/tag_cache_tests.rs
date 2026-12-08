@@ -198,8 +198,8 @@ fn cover_only_and_untagged_reads_complete_baseline_without_rereading() {
     ));
     assert!(cover_only_cache.has_source_read(path()));
     assert_eq!(
-        cover_only_cache.effective_cover(path()),
-        Some(vec![1, 2, 3])
+        cover_only_cache.effective_cover_ref(path()),
+        Some([1, 2, 3].as_slice())
     );
     assert!(cover_only_cache.begin_read(path()).is_none());
 

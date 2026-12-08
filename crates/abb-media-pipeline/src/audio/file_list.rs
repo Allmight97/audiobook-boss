@@ -1,5 +1,5 @@
 use super::{AacDecoder, AudioChapter, AudioFile, DecoderSelection};
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use std::fs;
 use std::path::Path;
 
@@ -113,7 +113,7 @@ fn validate_mp4_audio_extent(
         return Ok(());
     }
     let incomplete = || {
-        AppError::InvalidInput(
+        MediaError::InvalidInput(
             "MP4 audio is incomplete or truncated: invalid indexed audio byte range.".into(),
         )
     };
@@ -143,7 +143,7 @@ fn validate_audio_format(
         let audio_stream = ictx
             .best_audio_stream()
             .and_then(|index| ictx.streams().into_iter().nth(index))
-            .ok_or_else(|| AppError::InvalidInput("No audio stream found".to_string()))?;
+            .ok_or_else(|| MediaError::InvalidInput("No audio stream found".to_string()))?;
         validate_mp4_audio_extent(&ictx, audio_stream.index, file_size)?;
         let duration = match ictx.duration_micros() {
             Some(container) if container > 0 => container as f64 / 1_000_000.0,
@@ -177,7 +177,7 @@ fn validate_audio_format(
         measured.map_or((duration, length_estimated), |seconds| (seconds, false));
 
     if duration <= 0.0 {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "Audio file has invalid duration (0 seconds)".to_string(),
         ));
     }
@@ -225,7 +225,7 @@ pub fn get_file_list_info<P: AsRef<Path>>(
     let mut files = Vec::new();
 
     if file_paths.is_empty() {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "No files provided for validation".to_string(),
         ));
     }
@@ -236,8 +236,8 @@ pub fn get_file_list_info<P: AsRef<Path>>(
     Ok(FileListInfo::from_files(files))
 }
 
-fn cue_review_error(cue: &crate::metadata::CueSource) -> AppError {
-    AppError::InvalidInput(format!(
+fn cue_review_error(cue: &crate::metadata::CueSource) -> MediaError {
+    MediaError::InvalidInput(format!(
         "Review {}: confirm its timestamp interpretation or ignore the CUE before converting.",
         cue.file_name
     ))
@@ -264,7 +264,7 @@ impl FileListInfo {
                 .iter()
                 .any(|file| file.chapter_plan.as_ref().is_some_and(|plan| plan.from_cue))
         {
-            return Err(AppError::InvalidInput(
+            return Err(MediaError::InvalidInput(
                 "Merging CUE-bearing inputs is not supported. Separate the titles or ignore CUE chapters."
                     .into(),
             ));

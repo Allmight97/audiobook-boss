@@ -20,8 +20,8 @@ use crate::metadata_lookup::{MetadataLookupResponse, MetadataSource};
 use crate::remote_source::{RemoteRevisions, RemoteUiResult};
 use crate::work_runtime::WorkRuntime;
 use crate::ManagedJobRegistry;
+use crate::{AppError, AppErrorEnvelope, Result};
 use abb_media_pipeline::audio::{self};
-use abb_media_pipeline::errors::{AppError, AppErrorEnvelope, Result};
 use abb_media_pipeline::metadata::AudiobookMetadata;
 use abb_media_pipeline::output_artifact::CollisionPolicy;
 
@@ -296,11 +296,14 @@ impl Session {
 
     pub(crate) fn begin(&self, intent: SessionIntent) -> SessionRun {
         let remote_since = self.inner.deps.remote.ui_revisions();
+        let last_published = self.inner.last_published_revision.load(Ordering::SeqCst);
         let since = self.lock().revision();
         let submission = matches!(
             &intent,
             SessionIntent::Submit | SessionIntent::Preview | SessionIntent::RestartTitle { .. }
         );
+        let mut completed_inline = false;
+        let mut started_remote = false;
         let reply = self
             .inner
             .deps
@@ -309,6 +312,7 @@ impl Session {
                 let (sender, reply) = tokio::sync::oneshot::channel();
                 match self.begin_rest(intent) {
                     Rest::Done(outcome) => {
+                        completed_inline = true;
                         #[expect(
                             clippy::let_underscore_must_use,
                             reason = "the host may have dropped its wait; the result also reaches it as an event"
@@ -316,6 +320,7 @@ impl Session {
                         let _ = sender.send(outcome);
                     }
                     rest => {
+                        started_remote = matches!(rest, Rest::Remote(_));
                         let session = self.clone();
                         self.inner.deps.tasks.spawn(async move {
                             let outcome = session.complete(rest).await;
@@ -343,11 +348,23 @@ impl Session {
                 });
                 reply
             });
-        self.publish();
+        if started_remote {
+            self.inner.deps.remote.publish_ui();
+        }
+        let reply_since = if completed_inline {
+            let revision = self.lock().revision();
+            self.inner
+                .last_published_revision
+                .fetch_max(revision, Ordering::SeqCst);
+            since.min(last_published)
+        } else {
+            self.publish();
+            since
+        };
         SessionRun {
             remote_since,
             session: self.clone(),
-            since,
+            since: reply_since,
             reply,
         }
     }
@@ -362,7 +379,15 @@ impl Session {
     fn begin_rest(&self, intent: SessionIntent) -> Rest {
         use SessionIntent as I;
         match intent {
-            I::Remote { intent } => Rest::Remote(self.inner.deps.remote.ui_begin(intent)),
+            I::Remote { intent } => {
+                let output_folder_set = self.lock().output.defaults().output_directory.is_some();
+                Rest::Remote(
+                    self.inner
+                        .deps
+                        .remote
+                        .ui_begin_with_output_folder(intent, output_folder_set),
+                )
+            }
             I::Import { paths } => self.begin_import(paths),
             I::SelectFile {
                 title_id,
@@ -388,12 +413,12 @@ impl Session {
                 title_id,
                 direction,
             } => self.edit_titles(|set| {
-                if let Some(index) = set.title_index(&title_id) {
+                if let Some(index) = set.index_of(&title_id) {
                     set.move_file(index, direction);
                 }
             }),
             I::ReorderFiles { title_id, to } => self.edit_titles(|set| {
-                if let Some(from) = set.title_index(&title_id) {
+                if let Some(from) = set.index_of(&title_id) {
                     set.reorder_files(from, to);
                 }
             }),
@@ -555,7 +580,9 @@ fn draft_rejected(block: GateBlock) -> SessionOutcome {
 
 fn read_tags(path: &Path) -> Result<AudiobookMetadata> {
     let validated = audio::validate_input_audio_path(path)?;
-    abb_media_pipeline::metadata::read_metadata(validated.to_string_lossy().as_ref())
+    Ok(abb_media_pipeline::metadata::read_metadata(
+        validated.to_string_lossy().as_ref(),
+    )?)
 }
 
 async fn read_all(tickets: Vec<ReadTicket>) -> Vec<(ReadTicket, Result<AudiobookMetadata>)> {

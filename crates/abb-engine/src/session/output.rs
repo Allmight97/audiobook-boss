@@ -5,8 +5,8 @@ use serde::Serialize;
 use super::submission::SubmissionStatus;
 use crate::app_settings::OutputDefaults;
 use crate::remote_source::PdfTitle;
+use crate::{AppError, Result};
 use abb_media_pipeline::audio::AudiobookFormat;
-use abb_media_pipeline::errors::{AppError, Result};
 use abb_media_pipeline::metadata::{AudiobookMetadata, NamingMetadata};
 use abb_media_pipeline::output_artifact::{
     build_output_path_preview, NamingPreset, OutputNamingConfig,
@@ -182,9 +182,10 @@ impl OutputPlan {
             Ok(path) => OutputPreview::Path {
                 path: path.to_string_lossy().into_owned(),
             },
-            Err(AppError::InvalidInput(message) | AppError::FileValidation(message)) => {
-                OutputPreview::Unavailable { message }
-            }
+            Err(
+                abb_media_pipeline::errors::MediaError::InvalidInput(message)
+                | abb_media_pipeline::errors::MediaError::FileValidation(message),
+            ) => OutputPreview::Unavailable { message },
             Err(error) => OutputPreview::Unavailable {
                 message: error.to_string(),
             },

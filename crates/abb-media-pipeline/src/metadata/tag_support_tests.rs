@@ -1,8 +1,6 @@
 use super::refuse_unholdable_edits;
 use crate::metadata::container::Container;
-use abb_metadata_core::{
-    AlbumSortPatchOp, AudiobookMetadata, MetadataIntentPatch, MetadataWritePlan, PatchOp,
-};
+use abb_metadata_core::{AudiobookMetadata, MetadataIntentPatch, MetadataWritePlan, PatchOp};
 
 fn plan(patch: MetadataIntentPatch) -> MetadataWritePlan {
     MetadataWritePlan::from_patch(&patch, AudiobookMetadata::default()).expect("plan")
@@ -26,7 +24,7 @@ fn raw_aac_refuses_any_edit() {
             ..Default::default()
         },
         MetadataIntentPatch {
-            album_sort: Some(AlbumSortPatchOp::Clear),
+            album_sort: Some(PatchOp::Clear),
             ..Default::default()
         },
         MetadataIntentPatch {
@@ -81,7 +79,7 @@ fn the_other_containers_hold_every_field() {
         description: text("D"),
         series: text("S"),
         series_part: text("1"),
-        album_sort: Some(AlbumSortPatchOp::Clear),
+        album_sort: Some(PatchOp::Clear),
         disk: Some(PatchOp::Set((1, None))),
         cover_art: Some(PatchOp::Clear),
         ..Default::default()

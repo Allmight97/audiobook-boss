@@ -3,8 +3,6 @@
 - A `<For>` over rows a snapshot rebuilds passes `keyed` a stable key, because
   a recreated `<option>` resets its `<select>` to the first option and a
   button rebuilt by a progress tick between press and release loses the click.
-  File list, lookup, and source rows pass none: `engineLink` keeps their
-  object identity.
 - A view opens an external link with `tauriClient.openUrl` only for a link the
   user clicked.
 - A long scrolling list sets `contain: content` (`.app-modal-results`), because

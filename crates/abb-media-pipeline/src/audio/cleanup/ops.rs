@@ -1,4 +1,4 @@
-use crate::errors::{sanitize_path_for_display, AppError, Result};
+use crate::errors::{sanitize_path_for_display, MediaError, Result};
 use log::debug;
 use std::path::{Path, PathBuf};
 
@@ -6,7 +6,7 @@ use super::CleanupGuard;
 
 impl CleanupGuard {
     pub(crate) fn perform_cleanup(&mut self, paths: &[PathBuf]) -> Result<()> {
-        let mut first_error: Option<AppError> = None;
+        let mut first_error: Option<MediaError> = None;
 
         for path in paths {
             log::info!(
@@ -50,7 +50,7 @@ impl CleanupGuard {
         let metadata = match std::fs::symlink_metadata(path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(AppError::Io(error)),
+            Err(error) => return Err(MediaError::Io(error)),
         };
 
         if metadata.is_dir() {
@@ -59,14 +59,14 @@ impl CleanupGuard {
                 self.raw_session_id(),
                 sanitize_path_for_display(path)
             );
-            std::fs::remove_dir_all(path).map_err(AppError::Io)?;
+            std::fs::remove_dir_all(path).map_err(MediaError::Io)?;
         } else {
             debug!(
                 "Session {}: Removing file: {}",
                 self.raw_session_id(),
                 sanitize_path_for_display(path)
             );
-            std::fs::remove_file(path).map_err(AppError::Io)?;
+            std::fs::remove_file(path).map_err(MediaError::Io)?;
         }
 
         Ok(())

@@ -5,8 +5,8 @@ use serde::Serialize;
 
 use super::plans::chapter_plans_for;
 use crate::work_runtime::OperationId;
+use crate::AppErrorEnvelope;
 use abb_media_pipeline::audio::{AudioFile, TitleStatus};
-use abb_media_pipeline::errors::AppErrorEnvelope;
 use abb_media_pipeline::metadata::MetadataIntentPatch;
 use abb_media_pipeline::output_artifact::{
     CollisionPolicy, OutputNamingConfig, OutputVerdict, PlannedOutput, SupplementalProcessingAsset,

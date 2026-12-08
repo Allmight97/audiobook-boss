@@ -1,11 +1,11 @@
 use super::{validate_input_audio_path, validate_input_image_path, validate_path_characters};
-use crate::errors::AppError;
+use crate::errors::MediaError;
 use std::path::{Path, PathBuf};
 
 fn assert_invalid_path(path: PathBuf) {
     let error = validate_path_characters(&path).expect_err("path should be rejected");
     assert!(
-        matches!(error, AppError::FileValidation(ref message) if message.contains("CR/LF/NUL")),
+        matches!(error, MediaError::FileValidation(ref message) if message.contains("CR/LF/NUL")),
         "unexpected error: {error}"
     );
 }
@@ -28,9 +28,9 @@ fn rejects_control_characters_without_lossy_utf8_conversion() {
 }
 
 #[cfg(unix)]
-fn assert_symlink_rejected(error: AppError) {
+fn assert_symlink_rejected(error: MediaError) {
     assert!(
-        matches!(error, AppError::InvalidInput(ref message) if message.contains("Symlinks are not supported")),
+        matches!(error, MediaError::InvalidInput(ref message) if message.contains("Symlinks are not supported")),
         "unexpected error: {error}"
     );
 }
@@ -79,7 +79,7 @@ fn missing_audio_input_is_a_file_validation_error() {
     let error = validate_input_audio_path(&dir.path().join("gone.m4b"))
         .expect_err("a missing file is rejected");
     assert!(
-        matches!(error, AppError::FileValidation(ref message) if message.contains("Cannot read file metadata")),
+        matches!(error, MediaError::FileValidation(ref message) if message.contains("Cannot read file metadata")),
         "unexpected error: {error}"
     );
 }

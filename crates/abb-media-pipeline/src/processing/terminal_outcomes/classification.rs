@@ -1,5 +1,5 @@
 use super::entries::{skipped_entry, terminal_cancelled_result, terminal_failure_result};
-use crate::errors::{AppError, AppErrorEnvelope};
+use crate::errors::{AppErrorEnvelope, MediaError};
 use crate::execution::ProgressEmitter;
 use crate::processing::{
     JobIdentity, ProcessResultEntry, ProcessResultStatus, ProgressEventListener,
@@ -26,7 +26,7 @@ pub(in crate::processing) enum TitleOutcome {
 }
 
 impl TitleOutcome {
-    pub(in crate::processing) fn from_error(job_id: Option<String>, error: AppError) -> Self {
+    pub(in crate::processing) fn from_error(job_id: Option<String>, error: MediaError) -> Self {
         if is_cancellation_error(&error) {
             Self::Cancelled {
                 message: error.to_string(),
@@ -97,6 +97,6 @@ pub(in crate::processing) fn report_skipped(
     skipped_entry(input_index, message)
 }
 
-pub(super) fn is_cancellation_error(error: &AppError) -> bool {
-    matches!(error, AppError::Cancellation(_))
+pub(super) fn is_cancellation_error(error: &MediaError) -> bool {
+    matches!(error, MediaError::Cancellation(_))
 }

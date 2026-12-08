@@ -56,6 +56,7 @@ function LookupCoverThumb(props: {
 				alt={`${props.title} cover art`}
 				testId="metadata-lookup-cover-image"
 				eager
+				retryable
 				missing={<span>No Art</span>}
 				failed={<span data-testid="metadata-lookup-cover-error">Preview failed</span>}
 			/>
@@ -235,32 +236,39 @@ export function MetadataLookupView(): JSX.Element {
 							</Button>
 						</div>
 					)}
-					<For each={view().results}>
+					<For
+						each={view().results}
+						keyed={(result) =>
+							`${result.source}:${result.title}:${result.authors.join(',')}:${result.publishedDate ?? ''}:${result.durationSeconds ?? ''}`
+						}
+					>
 						{(result, index) => (
 							<div class="app-modal-result">
-								<LookupCoverThumb cover={result.cover} title={result.title} />
+								<LookupCoverThumb cover={result().cover} title={result().title} />
 								<div class="metadata-lookup-details">
-									<div class="metadata-lookup-title">{result.title}</div>
+									<div class="metadata-lookup-title">{result().title}</div>
 									<div class="metadata-lookup-meta">
-										{result.authors.length ? `Author: ${result.authors.join(', ')}` : 'Author: —'}
+										{result().authors.length
+											? `Author: ${result().authors.join(', ')}`
+											: 'Author: —'}
 									</div>
 									<div class="metadata-lookup-meta">
-										{result.narrators.length
-											? `Narrator: ${result.narrators.join(', ')}`
+										{result().narrators.length
+											? `Narrator: ${result().narrators.join(', ')}`
 											: 'Narrator: —'}
 									</div>
-									<div class="metadata-lookup-meta">{formatSeriesSummary(result)}</div>
+									<div class="metadata-lookup-meta">{formatSeriesSummary(result())}</div>
 									<div class="metadata-lookup-meta">
-										Publication {formatPublicationDate(result.publishedDate ?? null)} • Length:{' '}
-										{formatDurationHours(result.durationSeconds)}
+										Publication {formatPublicationDate(result().publishedDate ?? null)} • Length:{' '}
+										{formatDurationHours(result().durationSeconds)}
 									</div>
 									<span
 										class={[
 											'metadata-lookup-source',
-											{ 'is-secondary-source': result.source === 'openlibrary' },
+											{ 'is-secondary-source': result().source === 'openlibrary' },
 										]}
 									>
-										{sourceLabel(result)}
+										{sourceLabel(result())}
 									</span>
 								</div>
 								<div class="metadata-lookup-actions">

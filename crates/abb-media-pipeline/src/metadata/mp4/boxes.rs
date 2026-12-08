@@ -1,4 +1,4 @@
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
@@ -51,7 +51,7 @@ pub(crate) fn read_box_header(
     let mut fixed = [0u8; 8];
     reader
         .read_exact(&mut fixed)
-        .map_err(|error| AppError::General(format!("Failed to read MP4 atom header: {error}")))?;
+        .map_err(|error| MediaError::General(format!("Failed to read MP4 atom header: {error}")))?;
     let size32 = u32::from_be_bytes([fixed[0], fixed[1], fixed[2], fixed[3]]);
     let fourcc = [fixed[4], fixed[5], fixed[6], fixed[7]];
     match size32 {
@@ -65,7 +65,7 @@ pub(crate) fn read_box_header(
         1 => {
             let mut extended = [0u8; 8];
             reader.read_exact(&mut extended).map_err(|error| {
-                AppError::General(format!("Failed to read MP4 extended atom size: {error}"))
+                MediaError::General(format!("Failed to read MP4 extended atom size: {error}"))
             })?;
             Ok(BoxHeader {
                 fourcc,
@@ -99,7 +99,7 @@ fn scan_top_level_with(file: &mut File, file_len: u64, strict: bool) -> Result<V
     while offset < file_len {
         if boxes.len() >= MAX_TOP_LEVEL_BOXES {
             if strict {
-                return Err(AppError::FileValidation(format!(
+                return Err(MediaError::FileValidation(format!(
                     "MP4 container exceeded the {MAX_TOP_LEVEL_BOXES}-atom scan limit"
                 )));
             }
@@ -108,25 +108,25 @@ fn scan_top_level_with(file: &mut File, file_len: u64, strict: bool) -> Result<V
         let remaining = file_len - offset;
         if remaining < 8 {
             if strict {
-                return Err(AppError::FileValidation(format!(
+                return Err(MediaError::FileValidation(format!(
                     "MP4 file has {remaining} trailing byte(s) after top-level boxes"
                 )));
             }
             break;
         }
         file.seek(SeekFrom::Start(offset))
-            .map_err(|error| AppError::General(format!("Failed to seek MP4: {error}")))?;
+            .map_err(|error| MediaError::General(format!("Failed to seek MP4: {error}")))?;
         let head = match read_box_header(file, offset, file_len) {
             Ok(head) => head,
             Err(error) if strict => {
-                return Err(AppError::FileValidation(error.to_string()));
+                return Err(MediaError::FileValidation(error.to_string()));
             }
             Err(error) => return Err(error),
         };
         let next = offset.checked_add(head.size);
         if head.size < head.header_len || next.is_none_or(|end| end > file_len) {
             if strict {
-                return Err(AppError::FileValidation(format!(
+                return Err(MediaError::FileValidation(format!(
                     "MP4 top-level box extends past end of file (offset={offset} size={} file_len={file_len})",
                     head.size
                 )));
@@ -142,7 +142,7 @@ fn scan_top_level_with(file: &mut File, file_len: u64, strict: bool) -> Result<V
         }
     }
     if strict && offset != file_len {
-        return Err(AppError::FileValidation(format!(
+        return Err(MediaError::FileValidation(format!(
             "MP4 top-level scan ended at {offset} before end of file {file_len}"
         )));
     }
@@ -156,7 +156,7 @@ pub(crate) fn scan_top_level_prefix(file: &mut File, file_len: u64) -> Result<bo
             return Ok(false);
         }
         file.seek(SeekFrom::Start(offset))
-            .map_err(|error| AppError::General(format!("Failed to seek MP4 probe: {error}")))?;
+            .map_err(|error| MediaError::General(format!("Failed to seek MP4 probe: {error}")))?;
         let Ok(head) = read_box_header(file, offset, file_len) else {
             return Ok(false);
         };
@@ -176,12 +176,12 @@ pub(crate) fn scan_top_level_prefix(file: &mut File, file_len: u64) -> Result<bo
 
 pub(crate) fn read_box_bytes(file: &mut File, head: &BoxHeader) -> Result<Vec<u8>> {
     let len = usize::try_from(head.content_len())
-        .map_err(|_| AppError::General("MP4 box exceeds addressable memory".to_string()))?;
+        .map_err(|_| MediaError::General("MP4 box exceeds addressable memory".to_string()))?;
     file.seek(SeekFrom::Start(head.content_offset()))
-        .map_err(|error| AppError::General(format!("Failed to seek MP4 box: {error}")))?;
+        .map_err(|error| MediaError::General(format!("Failed to seek MP4 box: {error}")))?;
     let mut data = vec![0u8; len];
     file.read_exact(&mut data)
-        .map_err(|error| AppError::General(format!("Failed to read MP4 box: {error}")))?;
+        .map_err(|error| MediaError::General(format!("Failed to read MP4 box: {error}")))?;
     Ok(data)
 }
 
@@ -243,7 +243,7 @@ pub(crate) fn parse_child_slices_strict(content: &[u8]) -> Result<Vec<ChildSlice
     let mut pos = 0usize;
     while pos < content.len() {
         if content.len() - pos < 8 {
-            return Err(AppError::FileValidation(
+            return Err(MediaError::FileValidation(
                 "Malformed MP4 container: truncated child atom header".to_string(),
             ));
         }
@@ -261,13 +261,13 @@ pub(crate) fn parse_child_slices_strict(content: &[u8]) -> Result<Vec<ChildSlice
         ];
         let (size, header_len) = match size32 {
             0 => {
-                return Err(AppError::FileValidation(
+                return Err(MediaError::FileValidation(
                     "Malformed MP4 container: unexpected zero-sized child atom".to_string(),
                 ));
             }
             1 => {
                 if pos.saturating_add(16) > content.len() {
-                    return Err(AppError::FileValidation(
+                    return Err(MediaError::FileValidation(
                         "Malformed MP4 container: truncated 64-bit child atom header".to_string(),
                     ));
                 }
@@ -282,7 +282,7 @@ pub(crate) fn parse_child_slices_strict(content: &[u8]) -> Result<Vec<ChildSlice
                     content[pos + 15],
                 ]);
                 let size = usize::try_from(size64).map_err(|_| {
-                    AppError::FileValidation(
+                    MediaError::FileValidation(
                         "Malformed MP4 container: child atom size overflow".to_string(),
                     )
                 })?;
@@ -291,7 +291,7 @@ pub(crate) fn parse_child_slices_strict(content: &[u8]) -> Result<Vec<ChildSlice
             other => (other as usize, 8usize),
         };
         if size < header_len || pos.checked_add(size).is_none_or(|end| end > content.len()) {
-            return Err(AppError::FileValidation(
+            return Err(MediaError::FileValidation(
                 "Malformed MP4 container: child atom extends past parent".to_string(),
             ));
         }
@@ -400,7 +400,7 @@ pub(crate) fn is_fragmented_moov(moov_content: &[u8]) -> Result<bool> {
 pub(crate) fn encode_free_header(total_size: u64, force_64_bit: bool) -> Result<Vec<u8>> {
     if !force_64_bit && total_size <= u64::from(u32::MAX) {
         if total_size < 8 {
-            return Err(AppError::General(format!(
+            return Err(MediaError::General(format!(
                 "MP4 free box header requires at least 8 bytes, got {total_size}"
             )));
         }
@@ -410,7 +410,7 @@ pub(crate) fn encode_free_header(total_size: u64, force_64_bit: bool) -> Result<
         Ok(out)
     } else {
         if total_size < 16 {
-            return Err(AppError::General(format!(
+            return Err(MediaError::General(format!(
                 "MP4 64-bit free box header requires at least 16 bytes, got {total_size}"
             )));
         }
@@ -420,146 +420,6 @@ pub(crate) fn encode_free_header(total_size: u64, force_64_bit: bool) -> Result<
         out.extend_from_slice(&total_size.to_be_bytes());
         Ok(out)
     }
-}
-
-pub(crate) fn shift_moov_chunk_offsets(
-    moov_content: &[u8],
-    shifts: &[(u64, i128)],
-) -> Result<Vec<u8>> {
-    if shifts.iter().all(|&(_, delta)| delta == 0) {
-        return Ok(moov_content.to_vec());
-    }
-    rewrite_container_offsets(moov_content, shifts, 0)
-}
-
-fn rewrite_container_offsets(
-    content: &[u8],
-    shifts: &[(u64, i128)],
-    depth: usize,
-) -> Result<Vec<u8>> {
-    if depth > MAX_CONTAINER_DEPTH {
-        return Err(AppError::General(
-            "MP4 container depth limit exceeded while updating chunk offsets".to_string(),
-        ));
-    }
-    let children = parse_child_slices(content)?;
-    let mut out = Vec::with_capacity(content.len());
-    let mut cursor = 0usize;
-    for child in children {
-        if child.start > cursor {
-            out.extend_from_slice(&content[cursor..child.start]);
-        }
-        let body = child.content(content);
-        match &child.fourcc {
-            b"trak" | b"mdia" | b"minf" | b"stbl" => {
-                let updated = rewrite_container_offsets(body, shifts, depth + 1)?;
-                out.extend_from_slice(&encode_box(child.fourcc, &updated));
-            }
-            b"stco" => {
-                out.extend_from_slice(&rewrite_stco_box(body, shifts)?);
-            }
-            b"co64" => {
-                out.extend_from_slice(&rewrite_co64_box(body, shifts)?);
-            }
-            _ => out.extend_from_slice(&content[child.start..child.end]),
-        }
-        cursor = child.end;
-    }
-    if cursor < content.len() {
-        out.extend_from_slice(&content[cursor..]);
-    }
-    Ok(out)
-}
-
-fn shift_offset(offset: u64, shifts: &[(u64, i128)]) -> Result<u64> {
-    let total_delta: i128 = shifts
-        .iter()
-        .filter_map(|&(min_shifted_offset, delta)| (offset >= min_shifted_offset).then_some(delta))
-        .sum();
-    if total_delta == 0 {
-        return Ok(offset);
-    }
-    let shifted = i128::from(offset) + total_delta;
-    u64::try_from(shifted).map_err(|_| {
-        AppError::General("Shifted MP4 chunk offset underflowed or overflowed u64".to_string())
-    })
-}
-
-fn rewrite_stco_box(body: &[u8], shifts: &[(u64, i128)]) -> Result<Vec<u8>> {
-    if body.len() < 8 {
-        return Err(AppError::General("Truncated MP4 stco atom".to_string()));
-    }
-    let count = u32::from_be_bytes([body[4], body[5], body[6], body[7]]) as usize;
-    let needed = 8usize
-        .checked_add(count.saturating_mul(4))
-        .ok_or_else(|| AppError::General("MP4 stco count overflow".to_string()))?;
-    if body.len() < needed {
-        return Err(AppError::General("Truncated MP4 stco table".to_string()));
-    }
-    let mut new_offsets = Vec::with_capacity(count);
-    let mut needs_64 = false;
-    for idx in 0..count {
-        let base = 8 + idx * 4;
-        let orig = u64::from(u32::from_be_bytes([
-            body[base],
-            body[base + 1],
-            body[base + 2],
-            body[base + 3],
-        ]));
-        let shifted = shift_offset(orig, shifts)?;
-        if shifted > u64::from(u32::MAX) {
-            needs_64 = true;
-        }
-        new_offsets.push(shifted);
-    }
-    let mut new_body = Vec::with_capacity(if needs_64 { 8 + count * 8 } else { body.len() });
-    new_body.extend_from_slice(&body[..8]);
-    for shifted in new_offsets {
-        if needs_64 {
-            new_body.extend_from_slice(&shifted.to_be_bytes());
-        } else {
-            new_body.extend_from_slice(&(shifted as u32).to_be_bytes());
-        }
-    }
-    if body.len() > needed {
-        new_body.extend_from_slice(&body[needed..]);
-    }
-    let fourcc = if needs_64 { *b"co64" } else { *b"stco" };
-    Ok(encode_box(fourcc, &new_body))
-}
-
-fn rewrite_co64_box(body: &[u8], shifts: &[(u64, i128)]) -> Result<Vec<u8>> {
-    if body.len() < 8 {
-        return Err(AppError::General("Truncated MP4 co64 atom".to_string()));
-    }
-    let count = u32::from_be_bytes([body[4], body[5], body[6], body[7]]) as usize;
-    let needed = 8usize
-        .checked_add(count.saturating_mul(8))
-        .ok_or_else(|| AppError::General("MP4 co64 count overflow".to_string()))?;
-    if body.len() < needed {
-        return Err(AppError::General("Truncated MP4 co64 table".to_string()));
-    }
-    let mut new_body = Vec::with_capacity(body.len());
-    new_body.extend_from_slice(&body[..8]);
-    for idx in 0..count {
-        let base = 8 + idx * 8;
-        let orig = u64::from_be_bytes([
-            body[base],
-            body[base + 1],
-            body[base + 2],
-            body[base + 3],
-            body[base + 4],
-            body[base + 5],
-            body[base + 6],
-            body[base + 7],
-        ]);
-        let shifted = shift_offset(orig, shifts)?;
-        new_body.extend_from_slice(&shifted.to_be_bytes());
-    }
-    if body.len() > needed {
-        new_body.extend_from_slice(&body[needed..]);
-    }
-    Ok(encode_box(*b"co64", &new_body))
 }
 
 #[cfg(test)]

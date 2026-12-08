@@ -273,7 +273,6 @@ pub struct MaterializedSourceFile {
     pub path: PathBuf,
     #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
-    pub sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -401,20 +400,14 @@ pub enum TitlesHandoff {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PdfHandoff {
-    Saved {
-        path: PathBuf,
-    },
-    NotSaved {
-        error: abb_media_pipeline::errors::AppErrorEnvelope,
-    },
+    Saved { path: PathBuf },
+    NotSaved { error: crate::AppErrorEnvelope },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum HandoffRefusal {
-    ImportFailed {
-        error: abb_media_pipeline::errors::AppErrorEnvelope,
-    },
+    ImportFailed { error: crate::AppErrorEnvelope },
     NothingAdded,
 }
 

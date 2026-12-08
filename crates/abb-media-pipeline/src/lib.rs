@@ -11,7 +11,7 @@ pub mod owned_dir;
 pub mod power;
 pub mod processing;
 
-pub use errors::{AppError, Result};
+pub use errors::{MediaError, Result};
 
 pub type ManagedJobRegistry = std::sync::Arc<processing::JobRegistry>;
 

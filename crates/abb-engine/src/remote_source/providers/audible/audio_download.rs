@@ -9,8 +9,8 @@ use super::{
     MAX_DOWNLOAD_REDIRECTS,
 };
 use crate::remote_source::scoped_output::{rollback_committed_file, StagedTempFile};
+use crate::{AppError, Result};
 use abb_audible_core::{classify_download_response, title_ref, DownloadResponseError};
-use abb_media_pipeline::errors::{AppError, Result};
 use abb_remote_source_core::{
     acquisition_progress, AcquisitionProgress, AcquisitionStage, JsSafeU64,
 };
@@ -168,7 +168,6 @@ async fn download_to_partial_path(
     ensure_not_cancelled(is_cancelled)?;
     let mut state = DownloadProgress::default();
     let mut tries_without_bytes = 0_u32;
-    let mut reconnecting = false;
 
     loop {
         ensure_not_cancelled(is_cancelled)?;
@@ -191,9 +190,7 @@ async fn download_to_partial_path(
             tries_without_bytes = 0;
         }
         tries_without_bytes += 1;
-        let first_connect = reason == RetryReason::Request && !reconnecting;
-        reconnecting = true;
-        if first_connect || tries_without_bytes >= MAX_DOWNLOAD_ATTEMPTS {
+        if tries_without_bytes >= MAX_DOWNLOAD_ATTEMPTS {
             log_download_failed(
                 log_context,
                 reason,
@@ -203,7 +200,20 @@ async fn download_to_partial_path(
             );
             return Err(download_failure(reason));
         }
-        tokio::time::sleep(retry_base * 2_u32.pow(tries_without_bytes)).await;
+        sleep_interruptible(retry_base * 2_u32.pow(tries_without_bytes), is_cancelled).await?;
+    }
+}
+
+async fn sleep_interruptible(duration: Duration, is_cancelled: &impl Fn() -> bool) -> Result<()> {
+    let deadline = tokio::time::Instant::now() + duration;
+    loop {
+        ensure_not_cancelled(is_cancelled)?;
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return Ok(());
+        }
+        let step = (deadline - now).min(Duration::from_millis(50));
+        tokio::time::sleep(step).await;
     }
 }
 
@@ -247,8 +257,19 @@ async fn run_download_attempt(
 ) -> Result<AttemptOutcome> {
     log_download_request_start(log_context, state.bytes_downloaded);
     let request = build_download_request(client, url.clone(), state.bytes_downloaded);
-    let Ok(mut response) = request.send().await else {
-        return Ok(AttemptOutcome::Retry(RetryReason::Request));
+    let mut response = match request.send().await {
+        Ok(response) => response,
+        Err(error) if error.is_redirect() || error.is_builder() => {
+            log_download_failed(
+                log_context,
+                "redirect_policy",
+                state.bytes_downloaded,
+                state.bytes_total,
+                None,
+            );
+            return Err(download_failure("request"));
+        }
+        Err(_) => return Ok(AttemptOutcome::Retry(RetryReason::Request)),
     };
     ensure_not_cancelled(is_cancelled)?;
 

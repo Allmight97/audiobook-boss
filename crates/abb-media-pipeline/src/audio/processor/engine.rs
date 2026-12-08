@@ -5,7 +5,7 @@ use super::run_diagnostics::{
     write_run_identity,
 };
 use crate::audio::processor::plan::MediaProcessingPlan;
-use crate::errors::{sanitize_path_for_display, AppError, Result};
+use crate::errors::{sanitize_path_for_display, MediaError, Result};
 use crate::execution::ProcessingContext;
 
 struct EncodingRunDiagnostics {
@@ -25,7 +25,7 @@ pub(crate) fn process_input_file(
     accumulator: &mut crate::audio::buffer::SampleAccumulator,
     input_facts: Option<&mut Vec<String>>,
 ) -> Result<()> {
-    use crate::errors::AppError;
+    use crate::errors::MediaError;
 
     let input_label = sanitize_path_for_display(input_path);
     log::info!("🎵 Starting to process input file: {}", input_label);
@@ -35,7 +35,7 @@ pub(crate) fn process_input_file(
             "Processing was cancelled before processing file: {}",
             input_label
         );
-        return Err(AppError::cancelled());
+        return Err(MediaError::cancelled());
     }
 
     if let Some(ref mut ps) = ctx.preview_state {
@@ -146,7 +146,7 @@ fn execute_pipeline(
         };
         super::engine_orchestrator::process_input_files(plan, context, &mut io)?;
         if context.is_cancelled() {
-            return Err(AppError::cancelled());
+            return Err(MediaError::cancelled());
         }
         enc_ctx.finish()
     })();
@@ -178,7 +178,7 @@ fn format_in_process_run(
 
     let status = match result {
         Ok(()) => "success",
-        Err(AppError::Cancellation(_)) => "cancelled",
+        Err(MediaError::Cancellation(_)) => "cancelled",
         Err(_) => "failed",
     };
     let status_detail = result.as_ref().err().map(ToString::to_string);
@@ -232,7 +232,9 @@ pub(crate) fn resolve_target_audio_params(plan: &MediaProcessingPlan) -> Result<
         .forced_channels()
         .map(i32::from)
         .ok_or_else(|| {
-            AppError::General("Output channels were not resolved before encoder setup.".to_string())
+            MediaError::General(
+                "Output channels were not resolved before encoder setup.".to_string(),
+            )
         })?;
     Ok((plan.sample_rate, target_channels))
 }

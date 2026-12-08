@@ -3,7 +3,7 @@ use crate::metadata_lookup::{MetadataLookupResponse, MetadataSource, OnlineMetad
 use crate::session::lookup::{
     LookupApplyMode, LookupSnapshot, LookupSource, LookupStatus, QueueStep,
 };
-use abb_media_pipeline::errors::AppError;
+use crate::AppError;
 
 fn result(title: &str) -> OnlineMetadataResult {
     OnlineMetadataResult {

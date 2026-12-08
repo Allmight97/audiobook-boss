@@ -24,9 +24,9 @@ use crate::remote_source::{
     AcquisitionPlan, MaterializedSourceFile, RemoteAcquisitionFailureKind, RemoteSourceDiagnostic,
     SupplementalAsset,
 };
+use crate::Result;
 use abb_audible_core::AudibleDecryptionMaterial;
 use abb_audible_core::{title_ref, AudibleLicenseDecryptContext};
-use abb_media_pipeline::errors::Result;
 use abb_remote_source_core::{AcquisitionProgress, AcquisitionStage};
 
 pub(super) enum AcquiredTitle {

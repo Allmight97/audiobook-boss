@@ -41,6 +41,7 @@ export type ProcessingOwner = {
 
 export type ProcessingOwnerDeps = {
 	readonly link: EngineLink;
+	readonly beforeRun?: () => Promise<void>;
 };
 
 export function createProcessingOwner(deps: ProcessingOwnerDeps): ProcessingOwner {
@@ -106,10 +107,12 @@ export function createProcessingOwner(deps: ProcessingOwnerDeps): ProcessingOwne
 		keepLocation: (offer) =>
 			send({ kind: 'keepTitleLocation', titleId: offer.titleId, revision: offer.revision }),
 		status,
-		start() {
+		async start() {
+			await deps.beforeRun?.();
 			return send({ kind: 'submit' });
 		},
-		preview() {
+		async preview() {
+			await deps.beforeRun?.();
 			return send({ kind: 'preview' });
 		},
 		previewTooltip() {

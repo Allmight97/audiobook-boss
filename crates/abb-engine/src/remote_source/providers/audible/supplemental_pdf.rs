@@ -3,7 +3,7 @@ use reqwest::header::{HeaderValue, ACCEPT, COOKIE, LOCATION, USER_AGENT};
 use std::path::Path;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use abb_audible_core::title_ref;
+use abb_audible_core::{audible_website_base_url, title_ref};
 use abb_media_core::{
     SupplementalPdfIdentity, SupplementalPdfIdentityBuilder, MAX_SUPPLEMENTAL_PDF_BYTES,
 };
@@ -11,7 +11,7 @@ use abb_remote_source_core::JsSafeU64;
 
 use super::acquisition::generated_staging_path;
 use super::http::no_redirect_client;
-use super::{AUDIBLE_DOWNLOAD_USER_AGENT, DOMAIN, MAX_DOWNLOAD_REDIRECTS};
+use super::{AUDIBLE_DOWNLOAD_USER_AGENT, MAX_DOWNLOAD_REDIRECTS};
 use crate::remote_source::scoped_output::{ProvisionalCommittedFile, StagedTempFile};
 use crate::remote_source::StagedPdf;
 
@@ -71,8 +71,11 @@ impl SupplementalPdfFailure {
     }
 }
 
-fn companion_file_url(title_id: &str) -> std::result::Result<reqwest::Url, SupplementalPdfFailure> {
-    let mut url = reqwest::Url::parse(&format!("https://www.audible.{DOMAIN}/"))
+fn companion_file_url(
+    title_id: &str,
+    domain: &str,
+) -> std::result::Result<reqwest::Url, SupplementalPdfFailure> {
+    let mut url = reqwest::Url::parse(&format!("{}/", audible_website_base_url(domain)))
         .map_err(|_| SupplementalPdfFailure::new(PdfFailure::InvalidLocation, None))?;
     url.path_segments_mut()
         .map_err(|_| SupplementalPdfFailure::new(PdfFailure::InvalidLocation, None))?
@@ -113,26 +116,26 @@ fn supplemental_pdf_cookie_header(
         .map_err(|_| SupplementalPdfFailure::new(PdfFailure::InvalidCookieAuth, None))
 }
 
-fn should_send_audible_website_cookie(url: &reqwest::Url) -> bool {
+fn should_send_audible_website_cookie(url: &reqwest::Url, domain: &str) -> bool {
     let Some(host) = url.host_str() else {
         return false;
     };
-    let audible_domain = format!("audible.{DOMAIN}");
+    let audible_domain = abb_audible_core::audible_website_domain(domain);
     host == audible_domain || host.ends_with(&format!(".{audible_domain}"))
 }
 
 fn build_supplemental_pdf_get_request(
-    client: &reqwest::Client,
+    fetch: PdfFetch<'_>,
     url: reqwest::Url,
-    cookie: &HeaderValue,
 ) -> reqwest::RequestBuilder {
-    let request = client
+    let request = fetch
+        .client
         .get(url.clone())
         .header(USER_AGENT, AUDIBLE_DOWNLOAD_USER_AGENT)
         .header(ACCEPT, "application/pdf,*/*");
 
-    if should_send_audible_website_cookie(&url) {
-        request.header(COOKIE, cookie.clone())
+    if should_send_audible_website_cookie(&url, fetch.domain) {
+        request.header(COOKIE, fetch.cookie.clone())
     } else {
         request
     }
@@ -198,7 +201,7 @@ pub(super) async fn download_supplemental_pdf(
 ) -> std::result::Result<(StagedPdf, ProvisionalCommittedFile), SupplementalPdfFailure> {
     let client =
         no_redirect_client().map_err(|_| SupplementalPdfFailure::new(PdfFailure::Request, None))?;
-    let url = companion_file_url(request.title_id)?;
+    let url = companion_file_url(request.title_id, &request.auth.locale.domain)?;
     download_supplemental_pdf_with_client(
         &client,
         request,
@@ -246,6 +249,7 @@ async fn download_supplemental_pdf_with_client(
     };
     let fetch = PdfFetch {
         client,
+        domain: &request.auth.locale.domain,
         cookie: &cookie,
         transport_policy,
     };
@@ -293,6 +297,7 @@ async fn download_supplemental_pdf_with_client(
 #[derive(Clone, Copy)]
 struct PdfFetch<'a> {
     client: &'a reqwest::Client,
+    domain: &'a str,
     cookie: &'a HeaderValue,
     transport_policy: SupplementalPdfTransportPolicy,
 }
@@ -317,7 +322,7 @@ async fn fetch_pdf_to_partial(
                 None,
             ));
         }
-        let response = build_supplemental_pdf_get_request(fetch.client, url.clone(), fetch.cookie)
+        let response = build_supplemental_pdf_get_request(fetch, url.clone())
             .send()
             .await
             .map_err(|_| SupplementalPdfFailure::new(PdfFailure::Request, None))?;

@@ -118,7 +118,7 @@ require_core() {
 lib_tests_matching() {
 	local package="$1" filter="$2" log passed
 	log="$(mktemp)"
-	if ! cargo test --locked -p "${package}" --features bundled-ffmpeg --lib -- --color never "${filter}" 2>&1 | tee "${log}"; then
+	if ! cargo test --locked -p "${package}" --lib -- --color never "${filter}" 2>&1 | tee "${log}"; then
 		rm -f "${log}"
 		return 1
 	fi
@@ -160,16 +160,16 @@ lane_core() {
 lane_engine() {
 	require_rust
 	check_rust_fmt
-	cargo test --locked -p abb-media-pipeline --features bundled-ffmpeg --lib -- \
+	cargo test --locked -p abb-media-pipeline --lib -- \
 		--skip test_cases::integration_media
-	cargo test --locked -p abb-engine --features bundled-ffmpeg --lib --bin abb-dev --test all_tests -- \
+	cargo test --locked -p abb-engine --lib --bin abb-dev --test all_tests -- \
 		--skip test_cases::integration_media
 	bun scripts/ffmpeg-upstream.ts --used-files check
 	cargo test --locked -p faac-sys
-	cargo test --locked -p abb-ffmpeg --features bundled-ffmpeg
-	cargo test --locked -p abb-engine --features bundled-ffmpeg --doc
+	cargo test --locked -p abb-ffmpeg
+	cargo test --locked -p abb-engine --doc
 	cargo clippy --locked -p abb-media-pipeline -p abb-engine -p abb-ffmpeg -p abb-test-fixtures \
-		--features bundled-ffmpeg --all-targets -- -D warnings
+		--all-targets -- -D warnings
 }
 
 lane_media() {
@@ -182,9 +182,9 @@ lane_media() {
 lane_host() {
 	require_rust
 	check_rust_fmt
-	cargo test --locked -p audiobook-boss --features bundled-ffmpeg,binding-export
+	cargo test --locked -p audiobook-boss --features binding-export
 	bash scripts/check-generated-bindings.sh
-	cargo clippy --locked -p audiobook-boss --features bundled-ffmpeg,binding-export --all-targets -- -D warnings
+	cargo clippy --locked -p audiobook-boss --features binding-export --all-targets -- -D warnings
 }
 
 lane_apple() {

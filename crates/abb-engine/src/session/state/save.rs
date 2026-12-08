@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use super::super::exports::{OutputEdit, OutputEdits};
 use super::{MetadataStatus, SaveItem, SessionState, StageOutcome, WriteOutcome};
-use abb_media_pipeline::errors::{AppErrorEnvelope, Result};
+use crate::{AppErrorEnvelope, Result};
 
 #[derive(Debug)]
 pub(crate) struct SavePlan {

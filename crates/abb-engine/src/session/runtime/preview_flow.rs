@@ -4,7 +4,7 @@ use super::submission_flow::{closing, failed};
 use super::Session;
 use crate::session::intent::SessionOutcome;
 use crate::session::submission::{Draft, SubmissionStatus};
-use abb_media_pipeline::errors::AppError;
+use crate::AppError;
 use abb_media_pipeline::processing::run::{
     process_inspected_with_options, PreviewPlan, ProcessingRun, RunMode,
 };
@@ -49,7 +49,7 @@ impl Session {
         .await;
         let status = match result {
             Ok(result) => SubmissionStatus::PreviewFinished { result },
-            Err(error) => failed(&error),
+            Err(error) => failed(&AppError::from(error)),
         };
         self.end_submission(&draft, status)
     }

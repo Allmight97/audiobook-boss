@@ -21,6 +21,7 @@
           "mode": "auto"
         }
       },
+      "keepAwakeWarning": null,
       "recovery": null,
       "revision": 0,
       "saveError": null,
@@ -95,6 +96,7 @@
               "mode": "auto"
             }
           },
+          "keepAwakeWarning": null,
           "recovery": null,
           "revision": 1,
           "saveError": null,
@@ -168,6 +170,7 @@
               "mode": "auto"
             }
           },
+          "keepAwakeWarning": null,
           "recovery": null,
           "revision": 2,
           "saveError": null,
@@ -269,6 +272,7 @@
               "mode": "auto"
             }
           },
+          "keepAwakeWarning": null,
           "recovery": null,
           "revision": 3,
           "saveError": null,
@@ -369,6 +373,7 @@
               "mode": "auto"
             }
           },
+          "keepAwakeWarning": null,
           "recovery": null,
           "revision": 4,
           "saveError": null,
@@ -439,6 +444,7 @@
           "mode": "auto"
         }
       },
+      "keepAwakeWarning": null,
       "recovery": null,
       "revision": 0,
       "saveError": null,
@@ -513,6 +519,7 @@
               "mode": "auto"
             }
           },
+          "keepAwakeWarning": null,
           "recovery": null,
           "revision": 1,
           "saveError": {
@@ -591,6 +598,7 @@
               "mode": "auto"
             }
           },
+          "keepAwakeWarning": null,
           "recovery": null,
           "revision": 2,
           "saveError": {
@@ -669,6 +677,7 @@
               "mode": "auto"
             }
           },
+          "keepAwakeWarning": null,
           "recovery": null,
           "revision": 3,
           "saveError": null,
@@ -739,6 +748,7 @@
           "mode": "auto"
         }
       },
+      "keepAwakeWarning": null,
       "recovery": {
         "reset": [
           "jobLimit"
@@ -817,6 +827,7 @@
               "mode": "auto"
             }
           },
+          "keepAwakeWarning": null,
           "recovery": {
             "reset": [
               "jobLimit"
@@ -896,6 +907,7 @@
               "mode": "auto"
             }
           },
+          "keepAwakeWarning": null,
           "recovery": null,
           "revision": 2,
           "saveError": null,
@@ -966,6 +978,7 @@
           "mode": "auto"
         }
       },
+      "keepAwakeWarning": null,
       "recovery": null,
       "revision": 0,
       "saveError": null,
@@ -1044,6 +1057,7 @@
               "value": 2
             }
           },
+          "keepAwakeWarning": null,
           "recovery": null,
           "revision": 1,
           "saveError": null,
@@ -1129,6 +1143,7 @@
               "value": 2
             }
           },
+          "keepAwakeWarning": null,
           "recovery": null,
           "revision": 2,
           "saveError": null,

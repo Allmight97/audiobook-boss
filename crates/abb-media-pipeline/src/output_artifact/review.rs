@@ -1,6 +1,6 @@
 use super::types::OutputVerdict;
 use super::types::{CollisionPolicy, ResolvedOutputPlan};
-use crate::errors::{sanitize_path_for_display, AppError, Result};
+use crate::errors::{sanitize_path_for_display, MediaError, Result};
 
 pub struct OutputPlanReview<'a> {
     pub(crate) expected_signature: Option<&'a str>,
@@ -23,7 +23,7 @@ pub fn enforce_output_plan_review<'a>(
 
     if let Some(signature) = review.expected_signature {
         if signature != review.current_signature {
-            return Err(AppError::FileValidation(
+            return Err(MediaError::FileValidation(
                 "Output collision state changed after review. Review the collision dialog and try again."
                     .to_string(),
             ));
@@ -31,7 +31,7 @@ pub fn enforce_output_plan_review<'a>(
     }
 
     if review.collision_policy != CollisionPolicy::Fail && review.expected_signature.is_none() {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "Collision policy selections require a reviewed preflight plan.".to_string(),
         ));
     }
@@ -41,7 +41,9 @@ pub fn enforce_output_plan_review<'a>(
         .copied()
         .find(|output| output.verdict() == OutputVerdict::Blocked)
     {
-        return Err(AppError::FileValidation(output_plan_review_message(output)));
+        return Err(MediaError::FileValidation(output_plan_review_message(
+            output,
+        )));
     }
 
     if review.expected_signature.is_none() {
@@ -50,7 +52,9 @@ pub fn enforce_output_plan_review<'a>(
             .copied()
             .find(|output| output.verdict() == OutputVerdict::Review)
         {
-            return Err(AppError::FileValidation(output_plan_review_message(output)));
+            return Err(MediaError::FileValidation(output_plan_review_message(
+                output,
+            )));
         }
     }
 

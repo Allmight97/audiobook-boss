@@ -1,5 +1,5 @@
 use super::{JobRegistry, MAX_CONCURRENT_JOBS, MIN_CONCURRENT_JOBS};
-use crate::errors::AppError;
+use crate::errors::MediaError;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
@@ -179,7 +179,7 @@ async fn test_scheduler_continues_scheduling_after_error_and_preserves_order() {
 
             if index == 1 {
                 sleep(Duration::from_millis(5)).await;
-                return Err(AppError::General("task failed".to_string()));
+                return Err(MediaError::General("task failed".to_string()));
             }
 
             sleep(Duration::from_millis(30)).await;
@@ -407,7 +407,7 @@ async fn external_cancel_interrupts_waiting_permit_acquire_without_waiting_for_a
     );
     assert!(matches!(
         result.expect_err("registration should be cancelled"),
-        AppError::Cancellation(_)
+        MediaError::Cancellation(_)
     ));
     drop(held_permit);
     registry.complete_job(first_job);
@@ -429,7 +429,7 @@ async fn a_cancelled_token_refuses_registration_before_it_is_tracked() {
 
     assert!(matches!(
         result.expect_err("cancelled before registering"),
-        AppError::Cancellation(_)
+        MediaError::Cancellation(_)
     ));
     assert_eq!(registry.active_jobs(), 0);
 }

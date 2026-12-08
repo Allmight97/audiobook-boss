@@ -5,7 +5,7 @@ cd "${repo_root}"
 eval "$(scripts/setup.sh --print-env)"
 
 run_generator() {
-	cargo run --locked --manifest-path src-tauri/Cargo.toml --features bundled-ffmpeg,binding-export --bin export_bindings -- "$@"
+	cargo run --locked --manifest-path src-tauri/Cargo.toml --features binding-export --bin export_bindings -- "$@"
 }
 
 if [[ "${1:-}" == --write ]]; then

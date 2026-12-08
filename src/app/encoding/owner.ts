@@ -1,6 +1,5 @@
 import type { Accessor } from 'solid-js';
 import type {
-	AudioChoiceFacts,
 	AudioChoiceView,
 	AudioFile,
 	AutoReading,
@@ -25,7 +24,7 @@ export type EncodingScope =
 export type EncodingForm = {
 	readonly view: Accessor<PanelView | null>;
 	readonly refusal: Accessor<string | null>;
-	readonly choose: (field: EncodingField, value: string) => void;
+	readonly choose: (field: EncodingField, value: string) => Promise<void>;
 	readonly summary: Accessor<string>;
 };
 
@@ -79,15 +78,19 @@ export function createEncodingOwner(deps: EncodingOwnerDeps): EncodingOwner {
 		});
 	}
 
-	function sendTitleEdit(
+	async function sendTitleEdit(
 		files: readonly AudioFile[],
 		field: EncodingField,
 		value: string,
-		facts: AudioChoiceFacts,
-	): void {
-		const edit = editFor(field, value, facts);
+	): Promise<void> {
+		const edit = editFor(field, value);
 		if (!edit || files.length === 0) return;
-		link.post({ kind: 'setTitleAudio', titleIds: files.map(titleId), edit });
+		const intent = { kind: 'setTitleAudio', titleIds: files.map(titleId), edit } as const;
+		try {
+			await link.send(intent);
+		} catch (error) {
+			link.refuse(intent.kind, error);
+		}
 	}
 
 	function selectionView(): PanelView | null {
@@ -140,21 +143,25 @@ export function createEncodingOwner(deps: EncodingOwnerDeps): EncodingOwner {
 		return {
 			view,
 			refusal: () => (scope.kind === 'defaults' ? null : refusal(files())),
-			choose(field, value) {
+			async choose(field, value) {
 				switch (scope.kind) {
 					case 'defaults': {
-						const edit = editFor(field, value, link.audio().defaults.facts);
-						if (edit) link.post({ kind: 'setDefaultAudio', edit });
+						const edit = editFor(field, value);
+						if (!edit) return;
+						const intent = { kind: 'setDefaultAudio', edit } as const;
+						try {
+							await link.send(intent);
+						} catch (error) {
+							link.refuse(intent.kind, error);
+						}
 						return;
 					}
 					case 'title':
-						sendTitleEdit([scope.file], field, value, titleChoice(scope.file).facts);
+						await sendTitleEdit([scope.file], field, value);
 						return;
 					case 'selection': {
-						const [first] = scope.files;
-						if (!first) return;
-						const facts = link.audio().selection?.facts ?? titleChoice(first).facts;
-						sendTitleEdit(scope.files, field, value, facts);
+						if (scope.files.length === 0) return;
+						await sendTitleEdit(scope.files, field, value);
 					}
 				}
 			},

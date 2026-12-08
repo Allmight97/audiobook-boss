@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::errors::{sanitize_path_for_display, AppError, Result};
+use crate::errors::{sanitize_path_for_display, MediaError, Result};
 
 pub fn validate_input_audio_path(path: &Path) -> Result<PathBuf> {
     validate_path_characters(path)?;
@@ -13,7 +13,7 @@ pub fn validate_input_audio_path(path: &Path) -> Result<PathBuf> {
     validate_audio_extension(path)?;
 
     let canonical = path.canonicalize().map_err(|e| {
-        AppError::FileValidation(format!(
+        MediaError::FileValidation(format!(
             "Cannot canonicalize path '{}': {}",
             sanitize_path_for_display(path),
             e
@@ -30,7 +30,7 @@ pub fn validate_input_image_path(path: &Path) -> Result<PathBuf> {
     validate_image_extension(path)?;
 
     let canonical = path.canonicalize().map_err(|e| {
-        AppError::FileValidation(format!(
+        MediaError::FileValidation(format!(
             "Cannot canonicalize path '{}': {}",
             sanitize_path_for_display(path),
             e
@@ -49,13 +49,13 @@ pub(super) fn validate_input_pdf_path(path: &Path) -> Result<PathBuf> {
         .and_then(|ext| ext.to_str())
         .is_none_or(|ext| !ext.eq_ignore_ascii_case("pdf"))
     {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "Supplemental asset must have a .pdf extension.".to_string(),
         ));
     }
 
     path.canonicalize().map_err(|e| {
-        AppError::FileValidation(format!(
+        MediaError::FileValidation(format!(
             "Cannot canonicalize path '{}': {}",
             sanitize_path_for_display(path),
             e
@@ -68,7 +68,7 @@ pub(super) fn validate_input_directory_path(path: &Path) -> Result<PathBuf> {
     reject_symlink(path, "directory")?;
 
     let metadata = fs::metadata(path).map_err(|e| {
-        AppError::FileValidation(format!(
+        MediaError::FileValidation(format!(
             "Cannot read directory metadata for '{}': {}",
             sanitize_path_for_display(path),
             e
@@ -76,14 +76,14 @@ pub(super) fn validate_input_directory_path(path: &Path) -> Result<PathBuf> {
     })?;
 
     if !metadata.is_dir() {
-        return Err(AppError::FileValidation(format!(
+        return Err(MediaError::FileValidation(format!(
             "Path is not a directory: {}",
             sanitize_path_for_display(path)
         )));
     }
 
     path.canonicalize().map_err(|e| {
-        AppError::FileValidation(format!(
+        MediaError::FileValidation(format!(
             "Cannot canonicalize directory '{}': {}",
             sanitize_path_for_display(path),
             e
@@ -98,7 +98,7 @@ fn reject_symlink(path: &Path, kind: &str) -> Result<()> {
         .unwrap_or(false);
 
     if is_symlink {
-        return Err(AppError::InvalidInput(format!(
+        return Err(MediaError::InvalidInput(format!(
             "Symlinks are not supported for {kind} files. Please use the original file path."
         )));
     }
@@ -108,7 +108,7 @@ fn reject_symlink(path: &Path, kind: &str) -> Result<()> {
 
 fn validate_path_characters(path: &Path) -> Result<()> {
     if path_contains_invalid_character(path) {
-        return Err(AppError::FileValidation(
+        return Err(MediaError::FileValidation(
             "Path contains invalid characters (CR/LF/NUL)".to_string(),
         ));
     }
@@ -136,7 +136,7 @@ fn path_contains_invalid_character(path: &Path) -> bool {
 
 fn validate_file_existence_and_type(path: &Path) -> Result<()> {
     let metadata = fs::metadata(path).map_err(|e| {
-        AppError::FileValidation(format!(
+        MediaError::FileValidation(format!(
             "Cannot read file metadata for '{}': {}",
             sanitize_path_for_display(path),
             e
@@ -144,7 +144,7 @@ fn validate_file_existence_and_type(path: &Path) -> Result<()> {
     })?;
 
     if !metadata.is_file() {
-        return Err(AppError::FileValidation(format!(
+        return Err(MediaError::FileValidation(format!(
             "Path is not a regular file: {}",
             sanitize_path_for_display(path)
         )));
@@ -163,10 +163,10 @@ fn validate_image_extension(path: &Path) -> Result<()> {
         .extension()
         .and_then(|s| s.to_str())
         .map(|s| s.to_ascii_lowercase())
-        .ok_or_else(|| AppError::InvalidInput("File has no extension".to_string()))?;
+        .ok_or_else(|| MediaError::InvalidInput("File has no extension".to_string()))?;
 
     if !super::constants::ALLOWED_IMAGE_EXTENSIONS.contains(&ext.as_str()) {
-        return Err(AppError::InvalidInput(format!(
+        return Err(MediaError::InvalidInput(format!(
             "Unsupported image format: {ext}. Supported formats: jpg, jpeg, png, webp"
         )));
     }

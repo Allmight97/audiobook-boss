@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use secrecy::SecretString;
 
 use super::vault::SecretVault;
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 
 pub(crate) struct VaultGate {
     entered: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
@@ -200,7 +200,7 @@ pub(crate) fn vault_unavailable() -> AppError {
 }
 
 pub(crate) fn keychain_locked() -> AppError {
-    AppError::ResourceCleanup("keychain locked".to_string())
+    AppError::SecureStorage("keychain locked".to_string())
 }
 
 const STUB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);

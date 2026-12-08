@@ -4,7 +4,7 @@ use crate::session::cover_address::{self, unknown, CoverRequest};
 use crate::session::intent::SessionOutcome;
 use crate::session::preview::PreviewArtwork;
 use crate::session::state::SessionState;
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 
 impl Session {
     pub(super) fn begin_cover_drop(&self, paths: Vec<String>) -> Rest {
@@ -47,9 +47,9 @@ impl Session {
             CoverSource::File(path) => crate::cover_source::load_cover_art_file(path).await,
             CoverSource::Url(url) => self
                 .inner
-                .network
-                .covers
-                .remote_full(url.trim())
+                .deps
+                .tasks
+                .until_closing(self.inner.network.covers.remote_full(url.trim()))
                 .await
                 .map(|cover| cover.to_vec()),
         };
@@ -128,7 +128,7 @@ impl Session {
                 })
                 .await
                 .map_err(|error| AppError::General(format!("Cover task failed: {error}")))?;
-                rendered.map(|small| Some(Cover::from(small)))
+                Ok(Some(Cover::from(rendered?)))
             }
         }
     }

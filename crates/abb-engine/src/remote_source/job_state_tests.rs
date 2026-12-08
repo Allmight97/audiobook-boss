@@ -50,7 +50,6 @@ fn one_file(diagnostics: Vec<RemoteSourceDiagnostic>) -> AcquisitionOutcome {
             title_id: "B000000001".into(),
             path: "book.m4b".into(),
             size_bytes: 1,
-            sha256: String::new(),
         }],
         diagnostics,
         ..TitlesOutcome::default()

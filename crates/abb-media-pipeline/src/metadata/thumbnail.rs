@@ -1,5 +1,5 @@
 use super::cover_art::format::{detect_cover_art_format, detect_image_dimensions, CoverFormat};
-use crate::errors::{sanitize_path_for_display, AppError, Result};
+use crate::errors::{sanitize_path_for_display, MediaError, Result};
 use std::io::Cursor;
 use std::path::Path;
 
@@ -17,7 +17,7 @@ pub fn read_audio_cover_thumbnail(path: &Path) -> Result<Option<Vec<u8>>> {
 
 fn read_embedded_cover_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
     if !path.exists() {
-        return Err(AppError::FileValidation(format!(
+        return Err(MediaError::FileValidation(format!(
             "File not found: {}",
             sanitize_path_for_display(path)
         )));
@@ -87,7 +87,7 @@ pub fn render_display_thumbnail(bytes: &[u8]) -> Result<Vec<u8>> {
 
 fn ensure_thumbnail_encoded_size(byte_len: usize) -> Result<()> {
     if byte_len > THUMBNAIL_MAX_ENCODED_BYTES {
-        return Err(AppError::ImageProcessing(format!(
+        return Err(MediaError::ImageProcessing(format!(
             "Embedded cover exceeds the {} MiB thumbnail input limit",
             THUMBNAIL_MAX_ENCODED_BYTES / (1024 * 1024)
         )));
@@ -107,7 +107,7 @@ fn encode_jpeg_with_limits(
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|error| {
-            AppError::ImageProcessing(format!("Failed to detect image format: {error}"))
+            MediaError::ImageProcessing(format!("Failed to detect image format: {error}"))
         })?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(max_input_dimension);
@@ -117,7 +117,7 @@ fn encode_jpeg_with_limits(
 
     let image = reader
         .decode()
-        .map_err(|error| AppError::ImageProcessing(format!("Failed to decode image: {error}")))?;
+        .map_err(|error| MediaError::ImageProcessing(format!("Failed to decode image: {error}")))?;
     let image = if image.width() > max_dimension || image.height() > max_dimension {
         image.thumbnail(max_dimension, max_dimension)
     } else {
@@ -130,7 +130,7 @@ fn encode_jpeg_with_limits(
             &mut output,
             COVER_ART_JPEG_QUALITY,
         ))
-        .map_err(|error| AppError::ImageProcessing(format!("Failed to encode JPEG: {error}")))?;
+        .map_err(|error| MediaError::ImageProcessing(format!("Failed to encode JPEG: {error}")))?;
     Ok(output)
 }
 

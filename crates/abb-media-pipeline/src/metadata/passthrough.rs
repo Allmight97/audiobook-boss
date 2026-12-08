@@ -210,7 +210,7 @@ pub fn titled_chapter(
 }
 
 pub fn add_chapters(output: &mut abb_ffmpeg::Output, chapters: &[ChapterSpec]) -> Result<usize> {
-    use crate::errors::AppError;
+    use crate::errors::MediaError;
 
     let step = abb_ffmpeg::Step::AddChapter;
     for (idx, chapter) in chapters.iter().enumerate() {
@@ -227,7 +227,7 @@ pub fn add_chapters(output: &mut abb_ffmpeg::Output, chapters: &[ChapterSpec]) -
             })
         })();
         added.map_err(|e: abb_ffmpeg::Error| {
-            AppError::General(format!("Failed to add chapter {idx} ({title}): {e}"))
+            MediaError::General(format!("Failed to add chapter {idx} ({title}): {e}"))
         })?;
     }
     Ok(chapters.len())
@@ -266,7 +266,7 @@ fn verify_chapters_inner(path: &std::path::Path, expected: &[ChapterSpec]) -> Re
             e.start_ms, a.start_ms, e.end_ms, a.end_ms);
     }
     if mismatch.is_some() {
-        return Err(crate::errors::AppError::InvalidInput(
+        return Err(crate::errors::MediaError::InvalidInput(
             "Final output did not preserve the accepted chapter names and positions.".into(),
         ));
     }

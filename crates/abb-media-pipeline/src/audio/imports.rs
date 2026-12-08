@@ -8,7 +8,7 @@ use super::extensions::{audio_format_for_path, SUPPORTED_AUDIO_FORMATS};
 use super::path_validation::{
     validate_input_audio_path, validate_input_directory_path, validate_input_pdf_path,
 };
-use crate::errors::{sanitize_path_for_display, AppError};
+use crate::errors::{sanitize_path_for_display, MediaError};
 use crate::natural_order::natural_cmp;
 use crate::output_artifact::SupplementalProcessingAsset;
 
@@ -38,7 +38,7 @@ pub struct SkippedImportPath {
 }
 
 impl SkippedImportPath {
-    pub fn new(path: &Path, error: &AppError) -> Self {
+    pub fn new(path: &Path, error: &MediaError) -> Self {
         Self {
             path: path.display().to_string(),
             reason: error.to_string(),
@@ -50,11 +50,11 @@ impl SkippedImportPath {
 pub struct ImportDiscovery {
     pub paths: Vec<PathBuf>,
     pub companions: HashMap<PathBuf, Vec<SupplementalProcessingAsset>>,
-    pub skipped: Vec<(PathBuf, AppError)>,
+    pub skipped: Vec<(PathBuf, MediaError)>,
 }
 
 impl ImportDiscovery {
-    fn skip(&mut self, path: &Path, error: AppError) {
+    fn skip(&mut self, path: &Path, error: MediaError) {
         log::warn!(
             "Skipping local audio import path '{}': {}",
             sanitize_path_for_display(path),
@@ -138,7 +138,7 @@ fn discover_input_path(path: &Path, walk: &mut DiscoveryWalk) {
         Err(error) => {
             return walk.discovery.skip(
                 path,
-                AppError::FileValidation(format!("Cannot read it: {error}")),
+                MediaError::FileValidation(format!("Cannot read it: {error}")),
             )
         }
     };
@@ -146,7 +146,7 @@ fn discover_input_path(path: &Path, walk: &mut DiscoveryWalk) {
     if file_type.is_symlink() {
         return walk.discovery.skip(
             path,
-            AppError::InvalidInput(
+            MediaError::InvalidInput(
                 "Symlinks are not supported for audio import. Please use the original path."
                     .to_string(),
             ),
@@ -171,7 +171,7 @@ fn discover_input_path(path: &Path, walk: &mut DiscoveryWalk) {
 
     walk.discovery.skip(
         path,
-        AppError::FileValidation("It is not a file or folder.".to_string()),
+        MediaError::FileValidation("It is not a file or folder.".to_string()),
     );
 }
 
@@ -196,7 +196,7 @@ fn discover_directory(path: &Path, walk: &mut DiscoveryWalk) -> Option<ScopedDir
             Err(error) => {
                 walk.discovery.skip(
                     &directory,
-                    AppError::FileValidation(format!("Cannot read the folder: {error}")),
+                    MediaError::FileValidation(format!("Cannot read the folder: {error}")),
                 );
                 continue;
             }
@@ -205,7 +205,7 @@ fn discover_directory(path: &Path, walk: &mut DiscoveryWalk) -> Option<ScopedDir
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) => {
-                    walk.discovery.skip(&directory, AppError::Io(error));
+                    walk.discovery.skip(&directory, MediaError::Io(error));
                     continue;
                 }
             };
@@ -213,7 +213,7 @@ fn discover_directory(path: &Path, walk: &mut DiscoveryWalk) -> Option<ScopedDir
             let file_type = match entry.file_type() {
                 Ok(file_type) => file_type,
                 Err(error) => {
-                    walk.discovery.skip(&path, AppError::Io(error));
+                    walk.discovery.skip(&path, MediaError::Io(error));
                     continue;
                 }
             };

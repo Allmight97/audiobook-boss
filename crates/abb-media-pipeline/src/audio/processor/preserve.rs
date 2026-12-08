@@ -1,7 +1,7 @@
 use super::workspace::Workspace;
 use super::AudioRunOutcome;
 use crate::audio::{AudioFile, FileListInfo};
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use crate::execution::ProcessingContext;
 use crate::metadata::{AudiobookMetadata, CoverArtPassthroughPolicy, MetadataIntentPatch};
 use std::io::{Read, Write};
@@ -66,8 +66,8 @@ pub(super) fn execute(
     })
 }
 
-fn missing_source_identity() -> AppError {
-    AppError::InvalidInput(
+fn missing_source_identity() -> MediaError {
+    MediaError::InvalidInput(
         "Preserve audio requires inspected source identity. Remove and import it again."
             .to_string(),
     )
@@ -75,11 +75,11 @@ fn missing_source_identity() -> AppError {
 
 fn check_single_source(file_info: &FileListInfo) -> Result<()> {
     let file = file_info.files.first().ok_or_else(|| {
-        AppError::InvalidInput("Preserve audio requires one inspected input.".to_string())
+        MediaError::InvalidInput("Preserve audio requires one inspected input.".to_string())
     })?;
     crate::audio::validate_preservation_source(file)?;
     if file_info.files.len() != 1 {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "Preserve audio cannot merge multiple inputs.".to_string(),
         ));
     }
@@ -104,7 +104,7 @@ fn stage_copies(
             .source_fingerprint
             .as_str();
         let folder = workspace.dir().join(format!("source-{index}"));
-        std::fs::create_dir_all(&folder).map_err(AppError::Io)?;
+        std::fs::create_dir_all(&folder).map_err(MediaError::Io)?;
         let path = folder.join(file.path.file_name().unwrap_or_default());
         copy_with_cancellation(
             &file.path,
@@ -131,14 +131,14 @@ fn patch_staged_copy(
         .as_ref()
         .ok_or_else(missing_source_identity)?;
     if context.is_cancelled() {
-        return Err(AppError::cancelled());
+        return Err(MediaError::cancelled());
     }
     let target_extension = context
         .output
         .final_path()
         .extension()
         .and_then(|ext| ext.to_str())
-        .ok_or_else(|| AppError::InvalidInput("Output extension is missing.".into()))?;
+        .ok_or_else(|| MediaError::InvalidInput("Output extension is missing.".into()))?;
     crate::metadata::remux_preserved_audio_container(
         &copy.path,
         target_extension,
@@ -152,7 +152,7 @@ fn patch_staged_copy(
     }
     crate::metadata::verify_chapters(&copy.path, &accepted.chapters)?;
     if context.is_cancelled() {
-        return Err(AppError::cancelled());
+        return Err(MediaError::cancelled());
     }
     Ok(copy.path.clone())
 }
@@ -175,7 +175,7 @@ pub(super) fn copy_with_cancellation(
     let mut buffer = vec![0_u8; 1024 * 1024];
     loop {
         if context.is_cancelled() {
-            return Err(AppError::cancelled());
+            return Err(MediaError::cancelled());
         }
         let count = input.read(&mut buffer)?;
         if count == 0 {
@@ -196,7 +196,7 @@ pub(super) fn copy_with_cancellation(
         }
     }
     if copied_bytes != total_bytes {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "Audio changed since inspection. Remove and import it again.".to_string(),
         ));
     }

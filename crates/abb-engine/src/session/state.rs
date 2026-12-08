@@ -13,7 +13,7 @@ use super::staged::StagedSources;
 use super::submission::SubmissionStatus;
 use super::tag_cache::TagCache;
 use super::working_set::{SelectionSnapshot, TitlesSnapshot, WorkingSet};
-use abb_media_pipeline::errors::AppErrorEnvelope;
+use crate::AppErrorEnvelope;
 use abb_media_pipeline::metadata::{AudiobookMetadata, MetadataIntentPatch};
 
 mod bound_form;

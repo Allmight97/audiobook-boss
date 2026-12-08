@@ -92,7 +92,7 @@ impl<'a> Stage<'a> {
                 started.elapsed().as_millis(),
                 file_state(path)
             ),
-            Err(crate::errors::AppError::Cancellation(_)) => log::info!(
+            Err(crate::errors::MediaError::Cancellation(_)) => log::info!(
                 "media_stage stage={name} status=cancelled artifact={artifact} elapsed_ms={} {}{extra}",
                 started.elapsed().as_millis(),
                 file_state(path)

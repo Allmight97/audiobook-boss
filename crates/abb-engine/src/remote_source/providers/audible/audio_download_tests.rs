@@ -326,3 +326,43 @@ fn retry_reasons_log_and_report_under_their_old_names() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_failed_first_connect_is_retried_and_succeeds() {
+    let stub = start_stub(vec![Serve::Close, Serve::Full]).await;
+    let root = tempfile::TempDir::new().expect("temp root");
+    let target = root.path().join("book.aaxc");
+
+    let bytes = download_to_path_with_client(
+        &stub.client,
+        &stub.url,
+        &target,
+        Duration::ZERO,
+        LOG,
+        &mut |_| {},
+        &|| false,
+    )
+    .await
+    .expect("second attempt succeeds");
+
+    assert_eq!(bytes, BODY_LEN as u64);
+    assert_eq!(stub.range_starts(), [0, 0]);
+    assert_eq!(std::fs::read(&target).expect("downloaded"), body());
+}
+
+#[tokio::test]
+async fn cancelling_during_retry_backoff_exits_promptly() {
+    let cancelled = AtomicBool::new(false);
+    let is_cancelled = || cancelled.load(Ordering::SeqCst);
+    let started = std::time::Instant::now();
+    let (result, ()) = tokio::join!(
+        sleep_interruptible(Duration::from_secs(10), &is_cancelled),
+        async {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            cancelled.store(true, Ordering::SeqCst);
+        }
+    );
+
+    assert!(matches!(result, Err(AppError::Cancellation(_))));
+    assert!(started.elapsed() < Duration::from_secs(1));
+}

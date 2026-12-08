@@ -10,7 +10,7 @@ use super::ilst::{
     TV_SHOW_SORT_ATOM, YEAR_ATOM,
 };
 use super::writer;
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use crate::metadata::cover_art::detect_cover_art_format;
 use crate::metadata::cover_art::format::CoverFormat;
 use crate::metadata::field_schema::{text_keys, ITUNES_MEAN};
@@ -39,7 +39,7 @@ impl ScanBudget {
 
     fn consume_atom(&mut self) -> Result<()> {
         if self.atoms_remaining == 0 {
-            return Err(AppError::ImageProcessing(format!(
+            return Err(MediaError::ImageProcessing(format!(
                 "MP4 cover scan exceeded the {MAX_SCANNED_ATOMS}-atom traversal limit"
             )));
         }
@@ -50,11 +50,11 @@ impl ScanBudget {
 
 pub(crate) fn looks_like_mp4_family_file(path: &Path) -> Result<bool> {
     let mut file = File::open(path).map_err(|error| {
-        AppError::General(format!("Failed to open file for MP4 probe: {error}"))
+        MediaError::General(format!("Failed to open file for MP4 probe: {error}"))
     })?;
     let file_len = file
         .seek(SeekFrom::End(0))
-        .map_err(|error| AppError::General(format!("Failed to inspect MP4 probe: {error}")))?;
+        .map_err(|error| MediaError::General(format!("Failed to inspect MP4 probe: {error}")))?;
     scan_top_level_prefix(&mut file, file_len)
 }
 
@@ -63,13 +63,13 @@ pub(crate) fn read_bounded_cover_art(
     max_image_bytes: usize,
 ) -> Result<Option<Vec<u8>>> {
     let mut file = File::open(path).map_err(|error| {
-        AppError::General(format!("Failed to open MP4 for cover read: {error}"))
+        MediaError::General(format!("Failed to open MP4 for cover read: {error}"))
     })?;
     let file_len = file
         .seek(SeekFrom::End(0))
-        .map_err(|error| AppError::General(format!("Failed to seek MP4: {error}")))?;
+        .map_err(|error| MediaError::General(format!("Failed to seek MP4: {error}")))?;
     file.seek(SeekFrom::Start(0))
-        .map_err(|error| AppError::General(format!("Failed to seek MP4: {error}")))?;
+        .map_err(|error| MediaError::General(format!("Failed to seek MP4: {error}")))?;
     let mut offset = 0u64;
     let mut budget = ScanBudget::new();
     while offset + 8 <= file_len {
@@ -95,7 +95,7 @@ pub(crate) fn read_bounded_cover_art(
         }
         offset = offset.saturating_add(head.size);
         file.seek(SeekFrom::Start(offset))
-            .map_err(|error| AppError::General(format!("Failed to seek MP4: {error}")))?;
+            .map_err(|error| MediaError::General(format!("Failed to seek MP4: {error}")))?;
     }
     Ok(None)
 }
@@ -277,10 +277,11 @@ fn set_position(
 ) -> Result<()> {
     let total = total.unwrap_or(0);
     let num16 = u16::try_from(number).map_err(|_| {
-        AppError::InvalidInput(format!("MP4 position value {number} exceeds 65535"))
+        MediaError::InvalidInput(format!("MP4 position value {number} exceeds 65535"))
     })?;
-    let tot16 = u16::try_from(total)
-        .map_err(|_| AppError::InvalidInput(format!("MP4 position total {total} exceeds 65535")))?;
+    let tot16 = u16::try_from(total).map_err(|_| {
+        MediaError::InvalidInput(format!("MP4 position total {total} exceeds 65535"))
+    })?;
     match field {
         PositionField::Track => tag.set_track(num16, tot16),
         PositionField::Disk => tag.set_disc(num16, tot16),
@@ -326,9 +327,9 @@ fn read_freeform_string(tag: &Mp4Tag, field: TextField) -> Option<String> {
 fn read_head_for_cover(file: &mut File, offset: u64, file_len: u64) -> Result<BoxHeader> {
     let mut fixed = [0u8; 8];
     file.read_exact(&mut fixed)
-        .map_err(|error| AppError::General(format!("Failed to read MP4 atom size: {error}")))?;
+        .map_err(|error| MediaError::General(format!("Failed to read MP4 atom size: {error}")))?;
     file.seek(SeekFrom::Start(offset))
-        .map_err(|error| AppError::General(format!("Failed to seek MP4: {error}")))?;
+        .map_err(|error| MediaError::General(format!("Failed to seek MP4: {error}")))?;
     read_box_header(file, offset, file_len)
 }
 
@@ -341,7 +342,7 @@ fn scan_container_for_covr(
     budget: &mut ScanBudget,
 ) -> Result<Option<Vec<u8>>> {
     if depth > MAX_CONTAINER_DEPTH {
-        return Err(AppError::ImageProcessing(format!(
+        return Err(MediaError::ImageProcessing(format!(
             "MP4 cover scan exceeded the {MAX_CONTAINER_DEPTH}-level container depth limit"
         )));
     }
@@ -349,7 +350,7 @@ fn scan_container_for_covr(
     while parsed + 8 <= content_len {
         budget.consume_atom()?;
         file.seek(SeekFrom::Start(start + parsed))
-            .map_err(|error| AppError::General(format!("Failed to seek MP4: {error}")))?;
+            .map_err(|error| MediaError::General(format!("Failed to seek MP4: {error}")))?;
         let head = read_box_header(file, start + parsed, start + content_len)?;
         if head.size < head.header_len || parsed.saturating_add(head.size) > content_len {
             break;
@@ -392,9 +393,9 @@ fn read_meta_skip_from_file(file: &mut File, child_start: u64, content_len: u64)
     let mut probe = vec![0u8; probe_len];
     if probe_len > 0 {
         file.seek(SeekFrom::Start(child_start))
-            .map_err(|error| AppError::General(format!("Failed to seek meta box: {error}")))?;
+            .map_err(|error| MediaError::General(format!("Failed to seek meta box: {error}")))?;
         file.read_exact(&mut probe)
-            .map_err(|error| AppError::General(format!("Failed to probe meta box: {error}")))?;
+            .map_err(|error| MediaError::General(format!("Failed to probe meta box: {error}")))?;
     }
     Ok(meta_header_len_with_total(&probe, content_len) as u64)
 }
@@ -410,7 +411,7 @@ fn read_covr_item_cover(
     while parsed + 8 <= content_len {
         budget.consume_atom()?;
         file.seek(SeekFrom::Start(start + parsed))
-            .map_err(|error| AppError::General(format!("Failed to seek MP4: {error}")))?;
+            .map_err(|error| MediaError::General(format!("Failed to seek MP4: {error}")))?;
         let head = read_box_header(file, start + parsed, start + content_len)?;
         if head.size < head.header_len || parsed.saturating_add(head.size) > content_len {
             break;
@@ -418,15 +419,15 @@ fn read_covr_item_cover(
         if head.fourcc == DATA_ATOM && head.content_len() >= DATA_ATOM_HEADER_BYTES {
             let payload_len = head.content_len() - DATA_ATOM_HEADER_BYTES;
             file.seek(SeekFrom::Start(start + parsed + head.header_len))
-                .map_err(|error| AppError::General(format!("Failed to seek MP4: {error}")))?;
+                .map_err(|error| MediaError::General(format!("Failed to seek MP4: {error}")))?;
             let mut header = [0u8; 8];
             file.read_exact(&mut header).map_err(|error| {
-                AppError::General(format!("Failed to read covr data atom: {error}"))
+                MediaError::General(format!("Failed to read covr data atom: {error}"))
             })?;
             let datatype = u32::from_be_bytes([0, header[1], header[2], header[3]]);
             if header[0] == 0 && matches!(datatype, JPEG_TYPE | PNG_TYPE | BMP_TYPE) {
                 if payload_len > max_image_bytes as u64 {
-                    return Err(AppError::ImageProcessing(format!(
+                    return Err(MediaError::ImageProcessing(format!(
                         "Embedded cover exceeds the {} MiB thumbnail input limit",
                         max_image_bytes / (1024 * 1024)
                     )));
@@ -434,7 +435,7 @@ fn read_covr_item_cover(
                 let mut bytes = vec![0u8; payload_len as usize];
                 if payload_len > 0 {
                     file.read_exact(&mut bytes).map_err(|error| {
-                        AppError::General(format!("Failed to read covr payload: {error}"))
+                        MediaError::General(format!("Failed to read covr payload: {error}"))
                     })?;
                 }
                 if parse_data_atom(&[&header[..], &bytes[..]].concat())?.is_some() {

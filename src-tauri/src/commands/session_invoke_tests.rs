@@ -130,7 +130,8 @@ fn session_and_settings_round_trip_through_the_real_invoke_handler() {
         }),
     )
     .expect_err("a repeated number is refused");
-    assert_eq!(repeated["code"], "invalid_input");
+    assert_eq!(repeated["code"], "stale_intent");
+    assert_eq!(repeated["category"], "conflict");
     assert!(error_message(&repeated).contains("later ones"));
 
     call(

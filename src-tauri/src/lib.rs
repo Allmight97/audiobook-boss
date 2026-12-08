@@ -539,7 +539,7 @@ pub fn run() {
             }
             match start_engine(app) {
                 Ok(engine) => {
-                    opened_files::import_held(app.handle(), &engine);
+                    opened_files::import_on_start(app.handle(), &engine);
                     app.manage(engine)
                 }
                 Err(error @ abb_engine::AppError::AlreadyRunning(_)) => {

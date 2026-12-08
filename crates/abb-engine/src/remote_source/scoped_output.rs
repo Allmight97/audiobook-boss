@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 
 #[derive(Debug)]
 pub(crate) struct StagedTempFile {

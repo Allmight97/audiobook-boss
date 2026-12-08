@@ -147,9 +147,8 @@ async fn an_acquisition_auth_rejection_persists_needs_auth_in_the_vault() {
 #[tokio::test]
 async fn a_failed_vault_write_on_acquisition_auth_rejection_adds_a_diagnostic() {
     let root = TempDir::new().expect("temp root");
-    let vault = crate::remote_source::test_support::MemoryVault::default().failing_writes(|| {
-        abb_media_pipeline::errors::AppError::ResourceCleanup("keychain locked".to_string())
-    });
+    let vault = crate::remote_source::test_support::MemoryVault::default()
+        .failing_writes(|| crate::AppError::SecureStorage("keychain locked".to_string()));
     let auth = crate::remote_source::providers::audible::tests::fixture_auth();
     vault.seed(
         "audible.us.auth",
@@ -178,9 +177,8 @@ async fn a_failed_vault_write_on_acquisition_auth_rejection_adds_a_diagnostic() 
 #[tokio::test]
 async fn a_locked_keychain_during_acquisition_does_not_reject_a_connected_account() {
     let root = TempDir::new().expect("temp root");
-    let vault = crate::remote_source::test_support::MemoryVault::default().failing_reads(|| {
-        abb_media_pipeline::errors::AppError::ResourceCleanup("keychain locked".to_string())
-    });
+    let vault = crate::remote_source::test_support::MemoryVault::default()
+        .failing_reads(|| crate::AppError::SecureStorage("keychain locked".to_string()));
     let auth = crate::remote_source::providers::audible::tests::fixture_auth();
     vault.seed(
         "audible.us.auth",

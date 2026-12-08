@@ -3,7 +3,7 @@ use crate::audio::settings_encoder::{
     EncoderSettings, EncoderType, AUTO_ENCODER,
 };
 use crate::audio::AudioFile;
-use crate::errors::{sanitize_path_for_display, AppError, Result};
+use crate::errors::{sanitize_path_for_display, MediaError, Result};
 
 pub(in crate::audio) fn resolve_output_channels(
     requested: ChannelConfig,
@@ -21,20 +21,20 @@ pub(in crate::audio) fn resolve_output_channels(
             }
             Some(2) => resolved = Some(ChannelConfig::Stereo),
             Some(channels) if channels > 2 => {
-                return Err(AppError::InvalidInput(format!(
+                return Err(MediaError::InvalidInput(format!(
                     "'{}' has {channels} audio channels. Choose Mono or Stereo to downmix multichannel audio.",
                     sanitize_path_for_display(&file.path)
                 )));
             }
             _ => {
-                return Err(AppError::InvalidInput(format!(
+                return Err(MediaError::InvalidInput(format!(
                     "Could not determine audio channels for '{}'. Choose Mono or Stereo explicitly.",
                     sanitize_path_for_display(&file.path)
                 )));
             }
         }
     }
-    resolved.ok_or_else(|| AppError::InvalidInput("No valid audio files to process.".into()))
+    resolved.ok_or_else(|| MediaError::InvalidInput("No valid audio files to process.".into()))
 }
 
 pub(in crate::audio) fn resolve_linked_encoder(settings: &EncoderSettings) -> Result<EncoderType> {

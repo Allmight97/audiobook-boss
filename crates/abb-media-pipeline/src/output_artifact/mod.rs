@@ -13,7 +13,7 @@ mod contract_tests;
 #[cfg(test)]
 mod plan_table_tests;
 
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use abb_metadata_core::NamingMetadata;
 use std::path::{Path, PathBuf};
 
@@ -39,14 +39,14 @@ pub use types::{
 };
 pub use types::{OutputVerdict, ResolvedOutputPlan};
 
-impl From<abb_output_artifact_core::OutputArtifactCoreError> for AppError {
+impl From<abb_output_artifact_core::OutputArtifactCoreError> for MediaError {
     fn from(error: abb_output_artifact_core::OutputArtifactCoreError) -> Self {
         match error {
             abb_output_artifact_core::OutputArtifactCoreError::InvalidInput(message) => {
-                AppError::InvalidInput(message)
+                MediaError::InvalidInput(message)
             }
             abb_output_artifact_core::OutputArtifactCoreError::FileValidation(message) => {
-                AppError::FileValidation(message)
+                MediaError::FileValidation(message)
             }
         }
     }

@@ -2,7 +2,7 @@ mod permit;
 mod registered;
 mod types;
 
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -115,7 +115,7 @@ impl JobRegistry {
                     ordered_results[index] = Some(outcome);
                 }
                 Err(join_error) => {
-                    let error = AppError::General(format!("Batch task join error: {join_error}"));
+                    let error = MediaError::General(format!("Batch task join error: {join_error}"));
                     let task_id = join_error.id();
                     let index = task_indices
                         .remove(&task_id)
@@ -272,7 +272,7 @@ impl JobRegistry {
         let effective = Self::normalize_max(max);
         let mut admission = self.admission();
         if admission.locked() {
-            return Err(AppError::InvalidInput(
+            return Err(MediaError::InvalidInput(
                 "Cannot change max concurrency while jobs are active".to_string(),
             ));
         }

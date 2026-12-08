@@ -23,13 +23,22 @@ export async function createAppRuntime(
 		const metadata = createMetadataOwner({ link, capability: capabilities.metadata });
 		const encoding = createEncodingOwner({ link });
 		const output = createOutputOwner({ link });
-		const lookup = createMetadataLookupOwner({ link });
+		const lookup = createMetadataLookupOwner({
+			link,
+			beforeOpen: () => metadata.flushPendingEdits(),
+		});
 		const remoteSource = createRemoteSourceOwner({
 			link,
 			...capabilities.remoteSource,
 			appliedReset: settings.appliedReset,
 		});
-		const processing = createProcessingOwner({ link });
+		const processing = createProcessingOwner({
+			link,
+			beforeRun: async () => {
+				await metadata.flushPendingEdits();
+				await output.commitNamingTemplate();
+			},
+		});
 		const workOperations = createWorkOperationsOwner({ link });
 		const settingsDialogOpen = createMemo(() => settings.dialog().isOpen);
 		createEffect(settingsDialogOpen, (open) => {

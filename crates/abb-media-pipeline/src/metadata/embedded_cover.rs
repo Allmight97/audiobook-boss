@@ -1,6 +1,6 @@
 use super::cover_choice::CoverChoice;
 use super::thumbnail::THUMBNAIL_MAX_ENCODED_BYTES;
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -12,11 +12,11 @@ const MAX_PICTURE_FRAME_BYTES: u64 =
 
 pub(super) fn read_bounded_non_mp4_cover_art(path: &Path) -> Result<Option<Vec<u8>>> {
     let mut file = File::open(path).map_err(|error| {
-        AppError::General(format!("Failed to open audio file for cover read: {error}"))
+        MediaError::General(format!("Failed to open audio file for cover read: {error}"))
     })?;
     let file_len = file
         .metadata()
-        .map_err(|error| AppError::General(format!("Failed to inspect audio file: {error}")))?
+        .map_err(|error| MediaError::General(format!("Failed to inspect audio file: {error}")))?
         .len();
     if file_len < 3 {
         return Ok(None);
@@ -25,7 +25,9 @@ pub(super) fn read_bounded_non_mp4_cover_art(path: &Path) -> Result<Option<Vec<u
     let mut prefix = [0u8; 12];
     let prefix_len = usize::try_from(file_len.min(prefix.len() as u64)).unwrap_or(prefix.len());
     file.read_exact(&mut prefix[..prefix_len])
-        .map_err(|error| AppError::General(format!("Failed to probe audio cover tags: {error}")))?;
+        .map_err(|error| {
+            MediaError::General(format!("Failed to probe audio cover tags: {error}"))
+        })?;
 
     if prefix.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
         return super::matroska_cover::read(&mut file, file_len);
@@ -518,14 +520,15 @@ pub(super) fn read_exact_at(
     if end > bound {
         return Err(cover_error("Embedded-cover metadata is truncated"));
     }
-    file.seek(SeekFrom::Start(offset))
-        .map_err(|error| AppError::General(format!("Failed to seek audio cover tags: {error}")))?;
+    file.seek(SeekFrom::Start(offset)).map_err(|error| {
+        MediaError::General(format!("Failed to seek audio cover tags: {error}"))
+    })?;
     file.read_exact(bytes)
-        .map_err(|error| AppError::General(format!("Failed to read audio cover tags: {error}")))
+        .map_err(|error| MediaError::General(format!("Failed to read audio cover tags: {error}")))
 }
 
-pub(super) fn cover_error(message: impl Into<String>) -> AppError {
-    AppError::ImageProcessing(message.into())
+pub(super) fn cover_error(message: impl Into<String>) -> MediaError {
+    MediaError::ImageProcessing(message.into())
 }
 
 #[cfg(test)]

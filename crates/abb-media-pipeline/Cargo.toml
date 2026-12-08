@@ -33,7 +33,7 @@ rustix = { version = "1.1.6", features = ["fs"] }
 keepawake = "0.6.1"
 
 [features]
-default = []
+default = ["bundled-ffmpeg"]
 bundled-ffmpeg = ["abb-ffmpeg/bundled-ffmpeg"]
 
 [dev-dependencies]

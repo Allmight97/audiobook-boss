@@ -14,7 +14,7 @@ permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.event_name) }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -200,19 +200,19 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - if: github.event_name == 'pull_request'
+      - if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           if [[ ! "$BASE" =~ ^[0-9a-fA-F]{40}$ ]]; then
-            printf 'file-size ratchet: pull request base is not a commit sha\n' >&2
+            printf 'file-size ratchet: base is not a commit sha\n' >&2
             exit 1
           fi
           git cat-file -e "$BASE^{commit}" || git fetch --no-tags origin "$BASE"
           git cat-file -e "$BASE^{commit}"
       - run: bash scripts/setup.sh frontend
       - env:
-          ABB_FILE_SIZE_BASE: ${{ github.event.pull_request.base.sha || '' }}
+          ABB_FILE_SIZE_BASE: ${{ github.event.pull_request.base.sha || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
         run: bash scripts/verify.sh tooling
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()

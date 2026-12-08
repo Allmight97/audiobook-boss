@@ -84,6 +84,7 @@ describe('workflows recorded from the real engine', () => {
 
 		runtime.metadata.setFieldValue({ field: 'genre', value: '' });
 		expect(form(runtime).fields['meta-genre'].dirty).toBe(true);
+		void runtime.metadata.commitField('genre');
 		runtime.metadata.setFieldAction({ field: 'author', action: 'blank' });
 		runtime.input.clearSelection();
 

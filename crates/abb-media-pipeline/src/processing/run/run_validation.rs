@@ -24,7 +24,7 @@ pub(super) fn inspect_and_validate_external_processing_contract(
         .len()
         != input_paths.len()
     {
-        return Err(crate::errors::AppError::InvalidInput(
+        return Err(crate::errors::MediaError::InvalidInput(
             "An audio source can belong to only one output title.".into(),
         ));
     }

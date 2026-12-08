@@ -55,8 +55,9 @@ describe('metadata workbench shell', () => {
 		title.focus();
 		await userEvent.clear(title);
 		await userEvent.type(title, 'Edited');
+		const baseRespond = engine.respond;
 		engine.respond = (intent) => {
-			if (intent.kind !== 'save') return undefined;
+			if (intent.kind !== 'save') return baseRespond?.(intent);
 			engine.status({
 				kind: 'saveComplete',
 				succeeded: 1,

@@ -33,6 +33,7 @@ mod cover_service;
 mod cover_source;
 mod engine;
 mod engine_tasks;
+pub mod errors;
 mod host;
 pub mod metadata_lookup;
 mod metadata_save;
@@ -48,10 +49,9 @@ pub mod session;
 pub mod work_runtime;
 
 pub use abb_media_pipeline::diagnostics::media_build_identity;
-pub use abb_media_pipeline::errors::{
-    AppError, AppErrorCategory, AppErrorCode, AppErrorEnvelope, Result,
-};
+pub use abb_media_pipeline::errors::{AppErrorCategory, AppErrorCode, AppErrorEnvelope};
 pub use engine::{Engine, EngineConfig, QuitConsent, RunningWork, ShutdownOutcome};
+pub use errors::{AppError, Result};
 pub use host::{DiscardEvents, EngineEvent, EventSink};
 pub use quit_press::QuitPress;
 

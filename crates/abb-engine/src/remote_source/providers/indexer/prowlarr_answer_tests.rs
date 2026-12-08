@@ -39,8 +39,12 @@ async fn an_answer_that_cannot_be_read_shows_a_fixed_line_without_the_address() 
             .expect("an unreadable answer is an outcome");
 
         stub.finished().await;
-        assert!(!outcome.accepted, "{status}");
-        assert_eq!(outcome.unconfirmed, unconfirmed, "{status}");
+        let expected_delivery = if unconfirmed {
+            GrabDelivery::Unconfirmed
+        } else {
+            GrabDelivery::Failed
+        };
+        assert_eq!(outcome.delivery, expected_delivery, "{status}");
         assert_eq!(outcome.message, line, "{status}");
     }
 }

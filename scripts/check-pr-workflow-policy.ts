@@ -241,8 +241,13 @@ function concurrencyFindings(
 	if (UNSTABLE_KEY.test(group)) {
 		problems.push('remove the sha or run id so a new push cancels the old run');
 	}
-	if (!cancelsInProgress(concurrency)) {
-		problems.push('set cancel-in-progress: true');
+	const hasPush = 'push' in triggers;
+	if (!cancelsInProgress(concurrency, hasPush)) {
+		problems.push(
+			hasPush
+				? "set cancel-in-progress: ${{ github.event_name == 'pull_request' }} so push and scheduled runs on main are never cancelled"
+				: 'set cancel-in-progress: true',
+		);
 	}
 	if (triggers.workflow_call && !group.includes("'")) {
 		problems.push('add a literal prefix; a reusable workflow inherits the caller github.workflow');
@@ -265,9 +270,13 @@ function concurrencyGroup(concurrency: unknown): string {
 	return typeof group === 'string' ? group : '';
 }
 
-function cancelsInProgress(concurrency: unknown): boolean {
+function cancelsInProgress(concurrency: unknown, hasPush: boolean): boolean {
 	if (!concurrency || typeof concurrency !== 'object') return false;
-	return (concurrency as { 'cancel-in-progress'?: unknown })['cancel-in-progress'] === true;
+	const value = (concurrency as { 'cancel-in-progress'?: unknown })['cancel-in-progress'];
+	if (hasPush) {
+		return value === "${{ github.event_name == 'pull_request' }}";
+	}
+	return value === true;
 }
 
 function jobFindings(

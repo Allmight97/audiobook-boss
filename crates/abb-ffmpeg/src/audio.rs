@@ -281,6 +281,20 @@ impl AudioFrame {
         Ok(unsafe { slice::from_raw_parts_mut(ptr.cast(), samples) })
     }
 
+    pub fn packed_f32(&self) -> Result<&[f32]> {
+        let ptr = self.plane_ptr_for(0, SampleFormat::F32)?;
+        let len = self.samples() * usize::from(self.channels());
+        // SAFETY: FFmpeg aligns and sizes packed f32 buffers for `samples() * channels()` values.
+        Ok(unsafe { slice::from_raw_parts(ptr.cast(), len) })
+    }
+
+    pub fn packed_f32_mut(&mut self) -> Result<&mut [f32]> {
+        let ptr = self.plane_ptr_for(0, SampleFormat::F32)?;
+        let len = self.samples() * usize::from(self.channels());
+        // SAFETY: as in `packed_f32`; `&mut self` makes the borrow exclusive.
+        Ok(unsafe { slice::from_raw_parts_mut(ptr.cast(), len) })
+    }
+
     pub fn packed_bytes(&self) -> Result<&[u8]> {
         if self.planes() != 1 || self.format().is_planar() {
             return Err(Error::WrongFrameShape);

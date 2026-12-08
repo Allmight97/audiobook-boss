@@ -1,5 +1,5 @@
 use super::{parse_cue, validate_chapters, ChapterSpec, CueInterpretation};
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use abb_metadata_core::normalize_embedded_chapters;
 use std::io::Read;
 use std::path::Path;
@@ -68,7 +68,7 @@ pub fn source_fingerprint_from_metadata(stat: &std::fs::Metadata) -> Result<Stri
     let modified = stat
         .modified()?
         .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| AppError::InvalidInput("Audio modification time is invalid".into()))?;
+        .map_err(|_| MediaError::InvalidInput("Audio modification time is invalid".into()))?;
     Ok(format!("{}:{}", stat.len(), modified.as_nanos()))
 }
 
@@ -79,7 +79,7 @@ pub fn source_fingerprint(path: &Path) -> Result<String> {
 
 pub fn validate_source_fingerprint(stat: &std::fs::Metadata, expected: &str) -> Result<()> {
     if source_fingerprint_from_metadata(stat)? != expected {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "Audio changed since inspection. Remove and import it again.".into(),
         ));
     }
@@ -106,7 +106,7 @@ pub fn inspect_chapter_source(
     }
     let parent = path
         .parent()
-        .ok_or_else(|| AppError::InvalidInput("Audio has no parent directory".into()))?;
+        .ok_or_else(|| MediaError::InvalidInput("Audio has no parent directory".into()))?;
     let mut matches = Vec::new();
     for entry in std::fs::read_dir(parent)? {
         let candidate = entry?.path();
@@ -159,31 +159,31 @@ pub fn inspect_chapter_source(
 
 fn read_cue(path: &Path, parent: &Path, duration_ms: i64) -> Result<super::CueSheet> {
     if path.canonicalize()?.parent() != Some(parent) {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "CUE sidecar must remain in the audio directory".into(),
         ));
     }
     if !std::fs::metadata(path)?.is_file() {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "CUE sidecar is not a regular file".into(),
         ));
     }
     let file = std::fs::File::open(path)?;
     if !file.metadata()?.is_file() {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "CUE sidecar is not a regular file".into(),
         ));
     }
     let mut text = String::new();
     file.take(1_048_577).read_to_string(&mut text).map_err(|error| {
         if error.kind() == std::io::ErrorKind::InvalidData {
-            AppError::InvalidInput("CUE text must be UTF-8. Save the sidecar as UTF-8 and import the MP3 again, or ignore CUE.".into())
+            MediaError::InvalidInput("CUE text must be UTF-8. Save the sidecar as UTF-8 and import the MP3 again, or ignore CUE.".into())
         } else {
             error.into()
         }
     })?;
     if text.len() > 1_048_576 {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "CUE exceeds the 1 MiB text limit".into(),
         ));
     }
@@ -192,7 +192,7 @@ fn read_cue(path: &Path, parent: &Path, duration_ms: i64) -> Result<super::CueSh
 
 pub fn validate_chapter_plan(path: &Path, duration_ms: i64, plan: &ChapterPlan) -> Result<()> {
     if source_fingerprint(path)? != plan.source_fingerprint {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "Audio changed since chapter inspection. Remove and import it again.".into(),
         ));
     }

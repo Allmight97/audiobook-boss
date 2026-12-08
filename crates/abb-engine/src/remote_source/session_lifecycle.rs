@@ -13,7 +13,7 @@ use crate::host::{EngineEvent, Host};
 use crate::remote_source::scoped_output::purge_with_retries;
 use crate::remote_source::staging::RemoteSourceStaging;
 use crate::remote_source::types;
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 
 use super::job_state::{AcquisitionOutcome, Registered};
 use super::{RemoteProviderId, RemoteSourceRuntime};
@@ -330,13 +330,26 @@ impl RemoteAcquisitionLifecycle {
             return;
         };
         let result = handoff(job).await;
-        let updated = self
+        let (updated, purge_after) = self
             .jobs
             .lock()
             .ok()
-            .and_then(|mut jobs| jobs.get_mut(job_id)?.handoff_done(result).then_some(()));
-        if updated.is_some() {
+            .and_then(|mut jobs| {
+                let job = jobs.get_mut(job_id)?;
+                let done = job.handoff_done(result);
+                Some((done, done && job.purge_pending()))
+            })
+            .unwrap_or((false, false));
+        if updated {
             self.publish(job_id);
+        }
+        if purge_after {
+            if let Ok(mut jobs) = self.jobs.lock() {
+                jobs.remove(job_id);
+            }
+            if let Ok(mut sent) = self.progress_sent.lock() {
+                sent.remove(job_id);
+            }
         }
     }
 
@@ -462,8 +475,12 @@ impl RemoteAcquisitionLifecycle {
         self.abort_acquisition_task(job_id);
         self.staging.purge_session(job_id)?;
         if let Ok(mut jobs) = self.jobs.lock() {
-            if jobs.get(job_id).is_some_and(|job| !job.awaits_handoff()) {
-                jobs.remove(job_id);
+            if let Some(job) = jobs.get_mut(job_id) {
+                if job.awaits_handoff() {
+                    job.request_purge();
+                } else {
+                    jobs.remove(job_id);
+                }
             }
         }
         if let Ok(mut sent) = self.progress_sent.lock() {

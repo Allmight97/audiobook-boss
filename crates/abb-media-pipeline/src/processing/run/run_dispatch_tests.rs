@@ -1,5 +1,5 @@
 use super::report_stopped_titles;
-use crate::errors::AppError;
+use crate::errors::MediaError;
 use crate::processing::{
     EventStage, ProcessResultEntry, ProcessResultStatus, ProgressEvent, ProgressEventListener,
 };
@@ -28,7 +28,7 @@ fn a_title_task_that_stopped_is_reported_failed_once_and_reported_titles_are_not
     let results = report_stopped_titles(
         vec![
             Ok(reported),
-            Err(AppError::General(
+            Err(MediaError::General(
                 "Batch task join error: panicked".to_string(),
             )),
         ],

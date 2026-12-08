@@ -24,19 +24,32 @@ pub(crate) fn handle<R: tauri::Runtime>(
     });
 }
 
+fn content_type(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        "image/jpeg"
+    }
+}
+
 fn response(answer: abb_engine::Result<Option<Arc<[u8]>>>) -> Response<Vec<u8>> {
     let builder = Response::builder().header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     let (builder, body) = match answer {
-        Ok(Some(bytes)) => (
-            builder
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, "image/jpeg")
-                .header(
-                    header::CACHE_CONTROL,
-                    "private, max-age=31536000, immutable",
-                ),
-            bytes.to_vec(),
-        ),
+        Ok(Some(bytes)) => {
+            let mime = content_type(&bytes);
+            (
+                builder
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, mime)
+                    .header(
+                        header::CACHE_CONTROL,
+                        "private, max-age=31536000, immutable",
+                    ),
+                bytes.to_vec(),
+            )
+        }
         Ok(None) => (not_cached(builder, StatusCode::NOT_FOUND), Vec::new()),
         Err(error) => {
             let status = if AppErrorEnvelope::from(&error).category == AppErrorCategory::Validation

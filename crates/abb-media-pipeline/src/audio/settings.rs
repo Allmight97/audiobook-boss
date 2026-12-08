@@ -1,5 +1,5 @@
 use super::{AudiobookFormat, EncoderType, FaacProfile, SampleRateConfig};
-use crate::errors::{sanitize_path_for_display, AppError, Result};
+use crate::errors::{sanitize_path_for_display, MediaError, Result};
 use std::path::Path;
 
 const SUPPORTED_SAMPLE_RATES: &[u32] = &[
@@ -16,7 +16,7 @@ pub fn validate_sample_rate_config(config: &SampleRateConfig) -> Result<()> {
 
 fn validate_explicit_sample_rate(sample_rate: u32) -> Result<()> {
     if !SUPPORTED_SAMPLE_RATES.contains(&sample_rate) {
-        return Err(AppError::InvalidInput(format!(
+        return Err(MediaError::InvalidInput(format!(
             "Unsupported sample rate: {sample_rate}. Valid rates: {SUPPORTED_SAMPLE_RATES:?}"
         )));
     }
@@ -44,7 +44,7 @@ pub(crate) fn validate_encoder_sample_rate(
     if let SampleRateConfig::Explicit(rate) = config {
         let supported = encoder_sample_rates(encoder, profile);
         if !supported.contains(rate) {
-            return Err(AppError::InvalidInput(format!(
+            return Err(MediaError::InvalidInput(format!(
                 "{encoder} does not support {rate} Hz. Choose one of {supported:?}."
             )));
         }
@@ -57,13 +57,13 @@ pub fn check_output_directory(dir: &Path, allow_missing: bool) -> Result<()> {
         if allow_missing {
             return Ok(());
         }
-        return Err(AppError::FileValidation(format!(
+        return Err(MediaError::FileValidation(format!(
             "Output directory does not exist: {}",
             sanitize_path_for_display(dir)
         )));
     }
     if !dir.is_dir() {
-        return Err(AppError::FileValidation(format!(
+        return Err(MediaError::FileValidation(format!(
             "Output path is not a directory: {}",
             sanitize_path_for_display(dir)
         )));
@@ -88,7 +88,7 @@ fn probe_output_directory_writable(dir: &Path) -> Result<()> {
             }
             Ok(())
         }
-        Err(e) => Err(AppError::FileValidation(format!(
+        Err(e) => Err(MediaError::FileValidation(format!(
             "Output directory not writable: {e}"
         ))),
     }
@@ -102,10 +102,10 @@ pub fn validate_output_target(path: &Path, format: AudiobookFormat) -> Result<()
     let wanted = format.extension();
     match path.extension().and_then(|value| value.to_str()) {
         Some(extension) if extension.eq_ignore_ascii_case(wanted) => Ok(()),
-        Some(extension) => Err(AppError::InvalidInput(format!(
+        Some(extension) => Err(MediaError::InvalidInput(format!(
             "Output must be .{wanted}, got: .{extension}"
         ))),
-        None => Err(AppError::InvalidInput(format!(
+        None => Err(MediaError::InvalidInput(format!(
             "Output must have the .{wanted} extension"
         ))),
     }

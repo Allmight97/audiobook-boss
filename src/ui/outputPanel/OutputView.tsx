@@ -71,6 +71,7 @@ export function OutputView(): JSX.Element {
 							value={view().namingTemplate}
 							placeholder={CUSTOM_TEMPLATE_PLACEHOLDER}
 							onInput={(event) => editTemplate(event.currentTarget.value)}
+							onBlur={() => void output.commitNamingTemplate()}
 							autocomplete="off"
 							spellcheck={false}
 						/>

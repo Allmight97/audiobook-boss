@@ -3,7 +3,7 @@ use super::types::{
     WorkOperationStatus, WorkOperationsSnapshot, WorkOperationsUpdate, WorkProgressStage,
     OPERATION_LOG_TAIL_CAP,
 };
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 use abb_media_pipeline::processing::ProgressEvent;
 use abb_media_pipeline::processing::{
     OperationKind, OperationResultSummary, ProcessCommandResult, ProcessResultStatus,
@@ -322,6 +322,16 @@ impl WorkRuntimeState {
             })
             .ok()?;
         found.map(|()| snapshot)
+    }
+
+    pub(super) fn unfinished_export_ids(&self) -> Vec<OperationId> {
+        self.operations
+            .values()
+            .filter(|operation| {
+                operation.kind == OperationKind::ProcessingBatch && !operation.is_finished()
+            })
+            .map(|operation| operation.operation_id.clone())
+            .collect()
     }
 
     pub(crate) fn child_job_id(

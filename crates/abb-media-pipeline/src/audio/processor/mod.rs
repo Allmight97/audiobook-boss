@@ -176,7 +176,7 @@ async fn execute_preserved(request: AudioExecutionRequest) -> Result<AudioRunOut
     })
     .await
     .map_err(|error| {
-        crate::errors::AppError::General(format!("audio preservation task failed: {error}"))
+        crate::errors::MediaError::General(format!("audio preservation task failed: {error}"))
     })?
 }
 
@@ -213,7 +213,7 @@ pub async fn execute_audio_engine(request: AudioExecutionRequest) -> Result<Audi
     })
     .await
     .map_err(|join_error| {
-        crate::errors::AppError::General(format!("audio processing task failed: {join_error}"))
+        crate::errors::MediaError::General(format!("audio processing task failed: {join_error}"))
     })?
 }
 

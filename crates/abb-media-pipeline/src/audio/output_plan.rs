@@ -1,5 +1,5 @@
 use super::{AudioFile, EncoderSettings, FileListInfo, SampleRateConfig};
-use crate::errors::{AppError, Result};
+use crate::errors::{MediaError, Result};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
@@ -106,12 +106,12 @@ pub enum AudioPlanField {
 
 #[derive(Debug)]
 pub struct TitleAudioError {
-    pub error: AppError,
+    pub error: MediaError,
     pub field: Option<AudioPlanField>,
 }
 
 impl TitleAudioError {
-    fn on(field: AudioPlanField) -> impl FnOnce(AppError) -> Self {
+    fn on(field: AudioPlanField) -> impl FnOnce(MediaError) -> Self {
         move |error| Self {
             error,
             field: Some(field),
@@ -120,7 +120,7 @@ impl TitleAudioError {
 
     pub fn message(&self) -> String {
         match &self.error {
-            AppError::InvalidInput(message) => message.clone(),
+            MediaError::InvalidInput(message) => message.clone(),
             error => error.to_string(),
         }
     }
@@ -132,33 +132,31 @@ impl std::fmt::Display for TitleAudioError {
     }
 }
 
-impl From<AppError> for TitleAudioError {
-    fn from(error: AppError) -> Self {
+impl From<MediaError> for TitleAudioError {
+    fn from(error: MediaError) -> Self {
         Self { error, field: None }
     }
 }
 
-impl From<TitleAudioError> for AppError {
+impl From<TitleAudioError> for MediaError {
     fn from(error: TitleAudioError) -> Self {
         error.error
     }
 }
 
-pub fn resolve_title_audio(
-    request: &TitleAudioRequest,
+fn source_audio_facts(
     info: &FileListInfo,
-    preview: bool,
-) -> std::result::Result<TitleAudioPlan, TitleAudioError> {
+) -> std::result::Result<(u32, u8, String), TitleAudioError> {
     let first = info
         .files
         .first()
-        .ok_or_else(|| AppError::InvalidInput("This title has no sources.".into()))?;
+        .ok_or_else(|| MediaError::InvalidInput("This title has no sources.".into()))?;
     if info.files.iter().any(|file| !file.is_ready()) {
-        return Err(AppError::InvalidInput("Every title source must be valid.".into()).into());
+        return Err(MediaError::InvalidInput("Every title source must be valid.".into()).into());
     }
     let source_rate = first
         .sample_rate
-        .ok_or_else(|| AppError::InvalidInput("Source sample rate is unknown.".into()))
+        .ok_or_else(|| MediaError::InvalidInput("Source sample rate is unknown.".into()))
         .map_err(TitleAudioError::on(AudioPlanField::SampleRate))?;
     let source_codec = if info
         .files
@@ -172,9 +170,18 @@ pub fn resolve_title_audio(
     } else {
         "mixed audio".into()
     };
+    Ok((source_rate, first.channels.unwrap_or(0) as u8, source_codec))
+}
+
+pub fn resolve_title_audio(
+    request: &TitleAudioRequest,
+    info: &FileListInfo,
+    preview: bool,
+) -> std::result::Result<TitleAudioPlan, TitleAudioError> {
+    let (source_rate, channels, source_codec) = source_audio_facts(info)?;
     let format = request.format();
     if preview && request.intent == AudioIntent::Preserve {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "Previews need encoded audio. Choose encoding settings to preview this title.".into(),
         )
         .into());
@@ -192,7 +199,7 @@ pub fn resolve_title_audio(
                 format,
                 handling: AudioHandling::Preserve,
                 sample_rate: source_rate,
-                channels: first.channels.unwrap_or(0) as u8,
+                channels,
                 source_codec,
                 reason: None,
             });
@@ -200,7 +207,7 @@ pub fn resolve_title_audio(
     }
     if request.intent == AudioIntent::Preserve {
         return Err(
-            AppError::InvalidInput(reason.expect("a rejected copy always has a reason")).into(),
+            MediaError::InvalidInput(reason.expect("a rejected copy always has a reason")).into(),
         );
     }
     encoding_plan(
@@ -241,7 +248,7 @@ fn copy_rejection(request: &TitleAudioRequest, info: &FileListInfo) -> Result<Op
     }
     match super::validate_preserved_title(&info.files) {
         Ok(()) => Ok(None),
-        Err(AppError::InvalidInput(detail)) => Ok(Some(format!(
+        Err(MediaError::InvalidInput(detail)) => Ok(Some(format!(
             "{detail} Choose encoding settings or keep the sources as separate titles."
         ))),
         Err(error) => Err(error),
@@ -265,7 +272,7 @@ fn encoding_plan(
         requested.clone()
     };
     if !format.spec().encoders.contains(&settings.encoder_type) {
-        return Err(AppError::InvalidInput(
+        return Err(MediaError::InvalidInput(
             "The encoder must match the selected output format.".into(),
         )
         .into());

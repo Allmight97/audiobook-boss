@@ -190,30 +190,12 @@ where
     M: FnMut(&Path) -> io::Result<()>,
 {
     if let Err(error) = remove_file(backup_path) {
-        #[cfg(windows)]
-        {
-            if clear_readonly_backup(backup_path).is_ok() && remove_file(backup_path).is_ok() {
-                return;
-            }
-        }
-
         log::warn!(
             "Replacement succeeded, but failed to remove backup '{}': {}",
             backup_path.display(),
             error
         );
     }
-}
-
-#[cfg(windows)]
-fn clear_readonly_backup(backup_path: &Path) -> io::Result<()> {
-    let metadata = std::fs::metadata(backup_path)?;
-    let mut permissions = metadata.permissions();
-    if permissions.readonly() {
-        permissions.set_readonly(false);
-        std::fs::set_permissions(backup_path, permissions)?;
-    }
-    Ok(())
 }
 
 pub(crate) fn replace_file(source: &Path, destination: &Path) -> io::Result<()> {

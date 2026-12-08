@@ -131,7 +131,6 @@ fn one_file_titles(path: PathBuf) -> TitlesOutcome {
             title_id: "B000000001".to_string(),
             path,
             size_bytes: 7,
-            sha256: String::new(),
         }],
         ..TitlesOutcome::default()
     }

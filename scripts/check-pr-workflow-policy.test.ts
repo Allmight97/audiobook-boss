@@ -188,10 +188,15 @@ describe('check-pr-workflow-policy', () => {
 		);
 	});
 
-	it('accepts push only to main', () => {
-		const withPush = (branches: string) =>
-			guarded.replace('concurrency:', `  push:\n    branches: ${branches}\nconcurrency:`);
+	it('accepts push only to main and requires push runs not to cancel in progress', () => {
+		const withPush = (branches: string, cancel = "${{ github.event_name == 'pull_request' }}") =>
+			guarded
+				.replace('concurrency:', `  push:\n    branches: ${branches}\nconcurrency:`)
+				.replace('cancel-in-progress: true', `cancel-in-progress: ${cancel}`);
 		expect(messages('ci.yml', withPush('[main]'))).toEqual([]);
+		expect(messages('ci.yml', withPush('[main]', 'true')).join('\n')).toMatch(
+			/push and scheduled runs on main are never cancelled/,
+		);
 		for (const branches of ['[main, develop]', "['**']"]) {
 			expect(messages('ci.yml', withPush(branches)).join('\n')).toMatch(
 				/push runs only to seed main caches/,

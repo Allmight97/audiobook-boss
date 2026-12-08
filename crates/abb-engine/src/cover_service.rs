@@ -7,9 +7,10 @@ use std::time::SystemTime;
 
 use tokio::sync::{OnceCell, Semaphore};
 
-use abb_media_pipeline::errors::{AppError, Result};
+use crate::{AppError, Result};
 
 const CACHED_COVERS: usize = 512;
+const MAX_CACHED_BYTES: usize = 64 * 1024 * 1024;
 const REMOTE_FETCHES: usize = 12;
 const LOCAL_READS: usize = 2;
 
@@ -32,27 +33,54 @@ type Slot = Arc<OnceCell<Option<Cover>>>;
 
 #[derive(Default)]
 struct Entries {
-    slots: HashMap<Key, Slot>,
+    slots: HashMap<Key, (Slot, usize)>,
     order: VecDeque<Key>,
+    total_bytes: usize,
 }
 
 impl Entries {
     fn slot(&mut self, key: Key) -> Slot {
-        if let Some(slot) = self.slots.get(&key) {
+        if let Some((slot, _)) = self.slots.get(&key) {
             let slot = Arc::clone(slot);
             self.order.retain(|kept| kept != &key);
             self.order.push_back(key);
             return slot;
         }
-        while self.order.len() >= CACHED_COVERS {
+        let slot = Slot::default();
+        self.slots.insert(key.clone(), (Arc::clone(&slot), 0));
+        self.order.push_back(key);
+        self.evict_excess();
+        slot
+    }
+
+    fn get_loaded(&self, key: &Key) -> Option<Cover> {
+        self.slots
+            .get(key)
+            .and_then(|(slot, _)| slot.get())
+            .and_then(|value| value.as_ref().map(Arc::clone))
+    }
+
+    fn record_size(&mut self, key: &Key, bytes: usize) {
+        if let Some((_, recorded)) = self.slots.get_mut(key) {
+            self.total_bytes = self
+                .total_bytes
+                .saturating_sub(*recorded)
+                .saturating_add(bytes);
+            *recorded = bytes;
+            self.evict_excess();
+        }
+    }
+
+    fn evict_excess(&mut self) {
+        while self.order.len() > CACHED_COVERS
+            || (self.total_bytes > MAX_CACHED_BYTES && self.order.len() > 1)
+        {
             if let Some(oldest) = self.order.pop_front() {
-                self.slots.remove(&oldest);
+                if let Some((_, bytes)) = self.slots.remove(&oldest) {
+                    self.total_bytes = self.total_bytes.saturating_sub(bytes);
+                }
             }
         }
-        let slot = Slot::default();
-        self.slots.insert(key.clone(), Arc::clone(&slot));
-        self.order.push_back(key);
-        slot
     }
 }
 
@@ -91,7 +119,7 @@ impl CoverService {
             .load(Key::RemoteFull(url.to_string()), async {
                 let downloaded = self.download(url).await?;
                 blocking(move || {
-                    abb_media_pipeline::metadata::optimize_cover_art(&downloaded).map(Some)
+                    Ok(abb_media_pipeline::metadata::optimize_cover_art(&downloaded).map(Some)?)
                 })
                 .await
             })
@@ -100,11 +128,24 @@ impl CoverService {
     }
 
     pub(crate) async fn remote_small(&self, url: &str) -> Result<Cover> {
+        let full_key = Key::RemoteFull(url.to_string());
         let small = self
             .load(Key::RemoteSmall(url.to_string()), async {
-                let downloaded = self.download(url).await?;
+                let cached_full = self
+                    .inner
+                    .entries
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get_loaded(&full_key);
+                let downloaded = match cached_full {
+                    Some(bytes) => bytes.to_vec(),
+                    None => self.download(url).await?,
+                };
                 blocking(move || {
-                    abb_media_pipeline::metadata::render_display_thumbnail(&downloaded).map(Some)
+                    Ok(
+                        abb_media_pipeline::metadata::render_display_thumbnail(&downloaded)
+                            .map(Some)?,
+                    )
                 })
                 .await
             })
@@ -127,7 +168,12 @@ impl CoverService {
         self.load(key, async {
             let _turn = self.inner.local.acquire().await;
             let path = path.to_path_buf();
-            blocking(move || abb_media_pipeline::metadata::read_audio_cover_thumbnail(&path)).await
+            blocking(move || {
+                Ok(abb_media_pipeline::metadata::read_audio_cover_thumbnail(
+                    &path,
+                )?)
+            })
+            .await
         })
         .await
     }
@@ -142,10 +188,19 @@ impl CoverService {
             .entries
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .slot(key);
-        slot.get_or_try_init(|| async { load.await.map(|bytes| bytes.map(Cover::from)) })
-            .await
-            .cloned()
+            .slot(key.clone());
+        let loaded = slot
+            .get_or_try_init(|| async { load.await.map(|bytes| bytes.map(Cover::from)) })
+            .await?
+            .clone();
+        if let Some(bytes) = &loaded {
+            self.inner
+                .entries
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .record_size(&key, bytes.len());
+        }
+        Ok(loaded)
     }
 }
 

@@ -6,7 +6,7 @@ use crate::metadata_save::{save_metadata_batch, MetadataSaveRequest, MetadataSav
 use crate::session::exports::{OutputEdit, OutputEdits};
 use crate::session::intent::SessionOutcome;
 use crate::session::state::{SaveItem, SavePlan, WriteBatch, WriteOutcome};
-use abb_media_pipeline::errors::Result;
+use crate::Result;
 use abb_media_pipeline::processing::title_output::TitleOutput;
 use abb_media_pipeline::processing::title_output::UpdateReply;
 use abb_media_pipeline::processing::OutputUpdateStatus;

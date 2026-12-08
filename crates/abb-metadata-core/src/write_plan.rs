@@ -1,7 +1,6 @@
 use crate::{
     apply_shared_metadata_patch_fields, build_series_list, validate_series_family_if_touched,
-    AlbumSortPatchOp, AudiobookMetadata, MetadataIntentPatch, PatchOp, PositionField, Result,
-    TagField, TextField,
+    AudiobookMetadata, MetadataIntentPatch, PatchOp, PositionField, Result, TagField, TextField,
 };
 
 type Position = (u32, Option<u32>);
@@ -82,8 +81,8 @@ impl MetadataWritePlan {
         Ok(Self {
             ops,
             album_sort: patch.album_sort.as_ref().map(|op| match op {
-                AlbumSortPatchOp::Set(value) => sort_op(value),
-                AlbumSortPatchOp::Clear => PatchOp::Clear,
+                PatchOp::Set(value) => sort_op(value),
+                PatchOp::Clear => PatchOp::Clear,
             }),
             cover: patch.cover_art.as_ref().map(|op| match op {
                 PatchOp::Set(bytes) => cover_op(bytes),

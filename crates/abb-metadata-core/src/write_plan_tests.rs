@@ -31,7 +31,7 @@ fn an_edit_plans_set_and_clear_for_each_field_it_names_and_nothing_else() {
         title: Some(PatchOp::Set("Project Hail Mary".into())),
         artist: Some(PatchOp::Clear),
         date: Some(PatchOp::Clear),
-        album_sort: Some(AlbumSortPatchOp::Clear),
+        album_sort: Some(PatchOp::Clear),
         cover_art: Some(PatchOp::Clear),
         ..Default::default()
     });
@@ -60,13 +60,13 @@ fn an_edit_that_names_no_field_plans_nothing() {
 #[test]
 fn album_sort_set_and_clear_are_explicit() {
     let set = from_patch(&MetadataIntentPatch {
-        album_sort: Some(AlbumSortPatchOp::Set("Custom Sort".into())),
+        album_sort: Some(PatchOp::Set("Custom Sort".into())),
         ..Default::default()
     });
     assert_eq!(set.album_sort, Some(PatchOp::Set("Custom Sort".into())));
 
     let blank = from_patch(&MetadataIntentPatch {
-        album_sort: Some(AlbumSortPatchOp::Set("  ".into())),
+        album_sort: Some(PatchOp::Set("  ".into())),
         ..Default::default()
     });
     assert_eq!(blank.album_sort, Some(PatchOp::Clear));

@@ -1,4 +1,4 @@
-use crate::metadata::{AlbumSortPatchOp, MetadataIntentPatch, PatchOp};
+use crate::metadata::{MetadataIntentPatch, PatchOp};
 use abb_test_fixtures::media::{ffmpeg, minimal_jpg_bytes, write_complete_frame_aac};
 use abb_test_fixtures::mp4_atoms::{
     append_ilst_items, mp4_fourcc_data, mp4_fourcc_multi, mp4_fourcc_utf8, mp4_freeform_utf8,
@@ -53,7 +53,7 @@ fn set_all() -> MetadataIntentPatch {
         series_part: set("2"),
         subseries: set("Set Subseries"),
         subseries_part: set("3"),
-        album_sort: Some(AlbumSortPatchOp::Set("Set Sort".to_string())),
+        album_sort: Some(PatchOp::Set("Set Sort".to_string())),
         cover_art: Some(PatchOp::Set(minimal_jpg_bytes())),
         track: Some(PatchOp::Set((2, Some(9)))),
         disk: Some(PatchOp::Set((1, Some(2)))),
@@ -74,7 +74,7 @@ fn clear_all() -> MetadataIntentPatch {
         series_part: Some(PatchOp::Clear),
         subseries: Some(PatchOp::Clear),
         subseries_part: Some(PatchOp::Clear),
-        album_sort: Some(AlbumSortPatchOp::Clear),
+        album_sort: Some(PatchOp::Clear),
         cover_art: Some(PatchOp::Clear),
         track: Some(PatchOp::Clear),
         disk: Some(PatchOp::Clear),

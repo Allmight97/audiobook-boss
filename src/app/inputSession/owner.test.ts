@@ -92,7 +92,7 @@ describe('input owner', () => {
 
 		await app.input.importIntent({ type: 'pickFolder' });
 
-		expect(app.input.view().errorMessage).toBe('Failed to open folder dialog. Please try again.');
+		expect(app.input.view().errorMessage).toBe('boom');
 		expect(engine.sessionIntents.some((intent) => intent.kind === 'import')).toBe(false);
 	});
 

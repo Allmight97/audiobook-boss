@@ -35,5 +35,35 @@ describe('CoverImage', () => {
 		flush();
 		expect(await screen.findByText('Preview failed')).toBeInTheDocument();
 		expect(screen.queryByTestId('cover')).toBeNull();
+		expect(screen.queryByRole('button')).toBeNull();
+	});
+
+	it('renders a retry button only when retryable and stops click propagation', async () => {
+		let parentClicked = 0;
+		render(() => (
+			<div
+				role="presentation"
+				onClick={() => {
+					parentClicked += 1;
+				}}
+			>
+				<CoverImage
+					src="abb-cover://localhost/flaky"
+					alt="Book"
+					testId="cover"
+					retryable
+					failed={<span>Retry cover</span>}
+				/>
+			</div>
+		));
+		fireEvent.error(await screen.findByTestId('cover'));
+		flush();
+
+		const button = await screen.findByRole('button', { name: 'Retry cover' });
+		fireEvent.click(button);
+		flush();
+
+		expect(parentClicked).toBe(0);
+		expect(await screen.findByTestId('cover')).toHaveAttribute('data-retry', '1');
 	});
 });
