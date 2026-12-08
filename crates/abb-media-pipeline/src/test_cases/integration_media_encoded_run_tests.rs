@@ -240,8 +240,9 @@ fn assert_chapters_at_the_real_joins(chapters: &[(Option<String>, i64, i64)], ge
 fn assert_quicktime_chapter_track_spans_the_book(path: &Path, generation: &str) {
     let (duration_secs, text_timescale, audio_timescale) = timed_text_chapter_track(path);
     assert_eq!(
-        text_timescale, audio_timescale,
-        "{generation} timed-text timescale must match audio"
+        text_timescale,
+        audio_timescale.min(1000),
+        "{generation} timed-text timescale must be capped at 1000 Hz"
     );
     let one_aac_frame_secs = AAC_FRAME_SAMPLES as f64 / f64::from(SAMPLE_RATE);
     assert!(

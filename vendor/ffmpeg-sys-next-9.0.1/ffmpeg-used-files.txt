@@ -49,6 +49,7 @@ libavcodec/aacpsdsp_template.c
 libavcodec/aacpsy.c
 libavcodec/aacsbr.c
 libavcodec/aacsbr.h
+libavcodec/aacsbr_common.c
 libavcodec/aacsbr_template.c
 libavcodec/aacsbrdata.h
 libavcodec/aactab.c
@@ -162,6 +163,17 @@ libavcodec/codec_par.c
 libavcodec/codec_par.h
 libavcodec/copy_block.h
 libavcodec/d3d11va.c
+libavcodec/dca.c
+libavcodec/dca.h
+libavcodec/dca_core.h
+libavcodec/dca_exss.h
+libavcodec/dca_sample_rate_tab.c
+libavcodec/dca_sample_rate_tab.h
+libavcodec/dca_syncwords.h
+libavcodec/dcadct.h
+libavcodec/dcadsp.h
+libavcodec/dcahuff.h
+libavcodec/dcamath.h
 libavcodec/dct.h
 libavcodec/dct32.h
 libavcodec/dct32_fixed.c
@@ -174,6 +186,8 @@ libavcodec/dirac.c
 libavcodec/dirac.h
 libavcodec/dnxhddata.h
 libavcodec/dovi_rpu.h
+libavcodec/dts_gen.c
+libavcodec/dts_gen.h
 libavcodec/dv.h
 libavcodec/dv_profile.c
 libavcodec/dv_profile.h
@@ -345,6 +359,7 @@ libavcodec/sinewin.c
 libavcodec/sinewin.h
 libavcodec/sinewin_tablegen.h
 libavcodec/startcode.h
+libavcodec/synth_filter.h
 libavcodec/thread.h
 libavcodec/threadframe.h
 libavcodec/threadprogress.c
@@ -387,7 +402,6 @@ libavcodec/x86/blockdsp_init.c
 libavcodec/x86/bswapdsp.asm
 libavcodec/x86/bswapdsp_init.c
 libavcodec/x86/constants.c
-libavcodec/x86/constants.h
 libavcodec/x86/dct32.asm
 libavcodec/x86/fdct.c
 libavcodec/x86/fdct.h
@@ -419,6 +433,7 @@ libavfilter/version_major.h
 libavformat/aacdec.c
 libavformat/adtsenc.c
 libavformat/allformats.c
+libavformat/amr.h
 libavformat/apetag.c
 libavformat/apetag.h
 libavformat/apv.c
