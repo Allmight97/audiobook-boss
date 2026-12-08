@@ -15,7 +15,6 @@ function runningJob(): AcquisitionSnapshot {
 	return {
 		state: { kind: 'running' },
 		jobId: 'remote-job-1',
-		providerId: 'audible',
 		progress: {
 			stage: 'download',
 			percentage: 10,

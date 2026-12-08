@@ -316,7 +316,6 @@
       "test": {
         "kind": "idle"
       },
-      "testResult": null,
       "usesHttp": false
     },
     "includePdfByTitleId": {},

@@ -38,7 +38,6 @@ export type AcquisitionHandoff = { job: "titles"; outcome: TitlesHandoff } | { j
 
 export type AcquisitionJob = {
 	jobId: string,
-	providerId: ProviderId,
 	progress: AcquisitionProgress,
 	diagnostics: RemoteSourceDiagnostic[],
 };
@@ -256,6 +255,8 @@ export type ConcurrencySnapshot = {
 	capabilities: MaxConcurrentJobsCapabilities,
 };
 
+export type ConnectionTest = { kind: "idle" } | { kind: "running" } | { kind: "answered"; ok: boolean; message: string } | { kind: "failed"; error: AppErrorEnvelope };
+
 export type CoverNotice = { kind: "urlRequired" } | { kind: "notAnImageUrl" } | { kind: "loadedFromUrl" } | { kind: "noTitleForCover" } | { kind: "loadFailed"; error: AppErrorEnvelope };
 
 export type CoverSnapshot = {
@@ -368,8 +369,7 @@ export type IndexerDraftSnapshot = {
 	apiKeyConfigured: boolean,
 	apiKeyEntered: boolean,
 	save: RemoteDraftStatus,
-	test: RemoteDraftStatus,
-	testResult: RemoteIndexerConnectionTestResult | null,
+	test: ConnectionTest,
 	draftError: AppErrorEnvelope | null,
 	emptyCategoriesRefused: boolean,
 };
@@ -660,16 +660,10 @@ export type RemoteAcquisitionSnapshot = {
 };
 
 export type RemoteAuthStartResponse = {
-	providerId: ProviderId,
 	authorizationUrl: string,
 };
 
 export type RemoteDraftStatus = { kind: "idle" } | { kind: "running" } | { kind: "succeeded" } | { kind: "failed"; error: AppErrorEnvelope };
-
-export type RemoteIndexerConnectionTestResult = {
-	ok: boolean,
-	message: string,
-};
 
 export type RemoteLibrarySnapshot = {
 	revision: number,
@@ -678,7 +672,6 @@ export type RemoteLibrarySnapshot = {
 };
 
 export type RemoteRelease = {
-	providerId: ProviderId,
 	key: string,
 	guid: string,
 	indexerId: number,
@@ -716,7 +709,6 @@ export type RemoteSourceProviderCapabilities = {
 };
 
 export type RemoteTitle = {
-	providerId: ProviderId,
 	titleId: string,
 	title: string,
 	authors: string[],

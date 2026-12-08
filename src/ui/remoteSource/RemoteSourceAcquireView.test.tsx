@@ -28,7 +28,6 @@ function acquisitionJob(
 	return {
 		state,
 		jobId: 'remote-job-1',
-		providerId: 'audible',
 		progress: {
 			stage: terminal ? 'importHandoff' : 'download',
 			percentage,
@@ -57,7 +56,6 @@ function providerCapabilities(): RemoteSourceProviderCapabilities[] {
 
 function remoteTitle(): RemoteTitle {
 	return {
-		providerId: 'audible',
 		titleId: 'B000000001',
 		title: 'Example Book',
 		authors: ['Example Author'],

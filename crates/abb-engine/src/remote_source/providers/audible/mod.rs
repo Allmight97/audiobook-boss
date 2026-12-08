@@ -179,7 +179,6 @@ impl AudibleProvider {
     ) -> std::result::Result<RemoteLibraryResponse, AudibleRequestError> {
         let titles = load_all_library_titles(&AudibleApi::new(&auth)?).await?;
         Ok(RemoteLibraryResponse {
-            provider_id: ProviderId::Audible,
             titles,
             diagnostics: Vec::new(),
         })

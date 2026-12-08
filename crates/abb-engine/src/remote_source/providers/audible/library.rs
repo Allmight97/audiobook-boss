@@ -1,9 +1,7 @@
 use abb_audible_core::{library_items_from_page, LibraryItem};
 use serde_json::Value;
 
-use crate::remote_source::{
-    ProviderId, RemoteTitle, RemoteTitleAvailability, RemoteTitleAvailabilityStatus,
-};
+use crate::remote_source::{RemoteTitle, RemoteTitleAvailability, RemoteTitleAvailabilityStatus};
 
 pub(super) fn parse_library_titles(payload: &Value) -> Vec<RemoteTitle> {
     library_items_from_page(payload)
@@ -14,7 +12,6 @@ pub(super) fn parse_library_titles(payload: &Value) -> Vec<RemoteTitle> {
 
 fn remote_title(item: LibraryItem) -> RemoteTitle {
     RemoteTitle {
-        provider_id: ProviderId::Audible,
         availability: title_availability(&item),
         title_id: item.title_id,
         title: item

@@ -1,6 +1,10 @@
 import { createEffect, createSignal, type Accessor } from 'solid-js';
 import { toUserMessage } from '../../lib/tauri/appError';
-import type { IndexerCategoryOption, RemoteUiIntent } from '../../lib/generated/tauri';
+import type {
+	ConnectionTest,
+	IndexerCategoryOption,
+	RemoteUiIntent,
+} from '../../lib/generated/tauri';
 import type { EngineLink } from '../engineLink';
 
 export type IndexerConnectionSettingsView = {
@@ -32,6 +36,21 @@ export type IndexerConnectionSettings = {
 };
 
 const DRAFT_DEBOUNCE_MS = 150;
+
+function testView(
+	test: ConnectionTest,
+): Pick<IndexerConnectionSettingsView, 'testState' | 'testMessage'> {
+	switch (test.kind) {
+		case 'idle':
+			return { testState: 'idle', testMessage: '' };
+		case 'running':
+			return { testState: 'testing', testMessage: '' };
+		case 'answered':
+			return { testState: test.ok ? 'success' : 'error', testMessage: test.message };
+		case 'failed':
+			return { testState: 'error', testMessage: toUserMessage(test.error) };
+	}
+}
 
 export function createIndexerConnectionSettings(
 	link: EngineLink,
@@ -141,18 +160,7 @@ export function createIndexerConnectionSettings(
 							? 'saved'
 							: 'idle',
 				saveError,
-				testState:
-					draft.test.kind === 'running'
-						? 'testing'
-						: draft.test.kind === 'failed' || draft.testResult?.ok === false
-							? 'error'
-							: draft.test.kind === 'succeeded'
-								? 'success'
-								: 'idle',
-				testMessage:
-					draft.test.kind === 'failed'
-						? toUserMessage(draft.test.error)
-						: (draft.testResult?.message ?? ''),
+				...testView(draft.test),
 			};
 		},
 		async load() {

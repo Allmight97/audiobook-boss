@@ -8,7 +8,6 @@ import {
 
 function remoteTitle(overrides: Partial<RemoteTitle> = {}): RemoteTitle {
 	return {
-		providerId: 'audible',
 		titleId: 'B000000001',
 		title: 'Example Book',
 		authors: ['Example Author'],
@@ -27,7 +26,6 @@ function remoteTitle(overrides: Partial<RemoteTitle> = {}): RemoteTitle {
 
 function release(overrides: Partial<RemoteRelease> = {}): RemoteRelease {
 	return {
-		providerId: 'indexer',
 		key: 'release-1',
 		guid: 'release-1',
 		indexerId: 1,
@@ -98,7 +96,6 @@ describe('remote source selection policy', () => {
 	it('filters visible releases client-side without fabricating remote titles', () => {
 		const releases: RemoteRelease[] = [
 			{
-				providerId: 'indexer',
 				key: 'a',
 				guid: 'a',
 				indexerId: 1,
@@ -111,7 +108,6 @@ describe('remote source selection policy', () => {
 				categories: [{ id: 3030, name: 'Audio/Audiobook' }],
 			},
 			{
-				providerId: 'indexer',
 				key: 'b',
 				guid: 'b',
 				indexerId: 2,

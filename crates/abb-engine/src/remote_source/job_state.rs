@@ -110,10 +110,6 @@ impl Registered {
         }
     }
 
-    pub(super) fn provider_id(&self) -> super::types::ProviderId {
-        self.job.provider_id
-    }
-
     pub(super) fn is_running(&self) -> bool {
         self.state == JobState::Running
     }

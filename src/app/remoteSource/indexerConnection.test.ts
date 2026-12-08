@@ -59,8 +59,7 @@ it('renders engine draft status and preserves the entered key until the engine c
 	engine.change((state) => {
 		state.remote.connection.apiKeyEntered = true;
 		state.remote.connection.save = { kind: 'running' };
-		state.remote.connection.test = { kind: 'succeeded' };
-		state.remote.connection.testResult = { ok: false, message: 'Key rejected' };
+		state.remote.connection.test = { kind: 'answered', ok: false, message: 'Key rejected' };
 	});
 	await vi.waitFor(() => expect(owner.indexerConnection.view().saveState).toBe('saving'));
 	expect(owner.indexerConnection.view().testMessage).toBe('Key rejected');

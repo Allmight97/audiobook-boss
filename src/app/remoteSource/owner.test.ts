@@ -9,7 +9,6 @@ afterEach(() => {
 });
 const job: AcquisitionSnapshot = {
 	jobId: 'download-1',
-	providerId: 'audible',
 	state: { kind: 'running' },
 	progress: {
 		stage: 'download',
