@@ -34,6 +34,14 @@ pub(super) fn load(config_dir: &Path) -> Loaded {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return recover(&toml::Table::new());
         }
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+            log::warn!("App settings file is unusable; using defaults: {error}");
+            return Loaded {
+                settings: AppSettings::default(),
+                reset: Vec::new(),
+                issue: Some(LoadIssue::CorruptSetAside(set_aside(config_dir))),
+            };
+        }
         Err(error) => {
             log::warn!(
                 "App settings file could not be read; using defaults without moving it: {error}"

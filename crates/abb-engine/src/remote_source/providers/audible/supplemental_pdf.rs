@@ -120,7 +120,7 @@ fn should_send_audible_website_cookie(url: &reqwest::Url, domain: &str) -> bool 
     let Some(host) = url.host_str() else {
         return false;
     };
-    let audible_domain = format!("audible.{domain}");
+    let audible_domain = abb_audible_core::audible_website_domain(domain);
     host == audible_domain || host.ends_with(&format!(".{audible_domain}"))
 }
 

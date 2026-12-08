@@ -1,6 +1,5 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 
 use serde::{Deserialize, Serialize};
 
@@ -74,6 +73,17 @@ pub(crate) struct SettingsRuntime {
     inner: Arc<Inner>,
 }
 
+#[derive(Clone)]
+pub(crate) struct WeakSettingsRuntime {
+    inner: Weak<Inner>,
+}
+
+impl WeakSettingsRuntime {
+    pub(crate) fn upgrade(&self) -> Option<SettingsRuntime> {
+        self.inner.upgrade().map(|inner| SettingsRuntime { inner })
+    }
+}
+
 pub(crate) struct SettingsRun {
     settings: SettingsRuntime,
     reply: tokio::task::JoinHandle<SettingsReply>,
@@ -98,7 +108,6 @@ struct Inner {
     current: RwLock<Arc<AppSettings>>,
     state: tokio::sync::Mutex<State>,
     turn: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
-    output_generation: AtomicU64,
 }
 
 enum Change {
@@ -115,6 +124,9 @@ enum Change {
 enum Persistence {
     #[default]
     Saved,
+    Unreadable {
+        error: AppErrorEnvelope,
+    },
     Pending {
         error: Option<AppErrorEnvelope>,
         set_aside_first: bool,
@@ -125,7 +137,7 @@ enum Persistence {
 impl Persistence {
     fn unsaved(&self) -> Self {
         match self {
-            Self::Saved => Self::Pending {
+            Self::Saved | Self::Unreadable { .. } => Self::Pending {
                 error: None,
                 set_aside_first: false,
                 kept: None,
@@ -145,13 +157,14 @@ impl Persistence {
     fn error(&self) -> Option<&AppErrorEnvelope> {
         match self {
             Self::Saved => None,
+            Self::Unreadable { error } => Some(error),
             Self::Pending { error, .. } => error.as_ref(),
         }
     }
 
     fn kept(&self) -> Option<String> {
         match self {
-            Self::Saved => None,
+            Self::Saved | Self::Unreadable { .. } => None,
             Self::Pending { kept, .. } => kept.clone(),
         }
     }
@@ -268,10 +281,8 @@ impl SettingsRuntime {
                 };
             }
             Some(storage::LoadIssue::ReadFailed(error)) => {
-                state.persistence = Persistence::Pending {
-                    error: Some(AppErrorEnvelope::from(&not_read(&error))),
-                    set_aside_first: true,
-                    kept: None,
+                state.persistence = Persistence::Unreadable {
+                    error: AppErrorEnvelope::from(&not_read(&error)),
                 };
             }
             None => {}
@@ -288,7 +299,6 @@ impl SettingsRuntime {
                 current,
                 state: tokio::sync::Mutex::new(state),
                 turn: Mutex::default(),
-                output_generation: AtomicU64::new(0),
             }),
         };
         (runtime, jobs, startup)
@@ -348,14 +358,17 @@ impl SettingsRuntime {
         self.snapshot_of(&state)
     }
 
+    pub(crate) fn downgrade(&self) -> WeakSettingsRuntime {
+        WeakSettingsRuntime {
+            inner: Arc::downgrade(&self.inner),
+        }
+    }
+
     pub(crate) fn begin(
         &self,
         intent: SettingsIntent,
         tasks: &crate::engine_tasks::EngineTasks,
     ) -> SettingsRun {
-        if matches!(intent, SettingsIntent::Reset) {
-            self.inner.output_generation.fetch_add(1, Ordering::AcqRel);
-        }
         self.enqueue(Change::Intent(intent), tasks)
     }
 
@@ -374,9 +387,6 @@ impl SettingsRuntime {
         stamp: EditStamp,
         tasks: &crate::engine_tasks::EngineTasks,
     ) -> SettingsRun {
-        if output_defaults.is_some() {
-            self.inner.output_generation.fetch_add(1, Ordering::AcqRel);
-        }
         self.enqueue(
             Change::Defaults {
                 encoder_defaults,
@@ -394,35 +404,17 @@ impl SettingsRuntime {
         latest: LatestEdit,
         tasks: &crate::engine_tasks::EngineTasks,
     ) -> tokio::task::JoinHandle<Option<SettingsReply>> {
-        let generation = self.inner.output_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let (done, next) = tokio::sync::oneshot::channel();
+        let previous = self
+            .inner
+            .turn
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(next);
         let settings = self.clone();
         let closing = tasks.clone();
         let deadline = tokio::time::Instant::now() + TEMPLATE_PAUSE;
         tasks.spawn(async move {
-            let still_current = || {
-                latest.is_current()
-                    && settings.inner.output_generation.load(Ordering::Acquire) == generation
-            };
-            if closing
-                .until_closing(async move {
-                    tokio::time::sleep_until(deadline).await;
-                    Ok(())
-                })
-                .await
-                .is_err()
-            {
-                return None;
-            }
-            if !still_current() {
-                return None;
-            }
-            let (done, next) = tokio::sync::oneshot::channel();
-            let previous = settings
-                .inner
-                .turn
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .replace(next);
             if let Some(previous) = previous {
                 #[expect(
                     clippy::let_underscore_must_use,
@@ -430,7 +422,19 @@ impl SettingsRuntime {
                 )]
                 let _ = previous.await;
             }
-            let reply = if still_current() {
+            if latest.is_current() {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "shutdown ends the pause early and falls through to save the typed template"
+                )]
+                let _ = closing
+                    .until_closing(async move {
+                        tokio::time::sleep_until(deadline).await;
+                        Ok(())
+                    })
+                    .await;
+            }
+            let reply = if latest.is_current() {
                 Some(
                     settings
                         .apply_ordered(Change::Defaults {
@@ -603,7 +607,10 @@ impl SettingsRuntime {
     }
 
     async fn write(&self, state: &mut State) {
-        if matches!(state.persistence, Persistence::Saved) {
+        if matches!(
+            state.persistence,
+            Persistence::Saved | Persistence::Unreadable { .. }
+        ) {
             return;
         }
         let config_dir = self.inner.config_dir.clone();
@@ -634,7 +641,10 @@ impl SettingsRuntime {
     pub(crate) async fn flush(&self) -> Option<AppErrorEnvelope> {
         let mut state = self.inner.state.lock().await;
         self.write(&mut state).await;
-        state.persistence.error().cloned()
+        match &state.persistence {
+            Persistence::Saved | Persistence::Unreadable { .. } => None,
+            Persistence::Pending { error, .. } => error.clone(),
+        }
     }
 
     fn apply_to_runtime(&self, state: &State) {

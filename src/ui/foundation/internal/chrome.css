@@ -90,7 +90,21 @@
 }
 
 .abb-cover-retry {
-	all: unset;
-	display: contents;
+	border: 0;
+	padding: 0;
+	margin: 0;
+	background: transparent;
+	color: inherit;
+	font: inherit;
 	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+	height: 100%;
+}
+
+.abb-cover-retry:focus-visible {
+	outline: 2px solid var(--focus-ring, var(--accent-primary));
+	outline-offset: -2px;
 }

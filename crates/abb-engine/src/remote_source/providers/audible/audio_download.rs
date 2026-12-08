@@ -257,8 +257,19 @@ async fn run_download_attempt(
 ) -> Result<AttemptOutcome> {
     log_download_request_start(log_context, state.bytes_downloaded);
     let request = build_download_request(client, url.clone(), state.bytes_downloaded);
-    let Ok(mut response) = request.send().await else {
-        return Ok(AttemptOutcome::Retry(RetryReason::Request));
+    let mut response = match request.send().await {
+        Ok(response) => response,
+        Err(error) if error.is_redirect() || error.is_builder() => {
+            log_download_failed(
+                log_context,
+                "redirect_policy",
+                state.bytes_downloaded,
+                state.bytes_total,
+                None,
+            );
+            return Err(download_failure("request"));
+        }
+        Err(_) => return Ok(AttemptOutcome::Retry(RetryReason::Request)),
     };
     ensure_not_cancelled(is_cancelled)?;
 

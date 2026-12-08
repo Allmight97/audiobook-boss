@@ -537,8 +537,8 @@ pub(super) fn open_best_audio_decoder(
     let he = matches!(aac_object_type_from_parameters(&params), Some(5 | 29));
     let decode_window =
         super::he_timing::HeDecodeWindow::from_input(&inspect_ctx, he, sbr_delay_owner)?;
+    drop(inspect_ctx);
     let selected_candidate = if decode_window.is_some() {
-        drop(inspect_ctx);
         let candidate = if faad_forced {
             DecoderCandidate::Faad
         } else {
@@ -569,7 +569,8 @@ pub(super) fn open_best_audio_decoder(
         select_decoder_candidate(path, &params, aac_decoder)?
     };
 
-    let input = inspect_ctx;
+    let input = open_input_context(path)?;
+    let params = best_audio_stream(&input, path)?;
     let decoder = open_audio_decoder_from_parameters(&input, &params, selected_candidate, path)?;
     let codec_label = derive_codec_label(&params, decoder.profile());
 

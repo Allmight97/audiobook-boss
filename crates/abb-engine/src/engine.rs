@@ -95,9 +95,12 @@ enum StoppedWork {
 
 impl Engine {
     pub fn start(config: EngineConfig) -> Result<Self> {
+        Self::start_with_power(config, PowerManager::default())
+    }
+
+    pub(crate) fn start_with_power(config: EngineConfig, power: PowerManager) -> Result<Self> {
         let cache_dir_lock = lock_cache_dir(&config.cache_dir)?;
         audio::limit_ffmpeg_logging();
-        let power = PowerManager::default();
         let host = Host::new(config.events, power.clone());
         let tasks = EngineTasks::default();
         if let Err(error) = OutputFolderRecords::for_cache(&config.cache_dir).remove_abandoned() {
@@ -109,11 +112,13 @@ impl Engine {
         let (settings, jobs, startup) = SettingsRuntime::start(config.config_dir, power.clone());
         {
             let host = host.clone();
-            let settings = settings.clone();
+            let settings = settings.downgrade();
             let tasks = tasks.clone();
             power.set_on_hold_error(Arc::new(move |_| {
+                let Some(settings) = settings.upgrade() else {
+                    return;
+                };
                 let host = host.clone();
-                let settings = settings.clone();
                 let tasks_inner = tasks.clone();
                 if tokio::runtime::Handle::try_current().is_ok()
                     && tasks

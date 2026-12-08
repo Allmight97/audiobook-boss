@@ -333,4 +333,24 @@ describe('metadata owner', () => {
 			}),
 		);
 	});
+
+	it('still sends a pending draft with its original binding after the form rebinds', async () => {
+		const app = await open();
+		engine.change((state) => {
+			state.metadata.binding = 4;
+		});
+
+		app.metadata.setFieldValue({ field: 'title', value: 'Typed before rebind' });
+		engine.change((state) => {
+			state.metadata.binding = 5;
+		});
+		await app.metadata.flushPendingEdits();
+
+		expect(engine.sessionIntents).toContainEqual({
+			kind: 'setField',
+			binding: 4,
+			field: 'title',
+			value: 'Typed before rebind',
+		});
+	});
 });

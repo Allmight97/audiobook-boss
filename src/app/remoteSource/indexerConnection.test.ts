@@ -224,3 +224,19 @@ it('shows the engine’s value once the engine has replied, even if it differs f
 
 	await vi.waitFor(() => expect(owner.indexerConnection.view().baseUrlDraft).toBe('https://host'));
 });
+
+it('flushes a pending URL draft before saveConnection without waiting for debounce', async () => {
+	const owner = await open();
+	engine.respond = () => ({ kind: 'remoteSaved' });
+
+	owner.indexerConnection.patch({ baseUrlDraft: 'https://flushed.test' });
+	await owner.indexerConnection.save();
+
+	const remoteIntents = engine.sessionIntents
+		.filter((intent) => intent.kind === 'remote')
+		.map((intent) => intent.intent.kind);
+	expect(remoteIntents.indexOf('editConnection')).toBeGreaterThanOrEqual(0);
+	expect(remoteIntents.indexOf('editConnection')).toBeLessThan(
+		remoteIntents.indexOf('saveConnection'),
+	);
+});

@@ -78,9 +78,13 @@ supply-chain:
   - .github/workflows/ci.yml
 tooling:
   - crates/**
+  - index.html
   - package.json
   - Cargo.lock
+  - bunfig.toml
+  - knip.json
   - .oxlintrc.json
+  - .oxfmtrc.json
   - biome.json
   - tsconfig.json
   - scripts/tsconfig.json

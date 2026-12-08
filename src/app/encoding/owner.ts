@@ -85,7 +85,12 @@ export function createEncodingOwner(deps: EncodingOwnerDeps): EncodingOwner {
 	): Promise<void> {
 		const edit = editFor(field, value);
 		if (!edit || files.length === 0) return;
-		await link.send({ kind: 'setTitleAudio', titleIds: files.map(titleId), edit });
+		const intent = { kind: 'setTitleAudio', titleIds: files.map(titleId), edit } as const;
+		try {
+			await link.send(intent);
+		} catch (error) {
+			link.refuse(intent.kind, error);
+		}
 	}
 
 	function selectionView(): PanelView | null {
@@ -142,7 +147,13 @@ export function createEncodingOwner(deps: EncodingOwnerDeps): EncodingOwner {
 				switch (scope.kind) {
 					case 'defaults': {
 						const edit = editFor(field, value);
-						if (edit) await link.send({ kind: 'setDefaultAudio', edit });
+						if (!edit) return;
+						const intent = { kind: 'setDefaultAudio', edit } as const;
+						try {
+							await link.send(intent);
+						} catch (error) {
+							link.refuse(intent.kind, error);
+						}
 						return;
 					}
 					case 'title':

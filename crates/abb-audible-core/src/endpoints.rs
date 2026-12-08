@@ -9,6 +9,10 @@ pub fn audible_website_base_url(domain: &str) -> String {
     format!("{AUDIBLE_WEBSITE_HOST_PREFIX}{domain}")
 }
 
+pub fn audible_website_domain(domain: &str) -> String {
+    format!("audible.{domain}")
+}
+
 pub fn audible_region_domain(region: &str) -> &'static str {
     match region {
         "au" => "com.au",

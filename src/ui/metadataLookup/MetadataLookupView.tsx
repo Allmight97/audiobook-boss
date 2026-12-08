@@ -56,6 +56,7 @@ function LookupCoverThumb(props: {
 				alt={`${props.title} cover art`}
 				testId="metadata-lookup-cover-image"
 				eager
+				retryable
 				missing={<span>No Art</span>}
 				failed={<span data-testid="metadata-lookup-cover-error">Preview failed</span>}
 			/>

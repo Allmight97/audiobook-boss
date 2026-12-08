@@ -5,7 +5,13 @@ type NativeHold = keepawake::KeepAwake;
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 struct NativeHold;
 
+enum Hold {
+    Native { _hold: NativeHold },
+    Synthetic,
+}
+
 type OnHoldError = Arc<dyn Fn(Option<String>) + Send + Sync>;
+type HoldAcquirer = Arc<dyn Fn() -> Result<Hold, String> + Send + Sync>;
 
 #[derive(Clone, Default)]
 pub struct PowerManager(Arc<Mutex<PowerState>>);
@@ -13,9 +19,10 @@ pub struct PowerManager(Arc<Mutex<PowerState>>);
 struct PowerState {
     enabled: bool,
     active: usize,
-    hold: Option<NativeHold>,
+    hold: Option<Hold>,
     hold_error: Option<String>,
     on_hold_error: Option<OnHoldError>,
+    acquirer: Option<HoldAcquirer>,
 }
 
 impl Default for PowerState {
@@ -26,11 +33,20 @@ impl Default for PowerState {
             hold: None,
             hold_error: None,
             on_hold_error: None,
+            acquirer: None,
         }
     }
 }
 
 impl PowerManager {
+    pub fn with_acquirer(
+        acquirer: impl Fn() -> Result<(), String> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Arc::new(Mutex::new(PowerState {
+            acquirer: Some(Arc::new(move || acquirer().map(|()| Hold::Synthetic))),
+            ..PowerState::default()
+        })))
+    }
     pub fn begin(&self) -> ActiveWork {
         let notify = {
             let mut state = self.lock();
@@ -92,7 +108,11 @@ impl PowerState {
             }
             None
         } else if self.hold.is_none() {
-            match acquire_native_hold() {
+            let acquired = match &self.acquirer {
+                Some(acquirer) => acquirer(),
+                None => acquire_native_hold().map(|_hold| Hold::Native { _hold }),
+            };
+            match acquired {
                 Ok(hold) => {
                     self.hold = Some(hold);
                     log::info!("power idle_sleep_hold=acquired display_sleep=allowed");

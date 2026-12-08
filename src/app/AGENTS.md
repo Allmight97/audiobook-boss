@@ -4,8 +4,9 @@
   choices, and Work Center progress are engine facts. An owner words typed
   statuses and sends intents.
 - An owner keeps only frontend lifetime and presentation resources: dialog
-  disclosure, typing echo, visible filter and sort, opening the authorization
-  browser. None of them decides accepted file work or terminal truth.
+  disclosure, local text drafts flushed on pause/blur/action, visible filter
+  and sort, opening the authorization browser. None of them decides accepted
+  file work or terminal truth.
 - `attachEngineLink` listens before it attaches and applies what arrived in
   between on top of the reply, so no update is missed; part revisions make
   applying one twice harmless.
@@ -13,8 +14,6 @@
   shows nothing else (`draftRejected` with no message, `editLost`).
   `superseded` stays silent, because a newer request replacing it is the
   design.
-- A part that arrives unchanged keeps the object identity of its rows, so
-  Solid rows are not rebuilt and a click does not land on a replaced element.
 - Expose a small `view()` or accessor surface plus semantic intents. A fact
   that changes often gets its own narrow accessor, so a row re-runs only when
   its own fact changes.

@@ -2,12 +2,43 @@ import type { AudioEdit } from '../../lib/generated/tauri';
 
 export type EncodingField = AudioEdit['field'];
 
-const FORMATS = ['m4b', 'm4aOpus', 'mkaOpus'] as const;
-const INTENTS = ['auto', 'preserve', 'encode'] as const;
-const ENCODERS = ['auto', 'aac_at', 'native_aac', 'faac', 'opus'] as const;
-const FAAC_PROFILES = ['auto', 'aac_lc', 'he_aac_v1'] as const;
-const RATE_CONTROLS = ['abr', 'vbr'] as const;
-const CHANNELS = ['auto', 'mono', 'stereo'] as const;
+type FieldValue<F extends EncodingField> = Extract<AudioEdit, { field: F }>['value'];
+
+function exhaustiveValues<T extends string>(map: Record<T, T>): readonly T[] {
+	return Object.values(map);
+}
+
+const FORMATS = exhaustiveValues<FieldValue<'format'>>({
+	m4b: 'm4b',
+	m4aOpus: 'm4aOpus',
+	mkaOpus: 'mkaOpus',
+});
+const INTENTS = exhaustiveValues<FieldValue<'intent'>>({
+	auto: 'auto',
+	preserve: 'preserve',
+	encode: 'encode',
+});
+const ENCODERS = exhaustiveValues<FieldValue<'encoder'>>({
+	auto: 'auto',
+	aac_at: 'aac_at',
+	native_aac: 'native_aac',
+	faac: 'faac',
+	opus: 'opus',
+});
+const FAAC_PROFILES = exhaustiveValues<FieldValue<'faacProfile'>>({
+	auto: 'auto',
+	aac_lc: 'aac_lc',
+	he_aac_v1: 'he_aac_v1',
+});
+const RATE_CONTROLS = exhaustiveValues<FieldValue<'rateControl'>>({
+	abr: 'abr',
+	vbr: 'vbr',
+});
+const CHANNELS = exhaustiveValues<FieldValue<'channels'>>({
+	auto: 'auto',
+	mono: 'mono',
+	stereo: 'stereo',
+});
 
 function oneOf<T extends string>(list: readonly T[], value: string): T | null {
 	return list.find((item) => item === value) ?? null;

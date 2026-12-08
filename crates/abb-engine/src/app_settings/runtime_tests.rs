@@ -637,7 +637,10 @@ async fn reset_follows_earlier_template_typing_and_preserves_a_later_choice() {
     let tasks = crate::engine_tasks::EngineTasks::default();
     let before = rig.settings.remember_output_after_pause(
         output_in("/before-reset"),
-        EditStamp::default(),
+        EditStamp {
+            audio: 0,
+            output: 1,
+        },
         LatestEdit(Arc::new(std::sync::atomic::AtomicU64::new(1)), 1),
         &tasks,
     );
@@ -645,16 +648,57 @@ async fn reset_follows_earlier_template_typing_and_preserves_a_later_choice() {
     let after = rig.settings.remember_defaults(
         None,
         Some(output_in("/after-reset")),
-        EditStamp::default(),
+        EditStamp {
+            audio: 0,
+            output: 2,
+        },
         &tasks,
     );
-    after.finish().await;
-    reset.finish().await;
+    let after_reply = after.finish().await;
+    let reset_reply = reset.finish().await;
     assert!(before
         .await
         .expect("delayed output task completed")
-        .is_none());
+        .is_some());
+    assert_eq!(reset_reply.snapshot.applied_edits.output, 1);
+    assert_eq!(after_reply.snapshot.applied_edits.output, 2);
     assert_eq!(rig.on_disk().output_defaults, output_in("/after-reset"));
+}
+
+#[tokio::test]
+async fn a_template_typed_just_before_closing_is_saved_on_shutdown() {
+    let rig = start();
+    let tasks = crate::engine_tasks::EngineTasks::default();
+    let pending = rig.settings.remember_output_after_pause(
+        output_in("/before-quit"),
+        EditStamp {
+            audio: 0,
+            output: 1,
+        },
+        LatestEdit(Arc::new(std::sync::atomic::AtomicU64::new(1)), 1),
+        &tasks,
+    );
+    tasks.close();
+    assert!(pending.await.expect("paused task completed").is_some());
+    assert!(rig.settings.flush().await.is_none());
+    assert_eq!(rig.on_disk().output_defaults, output_in("/before-quit"));
+}
+
+#[tokio::test]
+async fn an_unreadable_settings_file_stays_untouched_across_flush_and_retry() {
+    let root = TempDir::new().expect("temp dir");
+    let dir = config_dir(&root);
+    let path = dir.join("settings.toml");
+    std::fs::create_dir_all(&path).expect("blocker directory at settings.toml");
+
+    let rig = start_in(root);
+    assert!(rig.settings.snapshot().await.save_error.is_some());
+    assert!(rig.settings.flush().await.is_none());
+    let retry = rig.send(SettingsIntent::Retry).await;
+    assert!(retry.snapshot.save_error.is_some());
+
+    assert!(path.is_dir(), "unreadable entry must stay in place");
+    assert!(kept_aside(&rig).is_empty());
 }
 
 #[tokio::test]

@@ -106,3 +106,41 @@ fn the_cache_keeps_the_most_recently_used_covers() {
         "least recently used goes"
     );
 }
+
+#[test]
+fn the_cache_evicts_oldest_entries_when_byte_budget_is_exceeded() {
+    let key = |index: usize| Key::RemoteFull(format!("https://covers.test/big-{index}.jpg"));
+    let mut entries = Entries::default();
+    let chunk = MAX_CACHED_BYTES / 2 + 1;
+    entries.slot(key(0));
+    entries.record_size(&key(0), chunk);
+    entries.slot(key(1));
+    entries.record_size(&key(1), chunk);
+
+    assert!(!entries.slots.contains_key(&key(0)));
+    assert!(entries.slots.contains_key(&key(1)));
+    assert_eq!(entries.total_bytes, chunk);
+}
+
+#[tokio::test]
+async fn remote_small_reuses_a_loaded_remote_full_without_downloading_again() {
+    let downloads = Arc::new(AtomicUsize::new(0));
+    let covers = CoverService::new(Box::new({
+        let downloads = Arc::clone(&downloads);
+        move |_| {
+            let downloads = Arc::clone(&downloads);
+            Box::pin(async move {
+                downloads.fetch_add(1, Ordering::SeqCst);
+                Ok(png(64))
+            })
+        }
+    }));
+    let url = "https://covers.test/reused.jpg";
+
+    let full = covers.remote_full(url).await.expect("full cover");
+    let small = covers.remote_small(url).await.expect("small cover");
+
+    assert!(!full.is_empty());
+    assert!(!small.is_empty());
+    assert_eq!(downloads.load(Ordering::SeqCst), 1);
+}

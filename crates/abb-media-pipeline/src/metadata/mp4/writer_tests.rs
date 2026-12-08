@@ -358,3 +358,43 @@ fn rebuild_moov_updates_second_udta_holding_ilst_without_duplicating_into_first_
         "second udta must keep single ilst"
     );
 }
+
+#[test]
+fn save_metadata_intent_refuses_open_ended_mp4_over_4gb_without_modifying_file() {
+    use crate::metadata::{save_metadata_intent, MetadataIntentPatch, PatchOp};
+
+    let ftyp = encode_box(*b"ftyp", b"M4B \0\0\0\0M4B isom");
+    let moov = make_stco_moov((ftyp.len() + 200) as u32, "Old", false);
+    let mdat_header = [0u8, 0, 0, 0, b'm', b'd', b'a', b't'];
+    let initial = [&ftyp[..], &moov[..], &mdat_header[..]].concat();
+    let tmp = write_temp(&initial);
+    let target_len = u64::from(u32::MAX) + 4096;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(tmp.path())
+        .expect("open sparse mp4")
+        .set_len(target_len)
+        .expect("extend sparsely past 4 GiB");
+
+    let error = save_metadata_intent(
+        tmp.path(),
+        &MetadataIntentPatch {
+            title: Some(PatchOp::Set("X".repeat(4096))),
+            ..Default::default()
+        },
+    )
+    .expect_err("open-ended >4 GiB MP4 must be refused");
+
+    assert!(
+        matches!(error, crate::errors::MediaError::FileValidation(_)),
+        "unexpected error: {error}"
+    );
+    assert_eq!(
+        std::fs::metadata(tmp.path()).expect("meta").len(),
+        target_len
+    );
+    let mut prefix = vec![0u8; initial.len()];
+    let mut file = File::open(tmp.path()).expect("reopen");
+    std::io::Read::read_exact(&mut file, &mut prefix).expect("read prefix");
+    assert_eq!(prefix, initial);
+}

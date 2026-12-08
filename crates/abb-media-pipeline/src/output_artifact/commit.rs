@@ -29,7 +29,15 @@ fn destination_refused_commit_error(
 fn copy_staged_output_to_new_file(temp_output: &Path, destination_path: &Path) -> Result<()> {
     crate::file_copy::copy_data_only(temp_output, destination_path)
         .map(|_| ())
-        .map_err(|error| destination_refused_commit_error(destination_path, error))
+        .map_err(|error| {
+            if error.kind() == ErrorKind::NotFound && !temp_output.exists() {
+                return MediaError::FileValidation(format!(
+                    "Staged output '{}' is missing before publishing: {error}",
+                    sanitize_path_for_display(temp_output)
+                ));
+            }
+            destination_refused_commit_error(destination_path, error)
+        })
 }
 
 fn flush_staged_output(temp_output: &Path) -> Result<()> {
@@ -145,8 +153,8 @@ pub(super) fn publish_copy_without_replacing(source: &Path, final_path: &Path) -
     let started = Instant::now();
     let destination_temp = replacement_temp(final_path)?;
     copy_staged_output_to_new_file(source, destination_temp.path())?;
+    flush_staged_output(destination_temp.path())?;
     let method = if link_without_replacing(destination_temp.path(), final_path)? {
-        flush_staged_output(final_path)?;
         drop(destination_temp);
         "copy-link"
     } else {

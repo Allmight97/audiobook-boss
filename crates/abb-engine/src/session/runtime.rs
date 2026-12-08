@@ -296,6 +296,7 @@ impl Session {
 
     pub(crate) fn begin(&self, intent: SessionIntent) -> SessionRun {
         let remote_since = self.inner.deps.remote.ui_revisions();
+        let last_published = self.inner.last_published_revision.load(Ordering::SeqCst);
         let since = self.lock().revision();
         let submission = matches!(
             &intent,
@@ -350,18 +351,20 @@ impl Session {
         if started_remote {
             self.inner.deps.remote.publish_ui();
         }
-        if completed_inline {
+        let reply_since = if completed_inline {
             let revision = self.lock().revision();
             self.inner
                 .last_published_revision
                 .fetch_max(revision, Ordering::SeqCst);
+            since.min(last_published)
         } else {
             self.publish();
-        }
+            since
+        };
         SessionRun {
             remote_since,
             session: self.clone(),
-            since,
+            since: reply_since,
             reply,
         }
     }

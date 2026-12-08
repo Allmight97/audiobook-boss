@@ -7,6 +7,7 @@ export type CoverImageProps = {
 	readonly class?: string;
 	readonly testId?: string;
 	readonly eager?: boolean;
+	readonly retryable?: boolean;
 	readonly missing?: JSX.Element;
 	readonly failed?: JSX.Element;
 };
@@ -23,7 +24,8 @@ export function CoverImage(props: CoverImageProps): JSX.Element {
 	const settle = (ok: boolean) => {
 		if (props.src) setSettled({ src: props.src, ok });
 	};
-	const retry = () => {
+	const retry = (event: MouseEvent) => {
+		event.stopPropagation();
 		if (state() !== 'failed') return;
 		setSettled(null);
 		setRetryCount((n) => n + 1);
@@ -33,9 +35,13 @@ export function CoverImage(props: CoverImageProps): JSX.Element {
 			{state() === 'missing' ? (
 				props.missing
 			) : state() === 'failed' ? (
-				<button type="button" class="abb-cover-retry" onClick={retry}>
-					{props.failed ?? props.missing}
-				</button>
+				props.retryable ? (
+					<button type="button" class="abb-cover-retry" onClick={retry}>
+						{props.failed ?? props.missing}
+					</button>
+				) : (
+					(props.failed ?? props.missing)
+				)
 			) : null}
 			{props.src && state() !== 'failed' ? (
 				<img

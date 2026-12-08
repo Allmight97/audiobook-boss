@@ -152,4 +152,33 @@ describe('app runtime', () => {
 		expect(runtime.remoteSource.acquisition()).toEqual(before);
 		expect(runtime.remoteSource.view().isOpen).toBe(false);
 	});
+
+	it('flushes pending metadata and output drafts before Process, Preview, and lookup open', async () => {
+		const engine = createFakeEngine();
+		const runtime = await createAppRuntime({ engine });
+		dispose = () => runtime.dispose();
+
+		runtime.metadata.setFieldValue({ field: 'title', value: 'Unsaved Title' });
+		runtime.output.editNamingTemplate('{title}');
+		await runtime.processing.start();
+		const processOrder = engine.sessionIntents.map((intent) => intent.kind);
+		expect(processOrder.indexOf('setField')).toBeGreaterThanOrEqual(0);
+		expect(processOrder.indexOf('setNamingTemplate')).toBeGreaterThanOrEqual(0);
+		expect(processOrder.indexOf('setField')).toBeLessThan(processOrder.indexOf('submit'));
+		expect(processOrder.indexOf('setNamingTemplate')).toBeLessThan(processOrder.indexOf('submit'));
+
+		const beforePreview = engine.sessionIntents.length;
+		runtime.metadata.setFieldValue({ field: 'author', value: 'Unsaved Author' });
+		await runtime.processing.preview();
+		const previewOrder = engine.sessionIntents.slice(beforePreview).map((intent) => intent.kind);
+		expect(previewOrder.indexOf('setField')).toBeGreaterThanOrEqual(0);
+		expect(previewOrder.indexOf('setField')).toBeLessThan(previewOrder.indexOf('preview'));
+
+		const beforeLookup = engine.sessionIntents.length;
+		runtime.metadata.setFieldValue({ field: 'genre', value: 'Sci-Fi' });
+		await runtime.lookup.run({ type: 'open' });
+		const lookupOrder = engine.sessionIntents.slice(beforeLookup).map((intent) => intent.kind);
+		expect(lookupOrder.indexOf('setField')).toBeGreaterThanOrEqual(0);
+		expect(lookupOrder.indexOf('setField')).toBeLessThan(lookupOrder.indexOf('lookupOpen'));
+	});
 });

@@ -21,7 +21,7 @@
   muxer drops series, freeform, and sort keys: `finish_artifact_tags`
   rewrites an MP4-family artifact's tags through `mp4::write_metadata` after every mux.
 - A Save protects the original across filesystems: on copy-on-write volumes
-  (`cow_clone`) or multi-link/streaming/non-MP4 saves it verifies a sibling
+  (`cow_clone`) or multi-link/non-MP4 saves it verifies a sibling
   copy and atomically swaps it in; on single-link non-CoW MP4 saves where `moov`
   updates surgically without moving `mdat`, `JournaledPatch` acquires an
   exclusive `flock` (falling back to sibling copy-and-replace when the mount
@@ -141,15 +141,12 @@
   Audiobookshelf and Plex group books by album artist.
 - `verify.rs` save check: non-MP4 full remuxes compare per-stream audio packet
   counts and compressed payload bytes to EOF with a 0.5 s measured duration
-  check; streaming MP4 shifts (refused on fragmented files whose fragment
-  offsets would go stale) verify source-vs-output `mdat` SHA-256 by re-reading
-  output `mdat` payloads from disk, exact output file length, strict full-file
-  atom scan to EOF, indexed audio byte ranges inside `mdat`, and per-stream
-  audio packet counts, payload bytes, and measured duration against the source;
-  surgical
+  check; surgical
   MP4 writes verify strict full-file atom scan to EOF, non-empty unchanged
   `mdat` byte offsets/lengths, and container open without re-reading full
   audio payloads, and recheck the source file fingerprint before commit.
+  Non-fragmented >4 GiB MP4 files whose final box has explicit size 0 are
+  refused with `FileValidation` when `moov` cannot fit in place.
 - FLAC: FFmpeg matches Vorbis comment keys case-insensitively on write and
   maps both `comment` and `COMMENT` to `DESCRIPTION` (`flacenc.c`), and on
   read maps `DESCRIPTION` back to `comment` (`oggparsevorbis.c`), so a FLAC

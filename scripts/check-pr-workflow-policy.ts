@@ -245,7 +245,7 @@ function concurrencyFindings(
 	if (!cancelsInProgress(concurrency, hasPush)) {
 		problems.push(
 			hasPush
-				? "set cancel-in-progress: ${{ github.event_name != 'push' }} so push runs on main are never cancelled"
+				? "set cancel-in-progress: ${{ github.event_name == 'pull_request' }} so push and scheduled runs on main are never cancelled"
 				: 'set cancel-in-progress: true',
 		);
 	}
@@ -274,7 +274,7 @@ function cancelsInProgress(concurrency: unknown, hasPush: boolean): boolean {
 	if (!concurrency || typeof concurrency !== 'object') return false;
 	const value = (concurrency as { 'cancel-in-progress'?: unknown })['cancel-in-progress'];
 	if (hasPush) {
-		return value === "${{ github.event_name != 'push' }}";
+		return value === "${{ github.event_name == 'pull_request' }}";
 	}
 	return value === true;
 }

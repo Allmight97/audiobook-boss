@@ -208,9 +208,10 @@ fn write_copy(
     )
     .map_err(|error| match error {
         abb_media_pipeline::MediaError::Cancellation(_) => remote_acquisition_cancelled(),
-        other => AppError::General(format!(
-            "Audible decrypt failed while {other}. Provider-private details were withheld from UI and logs."
-        )),
+        abb_media_pipeline::MediaError::General(message) => {
+            AppError::General(format!("Audible decrypt failed while {message}"))
+        }
+        other => AppError::General(format!("Audible decrypt failed: {other}")),
     })
 }
 

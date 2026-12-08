@@ -329,4 +329,14 @@ describe('encoding owner', () => {
 		});
 		expect(app.encoding.titleView(alpha).channelsHint).toBeNull();
 	});
+
+	it('turns a rejected send into a link refusal instead of throwing out of choose', async () => {
+		const app = await open();
+		engine.respond = () => {
+			throw new Error('Stale audio choice');
+		};
+
+		await expect(defaults(app).choose('bitrate', '96')).resolves.toBeUndefined();
+		expect(app.engine.refusal()).toContain('Stale audio choice');
+	});
 });

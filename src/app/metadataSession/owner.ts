@@ -168,13 +168,6 @@ export function createMetadataOwner(deps: MetadataOwnerDeps): MetadataOwner {
 		field: MetadataField,
 		entry: { readonly value: string; readonly binding: number },
 	): Promise<void> {
-		if (link.metadata().binding !== entry.binding) {
-			if (drafts.get(field) === entry) {
-				drafts.delete(field);
-				changed();
-			}
-			return;
-		}
 		const intent: SessionIntent = {
 			kind: 'setField',
 			binding: entry.binding,

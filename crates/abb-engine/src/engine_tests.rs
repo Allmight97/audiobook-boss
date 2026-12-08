@@ -142,3 +142,58 @@ async fn engine_refuses_to_start_when_cache_lock_cannot_be_taken() {
         b"not a directory"
     );
 }
+
+#[derive(Default)]
+struct SettingsWarnings(Mutex<Vec<Option<String>>>);
+
+impl EventSink for SettingsWarnings {
+    fn emit(&self, event: crate::EngineEvent) {
+        if let crate::EngineEvent::Settings(snapshot) = event {
+            self.0
+                .lock()
+                .expect("warnings")
+                .push(snapshot.keep_awake_warning.clone());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_failing_keep_awake_hold_reaches_the_settings_snapshot_and_clears_on_release() {
+    let root = tempfile::TempDir::new().expect("engine root");
+    let warnings = Arc::new(SettingsWarnings::default());
+    let power = PowerManager::with_acquirer(|| Err("D-Bus unavailable".to_string()));
+    let engine = Engine::start_with_power(
+        EngineConfig {
+            events: warnings.clone(),
+            ..config(root.path())
+        },
+        power.clone(),
+    )
+    .expect("start headless engine");
+
+    let hold = power.begin();
+    let seen = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            if let Some(warning) = engine.settings_snapshot().await.keep_awake_warning {
+                break warning;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("keep-awake warning surfaced");
+    assert!(seen.contains("D-Bus unavailable"), "{seen}");
+
+    drop(hold);
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            if warnings.0.lock().expect("warnings").last() == Some(&None) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("keep-awake warning cleared");
+    assert_eq!(engine.settings_snapshot().await.keep_awake_warning, None);
+}
