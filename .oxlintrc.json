@@ -30,7 +30,7 @@
 				],
 				"patterns": [
 					{
-						"group": ["**/generated/tauri"],
+						"group": ["**/generated/tauri", "**/generated/tauri.ts", "**/generated/tauri.js"],
 						"importNames": ["commands", "events"],
 						"allowTypeImports": true,
 						"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
@@ -48,7 +48,7 @@
 						"message": "Import the owner root (src/app/<owner>); its index.ts is the Public API Strip."
 					},
 					{
-						"group": ["**/tauri/commands"],
+						"group": ["**/tauri/commands", "**/tauri/commands.ts", "**/tauri/commands.js"],
 						"message": "commands.ts is private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
 					},
 					{
@@ -109,12 +109,7 @@
 			}
 		},
 		{
-			"files": [
-				"scripts/dev-log-analysis.ts",
-				"scripts/verification.ts",
-				"src/app/encoding/project.ts",
-				"src/ui/remoteSource/RemoteSourceAcquireView.tsx"
-			],
+			"files": ["scripts/dev-log-analysis.ts", "scripts/verification.ts"],
 			"rules": {
 				"eslint/complexity": "off"
 			}
@@ -139,7 +134,7 @@
 						],
 						"patterns": [
 							{
-								"group": ["**/generated/tauri"],
+								"group": ["**/generated/tauri", "**/generated/tauri.ts", "**/generated/tauri.js"],
 								"importNames": ["commands", "events"],
 								"allowTypeImports": true,
 								"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
@@ -165,7 +160,7 @@
 								"message": "Tauri plugin and event APIs stay in src/lib/tauri; call them through tauriClient (src/lib/tauri/AGENTS.md)."
 							},
 							{
-								"group": ["**/tauri/commands"],
+								"group": ["**/tauri/commands", "**/tauri/commands.ts", "**/tauri/commands.js"],
 								"message": "commands.ts is private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
 							}
 						]
@@ -194,7 +189,7 @@
 						],
 						"patterns": [
 							{
-								"group": ["**/generated/tauri"],
+								"group": ["**/generated/tauri", "**/generated/tauri.ts", "**/generated/tauri.js"],
 								"importNames": ["commands", "events"],
 								"allowTypeImports": true,
 								"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
@@ -220,7 +215,7 @@
 								"message": "Tauri plugin and event APIs stay in src/lib/tauri; call them through tauriClient (src/lib/tauri/AGENTS.md)."
 							},
 							{
-								"group": ["**/tauri/commands"],
+								"group": ["**/tauri/commands", "**/tauri/commands.ts", "**/tauri/commands.js"],
 								"message": "commands.ts is private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
 							}
 						]
@@ -242,7 +237,7 @@
 						],
 						"patterns": [
 							{
-								"group": ["**/generated/tauri"],
+								"group": ["**/generated/tauri", "**/generated/tauri.ts", "**/generated/tauri.js"],
 								"importNames": ["commands", "events"],
 								"allowTypeImports": true,
 								"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
@@ -260,7 +255,7 @@
 								"message": "Import the owner root (src/app/<owner>); its index.ts is the Public API Strip."
 							},
 							{
-								"group": ["**/tauri/commands"],
+								"group": ["**/tauri/commands", "**/tauri/commands.ts", "**/tauri/commands.js"],
 								"message": "commands.ts is private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
 							}
 						]
@@ -282,7 +277,7 @@
 						],
 						"patterns": [
 							{
-								"group": ["**/generated/tauri"],
+								"group": ["**/generated/tauri", "**/generated/tauri.ts", "**/generated/tauri.js"],
 								"importNames": ["events"],
 								"allowTypeImports": true,
 								"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
@@ -300,7 +295,7 @@
 								"message": "Import the owner root (src/app/<owner>); its index.ts is the Public API Strip."
 							},
 							{
-								"group": ["**/tauri/commands"],
+								"group": ["**/tauri/commands", "**/tauri/commands.ts", "**/tauri/commands.js"],
 								"message": "commands.ts is private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
 							}
 						]
@@ -322,7 +317,7 @@
 						],
 						"patterns": [
 							{
-								"group": ["**/generated/tauri"],
+								"group": ["**/generated/tauri", "**/generated/tauri.ts", "**/generated/tauri.js"],
 								"importNames": ["commands"],
 								"allowTypeImports": true,
 								"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
@@ -340,7 +335,7 @@
 								"message": "Import the owner root (src/app/<owner>); its index.ts is the Public API Strip."
 							},
 							{
-								"group": ["**/tauri/commands"],
+								"group": ["**/tauri/commands", "**/tauri/commands.ts", "**/tauri/commands.js"],
 								"message": "commands.ts is private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
 							}
 						]
