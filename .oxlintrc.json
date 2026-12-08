@@ -110,7 +110,6 @@
 		},
 		{
 			"files": [
-				"scripts/check-tauri-runtime-boundary.ts",
 				"scripts/dev-log-analysis.ts",
 				"scripts/verification.ts",
 				"src/app/encoding/project.ts",
@@ -118,56 +117,6 @@
 			],
 			"rules": {
 				"eslint/complexity": "off"
-			}
-		},
-		{
-			"files": ["src/app/**", "src/ui/foundation/**"],
-			"rules": {
-				"eslint/no-restricted-imports": [
-					"error",
-					{
-						"paths": [
-							{
-								"name": "@tauri-apps/api/core",
-								"importNames": ["invoke"],
-								"allowTypeImports": true,
-								"message": "Raw invoke stays in src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
-							},
-							{
-								"name": "typescript",
-								"message": "TypeScript 7 has no stable compiler API; parse without importing typescript (scripts/AGENTS.md)."
-							}
-						],
-						"patterns": [
-							{
-								"group": ["**/generated/tauri"],
-								"importNames": ["commands", "events"],
-								"allowTypeImports": true,
-								"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
-							},
-							{
-								"group": ["tailwindcss", "tailwindcss/**", "@tailwindcss/**"],
-								"message": "Native CSS is the only styling language."
-							},
-							{
-								"group": ["**/foundation/internal", "**/foundation/internal/**"],
-								"message": "Import from src/ui/foundation; internals are private."
-							},
-							{
-								"group": ["**/app/*/**", "!./app/runtime/ProductionRoot"],
-								"message": "Import the owner root (src/app/<owner>); its index.ts is the Public API Strip."
-							},
-							{
-								"group": ["**/tauri/commands"],
-								"message": "commands.ts is private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
-							},
-							{
-								"group": ["@tauri-apps/plugin-*", "@tauri-apps/api/event"],
-								"message": "Tauri plugin and event APIs stay in src/lib/tauri; call them through tauriClient (src/lib/tauri/AGENTS.md)."
-							}
-						]
-					}
-				]
 			}
 		},
 		{

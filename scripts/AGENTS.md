@@ -48,10 +48,6 @@
   simplifies a build or release workflow, and has a package script or a `--help`
   text that prints its usage (a heredoc or `USAGE` string, never a comment
   header).
-- `check-tauri-runtime-boundary.ts` stays a text scan, only for what Oxlint's
-  `no-restricted-imports` cannot name (namespace imports, star re-exports,
-  `__TAURI_INVOKE`), because TypeScript 7 offers no stable compiler API
-  (only `typescript/unstable/*`) and Oxlint bans importing `typescript`.
 - Oxfmt leaves Markdown, YAML, and TOML unformatted, because a formatter would
   rewrite `vendor/` sources and hand-wrapped guidance.
 - A `no-restricted-imports` message states its rule; when the reason does not

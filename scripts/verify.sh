@@ -141,7 +141,6 @@ lane_frontend() {
 	require_frontend
 	bun run fmt:check
 	bun run lint:check
-	bun run bindings:check:runtime-boundary
 	bun run typecheck
 	bun run knip
 	bun run test -- --project frontend

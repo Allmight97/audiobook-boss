@@ -116,6 +116,24 @@ const OXLINT_CASES: Case[] = [
 		source: "export { commands } from '../generated/tauri';\n",
 		...RESTRICTED,
 	},
+	{
+		name: 'a namespace import of the generated bindings fails',
+		file: 'src/lib/probe/generatedNamespace.ts',
+		source: "import * as tauri from '../generated/tauri';\n\nexport const all = tauri;\n",
+		...RESTRICTED,
+	},
+	{
+		name: 'a star re-export of the generated bindings fails',
+		file: 'src/lib/probe/generatedStar.ts',
+		source: "export * from '../generated/tauri';\n",
+		...RESTRICTED,
+	},
+	{
+		name: 'a namespace import of the Tauri core API fails',
+		file: 'src/lib/probe/coreNamespace.ts',
+		source: "import * as core from '@tauri-apps/api/core';\n\nexport const api = core;\n",
+		...RESTRICTED,
+	},
 	namedImport('src/lib/probe/rawInvoke.ts', 'invoke', '@tauri-apps/api/core', RESTRICTED),
 	namedImport(
 		'src/lib/probe/convertFileSrc.ts',
@@ -542,9 +560,8 @@ const OVERRIDE_REASONS: Readonly<Record<string, string>> = {
 		'Scripts parse JSON and YAML the repo writes and check it in the same run; a wrong shape fails the script loudly.',
 	'**/*.test.ts|**/*.test.tsx|src/test/**/*.ts':
 		'A test double stands in for part of a platform or engine object, so the cast is the point.',
-	'scripts/check-tauri-runtime-boundary.ts|scripts/dev-log-analysis.ts|scripts/verification.ts|src/app/encoding/project.ts|src/ui/remoteSource/RemoteSourceAcquireView.tsx':
+	'scripts/dev-log-analysis.ts|scripts/verification.ts|src/app/encoding/project.ts|src/ui/remoteSource/RemoteSourceAcquireView.tsx':
 		'Hotspot exemptions from the complexity limit; each gets a disposition when next changed (AGENTS.md, Refactor Discipline).',
-	'src/app/**|src/ui/foundation/**': 'App owners and foundation import the base list only.',
 	'src/ui/*.tsx|src/ui/*.ts': 'Top-level views import another view through its folder.',
 	'src/ui/*/**': 'A view imports a sibling view through its folder; foundation is exempt.',
 	'src/lib/tauri/**': 'src/lib/tauri owns the plugin and event APIs it wraps.',

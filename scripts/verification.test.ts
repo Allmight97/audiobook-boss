@@ -29,6 +29,7 @@ import {
 } from './verification';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const described = parseLaneTable(
 	execFileSync('bash', ['scripts/verify.sh', '--describe'], { cwd: repoRoot, encoding: 'utf8' }),
 );
@@ -283,7 +284,7 @@ it('fingerprints directory aliases such as .claude/skills without reading a dire
 });
 
 describe('verification execution and harness handoff', () => {
-	it('retains failure evidence, lets the resolver from any harness accept the proof, and invalidates an edited input', () => {
+	it('retains failure evidence, lets a run from any harness accept the proof, and invalidates an edited input', () => {
 		const root = mkdtempSync(path.join(os.tmpdir(), 'abb-verify-run-'));
 		const sourceRoot = path.resolve(import.meta.dirname, '..');
 		try {
@@ -347,20 +348,19 @@ if [[ "$*" == 'run lint:check' ]]; then exit "\${VERIFY_TEST_EXIT:-0}"; fi
 			const [command, ...args] = [
 				'bash',
 				'-c',
-				'eval "$(scripts/setup.sh --print-env)" && exec bun scripts/verification.ts resolve',
+				`eval "$(scripts/setup.sh --print-env)" && exec bun scripts/verification.ts needed ${EMPTY_TREE}`,
 			];
-			const resolve = (harnessPath = env.PATH) =>
+			const needed = (harnessPath = env.PATH) =>
 				spawnSync(command, args, {
 					cwd: root,
 					env: { ...env, PATH: harnessPath },
 					encoding: 'utf8',
-					input: JSON.stringify({ changed: ['src/input.ts'], passes: [] }),
 				});
-			expect(resolve().stdout).toBe('');
-			expect(resolve(`${env.PATH}:/another-harness/bin`).stdout).toBe('');
+			expect(needed().stdout.trim()).toBe('');
+			expect(needed(`${env.PATH}:/another-harness/bin`).stdout.trim()).toBe('');
 			expect(JSON.parse(readFileSync(receiptFile, 'utf8')).status).toBe('pass');
 			writeFileSync(path.join(root, 'src/input.ts'), 'after');
-			expect(resolve().stdout.trim()).toBe('bash scripts/verify.sh frontend');
+			expect(needed().stdout.trim()).toBe('frontend');
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
