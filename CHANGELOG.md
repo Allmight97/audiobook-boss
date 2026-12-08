@@ -4,6 +4,29 @@ All notable changes to AudioBook Boss™ will be documented in this file.
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-07
+
+### Added
+
+- Opening audio files with AudioBook Boss on Linux now imports launch file and `file://` URL arguments instead of opening an empty window.
+- Settings now displays a visible warning when the OS cannot acquire an idle-sleep hold while exports or downloads are running.
+- Failed cover thumbnails in metadata lookup can now be retried with a click.
+
+### Fixed
+
+- Keychain failures, out-of-order edit conflicts, and refused encoder edits now surface their actual error category and message instead of being mislabeled or silently dropped.
+- A transient OS read error when loading `settings.toml` no longer renames the file to `.unusable` or replaces it with defaults on quit or retry; only corrupt files are set aside.
+- Typing a custom naming template just before quitting now saves on shutdown, and PDF-only saves now honor the session's live output folder and naming defaults.
+- Cross-device exports (such as publishing to a network share or external drive) now flush copied bytes to disk before exposing the final file name.
+- Audible downloads now retry transient first-connect failures while failing fast on redirect-policy errors, cancel promptly during retry backoff, and match non-US account domains when sending supplemental PDF cookies.
+- Settings pinned-defaults summaries now include pinned audio format and handling choices, and cover image responses sniff actual PNG, WebP, or JPEG image types.
+
+### Changed
+
+- Metadata, lookup, output template, and indexer text inputs now edit in local drafts (committed on pause, blur, or action) with keyed list updates and zero-copy cover/tag state settling, removing per-keystroke IPC lag.
+- Switched FAAC encoding to zero-copy packed F32 input, removed the high-risk `>4 GiB` open-ended MP4 streaming-shift path in favor of an explicit validation error, and isolated FFmpeg operations behind the media pipeline.
+- Updated bundled FFmpeg to upstream master `62a7268eb6` (preserving minimal audio-only components, capping QuickTime chapter timescales at 1000 Hz to prevent overflow on long audiobooks, and setting QuickTime chapter track language to `und`), hardened webview CSP, and updated `serde_json` (`1.0.157`), `sha2` (`0.11.3`), and development dependencies.
+
 ## [1.20.4] - 2026-12-05
 
 ### Fixed
