@@ -4,7 +4,6 @@ use crate::execution::preview_config;
 use crate::execution::ProcessingContext;
 
 use super::workspace::Workspace;
-use super::ProcessingWorkflow;
 
 fn validate_processing_inputs(files: &[AudioFile]) -> Result<Vec<f64>> {
     if files.is_empty() {
@@ -42,16 +41,16 @@ fn progress_total_duration(durations: Vec<f64>, preview: bool) -> f64 {
 pub(super) fn prepare(
     context: &ProcessingContext,
     files: &[AudioFile],
-) -> Result<ProcessingWorkflow> {
+) -> Result<(Workspace, f64)> {
     let durations = validate_processing_inputs(files)?;
     let workspace = Workspace::open(context)?;
     if context.is_cancelled() {
         return Err(MediaError::cancelled());
     }
-    Ok(ProcessingWorkflow {
+    Ok((
         workspace,
-        total_duration: progress_total_duration(durations, context.is_preview()),
-    })
+        progress_total_duration(durations, context.is_preview()),
+    ))
 }
 
 #[cfg(test)]

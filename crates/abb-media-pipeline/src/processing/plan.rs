@@ -6,12 +6,12 @@ use crate::metadata::{
 };
 use crate::output_artifact::OutputNamingConfig;
 use crate::output_artifact::{
-    build_output_path_preview, enforce_output_plan_review, ensure_output_parent_dirs,
-    CollisionPolicy, OutputFolderRecords, OutputKind, OutputParentDirCleanup, OutputPlanLedger,
-    OutputPlanReview, PlannedOutputAction, ResolvedOutputPlan,
+    enforce_output_plan_review, ensure_output_parent_dirs, CollisionPolicy, OutputFolderRecords,
+    OutputKind, OutputParentDirCleanup, OutputPlanLedger, OutputPlanReview, PlannedOutputAction,
+    ResolvedOutputPlan,
 };
 use crate::processing::{PayloadTitle, ProcessPayload, ProcessingPreflightPlan};
-use abb_output_artifact_core::CollisionChoices;
+use abb_output_artifact_core::{build_output_path_preview, CollisionChoices};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -26,13 +26,13 @@ pub(crate) fn output_path_for(
     metadata: &NamingMetadata,
     extension: &str,
 ) -> Result<PathBuf> {
-    build_output_path_preview(
+    Ok(build_output_path_preview(
         inputs.base_dir,
         Some(metadata),
         inputs.naming.clone(),
         Some(inputs.anchor),
         extension,
-    )
+    )?)
 }
 
 struct ProcessingInputs {

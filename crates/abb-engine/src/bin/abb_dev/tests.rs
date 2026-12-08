@@ -124,7 +124,7 @@ fn operation(
         operation_id: operation_id.clone(),
         sequence: 1,
         revision,
-        kind: abb_processing_core::OperationKind::ProcessingBatch,
+        kind: abb_media_pipeline::processing::OperationKind::ProcessingBatch,
         state,
         title: "export".into(),
         cancellable: false,

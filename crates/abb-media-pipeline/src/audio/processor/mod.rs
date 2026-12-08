@@ -10,17 +10,14 @@ use crate::metadata::{
 };
 
 mod decoder;
-mod encode;
 mod encoder;
 mod engine;
-mod engine_orchestrator;
 mod eta;
 mod faad_decoder;
 mod finalize;
 mod frame_pipeline;
 mod he_timing;
 mod measured_length;
-mod plan;
 mod prepare;
 mod preserve;
 mod preserve_merge;
@@ -219,11 +216,6 @@ pub async fn execute_audio_engine(request: AudioExecutionRequest) -> Result<Audi
     })?
 }
 
-struct ProcessingWorkflow {
-    workspace: workspace::Workspace,
-    total_duration: f64,
-}
-
 fn process_audiobook_with_context(
     context: ProcessingContext,
     settings: EncoderSettings,
@@ -231,7 +223,7 @@ fn process_audiobook_with_context(
     metadata: Option<AudiobookMetadata>,
     cover_art_passthrough: CoverArtPassthroughPolicy,
 ) -> Result<AudioRunOutcome> {
-    let mut workflow = prepare::prepare(&context, &files)?;
+    let (mut workspace, total_duration) = prepare::prepare(&context, &files)?;
 
     let passthrough_sources = passthrough_sources_from_audio_files(&files);
     let mut extracted = extract_passthrough_metadata(&passthrough_sources);
@@ -247,18 +239,19 @@ fn process_audiobook_with_context(
         passthrough.chapters.clear();
     }
 
-    let merged_output = encode::encode(
+    let merged_output = engine::encode(
         &context,
         &settings,
-        &workflow,
+        &workspace,
         &files,
+        total_duration,
         effective_metadata.as_ref(),
         passthrough_metadata.as_ref(),
     )?;
 
     let message = finalize::finalize(
         &context,
-        &mut workflow,
+        &mut workspace,
         merged_output,
         effective_metadata,
         passthrough_metadata.as_ref(),

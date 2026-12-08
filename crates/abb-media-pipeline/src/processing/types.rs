@@ -1,11 +1,9 @@
-use super::OperationResultSummary;
 use crate::audio;
 use crate::errors::AppErrorEnvelope;
 use crate::output_artifact::{
     CollisionPolicy, OutputNamingConfig, PlannedOutput, SupplementalProcessingAsset,
 };
 use abb_output_artifact_core::CollisionChoices;
-pub use abb_processing_core::ProcessResultStatus;
 
 #[derive(Debug, Clone)]
 pub struct TitleSource {
@@ -84,16 +82,14 @@ pub struct ProcessResultEntry {
 #[serde(rename_all = "camelCase")]
 pub struct ProcessCommandResult {
     pub summary: OperationResultSummary,
-    pub terminal_class: abb_processing_core::RunTerminalClass,
+    pub terminal_class: RunTerminalClass,
     pub results: Vec<ProcessResultEntry>,
 }
 
 impl ProcessCommandResult {
     pub fn new(results: Vec<ProcessResultEntry>) -> Self {
-        let summary = abb_processing_core::summarize_result_statuses(
-            results.iter().map(|result| result.status),
-        );
-        let terminal_class = abb_processing_core::classify_run_terminal(&summary);
+        let summary = summarize_result_statuses(results.iter().map(|result| result.status));
+        let terminal_class = classify_run_terminal(&summary);
 
         Self {
             summary,
@@ -102,3 +98,104 @@ impl ProcessCommandResult {
         }
     }
 }
+
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum OperationKind {
+    #[default]
+    ProcessingBatch,
+    MetadataSave,
+}
+
+impl OperationKind {
+    pub fn log_label(self) -> &'static str {
+        match self {
+            OperationKind::ProcessingBatch => "processing_batch",
+            OperationKind::MetadataSave => "metadata_save",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OperationResultSummary {
+    #[specta(type = specta_typescript::Number)]
+    pub total: usize,
+    #[specta(type = specta_typescript::Number)]
+    pub succeeded: usize,
+    #[specta(type = specta_typescript::Number)]
+    pub skipped: usize,
+    #[specta(type = specta_typescript::Number)]
+    pub cancelled: usize,
+    #[specta(type = specta_typescript::Number)]
+    pub failed: usize,
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProcessResultStatus {
+    Success,
+    Skipped,
+    Cancelled,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RunTerminalClass {
+    Empty,
+    Success,
+    Skipped,
+    Cancelled,
+    Failed,
+    Mixed,
+}
+
+pub fn summarize_result_statuses(
+    statuses: impl IntoIterator<Item = ProcessResultStatus>,
+) -> OperationResultSummary {
+    let mut summary = OperationResultSummary {
+        total: 0,
+        succeeded: 0,
+        skipped: 0,
+        cancelled: 0,
+        failed: 0,
+    };
+
+    for status in statuses {
+        summary.total += 1;
+        match status {
+            ProcessResultStatus::Success => summary.succeeded += 1,
+            ProcessResultStatus::Skipped => summary.skipped += 1,
+            ProcessResultStatus::Cancelled => summary.cancelled += 1,
+            ProcessResultStatus::Failed => summary.failed += 1,
+        }
+    }
+
+    summary
+}
+
+pub fn classify_run_terminal(summary: &OperationResultSummary) -> RunTerminalClass {
+    let mut classes = [
+        (summary.succeeded, RunTerminalClass::Success),
+        (summary.skipped, RunTerminalClass::Skipped),
+        (summary.cancelled, RunTerminalClass::Cancelled),
+        (summary.failed, RunTerminalClass::Failed),
+    ]
+    .into_iter()
+    .filter_map(|(count, class)| (count > 0).then_some(class));
+    let Some(first) = classes.next() else {
+        return RunTerminalClass::Empty;
+    };
+    if classes.next().is_some() {
+        RunTerminalClass::Mixed
+    } else {
+        first
+    }
+}
+
+#[cfg(test)]
+#[path = "types_tests.rs"]
+mod tests;

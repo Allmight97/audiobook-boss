@@ -8,14 +8,12 @@ mod terminal_outcomes;
 pub mod title_output;
 mod types;
 
-pub use abb_processing_core::{
-    classify_run_terminal, OperationKind, OperationResultSummary, RunTerminalClass,
-};
 pub use job_registry::MaxConcurrentJobsCapabilities;
 pub use title_output::{OutputUpdate, OutputUpdateStatus};
 pub use types::{
+    classify_run_terminal, summarize_result_statuses, OperationKind, OperationResultSummary,
     PayloadTitle, ProcessCommandResult, ProcessPayload, ProcessResultEntry, ProcessResultStatus,
-    ProcessingPreflightPlan, TitleSource,
+    ProcessingPreflightPlan, RunTerminalClass, TitleSource,
 };
 
 pub use crate::audio::AudioHandling;

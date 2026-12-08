@@ -6,10 +6,10 @@ use crate::test_cases::support::work_status::{
     active, finished, finished_at, finished_at_of, kind,
 };
 use crate::work_runtime::{ActiveStatus, FinishedStatus};
+use abb_media_pipeline::processing::summarize_result_statuses;
 use abb_media_pipeline::processing::{
     EventStage, ProcessCommandResult, ProcessResultEntry, ProcessResultStatus, ProgressEvent,
 };
-use abb_processing_core::summarize_result_statuses;
 
 fn accepted_state() -> (WorkRuntimeState, OperationId) {
     let mut state = WorkRuntimeState::default();

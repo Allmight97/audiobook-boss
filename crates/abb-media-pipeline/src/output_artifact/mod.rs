@@ -13,9 +13,7 @@ mod contract_tests;
 #[cfg(test)]
 mod plan_table_tests;
 
-use crate::errors::{MediaError, Result};
-use abb_metadata_core::NamingMetadata;
-use std::path::{Path, PathBuf};
+use crate::errors::MediaError;
 
 pub(crate) use commit::{
     cleanup_failure_warning, commit_output_artifact, finalized_output_success, OutputCommitRequest,
@@ -50,29 +48,4 @@ impl From<abb_output_artifact_core::OutputArtifactCoreError> for MediaError {
             }
         }
     }
-}
-
-pub(crate) fn derive_output_artifact_path(
-    requested_final_path: &Path,
-    kind: OutputKind,
-) -> Result<PathBuf> {
-    abb_output_artifact_core::derive_output_artifact_path(requested_final_path, kind)
-        .map_err(Into::into)
-}
-
-pub fn build_output_path_preview(
-    base_dir: &Path,
-    metadata: Option<&NamingMetadata>,
-    naming: OutputNamingConfig,
-    source_path: Option<&Path>,
-    extension: &str,
-) -> Result<PathBuf> {
-    abb_output_artifact_core::build_output_path_preview(
-        base_dir,
-        metadata,
-        naming,
-        source_path,
-        extension,
-    )
-    .map_err(Into::into)
 }

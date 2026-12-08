@@ -6,7 +6,7 @@ cd "${repo_root}"
 
 core_crates=(
 	-p abb-audible-core -p abb-media-core -p abb-metadata-core
-	-p abb-output-artifact-core -p abb-processing-core -p abb-remote-source-core
+	-p abb-output-artifact-core -p abb-remote-source-core
 )
 
 usage() {
