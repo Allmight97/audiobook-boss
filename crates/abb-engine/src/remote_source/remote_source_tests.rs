@@ -235,6 +235,30 @@ async fn a_download_counts_as_running_until_its_job_ends() {
 }
 
 #[tokio::test]
+async fn a_panic_while_the_jobs_are_locked_still_reports_the_running_download() {
+    let root = TempDir::new().expect("temp root");
+    let runtime = test_runtime(&root);
+    let job_id = "remote-job-1";
+    runtime
+        .inner
+        .lifecycle
+        .jobs
+        .lock()
+        .expect("jobs lock")
+        .insert(
+            job_id.to_string(),
+            super::job_state::tests::titles_job(job_id),
+        );
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _held = runtime.inner.lifecycle.jobs.lock();
+        panic!("a panic while the jobs are locked");
+    }));
+    assert!(poisoned.is_err());
+
+    assert_eq!(runtime.running_acquisitions(), vec![job_id.to_string()]);
+}
+
+#[tokio::test]
 async fn cancelled_job_keeps_terminal_state_when_background_result_arrives() {
     let root = TempDir::new().expect("temp root");
     let runtime = test_runtime(&root);
