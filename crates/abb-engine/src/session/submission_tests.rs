@@ -1,18 +1,17 @@
-use std::path::PathBuf;
-
 use super::*;
 use abb_media_pipeline::audio::{AudioIntent, TitleAudioRequest};
 use abb_media_pipeline::metadata::{ChapterPlan, CueSource, CueStatus, PatchOp};
 use abb_media_pipeline::output_artifact::{NamingPreset, OutputNamingConfig};
 
 fn file(name: &str, valid: bool) -> AudioFile {
-    let mut file = AudioFile::new(PathBuf::from(format!("/books/{name}.m4b")));
+    let mut file = crate::test_cases::support::audio::ready(
+        format!("/books/{name}.m4b"),
+        crate::test_cases::support::audio::probed_audio(),
+    );
     file.input_id = name.to_string();
-    file.status = if valid {
-        TitleStatus::Ready
-    } else {
-        TitleStatus::Failed
-    };
+    if !valid {
+        file.status = crate::test_cases::support::audio::failed("unreadable");
+    }
     file
 }
 
@@ -187,7 +186,7 @@ fn a_submission_refuses_what_it_cannot_send() {
     );
 
     let mut cue = alpha.clone();
-    cue.cue_source = Some(CueSource::new(
+    crate::test_cases::support::audio::probed_mut(&mut cue).cue_source = Some(CueSource::new(
         "alpha.cue".to_string(),
         CueStatus::NeedsConfirmation,
         String::new(),
@@ -205,11 +204,11 @@ fn a_submission_refuses_what_it_cannot_send() {
 fn the_operation_is_named_after_the_edited_title_and_carries_pending_edits() {
     let mut alpha = file("alpha", true);
     alpha.set_tag_title(Some("Tagged".to_string()));
-    alpha.chapter_plan = Some(ChapterPlan {
+    crate::test_cases::support::audio::probed_mut(&mut alpha).chapter_plan = ChapterPlan {
         chapters: Vec::new(),
         from_cue: false,
         source_fingerprint: "fingerprint".to_string(),
-    });
+    };
     let one = [alpha.clone()];
     let edits = |paths: &[String]| {
         paths
@@ -252,7 +251,7 @@ fn the_operation_is_named_after_the_edited_title_and_carries_pending_edits() {
 
 fn removed(name: &str) -> AudioFile {
     let mut file = file(name, false);
-    file.status = TitleStatus::RemovedFinished;
+    file.status = abb_media_pipeline::audio::AudioStatus::RemovedFinished;
     file
 }
 

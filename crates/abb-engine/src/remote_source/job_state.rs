@@ -202,8 +202,7 @@ impl Registered {
             bytes_downloaded: None,
             bytes_total: None,
             current_title_id: None,
-            current_item_index: None,
-            total_items: None,
+            position: None,
         };
         self.state = JobState::Done(ending);
     }

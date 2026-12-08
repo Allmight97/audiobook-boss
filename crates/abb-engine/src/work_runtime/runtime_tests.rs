@@ -1,5 +1,7 @@
 use super::*;
+use crate::test_cases::support::work_status::{active, finished};
 use crate::work_runtime::state_tests::payload_titles;
+use crate::work_runtime::{ActiveStatus, ChildEnd, ChildJobStatus, FinishedStatus, OperationState};
 use std::path::Path;
 
 fn accepted_runtime(source: &Path) -> (WorkRuntime, OperationId) {
@@ -41,7 +43,7 @@ fn a_source_is_in_use_from_registration_before_the_first_progress_event() {
 
     let snapshot = runtime.list_operations().operations;
     assert_eq!(snapshot[0].operation_id, operation_id);
-    assert_eq!(snapshot[0].status, WorkOperationStatus::Accepted);
+    assert_eq!(snapshot[0].state, OperationState::Accepted);
     assert_eq!(runtime.sources_in_use(), HashSet::from([source.clone()]));
     assert_eq!(runtime.sources_held(), HashSet::from([source]));
 }
@@ -81,8 +83,8 @@ fn a_cancel_is_visible_as_snapshot_and_token_together() {
     let status = operations
         .state
         .operation(operation_id.as_str())
-        .map(|operation| operation.status);
-    assert_eq!(status, Some(WorkOperationStatus::Cancelling));
+        .and_then(active);
+    assert_eq!(status, Some(ActiveStatus::Cancelling));
     assert!(tokens.iter().all(|token| token.is_cancelled()));
 }
 
@@ -122,7 +124,7 @@ fn finishing_an_export_frees_its_sources_before_anyone_hears_of_it_and_emits_out
         .finish_processing_and_emit(&host, &operation_id, Ok(result))
         .expect("terminal snapshot");
 
-    assert!(finished.is_finished());
+    assert!(finished.state.is_finished());
     assert!(runtime.sources_held().is_empty());
     assert!(runtime.sources_in_use().is_empty());
     assert_eq!(
@@ -151,9 +153,22 @@ fn work_operation_record_format_is_stable_and_path_free() {
     );
     assert!(!accepted.contains("/private/library"));
 
-    snapshot.set_status(WorkOperationStatus::Mixed);
-    snapshot.children[0].status = super::super::ChildJobStatus::Completed;
-    snapshot.children[1].status = super::super::ChildJobStatus::Failed;
+    let end = ChildEnd {
+        started_at_ms: Some(1),
+        finished_at_ms: Some(2),
+        cancel_requested: false,
+    };
+    snapshot.state = OperationState::Finished {
+        status: FinishedStatus::Mixed,
+        started_at_ms: Some(1),
+        finished_at_ms: 2,
+        cancel_requested: false,
+    };
+    snapshot.children[0].status = ChildJobStatus::Completed {
+        end,
+        output_path: None,
+    };
+    snapshot.children[1].status = ChildJobStatus::Failed(end);
     super::super::tally::tally(&mut snapshot);
     assert_eq!(
         format_work_operation_record(WorkOperationLogEvent::Terminal, &snapshot),
@@ -161,17 +176,33 @@ fn work_operation_record_format_is_stable_and_path_free() {
     );
 }
 
+fn active_state(status: ActiveStatus) -> OperationState {
+    OperationState::Active {
+        status,
+        started_at_ms: None,
+    }
+}
+
+fn finished_state(status: FinishedStatus) -> OperationState {
+    OperationState::Finished {
+        status,
+        started_at_ms: None,
+        finished_at_ms: 0,
+        cancel_requested: false,
+    }
+}
+
 #[test]
 fn work_operation_record_labels_pin_all_contract_variants() {
     assert_eq!(
         [
-            WorkOperationStatus::Accepted,
-            WorkOperationStatus::Running,
-            WorkOperationStatus::Cancelling,
-            WorkOperationStatus::Completed,
-            WorkOperationStatus::Cancelled,
-            WorkOperationStatus::Failed,
-            WorkOperationStatus::Mixed,
+            OperationState::Accepted,
+            active_state(ActiveStatus::Running),
+            active_state(ActiveStatus::Cancelling),
+            finished_state(FinishedStatus::Completed),
+            finished_state(FinishedStatus::Cancelled),
+            finished_state(FinishedStatus::Failed),
+            finished_state(FinishedStatus::Mixed),
         ]
         .map(work_operation_status_label),
         [
@@ -274,7 +305,7 @@ impl crate::EventSink for PanicsOnFirstRunning {
         let running = matches!(
             &event,
             EngineEvent::WorkOperations(update)
-                if update.changed.as_ref().is_some_and(|changed| changed.status == WorkOperationStatus::Running)
+                if update.changed.as_ref().is_some_and(|changed| active(changed) == Some(ActiveStatus::Running))
         );
         if running && !self.panicked.swap(true, Ordering::SeqCst) {
             let runtime = self.runtime.get().expect("sink is wired to the runtime");
@@ -289,10 +320,12 @@ impl crate::EventSink for PanicsOnFirstRunning {
     }
 }
 
+type Settled = (Option<FinishedStatus>, bool);
+
 struct ExportRun {
     runtime: WorkRuntime,
     registry: Arc<abb_media_pipeline::processing::JobRegistry>,
-    settled: Arc<Mutex<Vec<(WorkOperationStatus, bool)>>>,
+    settled: Arc<Mutex<Vec<Settled>>>,
     accepted: WorkSubmissionAccepted,
 }
 
@@ -338,7 +371,7 @@ async fn export_on(runtime: &WorkRuntime, host: Host, operation_id: &OperationId
             settled
                 .lock()
                 .expect("settled")
-                .push((snapshot.status, registry.concurrency_locked()))
+                .push((finished(&snapshot), registry.concurrency_locked()))
         })
     };
 
@@ -373,10 +406,9 @@ async fn export_on(runtime: &WorkRuntime, host: Host, operation_id: &OperationId
 async fn assert_ended_failed_and_settled_once(run: &ExportRun, sink: &PanicsOnFirstRunning) {
     let operations = run.runtime.list_operations().operations;
     let operation = &operations[0];
-    assert!(operation.is_finished());
-    assert_eq!(operation.status, WorkOperationStatus::Failed);
+    assert_eq!(finished(operation), Some(FinishedStatus::Failed));
     assert!(operation.children.iter().all(|child| {
-        child.status == super::super::ChildJobStatus::Failed
+        matches!(child.status, ChildJobStatus::Failed(_))
             && child
                 .message
                 .as_deref()
@@ -389,7 +421,7 @@ async fn assert_ended_failed_and_settled_once(run: &ExportRun, sink: &PanicsOnFi
     assert!(title_cancels.iter().all(|cancel| cancel.is_cancelled()));
     assert_eq!(
         *run.settled.lock().expect("settled"),
-        [(WorkOperationStatus::Failed, true)]
+        [(Some(FinishedStatus::Failed), true)]
     );
     for title in &run.accepted.titles {
         assert!(!title.settled().await);
@@ -436,11 +468,11 @@ async fn after_the_operations_lock_is_poisoned_a_new_export_is_accepted_and_comp
     let run = export_on(&runtime, host, &OperationId("after-poison".to_string())).await;
 
     let operations = runtime.list_operations().operations;
-    assert_eq!(operations[0].status, WorkOperationStatus::Completed);
+    assert_eq!(finished(&operations[0]), Some(FinishedStatus::Completed));
     assert!(runtime.sources_held().is_empty());
     assert_eq!(
         *run.settled.lock().expect("settled"),
-        [(WorkOperationStatus::Completed, true)]
+        [(Some(FinishedStatus::Completed), true)]
     );
 }
 
@@ -458,10 +490,13 @@ fn after_the_operations_lock_is_poisoned_cancel_and_list_still_work() {
         .cancel_operation(&host, operation_id.clone(), None)
         .expect("cancel after a poisoning panic");
 
-    assert_eq!(cancelled.status, WorkOperationStatus::Cancelling);
+    assert_eq!(active(&cancelled), Some(ActiveStatus::Cancelling));
     let listed = runtime.list_operations();
     assert_eq!(listed.operations[0].operation_id, operation_id);
-    assert_eq!(listed.operations[0].status, WorkOperationStatus::Cancelling);
+    assert_eq!(
+        active(&listed.operations[0]),
+        Some(ActiveStatus::Cancelling)
+    );
 }
 
 #[tokio::test]
@@ -471,7 +506,7 @@ async fn an_export_that_finishes_normally_settles_once_completed_without_the_pan
 
     let operations = run.runtime.list_operations().operations;
     let operation = &operations[0];
-    assert_eq!(operation.status, WorkOperationStatus::Completed);
+    assert_eq!(finished(operation), Some(FinishedStatus::Completed));
     assert!(operation.children.iter().all(|child| {
         !child
             .message
@@ -482,7 +517,7 @@ async fn an_export_that_finishes_normally_settles_once_completed_without_the_pan
     assert!(!run.registry.concurrency_locked());
     assert_eq!(
         *run.settled.lock().expect("settled"),
-        [(WorkOperationStatus::Completed, true)]
+        [(Some(FinishedStatus::Completed), true)]
     );
 }
 

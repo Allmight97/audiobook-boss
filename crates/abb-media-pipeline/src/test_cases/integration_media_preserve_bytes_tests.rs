@@ -25,9 +25,10 @@ fn accepted_chapters(path: &Path) -> Vec<(Option<String>, i64)> {
     get_file_list_info(&[path], AacDecoder::Auto)
         .expect("import the seed")
         .files[0]
+        .probed()
+        .expect("a ready source")
         .chapter_plan
         .clone()
-        .expect("accepted chapter plan")
         .chapters
         .into_iter()
         .map(|chapter| (chapter.title, chapter.start_ms))

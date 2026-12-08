@@ -10,7 +10,6 @@ fn chapterless_sources_synthesize_one_chapter_per_file() {
         chapters: None,
         path: std::path::PathBuf::from(path),
         duration: Some(duration),
-        is_valid: true,
     };
 
     let passthrough = extract_passthrough_metadata(&[
@@ -29,7 +28,6 @@ fn a_source_with_no_length_is_named_because_it_shifts_later_chapters() {
         chapters: None,
         path: std::path::PathBuf::from(path),
         duration,
-        is_valid: true,
     };
 
     let passthrough = extract_passthrough_metadata(&[
@@ -55,7 +53,6 @@ fn a_source_with_no_length_is_named_only_when_a_later_source_has_chapters() {
             chapters: Some(chapters),
             path: std::path::PathBuf::from(path),
             duration,
-            is_valid: true,
         };
     let no_length_warnings = |sources: &[PassthroughSource]| -> Vec<String> {
         extract_passthrough_metadata(sources)

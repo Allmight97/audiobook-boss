@@ -154,21 +154,22 @@ impl From<TitleAudioError> for MediaError {
 fn source_audio_facts(
     info: &FileListInfo,
 ) -> std::result::Result<(u32, u8, String), TitleAudioError> {
-    let first = info
+    let sources = info
         .files
+        .iter()
+        .map(AudioFile::probed)
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| MediaError::InvalidInput("Every title source must be valid.".into()))?;
+    let first = sources
         .first()
         .ok_or_else(|| MediaError::InvalidInput("This title has no sources.".into()))?;
-    if info.files.iter().any(|file| !file.is_ready()) {
-        return Err(MediaError::InvalidInput("Every title source must be valid.".into()).into());
-    }
     let source_rate = first
         .sample_rate
         .ok_or_else(|| MediaError::InvalidInput("Source sample rate is unknown.".into()))
         .map_err(TitleAudioError::on(AudioPlanField::SampleRate))?;
-    let source_codec = if info
-        .files
+    let source_codec = if sources
         .iter()
-        .all(|file| file.codec_label == first.codec_label)
+        .all(|source| source.codec_label == first.codec_label)
     {
         first
             .codec_label
@@ -196,7 +197,8 @@ pub fn resolve_title_audio(
     let cue = info
         .files
         .iter()
-        .any(|file| file.chapter_plan.as_ref().is_some_and(|plan| plan.from_cue));
+        .filter_map(AudioFile::probed)
+        .any(|probed| probed.chapter_plan.from_cue);
     FileListInfo::check_cue_chapters(&info.files)?;
     let mut reason = cue.then(|| "Encoding applies the accepted CUE chapters.".into());
     if !preview && request.intent != AudioIntent::Encode && !cue {
@@ -243,9 +245,11 @@ fn copy_rejection(request: &TitleAudioRequest, info: &FileListInfo) -> Result<Op
     }
     if request.intent == AudioIntent::Auto
         && !info.files.iter().all(|file| {
-            file.bitrate.is_some_and(|rate| {
-                (1..=super::constants::COMPACT_AUDIO_MAX_BITRATE).contains(&rate)
-            })
+            file.probed()
+                .and_then(|probed| probed.bitrate)
+                .is_some_and(|rate| {
+                    (1..=super::constants::COMPACT_AUDIO_MAX_BITRATE).contains(&rate)
+                })
         })
     {
         return Ok(Some(
@@ -325,8 +329,9 @@ fn formats_that_keep(files: &[AudioFile]) -> Vec<AudiobookFormat> {
         .into_iter()
         .filter(|spec| {
             files.iter().all(|file| {
-                file.preservation
-                    .is_some_and(|source| source.codec_family == Some(spec.codec_family))
+                file.probed().is_some_and(|probed| {
+                    probed.preservation.codec_family() == Some(spec.codec_family)
+                })
             })
         })
         .map(|spec| spec.format)

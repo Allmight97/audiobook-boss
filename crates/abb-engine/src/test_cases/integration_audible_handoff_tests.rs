@@ -178,8 +178,11 @@ async fn an_edit_left_unsaved_during_an_export_outlives_the_download_and_reaches
 
     until("the finished export's download to leave", || {
         let titles = session.snapshot().titles?;
-        (titles.titles[0].anchor.status == abb_media_pipeline::audio::TitleStatus::RemovedFinished)
-            .then_some(())
+        matches!(
+            titles.titles[0].anchor.status,
+            abb_media_pipeline::audio::AudioStatus::RemovedFinished
+        )
+        .then_some(())
     })
     .await;
     assert_eq!(shown(&session, MetadataField::Genre), "Mystery");

@@ -20,9 +20,7 @@ describe('work operations owner', () => {
 		vi.spyOn(tauriClient, 'revealPath').mockRejectedValueOnce('file manager unavailable');
 		const { workOperations } = await attached();
 
-		await expect(
-			workOperations.revealOutput({ outputPath: '/tmp/book.m4b' }),
-		).resolves.toBeUndefined();
+		await expect(workOperations.revealOutput('/tmp/book.m4b')).resolves.toBeUndefined();
 
 		expect(workOperations.view().error).toEqual({
 			kind: 'reveal',
@@ -36,10 +34,10 @@ describe('work operations owner', () => {
 			.mockResolvedValueOnce(undefined);
 		const { workOperations } = await attached();
 
-		await workOperations.revealOutput({ outputPath: '/tmp/book.m4b' });
+		await workOperations.revealOutput('/tmp/book.m4b');
 		expect(workOperations.view().error?.kind).toBe('reveal');
 
-		await workOperations.revealOutput({ outputPath: '/tmp/book.m4b' });
+		await workOperations.revealOutput('/tmp/book.m4b');
 		expect(workOperations.view().error).toBeNull();
 	});
 
@@ -50,7 +48,7 @@ describe('work operations owner', () => {
 		engine.respondCancel = () => Promise.reject(new Error('engine busy'));
 		await workOperations.cancel('batch', 'first');
 
-		await workOperations.revealOutput({ outputPath: '/tmp/book.m4b' });
+		await workOperations.revealOutput('/tmp/book.m4b');
 
 		expect(workOperations.view().error).toEqual({
 			kind: 'cancel',

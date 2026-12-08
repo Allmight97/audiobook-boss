@@ -39,8 +39,10 @@ fn a_stage_keeps_its_byte_counts_and_a_title_scope_names_its_place_in_the_batch(
         scoped_progress.current_title_id.as_deref(),
         Some("B000000001")
     );
-    assert_eq!(scoped_progress.current_item_index, Some(2));
-    assert_eq!(scoped_progress.total_items, Some(3));
+    assert_eq!(
+        scoped_progress.position,
+        Some(ItemPosition { index: 2, total: 3 })
+    );
     assert_eq!(scoped_progress.stage, AcquisitionStage::Download);
 }
 

@@ -23,8 +23,7 @@ function runningJob(): AcquisitionSnapshot {
 			bytesDownloaded: null,
 			bytesTotal: null,
 			currentTitleId: null,
-			currentItemIndex: null,
-			totalItems: null,
+			position: null,
 		},
 		diagnostics: [],
 	};

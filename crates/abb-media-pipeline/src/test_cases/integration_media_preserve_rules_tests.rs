@@ -13,6 +13,7 @@ use crate::processing::{AudioHandling, OutputConfig, ProcessingContext};
 use std::sync::Arc;
 use tempfile::TempDir;
 
+use crate::test_cases::support::audio::probed;
 use abb_test_fixtures::media::{ffmpeg, ffprobe};
 
 const NOT_PRESERVABLE: &str = "Source audio is not a supported AAC or Opus container for preservation. Choose encoding settings or keep the sources as separate titles.";
@@ -95,10 +96,7 @@ fn raw_adts_aac_is_never_copied_into_any_format() {
         cannot_be_kept_in("M4A")
     );
     let info = get_file_list_info(&[&source], AacDecoder::Auto).expect("inspect fixture");
-    assert_eq!(
-        info.files[0].preservation.map(|p| p.can_preserve),
-        Some(false)
-    );
+    assert!(!probed(&info.files[0]).preservation.can_preserve());
 }
 
 #[test]

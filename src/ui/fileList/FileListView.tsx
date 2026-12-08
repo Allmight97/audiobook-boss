@@ -253,7 +253,10 @@ export function FileListView(props: {
 										</button>
 										<div class="file-cover-thumbnail" aria-hidden="true">
 											<CoverImage
-												src={((cover) => (cover ? coverSrc(cover) : null))(file().cover)}
+												src={((current) =>
+													current.status === 'ready' && current.cover
+														? coverSrc(current.cover)
+														: null)(file())}
 												alt=""
 												missing={<span>Art</span>}
 											/>

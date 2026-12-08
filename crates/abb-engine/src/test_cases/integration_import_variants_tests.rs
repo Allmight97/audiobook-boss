@@ -1,9 +1,11 @@
+use crate::test_cases::support::work_status::kind;
+use crate::work_runtime::FinishedStatus;
 use abb_test_fixtures::wav::write_wav;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::session::{InputNotice, MetadataField, SessionIntent, SubmissionStatus};
-use crate::work_runtime::{ChildJobStatus, OperationId, WorkOperationStatus};
+use crate::work_runtime::OperationId;
 use crate::ShutdownOutcome;
 use abb_media_pipeline::output_artifact::CollisionPolicy;
 
@@ -55,8 +57,9 @@ fn output_seconds(outputs: &[PathBuf]) -> Vec<u32> {
             )
             .expect("read an output")
             .files[0]
+                .probed()
+                .expect("a ready output")
                 .duration
-                .expect("duration")
                 .round() as u32
         })
         .collect();
@@ -277,7 +280,7 @@ async fn two_titles_differing_only_by_case_never_overwrite_each_other() {
 
     assert_eq!(
         desk.export_status(&operation),
-        WorkOperationStatus::Completed
+        Some(FinishedStatus::Completed)
     );
     let outputs = files_under(&desk.root.path().join("exports"));
     assert_eq!(output_seconds(&outputs), [1, 2], "{outputs:?}");
@@ -308,11 +311,11 @@ async fn two_titles_differing_only_by_unicode_form_never_overwrite_each_other() 
         .children;
     let written = children
         .iter()
-        .filter(|child| child.status == ChildJobStatus::Completed)
+        .filter(|child| kind(child) == "completed")
         .count();
     let refused: Vec<_> = children
         .iter()
-        .filter(|child| child.status == ChildJobStatus::Failed)
+        .filter(|child| kind(child) == "failed")
         .collect();
     assert_eq!(written + refused.len(), 2, "{children:?}");
     for child in &refused {
@@ -366,13 +369,13 @@ async fn import_marks_a_file_with_unrepairable_chapters_and_keeps_the_rest() {
         .iter()
         .find(|file| file.path.ends_with("good.mp3"))
         .expect("good file listed");
-    assert!(good.is_ready(), "{:?}", good.error);
+    assert!(good.is_ready(), "{:?}", good.error());
     let bad = files
         .iter()
         .find(|file| file.path.ends_with("bad.mp3"))
         .expect("bad file listed");
     assert!(!bad.is_ready());
-    let reason = bad.error.as_deref().expect("refusal reason");
+    let reason = bad.error().expect("refusal reason");
     assert!(
         reason.contains("Chapter 2") && reason.contains("Epilogue") && !reason.contains("CUE"),
         "{reason}"

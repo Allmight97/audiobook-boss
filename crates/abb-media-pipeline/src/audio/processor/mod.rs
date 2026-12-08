@@ -151,15 +151,12 @@ pub(crate) fn cleanup_abandoned_processing_workspaces(cache_dir: &std::path::Pat
 pub(crate) fn passthrough_sources_from_audio_files(files: &[AudioFile]) -> Vec<PassthroughSource> {
     files
         .iter()
-        .map(|file| PassthroughSource {
-            path: file.path.clone(),
-            duration: file.duration,
-            is_valid: file.is_ready(),
-            chapters: Some(
-                file.chapter_plan
-                    .as_ref()
-                    .map_or_else(|| file.chapters.clone(), |plan| plan.chapters.clone()),
-            ),
+        .filter_map(|file| {
+            file.probed().map(|probed| PassthroughSource {
+                path: file.path.clone(),
+                duration: Some(probed.duration),
+                chapters: Some(probed.chapter_plan.chapters.clone()),
+            })
         })
         .collect()
 }

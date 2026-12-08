@@ -3,7 +3,7 @@ import { describe, expectTypeOf, it } from 'vitest';
 import type {
 	AcquisitionProgress,
 	ChapterSpec,
-	ChildJobSnapshot,
+	ChildEnd,
 	OperationSnapshot,
 	ProgressSnapshot,
 	SelectionSnapshot,
@@ -15,8 +15,8 @@ describe('tauriClient generated event bindings', () => {
 		expectTypeOf<AcquisitionProgress['percentage']>().toEqualTypeOf<number>();
 		expectTypeOf<ChapterSpec['startMs']>().toEqualTypeOf<number>();
 		expectTypeOf<OperationSnapshot['sequence']>().toEqualTypeOf<number>();
-		expectTypeOf<ChildJobSnapshot['startedAtMs']>().toEqualTypeOf<number | null>();
-		expectTypeOf<ChildJobSnapshot['finishedAtMs']>().toEqualTypeOf<number | null>();
+		expectTypeOf<ChildEnd['startedAtMs']>().toEqualTypeOf<number | null>();
+		expectTypeOf<ChildEnd['finishedAtMs']>().toEqualTypeOf<number | null>();
 		expectTypeOf<SessionUpdate['revision']>().toEqualTypeOf<number>();
 		expectTypeOf<SelectionSnapshot['selectedIndices']>().toEqualTypeOf<number[]>();
 		expectTypeOf<ProgressSnapshot['percentage']>().toEqualTypeOf<number>();

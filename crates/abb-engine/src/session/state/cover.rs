@@ -46,10 +46,11 @@ impl SourceCovers {
                 .chain(title.sources.iter_mut().map(|source| &mut source.file))
         });
         for file in files {
-            file.cover = file.is_ready().then(|| {
-                let revision = self.revisions.get(&file.path).copied().unwrap_or(0);
-                cover_address::audio(&file.path, revision)
-            });
+            let revision = self.revisions.get(&file.path).copied().unwrap_or(0);
+            let address = cover_address::audio(&file.path, revision);
+            if let Some(probed) = file.probed_mut() {
+                probed.cover = Some(address);
+            }
         }
     }
 }

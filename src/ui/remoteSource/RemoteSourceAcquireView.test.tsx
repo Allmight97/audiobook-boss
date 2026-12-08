@@ -36,8 +36,7 @@ function acquisitionJob(
 			bytesDownloaded: null,
 			bytesTotal: null,
 			currentTitleId: 'B000000001',
-			currentItemIndex: 1,
-			totalItems: 1,
+			position: { index: 1, total: 1 },
 		},
 		diagnostics: [],
 	};

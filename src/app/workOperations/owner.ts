@@ -18,7 +18,7 @@ export type WorkOperationsView = {
 export type WorkOperationsOwner = {
 	readonly view: Accessor<WorkOperationsView>;
 	cancel: (operationId: OperationId, childJobId?: string) => Promise<void>;
-	revealOutput: (child: { outputPath?: string | null }) => Promise<void>;
+	revealOutput: (outputPath: string) => Promise<void>;
 	reset: () => void;
 };
 
@@ -77,11 +77,10 @@ export function createWorkOperationsOwner(deps: {
 			await sendCancel(operationId);
 			setCancelPending(operationId, false);
 		},
-		async revealOutput(child) {
-			if (!child.outputPath) return;
+		async revealOutput(outputPath) {
 			clearError('reveal');
 			try {
-				await tauriClient.revealPath(child.outputPath);
+				await tauriClient.revealPath(outputPath);
 			} catch (cause) {
 				setError({
 					kind: 'reveal',

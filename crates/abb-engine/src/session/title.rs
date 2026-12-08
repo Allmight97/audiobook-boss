@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use abb_media_pipeline::audio::{AudioFile, TitleAudioRequest, TitleStatus};
+use abb_media_pipeline::audio::{AudioFile, AudioStatus, TitleAudioRequest};
 use abb_media_pipeline::output_artifact::SupplementalProcessingAsset;
 use abb_media_pipeline::processing::{PayloadTitle, TitleSource};
 
@@ -99,7 +99,7 @@ impl Title {
 
     pub(crate) fn is_finished(&self) -> bool {
         self.files()
-            .any(|file| file.status == TitleStatus::RemovedFinished)
+            .any(|file| matches!(file.status, AudioStatus::RemovedFinished))
     }
 
     pub(crate) fn is_submittable(&self) -> bool {
@@ -157,7 +157,10 @@ impl Title {
                 .map(|source| TitleSource {
                     path: path(&source.file),
                     input_id: source.file.input_id.clone(),
-                    chapter_plan: source.file.chapter_plan.clone(),
+                    chapter_plan: source
+                        .file
+                        .probed()
+                        .map(|probed| probed.chapter_plan.clone()),
                     companions: source.companions.clone(),
                 })
                 .collect(),

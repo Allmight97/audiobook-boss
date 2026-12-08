@@ -7,12 +7,18 @@ import {
 	type SessionIntent,
 	type SessionOutcome,
 } from '../../lib/generated/tauri';
-import { createFakeEngine, type FakeEngine } from '../../test/fixtures/fakeEngine';
+import {
+	createFakeEngine,
+	failedFile,
+	removedFile,
+	type FakeEngine,
+} from '../../test/fixtures/fakeEngine';
 import { renderApp } from '../../test/fixtures/renderApp';
 import type { InputCapability } from '../../lib/tauri/capabilities/input';
 import { tauriClient } from '../../lib/tauri/client';
 
-const REMOVAL_NOTE = 'Download removed after export.';
+const REMOVAL_NOTE =
+	'Exported. Its download was removed to save space; acquire it again to export it again.';
 
 const ALPHA = '/fixture/media/alpha.wav';
 const THREE_BOOKS = [ALPHA, '/fixture/media/beta.wav', '/fixture/media/gamma.wav'];
@@ -166,9 +172,9 @@ describe('Solid input workbench', () => {
 		const { runtime } = await start({ imported: ['grouping', 5] });
 		await importBooks(runtime, THREE_BOOKS);
 		engine.change((state) => {
-			const [{ anchor }] = state.titles.titles;
-			anchor.status = 'failed';
-			anchor.error = 'Broken audio source';
+			const [title] = state.titles.titles;
+			const { path, inputId, label } = title.anchor;
+			title.anchor = failedFile(path, 'Broken audio source', { inputId, label });
 		});
 		await waitFor(() => {
 			const row = screen.getByRole('option', { name: 'Alpha' });
@@ -181,9 +187,9 @@ describe('Solid input workbench', () => {
 		const { runtime } = await start({ imported: ['duplicates', 1] });
 		await importBooks(runtime, [ALPHA]);
 		engine.change((state) => {
-			const [{ anchor: done }] = state.titles.titles;
-			done.status = 'removedFinished';
-			done.error = REMOVAL_NOTE;
+			const [title] = state.titles.titles;
+			const { path, inputId, label } = title.anchor;
+			title.anchor = removedFile(path, { inputId, label });
 		});
 		const row = await screen.findByRole('option', { name: 'Alpha' });
 		engine.change((state) => {

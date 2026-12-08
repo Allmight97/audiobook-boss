@@ -11,9 +11,9 @@ fn grouped_surround_sources_publish_downmix_warning_only_for_explicit_channels()
         ..SessionState::default()
     };
     let mut first = audio_file("first", true);
-    first.channels = Some(2);
+    crate::test_cases::support::audio::probed_mut(&mut first).channels = Some(2);
     let mut second = audio_file("second", true);
-    second.channels = Some(6);
+    crate::test_cases::support::audio::probed_mut(&mut second).channels = Some(6);
     let request = state.audio.request();
     state
         .working_set

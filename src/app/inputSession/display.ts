@@ -10,12 +10,17 @@ import { formatAudioBitrate, formatDuration, formatFileSize } from '../../lib/fo
 import { toUserMessage } from '../../lib/tauri/appError';
 import type { InputView } from './types';
 
-export function acceptedChapterCount(file: AudioFile): number {
-	return file.chapterPlan?.chapters.length ?? 0;
+type ReadyFile = AudioFile & { status: 'ready' };
+
+const REMOVED_FINISHED_TEXT =
+	'Exported. Its download was removed to save space; acquire it again to export it again.';
+
+export function acceptedChapterCount(file: ReadyFile): number {
+	return file.chapterPlan.chapters.length;
 }
 
 function readyDetails(
-	file: AudioFile,
+	file: ReadyFile,
 	duration: number | null | undefined,
 	size: number | null | undefined,
 	chapterCount: number,
@@ -26,7 +31,7 @@ function readyDetails(
 		: '';
 	const length = duration ? formatDuration(duration) : '---';
 	const bytes = size ? formatFileSize(size) : '---';
-	return `${artistPrefix}${length} • ${bytes} • ${file.format ?? '---'}${chapterSuffix}`;
+	return `${artistPrefix}${length} • ${bytes} • ${file.format}${chapterSuffix}`;
 }
 
 export function formatFileDetails(file: AudioFile): string {
@@ -34,9 +39,9 @@ export function formatFileDetails(file: AudioFile): string {
 		case 'ready':
 			return readyDetails(file, file.duration, file.size, acceptedChapterCount(file));
 		case 'removedFinished':
-			return file.error ?? '';
+			return REMOVED_FINISHED_TEXT;
 		case 'failed':
-			return `Error: ${file.error || 'Invalid file'}`;
+			return `Error: ${file.error}`;
 	}
 }
 
@@ -102,15 +107,16 @@ export function toInputView(
 }
 
 export function formatAudioProperties(file: AudioFile): string {
-	const bitrate = file.bitrate ? formatAudioBitrate(file.bitrate) : 'Bitrate unknown';
-	const rate = file.sampleRate ? `${file.sampleRate / 1000} kHz` : 'Sample rate unknown';
+	const probed = file.status === 'ready' ? file : null;
+	const bitrate = probed?.bitrate ? formatAudioBitrate(probed.bitrate) : 'Bitrate unknown';
+	const rate = probed?.sampleRate ? `${probed.sampleRate / 1000} kHz` : 'Sample rate unknown';
 	const channels =
-		file.channels === 1
+		probed?.channels === 1
 			? 'Mono'
-			: file.channels === 2
+			: probed?.channels === 2
 				? 'Stereo'
-				: file.channels
-					? `${file.channels} channels`
+				: probed?.channels
+					? `${probed.channels} channels`
 					: 'Channels unknown';
-	return [bitrate, rate, channels, file.codecLabel?.trim() || 'Codec unknown'].join(' · ');
+	return [bitrate, rate, channels, probed?.codecLabel?.trim() || 'Codec unknown'].join(' · ');
 }

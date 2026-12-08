@@ -141,9 +141,10 @@ fn short_m4b_source(dir: &Path) -> PathBuf {
     let accepted_end = get_file_list_info(&[&source], AacDecoder::Auto)
         .expect("import short M4B")
         .files[0]
+        .probed()
+        .expect("a ready source")
         .chapter_plan
         .clone()
-        .expect("accepted chapter plan")
         .chapters
         .last()
         .map(|chapter| chapter.end_ms);

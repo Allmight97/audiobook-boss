@@ -54,8 +54,7 @@ export type AcquisitionProgress = {
 	bytesDownloaded: number | null,
 	bytesTotal: number | null,
 	currentTitleId: string | null,
-	currentItemIndex: number | null,
-	totalItems: number | null,
+	position: ItemPosition | null,
 };
 
 export type AcquisitionSnapshot = {
@@ -63,6 +62,8 @@ export type AcquisitionSnapshot = {
 } & AcquisitionJob;
 
 export type AcquisitionStage = "license" | "download" | "decryption" | "validation" | "importHandoff";
+
+export type ActiveStatus = "running" | "cancelling";
 
 export type AppErrorCategory = "validation" | "conflict" | "cancellation" | "toolchain" | "processing" | "resource" | "io" | "internal";
 
@@ -135,23 +136,9 @@ export type AudioField = "format" | "intent" | "encoder" | "faacProfile" | "rate
 export type AudioFile = {
 	inputId: string,
 	path: string,
-	size: number | null,
-	duration: number | null,
-	format: string | null,
-	bitrate: number | null,
-	sampleRate: number | null,
-	channels: number | null,
-	codecLabel: string | null,
-	selectedDecoder: string | null,
 	label: string,
 	artist: string | null,
-	chapters: ChapterSpec[],
-	chapterPlan: ChapterPlan | null,
-	cueSource: CueSource | null,
-	status: TitleStatus,
-	error: string | null,
-	cover: string | null,
-};
+} & AudioStatus;
 
 export type AudioHandling = { handling: "encode"; settings: EncoderSettings } | { handling: "preserve" };
 
@@ -169,6 +156,10 @@ export type AudioSnapshot = {
 	selection: SelectionAudio | null,
 	refusal: AudioRefusal | null,
 };
+
+export type AudioStatus = {
+	status: "ready",
+} & ProbedAudio | { status: "failed"; error: string } | ({ status: "removedFinished" }) & { error?: never };
 
 export type AudiobookFormat = "m4b" | "m4aOpus" | "mkaOpus";
 
@@ -206,28 +197,39 @@ export type ChildCounts = {
 	failed: number,
 };
 
+export type ChildEnd = {
+	startedAtMs: number | null,
+	finishedAtMs: number | null,
+	cancelRequested: boolean,
+};
+
 export type ChildJobSnapshot = {
 	childJobId: string,
 	operationId: OperationId,
 	label: string,
 	status: ChildJobStatus,
-	startedAtMs: number | null,
-	finishedAtMs: number | null,
 	progress: ProgressSnapshot,
 	sourcePath: string | null,
 	inputIndex: number | null,
 	inputId: string | null,
 	jobId: string | null,
-	cancellable: boolean,
-	cancelRequested: boolean,
 	message: string | null,
-	outputPath: string | null,
 	supplementalWarning: string | null,
 	warnings: string[],
 	outputUpdate: OutputUpdate | null,
 };
 
-export type ChildJobStatus = { kind: "queued"; position: number; of: number } | { kind: "running" } | { kind: "completed" } | { kind: "skipped" } | { kind: "cancelled" } | { kind: "failed" };
+export type ChildJobStatus = ({ kind: "queued"; position: number; of: number; cancel: TitleCancel }) & { startedAtMs?: never } | ({ kind: "running"; startedAtMs: number; cancel: TitleCancel }) & { of?: never; position?: never } | {
+	kind: "completed",
+} & {
+	outputPath: string | null,
+} & ChildEnd | {
+	kind: "skipped",
+} & ChildEnd | {
+	kind: "cancelled",
+} & ChildEnd | {
+	kind: "failed",
+} & ChildEnd;
 
 export type ChoiceAvailability = { kind: "available" } | { kind: "refused"; reason: RenameRefusal };
 
@@ -321,6 +323,8 @@ export type FieldSnapshot = {
 	mixed: boolean,
 };
 
+export type FinishedStatus = "completed" | "cancelled" | "failed" | "mixed";
+
 export type FormMode = "single" | "multi";
 
 export type FormatOption = {
@@ -380,6 +384,11 @@ export type IndexerWorkSnapshot = {
 };
 
 export type InputNotice = { kind: "orderLocked" } | { kind: "noSupportedFiles"; formatsText: string } | { kind: "duplicatesOnly" } | { kind: "skippedPaths"; skipped: SkippedImportPath[] } | { kind: "analysisFailed"; error: AppErrorEnvelope };
+
+export type ItemPosition = {
+	index: number,
+	total: number,
+};
 
 export type JobEnding = { kind: "handoff"; handoff: AcquisitionHandoff } | { kind: "failed" } | { kind: "cancelled" };
 
@@ -472,8 +481,6 @@ export type OperationLogEntry = {
 	childJobId: string | null,
 };
 
-export type OperationPhase = "accepted" | "active" | "finished";
-
 export type OperationResultSummary = {
 	total: number,
 	succeeded: number,
@@ -487,18 +494,15 @@ export type OperationSnapshot = {
 	sequence: number,
 	revision: number,
 	kind: OperationKind,
-	status: WorkOperationStatus,
-	phase: OperationPhase,
 	title: string,
-	startedAtMs: number | null,
-	finishedAtMs: number | null,
 	cancellable: boolean,
-	cancelRequested: boolean,
 	progress: ProgressSnapshot,
 	children: ChildJobSnapshot[],
 	counts: ChildCounts,
 	logTail: OperationLogEntry[],
-};
+} & OperationState;
+
+export type OperationState = { phase: "accepted" } | { phase: "active"; status: ActiveStatus; startedAtMs: number | null } | { phase: "finished"; status: FinishedStatus; startedAtMs: number | null; finishedAtMs: number; cancelRequested: boolean };
 
 export type OutputAudio = { format: "m4b"; settings: EncoderSettings } | { format: "m4aOpus"; settings: EncoderSettings } | { format: "mkaOpus"; settings: EncoderSettings };
 
@@ -587,6 +591,21 @@ export type PreviewLength = {
 export type PreviewSnapshot = {
 	operation: OperationSnapshot,
 	openReady: boolean,
+	cover: string | null,
+};
+
+export type ProbedAudio = {
+	size: number | null,
+	duration: number | null,
+	format: string,
+	bitrate: number | null,
+	sampleRate: number | null,
+	channels: number | null,
+	codecLabel: string | null,
+	selectedDecoder: string,
+	chapters: ChapterSpec[],
+	chapterPlan: ChapterPlan,
+	cueSource: CueSource | null,
 	cover: string | null,
 };
 
@@ -878,6 +897,8 @@ export type TitleAudioRequest = {
 	sampleRate: SampleRateConfig,
 } & OutputAudio;
 
+export type TitleCancel = "unavailable" | "offered" | "requested";
+
 export type TitlePlan = { kind: "pending" } | { kind: "resolved"; plan: TitleAudioPlan } | { kind: "failed"; message: string; field: AudioPlanField | null } | { kind: "choiceRequired" };
 
 export type TitleSnapshot = {
@@ -885,8 +906,6 @@ export type TitleSnapshot = {
 	sources: SourceSnapshot[],
 	totals: TitleTotals,
 };
-
-export type TitleStatus = "ready" | "failed" | "removedFinished";
 
 export type TitleTotals = {
 	chapterCount: number,
@@ -906,8 +925,6 @@ export type TitlesSnapshot = {
 	notice: InputNotice | null,
 	orderDiffersFromImport: boolean,
 };
-
-export type WorkOperationStatus = "accepted" | "running" | "cancelling" | "completed" | "cancelled" | "failed" | "mixed";
 
 export type WorkOperationsSnapshot = {
 	revision: number,

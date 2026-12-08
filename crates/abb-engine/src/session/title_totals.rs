@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use abb_media_pipeline::audio::AudioFile;
+use abb_media_pipeline::audio::{AudioFile, ProbedAudio};
 use abb_media_pipeline::metadata::{join_chapters, JoinedSource};
 use abb_media_pipeline::processing::preview_config::title_seconds;
 use abb_media_pipeline::processing::PREVIEW_SECONDS;
@@ -38,46 +38,37 @@ pub(super) struct ListTotals {
     pub preview_length: PreviewLength,
 }
 
-fn accepted_chapter_count(file: &AudioFile) -> usize {
-    file.chapter_plan
-        .as_ref()
-        .map_or(file.chapters.len(), |plan| plan.chapters.len())
-}
-
 pub(super) fn list_totals<'a>(titles: impl IntoIterator<Item = Vec<&'a AudioFile>>) -> ListTotals {
     let mut by_title = Vec::new();
     let mut total_size_bytes = 0.0;
     let mut preview_seconds = Vec::new();
     for sources in titles {
-        let valid: Vec<&AudioFile> = sources
+        let valid: Vec<(&AudioFile, &ProbedAudio)> = sources
             .iter()
-            .copied()
-            .filter(|source| source.is_ready())
+            .filter_map(|source| source.probed().map(|probed| (*source, probed)))
             .collect();
-        let size_of = |source: &AudioFile| source.size.unwrap_or(0.0);
         let joined_sources: Vec<_> = valid
             .iter()
-            .map(|source| JoinedSource {
+            .map(|(source, probed)| JoinedSource {
                 path: &source.path,
-                duration: source.duration,
-                chapters: accepted_chapter_count(source),
+                duration: Some(probed.duration),
+                chapters: probed.chapter_plan.chapters.len(),
             })
             .collect();
-        total_size_bytes += valid.iter().map(|source| size_of(source)).sum::<f64>();
-        if !valid.is_empty() {
-            let durations: Vec<f64> = valid
-                .iter()
-                .map(|source| source.duration.unwrap_or_default())
-                .collect();
+        let size_bytes = valid
+            .iter()
+            .fold(0.0, |total, (_, probed)| total + probed.size);
+        total_size_bytes += size_bytes;
+        let durations: Vec<f64> = valid.iter().map(|(_, probed)| probed.duration).collect();
+        if !durations.is_empty() {
             preview_seconds.push(title_seconds(&durations).round() as u32);
         }
         by_title.push(TitleTotals {
             chapter_count: join_chapters(&joined_sources).count,
-            duration_seconds: sources
+            duration_seconds: durations
                 .iter()
-                .map(|source| source.duration.unwrap_or(0.0))
-                .sum(),
-            size_bytes: sources.iter().map(|source| size_of(source)).sum(),
+                .fold(0.0, |total, duration| total + duration),
+            size_bytes,
         });
     }
     ListTotals {

@@ -1,9 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use crate::work_runtime::{
-    ChildJobStatus, OperationId, SubmitProcessingOperationRequest, WorkRuntime,
-};
+use crate::test_cases::support::work_status::kind;
+use crate::work_runtime::{OperationId, SubmitProcessingOperationRequest, WorkRuntime};
 use abb_media_pipeline::output_artifact::{lock_output_file, OutputFileLock};
 
 pub(crate) struct BlockedExport {
@@ -88,7 +87,7 @@ impl BlockedExport {
             runtime.list_operations().operations[0]
                 .children
                 .iter()
-                .all(|child| child.status == ChildJobStatus::Running)
+                .all(|child| kind(child) == "running")
         })
         .await;
         Self {

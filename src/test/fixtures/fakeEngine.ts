@@ -4,6 +4,7 @@ import type { EngineCapability } from '../../lib/tauri/capabilities/engine';
 import type {
 	AppSettings,
 	AudioFile,
+	ProbedAudio,
 	AudioSnapshot,
 	LookupSnapshot,
 	MetadataSnapshot,
@@ -69,14 +70,26 @@ export function sessionUpdate(
 	};
 }
 
-export function audioFile(
-	path: string,
-	overrides: Partial<AudioFile> & Pick<AudioFile, 'status'>,
-): AudioFile {
+type FileIdentity = Partial<Pick<AudioFile, 'inputId' | 'label' | 'artist'>>;
+
+function identity(path: string, overrides: FileIdentity) {
 	return {
 		inputId: path,
 		path,
 		label: path.split('/').findLast(Boolean) ?? path,
+		artist: null,
+		...overrides,
+	};
+}
+
+export function readyFile(
+	path: string,
+	overrides: FileIdentity & Partial<ProbedAudio> = {},
+): AudioFile {
+	const { inputId, label, artist, ...probed } = overrides;
+	return {
+		...identity(path, { inputId, label, artist }),
+		status: 'ready',
 		size: 1000,
 		duration: 1,
 		format: 'mp3',
@@ -84,15 +97,21 @@ export function audioFile(
 		sampleRate: null,
 		channels: null,
 		codecLabel: null,
-		selectedDecoder: null,
-		artist: null,
-		chapterPlan: null,
-		cueSource: null,
-		error: null,
+		selectedDecoder: 'Native',
 		chapters: [],
+		chapterPlan: { chapters: [], fromCue: false, sourceFingerprint: '' },
+		cueSource: null,
 		cover: null,
-		...overrides,
+		...probed,
 	};
+}
+
+export function failedFile(path: string, error: string, overrides: FileIdentity = {}): AudioFile {
+	return { ...identity(path, overrides), status: 'failed', error };
+}
+
+export function removedFile(path: string, overrides: FileIdentity = {}): AudioFile {
+	return { ...identity(path, overrides), status: 'removedFinished' };
 }
 
 export type FakeEngine = EngineCapability & {

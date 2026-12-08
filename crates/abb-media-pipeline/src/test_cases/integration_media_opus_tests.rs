@@ -12,6 +12,7 @@ use crate::metadata::{
     MetadataIntentPatch, PatchOp,
 };
 use crate::processing::{OutputConfig, ProcessingContext};
+use crate::test_cases::support::audio::probed;
 use crate::test_cases::support::session::idle_session;
 use abb_test_fixtures::media::{decode_pcm_f32, ffmpeg, minimal_jpg_bytes};
 use abb_test_fixtures::wav::{write_stereo_sine_wav, SAMPLE_RATE};
@@ -93,7 +94,7 @@ async fn opus_title_plan_writes_chapters_cover_and_truthful_audio_in_both_contai
                 .expect("Opus title output");
         let audio = get_file_list_info(std::slice::from_ref(&destination), AacDecoder::Auto)
             .expect("fixture value");
-        assert!(audio.files[0]
+        assert!(probed(&audio.files[0])
             .codec_label
             .as_deref()
             .expect("fixture value")

@@ -95,8 +95,12 @@ function inspectorFromSources(
 		bitrateText: '---',
 		sampleRateText: '---',
 		channelsText: '---',
-		codecText: summarizeSharedTextValue(selectedFiles, (file) => file.codecLabel),
-		decoderText: summarizeSharedTextValue(selectedFiles, (file) => file.selectedDecoder),
+		codecText: summarizeSharedTextValue(selectedFiles, (file) =>
+			file.status === 'ready' ? file.codecLabel : null,
+		),
+		decoderText: summarizeSharedTextValue(selectedFiles, (file) =>
+			file.status === 'ready' ? file.selectedDecoder : null,
+		),
 		fileSizeText: '---',
 		companionsText: companion.text,
 		companionsTitle: companion.title,

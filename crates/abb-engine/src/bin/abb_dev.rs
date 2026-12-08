@@ -13,7 +13,7 @@ use abb_engine::session::{
     SessionUpdate, SubmissionStatus,
 };
 use abb_engine::work_runtime::{
-    ChildJobStatus, OperationId, OperationPhase, OperationSnapshot, WorkOperationsUpdate,
+    ChildJobStatus, OperationId, OperationSnapshot, OperationState, WorkOperationsUpdate,
 };
 use abb_engine::{Engine, EngineConfig, EngineEvent, EventSink};
 
@@ -262,7 +262,7 @@ impl EventSink for PrintProgress {
             return;
         };
         for child in &operation.children {
-            let line = format!("{:?} {:?}", child.status, child.progress.stage);
+            let line = format!("{} {:?}", child_word(&child.status), child.progress.stage);
             if seen.get(&child.child_job_id) != Some(&line) {
                 eprintln!("  {}: {line}", child.label);
                 seen.insert(child.child_job_id.clone(), line);
@@ -437,7 +437,7 @@ async fn await_finished(
         let known = feed.borrow_and_update().get(operation_id).cloned();
         if let Some(operation) = known {
             each(&operation)?;
-            if operation.phase == OperationPhase::Finished {
+            if operation.state.is_finished() {
                 return Ok(operation);
             }
         }
@@ -465,7 +465,7 @@ async fn follow(
             .ok_or_else(|| format!("there is no title {}", index + 1))?;
         if matches!(
             child.status,
-            ChildJobStatus::Queued { .. } | ChildJobStatus::Running
+            ChildJobStatus::Queued { .. } | ChildJobStatus::Running { .. }
         ) {
             engine
                 .cancel_work_operation(operation_id.clone(), Some(child.child_job_id.clone()))
@@ -479,17 +479,17 @@ async fn follow(
 }
 
 async fn print_export(engine: &Engine, operation: &OperationSnapshot) {
-    println!("Export: {:?}", operation.status);
+    println!("Export: {}", state_word(operation.state));
     for child in &operation.children {
-        println!("  {}: {:?}", child.label, child.status);
+        println!("  {}: {}", child.label, child_word(&child.status));
         for warning in child.supplemental_warning.iter().chain(&child.warnings) {
             println!("    warning: {warning}");
         }
-        let Some(path) = &child.output_path else {
+        let Some(path) = child.status.output_path() else {
             continue;
         };
         println!("    {path}");
-        match engine.read_audio_metadata(path.clone()).await {
+        match engine.read_audio_metadata(path.to_string()).await {
             Ok(tags) => {
                 for (name, value) in [
                     ("title", tags.title),
@@ -513,16 +513,33 @@ fn export_verdict(
     cancel_title: Option<usize>,
 ) -> Result<(), String> {
     if operation.children.iter().enumerate().all(|(index, child)| {
-        let expected = if cancel_title == Some(index + 1) {
-            ChildJobStatus::Cancelled
-        } else {
-            ChildJobStatus::Completed
-        };
-        child.status == expected
+        matches!(
+            (cancel_title == Some(index + 1), &child.status),
+            (true, ChildJobStatus::Cancelled(_)) | (false, ChildJobStatus::Completed { .. })
+        )
     }) {
         Ok(())
     } else {
-        Err(format!("the export ended {:?}", operation.status))
+        Err(format!("the export ended {}", state_word(operation.state)))
+    }
+}
+
+fn state_word(state: OperationState) -> String {
+    match state {
+        OperationState::Accepted => "Accepted".to_string(),
+        OperationState::Active { status, .. } => format!("{status:?}"),
+        OperationState::Finished { status, .. } => format!("{status:?}"),
+    }
+}
+
+fn child_word(status: &ChildJobStatus) -> String {
+    match status {
+        ChildJobStatus::Queued { position, of, .. } => format!("Queued {position}/{of}"),
+        ChildJobStatus::Running { .. } => "Running".to_string(),
+        ChildJobStatus::Completed { .. } => "Completed".to_string(),
+        ChildJobStatus::Skipped(_) => "Skipped".to_string(),
+        ChildJobStatus::Cancelled(_) => "Cancelled".to_string(),
+        ChildJobStatus::Failed(_) => "Failed".to_string(),
     }
 }
 

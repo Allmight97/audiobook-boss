@@ -1,9 +1,10 @@
 use super::support::encoders::native_encoder_settings;
+use crate::test_cases::support::work_status::finished;
+use crate::work_runtime::FinishedStatus;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::session::{MetadataField, SessionIntent, SessionOutcome};
-use crate::work_runtime::WorkOperationStatus;
 use abb_media_pipeline::audio::{
     AudioIntent, AudiobookFormat, BitrateMode, ChannelConfig, EncoderSettings, EncoderType,
     OutputAudio, SampleRateConfig, TitleAudioRequest,
@@ -163,7 +164,10 @@ async fn exporting_a_preview_leaves_the_finished_book_beside_it_alone() {
         .expect("output")
         .preview_run
         .expect("preview snapshot");
-    assert_eq!(preview.operation.status, WorkOperationStatus::Completed);
+    assert_eq!(
+        finished(&preview.operation),
+        Some(FinishedStatus::Completed)
+    );
     let SessionOutcome::PreviewOutput { path: Some(path) } = desk
         .send(SessionIntent::TakePreviewOutput {
             run_id: preview.operation.operation_id.to_string(),

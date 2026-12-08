@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use abb_engine::session::{MetadataField, MetadataStatus, SessionIntent};
-use abb_engine::work_runtime::{ChildJobStatus, OperationId, OperationPhase, OperationSnapshot};
+use abb_engine::work_runtime::{ChildJobStatus, OperationId, OperationSnapshot};
 use abb_engine::Engine;
 
 use super::{save_status_error, send, AbbDevStatus, OperationFeed};
@@ -35,7 +35,7 @@ fn operation_of(engine: &Engine, operation_id: &OperationId) -> Result<Operation
 }
 
 fn is_active(operation: &OperationSnapshot) -> bool {
-    operation.phase != OperationPhase::Finished
+    !operation.state.is_finished()
 }
 
 fn is_reading(operation: &OperationSnapshot) -> bool {
@@ -43,7 +43,7 @@ fn is_reading(operation: &OperationSnapshot) -> bool {
         && operation
             .children
             .iter()
-            .any(|child| child.status == ChildJobStatus::Running)
+            .any(|child| matches!(child.status, ChildJobStatus::Running { .. }))
 }
 
 async fn await_reading(feed: &mut OperationFeed, operation_id: &OperationId) -> Result<(), String> {

@@ -7,7 +7,7 @@ use super::plans::review_cues;
 use super::title::Title;
 use crate::work_runtime::OperationId;
 use crate::AppErrorEnvelope;
-use abb_media_pipeline::audio::{AudioFile, TitleStatus};
+use abb_media_pipeline::audio::{AudioFile, AudioStatus};
 use abb_media_pipeline::metadata::MetadataIntentPatch;
 use abb_media_pipeline::output_artifact::{
     CollisionPolicy, OutputNamingConfig, OutputVerdict, PlannedOutput,
@@ -147,7 +147,7 @@ pub(crate) fn build_draft(
             && submitted
                 .title
                 .files()
-                .any(|source| source.status == TitleStatus::Failed)
+                .any(|source| matches!(source.status, AudioStatus::Failed { .. }))
     }) {
         return Err(SubmitRefusal::InvalidSource);
     }

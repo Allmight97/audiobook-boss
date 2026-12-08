@@ -37,12 +37,8 @@ impl Operations {
         terminalize(&mut self.state)
     }
 
-    pub(super) fn cancel_all(
-        &mut self,
-        operation_id: &OperationId,
-        now_ms: i64,
-    ) -> Result<OperationSnapshot> {
-        let snapshot = self.state.request_cancel(operation_id, now_ms)?;
+    pub(super) fn cancel_all(&mut self, operation_id: &OperationId) -> Result<OperationSnapshot> {
+        let snapshot = self.state.request_cancel(operation_id)?;
         if let Some(live) = self.live.get(operation_id.as_str()) {
             live.titles.cancel_all();
         }
@@ -74,7 +70,7 @@ impl Operations {
             for child in &operation.children {
                 let reading = matches!(
                     child.status,
-                    ChildJobStatus::Queued { .. } | ChildJobStatus::Running
+                    ChildJobStatus::Queued { .. } | ChildJobStatus::Running { .. }
                 );
                 if let Some(paths) = child
                     .input_index

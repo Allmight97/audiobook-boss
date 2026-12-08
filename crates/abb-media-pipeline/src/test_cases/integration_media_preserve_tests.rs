@@ -9,6 +9,7 @@ use crate::audio::{
 };
 use crate::metadata::{read_metadata, CoverArtPassthroughPolicy, MetadataIntentPatch, PatchOp};
 use crate::processing::{AudioHandling, OutputConfig, ProcessingContext};
+use crate::test_cases::support::audio::{probed, probed_mut};
 use crate::test_cases::support::session::idle_session;
 use abb_test_fixtures::media::{
     decode_pcm_f32, ffmpeg, minimal_jpg_bytes, oversized_jpeg, write_complete_frame_aac,
@@ -30,12 +31,7 @@ async fn preserve_copies_a_supported_m4b_without_mutating_source_bytes() {
     let source_bytes = fs::read(&source).expect("read preserve source");
     let info =
         get_file_list_info(std::slice::from_ref(&source), AacDecoder::Auto).expect("probe source");
-    assert!(
-        info.files[0]
-            .preservation
-            .expect("preservation facts")
-            .can_preserve
-    );
+    assert!(probed(&info.files[0]).preservation.can_preserve());
     let context = ProcessingContext::new_headless_with_workspace_root(
         Arc::new(idle_session()),
         SAMPLE_RATE,
@@ -78,7 +74,7 @@ async fn preserve_applies_metadata_and_cover_without_touching_source_audio() {
     };
     let info =
         get_file_list_info(std::slice::from_ref(&source), AacDecoder::Auto).expect("probe source");
-    assert!(info.files[0].bitrate.expect("fixture value") > 72_000);
+    assert!(probed(&info.files[0]).bitrate.expect("fixture value") > 72_000);
     let plan = crate::audio::resolve_title_audio(
         &title_audio_request(
             crate::audio::AudioIntent::Preserve,
@@ -391,7 +387,7 @@ async fn default_audio_plan_reduces_large_aac_but_explicit_keep_never_encodes() 
     use crate::audio::{resolve_title_audio, AudioIntent};
     let lane = MediaLane::with_fixtures(&[1.5]);
     let source = lane.process(None).await;
-    let probed = get_file_list_info(&[&source], AacDecoder::Auto).expect("fixture value");
+    let inspected = get_file_list_info(&[&source], AacDecoder::Auto).expect("fixture value");
     let mut request = title_audio_request(
         AudioIntent::Encode,
         EncoderSettings {
@@ -408,17 +404,17 @@ async fn default_audio_plan_reduces_large_aac_but_explicit_keep_never_encodes() 
         (Some(72_001), false),
         (None, false),
     ] {
-        let mut info = probed.clone();
-        info.files[0].bitrate = bitrate;
+        let mut info = inspected.clone();
+        probed_mut(&mut info.files[0]).bitrate = bitrate;
         let plan = resolve_title_audio(&request, &info, false).expect("fixture value");
         assert_eq!(plan.handling.preserves(), kept_unchanged, "{bitrate:?}");
         assert_eq!(
             plan.sample_rate,
-            info.files[0].sample_rate.expect("fixture value")
+            probed(&info.files[0]).sample_rate.expect("fixture value")
         );
         assert_eq!(
             u32::from(plan.channels),
-            info.files[0].channels.expect("fixture value")
+            probed(&info.files[0]).channels.expect("fixture value")
         );
         if let AudioHandling::Encode { settings } = &plan.handling {
             assert_eq!(settings.encoder_type, EncoderType::NativeAac);
@@ -427,8 +423,8 @@ async fn default_audio_plan_reduces_large_aac_but_explicit_keep_never_encodes() 
         }
     }
 
-    let mut info = probed;
-    info.files[0].bitrate = Some(128_000);
+    let mut info = inspected;
+    probed_mut(&mut info.files[0]).bitrate = Some(128_000);
     request.intent = AudioIntent::Encode;
     let explicit = resolve_title_audio(&request, &info, false).expect("fixture value");
     let AudioHandling::Encode { settings } = &explicit.handling else {

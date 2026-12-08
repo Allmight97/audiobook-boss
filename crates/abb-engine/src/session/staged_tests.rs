@@ -13,6 +13,19 @@ fn pdf_path(input_id: &str) -> PathBuf {
     PathBuf::from(format!("/staged/{input_id}.pdf"))
 }
 
+const ENDED: crate::work_runtime::ChildEnd = crate::work_runtime::ChildEnd {
+    started_at_ms: None,
+    finished_at_ms: None,
+    cancel_requested: false,
+};
+
+pub(crate) fn completed() -> ChildJobStatus {
+    ChildJobStatus::Completed {
+        end: ENDED,
+        output_path: None,
+    }
+}
+
 pub(crate) fn exported(titles: &[(&str, ChildJobStatus, bool)]) -> Vec<ChildJobSnapshot> {
     titles
         .iter()
@@ -24,8 +37,6 @@ pub(crate) fn exported(titles: &[(&str, ChildJobStatus, bool)]) -> Vec<ChildJobS
                 "status": status,
                 "lane": "encodeCpu",
                 "progress": { "stage": "complete", "percentage": 100.0, "message": "" },
-                "cancellable": false,
-                "cancelRequested": false,
                 "supplementalWarning": warning.then_some("PDF failed"),
                 "warnings": [],
             }))
@@ -69,10 +80,10 @@ fn only_titles_published_with_their_companions_finish_with_their_download() {
     staged.register("job-4", "omega", path("omega"), Vec::new());
 
     staged.finish_export(&exported(&[
-        ("alpha+beta", ChildJobStatus::Completed, false),
-        ("gamma", ChildJobStatus::Completed, false),
-        ("delta", ChildJobStatus::Completed, true),
-        ("omega", ChildJobStatus::Skipped, false),
+        ("alpha+beta", completed(), false),
+        ("gamma", completed(), false),
+        ("delta", completed(), true),
+        ("omega", ChildJobStatus::Skipped(ENDED), false),
     ]));
 
     assert_eq!(
@@ -140,9 +151,11 @@ fn listed(names: &[&str]) -> SessionState {
     let files = names
         .iter()
         .map(|name| AudioFile {
-            status: abb_media_pipeline::audio::TitleStatus::Ready,
             input_id: name.to_string(),
-            ..AudioFile::new(path(name))
+            ..crate::test_cases::support::audio::ready(
+                path(name),
+                crate::test_cases::support::audio::probed_audio(),
+            )
         })
         .collect();
     state.working_set.append_analyzed(
@@ -164,7 +177,7 @@ fn remove_download(state: &mut SessionState, name: &str) {
     state.staged.register("job", name, path(name), Vec::new());
     state
         .staged
-        .finish_export(&exported(&[(name, ChildJobStatus::Completed, false)]));
+        .finish_export(&exported(&[(name, completed(), false)]));
     let held = HashSet::new();
     assert_eq!(state.begin_staged_removal(&held, Instant::now()), ["job"]);
     state.finish_staged_removal("job", true, Instant::now());

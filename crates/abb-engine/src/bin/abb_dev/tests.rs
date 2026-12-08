@@ -1,23 +1,45 @@
 use super::*;
 use abb_engine::work_runtime::{
-    ChildJobSnapshot, ProgressSnapshot, WorkOperationStatus, WorkProgressStage,
+    ActiveStatus, ChildEnd, ChildJobSnapshot, FinishedStatus, ProgressSnapshot, TitleCancel,
+    WorkProgressStage,
 };
+
+const END: ChildEnd = ChildEnd {
+    started_at_ms: None,
+    finished_at_ms: None,
+    cancel_requested: false,
+};
+
+fn completed() -> ChildJobStatus {
+    ChildJobStatus::Completed {
+        end: END,
+        output_path: None,
+    }
+}
+
+fn finished(status: FinishedStatus) -> OperationState {
+    OperationState::Finished {
+        status,
+        started_at_ms: None,
+        finished_at_ms: 1,
+        cancel_requested: true,
+    }
+}
 
 #[test]
 fn export_verdict_requires_the_requested_title_to_be_cancelled() {
-    use ChildJobStatus::{Cancelled, Completed};
+    let cancelled = ChildJobStatus::Cancelled(END);
     for (statuses, succeeds) in [
-        ([Completed, Completed], false),
-        ([Cancelled, Completed], true),
-        ([Completed, Cancelled], false),
+        ([completed(), completed()], false),
+        ([cancelled.clone(), completed()], true),
+        ([completed(), cancelled.clone()], false),
     ] {
-        let status = if statuses.contains(&Cancelled) {
-            WorkOperationStatus::Mixed
+        let status = if statuses.contains(&cancelled) {
+            FinishedStatus::Mixed
         } else {
-            WorkOperationStatus::Completed
+            FinishedStatus::Completed
         };
-        let mut operation = operation(1, status, OperationPhase::Finished, &statuses);
-        operation.cancel_requested = true;
+        let operation = operation(1, finished(status), &statuses);
         assert_eq!(
             export_verdict(&operation, Some(1)).is_ok(),
             succeeds,
@@ -88,8 +110,7 @@ fn a_during_export_edit_needs_a_known_field_and_a_value() {
 
 fn operation(
     revision: u64,
-    status: WorkOperationStatus,
-    phase: OperationPhase,
+    state: OperationState,
     children: &[ChildJobStatus],
 ) -> OperationSnapshot {
     let operation_id = OperationId("export".into());
@@ -104,13 +125,9 @@ fn operation(
         sequence: 1,
         revision,
         kind: abb_processing_core::OperationKind::ProcessingBatch,
-        status,
-        phase,
+        state,
         title: "export".into(),
-        started_at_ms: None,
-        finished_at_ms: None,
         cancellable: false,
-        cancel_requested: false,
         progress: progress.clone(),
         children: children
             .iter()
@@ -119,19 +136,14 @@ fn operation(
                 child_job_id: index.to_string(),
                 operation_id: operation_id.clone(),
                 label: index.to_string(),
-                status: *status,
-                started_at_ms: None,
-                finished_at_ms: None,
+                status: status.clone(),
                 progress: progress.clone(),
                 source_path: None,
                 input_index: None,
                 input_id: None,
                 source_input_ids: Vec::new(),
                 job_id: None,
-                cancellable: false,
-                cancel_requested: false,
                 message: None,
-                output_path: None,
                 supplemental_warning: None,
                 warnings: Vec::new(),
                 output_update: None,
@@ -142,13 +154,21 @@ fn operation(
     }
 }
 
-fn snapshot(
-    revision: u64,
-    status: WorkOperationStatus,
-    phase: OperationPhase,
-    child: ChildJobStatus,
-) -> OperationSnapshot {
-    operation(revision, status, phase, &[child])
+fn snapshot(revision: u64, state: OperationState, child: ChildJobStatus) -> OperationSnapshot {
+    operation(revision, state, &[child])
+}
+
+fn running() -> (OperationState, ChildJobStatus) {
+    (
+        OperationState::Active {
+            status: ActiveStatus::Running,
+            started_at_ms: Some(1),
+        },
+        ChildJobStatus::Running {
+            started_at_ms: 1,
+            cancel: TitleCancel::Offered,
+        },
+    )
 }
 
 fn report(progress: &PrintProgress, operation: OperationSnapshot) {
@@ -168,41 +188,35 @@ async fn the_wait_ends_on_the_finished_snapshot_reported_while_it_waits() {
     let mut feed = progress.feed();
     let id = OperationId("export".into());
     let reporter = async {
-        for (revision, status, phase, child) in [
+        let (active, running) = running();
+        for (revision, state, child) in [
             (
                 1,
-                WorkOperationStatus::Accepted,
-                OperationPhase::Accepted,
-                ChildJobStatus::Queued { position: 1, of: 1 },
+                OperationState::Accepted,
+                ChildJobStatus::Queued {
+                    position: 1,
+                    of: 1,
+                    cancel: TitleCancel::Unavailable,
+                },
             ),
-            (
-                2,
-                WorkOperationStatus::Running,
-                OperationPhase::Active,
-                ChildJobStatus::Running,
-            ),
-            (
-                3,
-                WorkOperationStatus::Completed,
-                OperationPhase::Finished,
-                ChildJobStatus::Completed,
-            ),
+            (2, active, running),
+            (3, finished(FinishedStatus::Completed), completed()),
         ] {
-            report(&progress, snapshot(revision, status, phase, child));
+            report(&progress, snapshot(revision, state, child));
             tokio::task::yield_now().await;
         }
     };
-    let mut phases = Vec::new();
+    let mut finished_seen = Vec::new();
     let (finished, ()) = tokio::join!(
         await_finished(&mut feed, &id, |operation| {
-            phases.push(operation.phase);
+            finished_seen.push(operation.state.is_finished());
             Ok(())
         }),
         reporter
     );
     let finished = finished.expect("finished");
     assert_eq!(finished.revision, 3);
-    assert_eq!(phases.last(), Some(&OperationPhase::Finished));
+    assert_eq!(finished_seen.last(), Some(&true));
 }
 
 #[tokio::test]
@@ -210,12 +224,7 @@ async fn a_snapshot_reported_before_the_wait_began_still_ends_it() {
     let progress = PrintProgress::default();
     report(
         &progress,
-        snapshot(
-            2,
-            WorkOperationStatus::Completed,
-            OperationPhase::Finished,
-            ChildJobStatus::Completed,
-        ),
+        snapshot(2, finished(FinishedStatus::Completed), completed()),
     );
     let mut feed = progress.feed();
     let finished = await_finished(&mut feed, &OperationId("export".into()), |_| Ok(()))
@@ -230,22 +239,12 @@ fn an_older_snapshot_never_replaces_a_newer_one() {
     let feed = progress.feed();
     report(
         &progress,
-        snapshot(
-            3,
-            WorkOperationStatus::Completed,
-            OperationPhase::Finished,
-            ChildJobStatus::Completed,
-        ),
+        snapshot(3, finished(FinishedStatus::Completed), completed()),
     );
-    report(
-        &progress,
-        snapshot(
-            2,
-            WorkOperationStatus::Running,
-            OperationPhase::Active,
-            ChildJobStatus::Running,
-        ),
-    );
+    report(&progress, {
+        let (active, running) = running();
+        snapshot(2, active, running)
+    });
     let operations = feed.borrow();
     let known = operations
         .get(&OperationId("export".into()))

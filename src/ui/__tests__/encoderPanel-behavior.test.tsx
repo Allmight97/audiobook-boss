@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@solidjs/testing-library';
 import { type AppRuntime, createAppRuntime, AppRuntimeProvider } from '../../app/runtime';
-import { audioFile, createFakeEngine, type FakeEngine } from '../../test/fixtures/fakeEngine';
+import { readyFile, createFakeEngine, type FakeEngine } from '../../test/fixtures/fakeEngine';
 import type { AudioChoiceView, AudioSnapshot } from '../../lib/generated/tauri';
 import { EncoderView } from '../encoderPanel';
 
@@ -92,7 +92,7 @@ describe('encoder panel behavior controls', () => {
 			};
 		});
 		runtime = await createAppRuntime({ engine });
-		const files = [audioFile('/books/a.m4b', { status: 'ready' })];
+		const files = [readyFile('/books/a.m4b')];
 		render(() => (
 			<AppRuntimeProvider runtime={runtime!}>
 				<EncoderView scope={{ kind: 'selection', files }} />

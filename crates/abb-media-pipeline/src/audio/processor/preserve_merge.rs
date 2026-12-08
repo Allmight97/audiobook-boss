@@ -20,7 +20,7 @@ struct Configuration {
 }
 
 fn open_source(file: &AudioFile) -> Result<(Input, StreamFacts, Configuration)> {
-    crate::audio::validate_preservation_source(file)?;
+    let probed = crate::audio::validate_preservation_source(file)?;
     let path = crate::audio::validate_input_audio_path(&file.path)?;
     let input = crate::metadata::open_input(&path)?;
     let streams = input.streams();
@@ -56,8 +56,8 @@ fn open_source(file: &AudioFile) -> Result<(Input, StreamFacts, Configuration)> 
         extradata: input
             .stream_extradata(stream.index)
             .ok_or_else(|| incompatible("AAC configuration is missing"))?,
-        sample_rate: file.sample_rate,
-        channels: file.channels,
+        sample_rate: probed.sample_rate,
+        channels: probed.channels,
         time_base: stream.time_base,
     };
     Ok((input, stream, configuration))
@@ -212,8 +212,12 @@ pub(super) fn write_fresh_mux(
         "Joining original audio without re-encoding...",
     );
     let durations = remux(&copies, &staged, context)?;
-    for (file, duration) in copies.iter_mut().zip(durations) {
-        file.duration = Some(duration);
+    for (probed, duration) in copies
+        .iter_mut()
+        .filter_map(AudioFile::probed_mut)
+        .zip(durations)
+    {
+        probed.duration = duration;
     }
     if context.is_cancelled() {
         return Err(MediaError::cancelled());

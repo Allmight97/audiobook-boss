@@ -1,29 +1,23 @@
-use abb_media_pipeline::audio::{AudioFile, TitleStatus};
+use abb_media_pipeline::audio::{AudioFile, AudioStatus};
 
 pub(super) fn displayed<'a>(
     anchor: &AudioFile,
     sources: impl Iterator<Item = &'a AudioFile> + Clone,
 ) -> AudioFile {
     let mut shown = anchor.clone();
-    shown.status = combined(sources, &mut shown.error);
+    if let Some(status) = unusable(sources) {
+        shown.status = status;
+    }
     shown
 }
 
-fn combined<'a>(
-    mut sources: impl Iterator<Item = &'a AudioFile> + Clone,
-    error: &mut Option<String>,
-) -> TitleStatus {
+fn unusable<'a>(mut sources: impl Iterator<Item = &'a AudioFile> + Clone) -> Option<AudioStatus> {
     let failed = sources
         .clone()
-        .find(|source| source.status == TitleStatus::Failed);
-    let removed = sources.find(|source| source.status == TitleStatus::RemovedFinished);
-    let Some(unusable) = failed.or(removed) else {
-        return TitleStatus::Ready;
-    };
-    if unusable.error.is_some() {
-        error.clone_from(&unusable.error);
-    }
-    unusable.status
+        .find(|source| matches!(source.status, AudioStatus::Failed { .. }));
+    failed
+        .or_else(|| sources.find(|source| matches!(source.status, AudioStatus::RemovedFinished)))
+        .map(|source| source.status.clone())
 }
 
 #[cfg(test)]

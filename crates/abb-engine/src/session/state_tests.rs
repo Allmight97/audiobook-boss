@@ -6,11 +6,10 @@ use super::*;
 use crate::session::cover_address::{tests::host_request, CoverRequest};
 use crate::session::exports::OutputEdits;
 use crate::session::metadata_form::{FieldAction, FieldSnapshot, MetadataField, SeriesPartWarning};
-use crate::session::staged::tests::exported;
+use crate::session::staged::tests::{completed, exported};
 use crate::session::submission::{SubmissionStatus, SubmitRefusal};
 use crate::session::tag_cache::ReadTicket;
 use crate::session::working_set::SelectionModifiers;
-use crate::work_runtime::ChildJobStatus;
 use crate::AppError;
 use abb_media_pipeline::audio::{AudioFile, AudioIntent, TitleAudioRequest};
 use abb_media_pipeline::metadata::PatchOp;
@@ -29,13 +28,14 @@ fn path(name: &str) -> PathBuf {
 }
 
 fn audio_file(name: &str, valid: bool) -> AudioFile {
-    let mut file = AudioFile::new(path(name));
+    let mut file = crate::test_cases::support::audio::ready(
+        path(name),
+        crate::test_cases::support::audio::probed_audio(),
+    );
     file.input_id = name.to_string();
-    file.status = if valid {
-        abb_media_pipeline::audio::TitleStatus::Ready
-    } else {
-        abb_media_pipeline::audio::TitleStatus::Failed
-    };
+    if !valid {
+        file.status = crate::test_cases::support::audio::failed("unreadable");
+    }
     file
 }
 
@@ -238,7 +238,12 @@ impl Desk {
                 std::iter::once(title.anchor)
                     .chain(title.sources.into_iter().map(|source| source.file))
             })
-            .map(|file| (file.path, file.cover))
+            .map(|file| {
+                (
+                    file.path.clone(),
+                    file.probed().and_then(|probed| probed.cover.clone()),
+                )
+            })
             .collect()
     }
 

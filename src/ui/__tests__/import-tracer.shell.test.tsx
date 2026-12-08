@@ -1,13 +1,13 @@
 import { screen, within } from '@solidjs/testing-library';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { AudioFile } from '../../lib/generated/tauri';
+import type { ProbedAudio } from '../../lib/generated/tauri';
 import { createFakeEngine, type FakeEngine } from '../../test/fixtures/fakeEngine';
 import { renderApp } from '../../test/fixtures/renderApp';
 
 const pickAlpha = { openFiles: vi.fn(async () => ['/fixture/media/alpha.wav']) };
 
-function engineImportingAlpha(facts: Partial<AudioFile> = {}): FakeEngine {
+function engineImportingAlpha(facts: Partial<ProbedAudio> = {}): FakeEngine {
 	const engine = createFakeEngine();
 	engine.respond = (intent) => {
 		if (intent.kind !== 'import') return undefined;
@@ -62,7 +62,7 @@ describe('Solid import tracer shell', () => {
 		async (status) => {
 			const user = userEvent.setup();
 			const engine = engineImportingAlpha({
-				chapterPlan: null,
+				chapterPlan: { chapters: [], fromCue: false, sourceFingerprint: '1:1' },
 				cueSource: { fileName: 'alpha.cue', status, message: 'About the CUE.', actions: [] },
 			});
 			await renderApp({ engine, input: pickAlpha });

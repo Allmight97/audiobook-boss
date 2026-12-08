@@ -1,14 +1,31 @@
 use super::*;
 use crate::test_cases::support::blocked_export::BlockedExport;
+use crate::test_cases::support::work_status::{active, finished};
+use crate::work_runtime::{ActiveStatus, FinishedStatus};
 
 async fn wait_preview(
     rig: &Rig,
-    status: crate::work_runtime::WorkOperationStatus,
+    reached: &str,
+    state: impl Fn(&crate::work_runtime::OperationSnapshot) -> bool,
 ) -> crate::session::preview::PreviewSnapshot {
-    abb_test_fixtures::poll::until(&format!("the preview reaches {status:?}"), || {
+    abb_test_fixtures::poll::until(&format!("the preview is {reached}"), || {
         output(rig)
             .preview_run
-            .filter(|preview| preview.operation.status == status)
+            .filter(|preview| state(&preview.operation))
+    })
+    .await
+}
+
+async fn wait_running(rig: &Rig) -> crate::session::preview::PreviewSnapshot {
+    wait_preview(rig, "running", |operation| {
+        active(operation) == Some(ActiveStatus::Running)
+    })
+    .await
+}
+
+async fn wait_cancelled(rig: &Rig) -> crate::session::preview::PreviewSnapshot {
+    wait_preview(rig, "cancelled", |operation| {
+        finished(operation) == Some(FinishedStatus::Cancelled)
     })
     .await
 }
@@ -57,7 +74,7 @@ async fn preview_cancel_stops_a_scheduler_wait_and_survives_a_dropped_host_reply
         .expect("accepted preview")
         .operation
         .operation_id;
-    wait_preview(&rig, crate::work_runtime::WorkOperationStatus::Running).await;
+    wait_running(&rig).await;
     let offered = output(&rig)
         .preview_run
         .and_then(|run| run.cover)
@@ -92,14 +109,14 @@ async fn preview_cancel_stops_a_scheduler_wait_and_survives_a_dropped_host_reply
         .await,
         SessionOutcome::Applied
     );
-    let preview = wait_preview(&rig, crate::work_runtime::WorkOperationStatus::Cancelled).await;
-    assert!(preview.operation.cancel_requested);
+    let preview = wait_cancelled(&rig).await;
+    assert!(preview.operation.state.cancel_requested());
     assert!(!preview.open_ready);
     assert!(preview
         .operation
         .children
         .iter()
-        .all(|child| child.output_path.is_none()
+        .all(|child| child.status.output_path().is_none()
             && child.progress.stage == crate::work_runtime::WorkProgressStage::Cancelled));
     assert_eq!(
         rig.send(SessionIntent::TakePreviewOutput {
@@ -159,8 +176,8 @@ async fn a_preview_cancelled_before_it_starts_ends_cancelled() {
         SessionOutcome::Applied
     );
 
-    let preview = wait_preview(&rig, crate::work_runtime::WorkOperationStatus::Cancelled).await;
-    assert!(preview.operation.cancel_requested);
+    let preview = wait_cancelled(&rig).await;
+    assert!(preview.operation.state.cancel_requested());
     assert!(!preview.open_ready);
     assert!(!rig.session.snapshot().titles.expect("titles").order_locked);
 }
@@ -179,13 +196,13 @@ async fn one_title_of_a_preview_cancelled_before_it_starts_ends_cancelled() {
         SessionOutcome::Applied
     );
 
-    let preview = wait_preview(&rig, crate::work_runtime::WorkOperationStatus::Cancelled).await;
+    let preview = wait_cancelled(&rig).await;
     assert!(!preview.open_ready);
     assert!(preview
         .operation
         .children
         .iter()
-        .all(|child| child.output_path.is_none()));
+        .all(|child| child.status.output_path().is_none()));
 }
 
 #[tokio::test]
@@ -194,7 +211,7 @@ async fn one_title_of_a_running_preview_stops_on_its_own_cancel() {
     let jobs = &rig.session.inner.deps.jobs;
     let export = BlockedExport::start(jobs, jobs.max_concurrent()).await;
     let (id, child) = accepted_preview(&rig);
-    wait_preview(&rig, crate::work_runtime::WorkOperationStatus::Running).await;
+    wait_running(&rig).await;
 
     assert_eq!(
         rig.send(SessionIntent::CancelPreview {
@@ -205,7 +222,7 @@ async fn one_title_of_a_running_preview_stops_on_its_own_cancel() {
         SessionOutcome::Applied
     );
 
-    let preview = wait_preview(&rig, crate::work_runtime::WorkOperationStatus::Cancelled).await;
+    let preview = wait_cancelled(&rig).await;
     assert!(!preview.open_ready);
     export.finish().await;
 }

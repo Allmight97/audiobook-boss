@@ -25,40 +25,61 @@ mod stream_copy;
 pub struct AudioFile {
     pub input_id: String,
     pub path: PathBuf,
-    pub size: Option<f64>,
-    pub duration: Option<f64>,
-    pub format: Option<String>,
+    pub label: String,
+    pub artist: Option<String>,
+    #[serde(skip)]
+    pub tag_title: Option<String>,
+    #[serde(flatten)]
+    pub status: AudioStatus,
+}
+
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum AudioStatus {
+    Ready(Box<ProbedAudio>),
+    #[serde(rename_all = "camelCase")]
+    Failed {
+        error: String,
+    },
+    RemovedFinished,
+}
+
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbedAudio {
+    pub size: f64,
+    pub duration: f64,
+    pub format: String,
     pub bitrate: Option<u32>,
     pub sample_rate: Option<u32>,
     pub channels: Option<u32>,
     pub codec_label: Option<String>,
     #[serde(skip)]
-    pub preservation: Option<AudioPreservation>,
-    pub selected_decoder: Option<String>,
-    pub label: String,
-    pub artist: Option<String>,
-    #[serde(skip)]
-    pub tag_title: Option<String>,
+    pub preservation: AudioPreservation,
+    pub selected_decoder: String,
     pub chapters: Vec<AudioChapter>,
-    pub chapter_plan: Option<crate::metadata::ChapterPlan>,
+    pub chapter_plan: crate::metadata::ChapterPlan,
     pub cue_source: Option<crate::metadata::CueSource>,
-    pub status: TitleStatus,
-    pub error: Option<String>,
     pub cover: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub enum TitleStatus {
-    Ready,
-    Failed,
-    RemovedFinished,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioPreservation {
+    Copyable(CodecFamily),
+    NotCopyable(Option<CodecFamily>),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AudioPreservation {
-    pub can_preserve: bool,
-    pub(crate) codec_family: Option<CodecFamily>,
+impl AudioPreservation {
+    pub fn can_preserve(self) -> bool {
+        matches!(self, Self::Copyable(_))
+    }
+
+    pub(crate) fn codec_family(self) -> Option<CodecFamily> {
+        match self {
+            Self::Copyable(family) => Some(family),
+            Self::NotCopyable(family) => family,
+        }
+    }
 }
 
 pub type AudioChapter = crate::metadata::ChapterSpec;
@@ -77,36 +98,17 @@ impl fmt::Display for DecoderSelection {
 }
 
 impl AudioFile {
-    pub fn new(path: PathBuf) -> Self {
+    pub fn new(path: PathBuf, status: AudioStatus) -> Self {
         let mut file = Self {
             input_id: uuid::Uuid::new_v4().to_string(),
             path,
-            size: None,
-            duration: None,
-            format: None,
-            bitrate: None,
-            sample_rate: None,
-            channels: None,
-            codec_label: None,
-            preservation: None,
-            selected_decoder: None,
             label: String::new(),
             artist: None,
             tag_title: None,
-            chapters: Vec::new(),
-            chapter_plan: None,
-            cue_source: None,
-            status: TitleStatus::Failed,
-            cover: None,
-            error: None,
+            status,
         };
         file.relabel();
         file
-    }
-
-    pub(crate) fn set_path(&mut self, path: PathBuf) {
-        self.path = path;
-        self.relabel();
     }
 
     pub fn set_tag_title(&mut self, title: Option<String>) {
@@ -135,12 +137,33 @@ impl AudioFile {
             .unwrap_or_else(|| self.path.to_string_lossy().into_owned());
     }
 
+    pub fn probed(&self) -> Option<&ProbedAudio> {
+        match &self.status {
+            AudioStatus::Ready(probed) => Some(probed.as_ref()),
+            AudioStatus::Failed { .. } | AudioStatus::RemovedFinished => None,
+        }
+    }
+
+    pub fn probed_mut(&mut self) -> Option<&mut ProbedAudio> {
+        match &mut self.status {
+            AudioStatus::Ready(probed) => Some(probed.as_mut()),
+            AudioStatus::Failed { .. } | AudioStatus::RemovedFinished => None,
+        }
+    }
+
     pub fn is_ready(&self) -> bool {
-        self.status == TitleStatus::Ready
+        self.probed().is_some()
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        match &self.status {
+            AudioStatus::Failed { error } => Some(error),
+            AudioStatus::Ready(_) | AudioStatus::RemovedFinished => None,
+        }
     }
 
     pub fn takes_edits(&self) -> bool {
-        self.status != TitleStatus::Failed
+        self.error().is_none()
     }
 }
 
@@ -176,13 +199,15 @@ pub use settings::check_output_directory;
 pub(crate) use settings::validate_output_target;
 pub use settings::validate_sample_rate_config;
 
-pub(crate) fn validate_preservation_source(file: &AudioFile) -> Result<()> {
-    if !file.is_ready() || !file.preservation.is_some_and(|value| value.can_preserve) {
-        return Err(MediaError::InvalidInput(
-            "Source audio is not a supported AAC or Opus container for preservation.".to_string(),
-        ));
-    }
-    Ok(())
+pub(crate) fn validate_preservation_source(file: &AudioFile) -> Result<&ProbedAudio> {
+    file.probed()
+        .filter(|probed| probed.preservation.can_preserve())
+        .ok_or_else(|| {
+            MediaError::InvalidInput(
+                "Source audio is not a supported AAC or Opus container for preservation."
+                    .to_string(),
+            )
+        })
 }
 pub use crate::execution::AacDecoder;
 pub use settings_capabilities::encoder_settings_capabilities;

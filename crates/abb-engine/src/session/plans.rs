@@ -53,10 +53,13 @@ pub(crate) fn chapter_plans_for(
     review_cues(sources)?;
     Ok(sources
         .iter()
-        .filter(|file| file.is_ready())
         .filter_map(|file| {
-            let plan = file.chapter_plan.clone()?;
-            Some((file.path.to_string_lossy().into_owned(), plan))
+            file.probed().map(|probed| {
+                (
+                    file.path.to_string_lossy().into_owned(),
+                    probed.chapter_plan.clone(),
+                )
+            })
         })
         .collect())
 }
@@ -123,9 +126,8 @@ impl PlanStamp {
                 .iter()
                 .map(|source| {
                     source
-                        .chapter_plan
-                        .as_ref()
-                        .map(|plan| plan.source_fingerprint.clone())
+                        .probed()
+                        .map(|probed| probed.chapter_plan.source_fingerprint.clone())
                 })
                 .collect(),
         }
@@ -140,9 +142,9 @@ fn plan_read(source: &AudioFile) -> AudioFile {
     let mut read = source.clone();
     read.label.clear();
     read.artist = None;
-    read.size = None;
-    if let Some(plan) = read.chapter_plan.as_mut() {
-        plan.source_fingerprint.clear();
+    if let Some(probed) = read.probed_mut() {
+        probed.size = 0.0;
+        probed.chapter_plan.source_fingerprint.clear();
     }
     read
 }
@@ -204,20 +206,16 @@ impl Plans {
     }
 }
 
-fn sum_known(values: impl Iterator<Item = Option<f64>>) -> Option<f64> {
-    values.sum()
-}
-
 pub(crate) fn estimate_size<'a>(
     request: &TitleAudioRequest,
     plan: &TitlePlan,
-    sources: impl Iterator<Item = &'a AudioFile> + Clone,
+    sources: impl Iterator<Item = &'a AudioFile>,
     request_kbps: Option<u16>,
 ) -> Option<SizeEstimate> {
-    let mut sources = sources.peekable();
-    if sources.peek().is_none() || sources.clone().any(|source| !source.is_ready()) {
-        return None;
-    }
+    let sources = sources
+        .map(AudioFile::probed)
+        .collect::<Option<Vec<_>>>()
+        .filter(|sources| !sources.is_empty())?;
     let resolved = match plan {
         TitlePlan::Resolved { plan } => Some(plan),
         TitlePlan::Pending | TitlePlan::Failed { .. } | TitlePlan::ChoiceRequired => None,
@@ -228,12 +226,12 @@ pub(crate) fn estimate_size<'a>(
         AudioIntent::Auto => resolved?.handling.preserves(),
     };
     if preserve {
-        let bytes = sum_known(sources.map(|source| source.size))?;
+        let bytes: f64 = sources.iter().map(|source| source.size).sum();
         return Some(SizeEstimate::Bytes {
             bytes: bytes.round() as u64,
         });
     }
-    let duration = sum_known(sources.map(|source| source.duration))?;
+    let duration: f64 = sources.iter().map(|source| source.duration).sum();
     let kbps = match resolved.map(|plan| &plan.handling) {
         Some(AudioHandling::Encode { settings }) => {
             settings.bitrate_mode.fixed_kbps(settings.bitrate_kbps)

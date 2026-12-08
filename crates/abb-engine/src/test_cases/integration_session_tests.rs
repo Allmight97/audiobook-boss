@@ -1,3 +1,4 @@
+use crate::work_runtime::FinishedStatus;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -6,7 +7,6 @@ use crate::session::{
     AudioEdit, MetadataField, MetadataStatus, OutputEdits, SessionIntent, SessionOutcome,
     SubmissionStatus, SubmitRefusal, TitlePlan,
 };
-use crate::work_runtime::WorkOperationStatus;
 use crate::{Engine, RunningWork, ShutdownOutcome};
 use abb_media_pipeline::audio::AudiobookFormat;
 use abb_media_pipeline::metadata::read_metadata;
@@ -182,7 +182,7 @@ async fn a_source_cover_too_large_to_prepare_is_dropped_with_a_warning() {
         .children[0];
     assert_eq!(
         desk.export_status(&export),
-        WorkOperationStatus::Completed,
+        Some(FinishedStatus::Completed),
         "{:?}",
         title.message
     );
@@ -268,7 +268,7 @@ async fn save_on_a_local_source_in_flight_is_written_after_its_export_finishes()
 
     desk.wait_until("the export finishes", |desk| desk.export_finished(&export))
         .await;
-    assert_eq!(desk.export_status(&export), WorkOperationStatus::Completed);
+    assert_eq!(desk.export_status(&export), Some(FinishedStatus::Completed));
     assert_eq!(genre_on_disk(&book).as_deref(), Some("Mystery"));
     assert!(!desk.metadata().has_pending_edits);
     assert_eq!(desk.engine.running_work().waiting_writes, 0);
@@ -407,7 +407,7 @@ async fn restarting_a_title_moves_its_unfinished_export_to_the_new_location() {
     assert_ne!(second, first);
     assert!(!old_folder.exists(), "the old empty folders are gone");
     desk.wait_until("the stopped export records its cancellation", |desk| {
-        desk.export_status(&first) == WorkOperationStatus::Cancelled
+        desk.export_status(&first) == Some(FinishedStatus::Cancelled)
     })
     .await;
     desk.wait_until("the restarted export finishes", |desk| {
@@ -650,7 +650,7 @@ async fn save_updates_finished_outputs_in_every_supported_container() {
         .await;
         assert_eq!(
             desk.export_status(&operation_id),
-            WorkOperationStatus::Completed,
+            Some(FinishedStatus::Completed),
             "{format:?}"
         );
         let published = desk.output_of(&operation_id);
@@ -824,7 +824,7 @@ async fn the_aac_decoder_setting_chooses_faad3_for_import() {
     desk.import(&book).await;
     let titles = desk.engine.session_snapshot().titles.expect("titles part");
     assert_eq!(
-        titles.titles[0].anchor.selected_decoder.as_deref(),
-        Some("FAAD3 (bundled)")
+        crate::test_cases::support::audio::probed(&titles.titles[0].anchor).selected_decoder,
+        "FAAD3 (bundled)"
     );
 }

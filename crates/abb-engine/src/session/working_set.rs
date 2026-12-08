@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::metadata_save::Rewrite;
 use crate::AppErrorEnvelope;
-use abb_media_pipeline::audio::{AudioFile, TitleAudioRequest, TitleStatus};
+use abb_media_pipeline::audio::{AudioFile, AudioStatus, TitleAudioRequest};
 use abb_media_pipeline::metadata::{CueChoice, CueStatus, MetadataIntentPatch, PatchOp};
 use abb_media_pipeline::natural_order::natural_cmp;
 use abb_media_pipeline::output_artifact::SupplementalProcessingAsset;
@@ -174,11 +174,7 @@ impl WorkingSet {
     pub(crate) fn sources_removed(&mut self, paths: &[PathBuf]) {
         for source in self.source_files_mut() {
             if paths.contains(&source.file.path) {
-                source.file.status = TitleStatus::RemovedFinished;
-                source.file.error = Some(
-                    "Exported. Its download was removed to save space; acquire it again to export it again."
-                        .into(),
-                );
+                source.file.status = AudioStatus::RemovedFinished;
             }
             source
                 .companions
@@ -625,13 +621,12 @@ impl WorkingSet {
 
     pub(crate) fn note_tag_write(&mut self, path: &Path, rewrite: &Rewrite) {
         self.update_files(path, |file| {
-            file.size = Some(rewrite.after_bytes as f64);
-            if let Some(plan) = file
-                .chapter_plan
-                .as_mut()
-                .filter(|plan| plan.source_fingerprint == rewrite.before)
-            {
-                plan.source_fingerprint = rewrite.after.clone();
+            let Some(probed) = file.probed_mut() else {
+                return;
+            };
+            probed.size = rewrite.after_bytes as f64;
+            if probed.chapter_plan.source_fingerprint == rewrite.before {
+                probed.chapter_plan.source_fingerprint = rewrite.after.clone();
             }
         });
     }
@@ -641,11 +636,13 @@ impl WorkingSet {
             return;
         }
         for source in self.source_files_mut() {
-            let file = &mut source.file;
-            if file.input_id != input_id {
+            if source.file.input_id != input_id {
                 continue;
             }
-            let Some(cue) = file.cue_source.as_mut() else {
+            let Some(probed) = source.file.probed_mut() else {
+                continue;
+            };
+            let Some(cue) = probed.cue_source.as_mut() else {
                 continue;
             };
             if !cue.actions.contains(&choice) {
@@ -655,10 +652,8 @@ impl WorkingSet {
                 CueChoice::ConfirmHundredths => cue.set_status(CueStatus::Ready),
                 CueChoice::Ignore => {
                     cue.set_status(CueStatus::Ignored);
-                    if let Some(plan) = file.chapter_plan.as_mut() {
-                        plan.from_cue = false;
-                        plan.chapters = file.chapters.clone();
-                    }
+                    probed.chapter_plan.from_cue = false;
+                    probed.chapter_plan.chapters = probed.chapters.clone();
                 }
             }
         }

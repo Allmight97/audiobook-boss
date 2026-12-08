@@ -1,7 +1,8 @@
 # WorkRuntime
 
-- A child's `cancellable` is the only authority for offering title cancel; the
-  Work Center adds only that the operation has more than one title.
+- A live child's `TitleCancel::Offered` is the only authority for offering
+  title cancel; the Work Center adds only that the operation has more than one
+  title.
 - Missing child timestamps mean unknown; never derive them from logs or batch
   duration.
 - One lock guards each operation's snapshot and its live record. Acceptance
@@ -25,8 +26,6 @@
 - A progress event never changes an operation's status; only `terminalize`
   does. Why: the UI, `unfinished_exports`, and `abb-dev` read a terminal status
   as finished, and a title's cleanup ends after its last progress event.
-- Hosts, `abb-dev`, session previews, and the UI read `OperationSnapshot.phase`
-  and keep no status list of their own.
 - `title_cancel_requested` is not a `work_operation` record, because
   `scripts/dev-log-analysis.ts` validates those records as lifecycle events;
   the job's own terminal record carries the outcome.

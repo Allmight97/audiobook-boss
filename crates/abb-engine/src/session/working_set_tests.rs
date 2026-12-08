@@ -3,9 +3,11 @@ use abb_media_pipeline::audio::{AudioIntent, SampleRateConfig};
 use proptest::prelude::*;
 
 fn file(name: &str) -> AudioFile {
-    let mut file = AudioFile::new(PathBuf::from(format!("/books/{name}")));
+    let mut file = crate::test_cases::support::audio::ready(
+        PathBuf::from(format!("/books/{name}")),
+        crate::test_cases::support::audio::probed_audio(),
+    );
     file.input_id = name.to_string();
-    file.status = TitleStatus::Ready;
     file
 }
 
@@ -344,8 +346,8 @@ fn a_cue_choice_confirms_or_ignores_without_touching_other_sources() {
         end_ms: 1000,
     }];
     let mut with_cue = file("cue.mp3");
-    with_cue.chapters = embedded.clone();
-    with_cue.chapter_plan = Some(ChapterPlan {
+    crate::test_cases::support::audio::probed_mut(&mut with_cue).chapters = embedded.clone();
+    crate::test_cases::support::audio::probed_mut(&mut with_cue).chapter_plan = ChapterPlan {
         chapters: vec![ChapterSpec {
             title: Some("From CUE".into()),
             start_ms: 0,
@@ -353,8 +355,8 @@ fn a_cue_choice_confirms_or_ignores_without_touching_other_sources() {
         }],
         from_cue: true,
         source_fingerprint: "1:1".into(),
-    });
-    with_cue.cue_source = Some(CueSource::new(
+    };
+    crate::test_cases::support::audio::probed_mut(&mut with_cue).cue_source = Some(CueSource::new(
         "cue.cue".into(),
         CueStatus::NeedsConfirmation,
         String::new(),
@@ -365,7 +367,12 @@ fn a_cue_choice_confirms_or_ignores_without_touching_other_sources() {
         &request(AudioIntent::Auto),
     );
 
-    let cue = |set: &WorkingSet| anchors(set)[0].cue_source.clone().expect("cue source");
+    let cue = |set: &WorkingSet| {
+        crate::test_cases::support::audio::probed(anchors(set)[0])
+            .cue_source
+            .clone()
+            .expect("cue source")
+    };
     assert_eq!(
         cue(&set).actions,
         [CueChoice::ConfirmHundredths, CueChoice::Ignore]
@@ -381,10 +388,14 @@ fn a_cue_choice_confirms_or_ignores_without_touching_other_sources() {
     set.choose_cue("cue.mp3", CueChoice::Ignore);
     assert_eq!(cue(&set).status, CueStatus::Ignored);
     assert!(cue(&set).actions.is_empty());
-    let plan = anchors(&set)[0].chapter_plan.clone().expect("chapter plan");
+    let plan = crate::test_cases::support::audio::probed(anchors(&set)[0])
+        .chapter_plan
+        .clone();
     assert!(!plan.from_cue);
     assert_eq!(plan.chapters, embedded);
-    assert!(anchors(&set)[1].cue_source.is_none());
+    assert!(crate::test_cases::support::audio::probed(anchors(&set)[1])
+        .cue_source
+        .is_none());
 }
 
 #[derive(Debug, Clone)]
@@ -545,11 +556,12 @@ proptest! {
 fn a_tag_write_moves_a_chapter_plan_only_when_the_file_was_as_inspected() {
     let planned = |name: &str, fingerprint: &str| {
         let mut file = file(name);
-        file.chapter_plan = Some(abb_media_pipeline::metadata::ChapterPlan {
-            chapters: Vec::new(),
-            from_cue: false,
-            source_fingerprint: fingerprint.to_string(),
-        });
+        crate::test_cases::support::audio::probed_mut(&mut file).chapter_plan =
+            abb_media_pipeline::metadata::ChapterPlan {
+                chapters: Vec::new(),
+                from_cue: false,
+                source_fingerprint: fingerprint.to_string(),
+            };
         file
     };
     let mut set = WorkingSet::default();
@@ -561,8 +573,8 @@ fn a_tag_write_moves_a_chapter_plan_only_when_the_file_was_as_inspected() {
         anchors(set)
             .iter()
             .find(|file| file.input_id == name)
-            .and_then(|file| file.chapter_plan.as_ref())
-            .map(|plan| plan.source_fingerprint.clone())
+            .and_then(|file| file.probed())
+            .map(|probed| probed.chapter_plan.source_fingerprint.clone())
     };
 
     set.note_tag_write(
@@ -600,21 +612,16 @@ fn a_removed_download_stays_as_finished_history_and_leaves_other_rows_alone() {
     set.sources_removed(&[PathBuf::from("/books/c"), PathBuf::from("/books/b")]);
 
     let snapshot = set.snapshot(0);
-    let removed = |file: &AudioFile| (file.status, file.error.is_some());
-    assert_eq!(
-        removed(&snapshot.titles[1].anchor),
-        (TitleStatus::RemovedFinished, true)
-    );
+    let removed = |file: &AudioFile| {
+        matches!(
+            file.status,
+            abb_media_pipeline::audio::AudioStatus::RemovedFinished
+        )
+    };
+    assert!(removed(&snapshot.titles[1].anchor));
     let sources = &snapshot.titles[0].sources;
-    assert_eq!(removed(&sources[0].file), (TitleStatus::Ready, false));
-    assert_eq!(
-        removed(&sources[1].file),
-        (TitleStatus::RemovedFinished, true)
-    );
-    assert_eq!(
-        sources[1].file.error.as_deref(),
-        Some("Exported. Its download was removed to save space; acquire it again to export it again.")
-    );
+    assert!(sources[0].file.is_ready());
+    assert!(removed(&sources[1].file));
 }
 
 #[test]

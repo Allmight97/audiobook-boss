@@ -1,7 +1,7 @@
-use super::{AacDecoder, AudioChapter, AudioFile, DecoderSelection};
+use super::{AacDecoder, AudioFile, AudioStatus, ProbedAudio};
 use crate::errors::{MediaError, Result};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -17,91 +17,36 @@ pub struct FileListInfo {
     pub invalid_count: usize,
 }
 
-fn validate_single_file(path: &Path, aac_decoder: AacDecoder) -> Result<AudioFile> {
-    let mut audio_file = AudioFile::new(path.to_path_buf());
-
-    let canonical_path = match crate::audio::path_validation::validate_input_audio_path(path) {
-        Ok(canonical) => {
-            audio_file.set_path(canonical.clone());
-            canonical
-        }
-        Err(e) => {
-            audio_file.error = Some(e.to_string());
-            return Ok(audio_file);
-        }
-    };
-
-    if let Err(e) = crate::metadata::recover_journal_if_present(&canonical_path) {
-        audio_file.error = Some(e.to_string());
-        return Ok(audio_file);
-    }
-
-    let file_size = match fs::metadata(&canonical_path) {
-        Ok(metadata) => {
-            audio_file.size = Some(metadata.len() as f64);
-            metadata.len()
-        }
-        Err(e) => {
-            audio_file.error = Some(format!("Cannot read file metadata: {e}"));
-            return Ok(audio_file);
-        }
-    };
-
-    match validate_audio_format(&canonical_path, file_size, aac_decoder) {
-        Ok(properties) => {
-            audio_file.format = Some(properties.format);
-            audio_file.duration = Some(properties.duration);
-            audio_file.bitrate = properties.bitrate;
-            audio_file.sample_rate = properties.sample_rate;
-            audio_file.channels = properties.channels;
-            audio_file.codec_label = properties.codec_label;
-            audio_file.preservation = Some(properties.preservation);
-            audio_file.set_tag_title(properties.tag_title);
-            audio_file.set_artist(properties.tag_artist);
-            audio_file.chapters = properties.chapters;
-            let (plan, cue) = match crate::metadata::inspect_chapter_source(
-                &canonical_path,
-                (properties.duration * 1000.0).round() as i64,
-                properties.length_estimated,
-                &mut audio_file.chapters,
-            ) {
-                Ok(inspected) => inspected,
-                Err(error) => {
-                    audio_file.error = Some(error.to_string());
-                    return Ok(audio_file);
-                }
-            };
-            audio_file.chapter_plan = Some(plan);
-            audio_file.cue_source = cue;
-            audio_file.selected_decoder = properties
-                .selected_decoder
-                .as_ref()
-                .map(|selection| selection.decoder_label.clone());
-            audio_file.status = crate::audio::TitleStatus::Ready;
-
-            return Ok(audio_file);
-        }
-        Err(e) => {
-            audio_file.error = Some(e.to_string());
-        }
-    }
-
-    Ok(audio_file)
+#[derive(Default)]
+struct Found {
+    path: PathBuf,
+    title: Option<String>,
+    artist: Option<String>,
 }
 
-struct AudioProperties {
-    format: String,
-    duration: f64,
-    length_estimated: bool,
-    bitrate: Option<u32>,
-    sample_rate: Option<u32>,
-    channels: Option<u32>,
-    codec_label: Option<String>,
-    tag_title: Option<String>,
-    tag_artist: Option<String>,
-    chapters: Vec<AudioChapter>,
-    selected_decoder: Option<DecoderSelection>,
-    preservation: super::AudioPreservation,
+fn validate_single_file(path: &Path, aac_decoder: AacDecoder) -> AudioFile {
+    let mut found = Found {
+        path: path.to_path_buf(),
+        ..Found::default()
+    };
+    let status = match probe(&mut found, aac_decoder) {
+        Ok(probed) => AudioStatus::Ready(Box::new(probed)),
+        Err(error) => AudioStatus::Failed { error },
+    };
+    let mut file = AudioFile::new(found.path, status);
+    file.set_tag_title(found.title);
+    file.set_artist(found.artist);
+    file
+}
+
+fn probe(found: &mut Found, aac_decoder: AacDecoder) -> std::result::Result<ProbedAudio, String> {
+    found.path = crate::audio::path_validation::validate_input_audio_path(&found.path)
+        .map_err(|error| error.to_string())?;
+    crate::metadata::recover_journal_if_present(&found.path).map_err(|error| error.to_string())?;
+    let file_size = fs::metadata(&found.path)
+        .map_err(|error| format!("Cannot read file metadata: {error}"))?
+        .len();
+    validate_audio_format(found, file_size, aac_decoder).map_err(|error| error.to_string())
 }
 
 fn validate_mp4_audio_extent(
@@ -132,10 +77,11 @@ fn validate_mp4_audio_extent(
 }
 
 fn validate_audio_format(
-    path: &Path,
+    found: &mut Found,
     file_size: u64,
     aac_decoder: AacDecoder,
-) -> Result<AudioProperties> {
+) -> Result<ProbedAudio> {
+    let path = found.path.as_path();
     let format = crate::audio::extensions::audio_format_for_path(path)?.label;
 
     let (duration, length_estimated, chapters, (tag_title, tag_artist), container_name) = {
@@ -191,21 +137,23 @@ fn validate_audio_format(
         selected_decoder.decoder_label.as_str()
     );
 
-    let sample_rate = Some(inspection.sample_rate);
-    let channels = Some(inspection.channels);
-
-    Ok(AudioProperties {
-        format: format.to_string(),
-        duration,
+    found.title = tag_title;
+    found.artist = tag_artist;
+    let mut chapters = chapters;
+    let (chapter_plan, cue_source) = crate::metadata::inspect_chapter_source(
+        path,
+        (duration * 1000.0).round() as i64,
         length_estimated,
+        &mut chapters,
+    )?;
+    Ok(ProbedAudio {
+        size: file_size as f64,
+        duration,
+        format: format.to_string(),
         bitrate: inspection.bitrate,
-        sample_rate,
-        channels,
+        sample_rate: Some(inspection.sample_rate),
+        channels: Some(inspection.channels),
         codec_label: inspection.codec_label,
-        tag_title,
-        tag_artist,
-        chapters,
-        selected_decoder: Some(selected_decoder),
         preservation: crate::audio::processor::assess_preservation(
             &path
                 .extension()
@@ -215,6 +163,11 @@ fn validate_audio_format(
             &container_name,
             inspection.codec_id,
         ),
+        selected_decoder: selected_decoder.decoder_label,
+        chapters,
+        chapter_plan,
+        cue_source,
+        cover: None,
     })
 }
 
@@ -231,7 +184,7 @@ pub fn get_file_list_info<P: AsRef<Path>>(
     }
 
     for path in file_paths {
-        files.push(validate_single_file(path.as_ref(), aac_decoder)?);
+        files.push(validate_single_file(path.as_ref(), aac_decoder));
     }
     Ok(FileListInfo::from_files(files))
 }
@@ -247,8 +200,8 @@ impl FileListInfo {
     pub fn check_cue_chapters(files: &[AudioFile]) -> Result<()> {
         let unreviewed = files
             .iter()
-            .filter(|file| file.is_ready())
-            .filter_map(|file| file.cue_source.as_ref())
+            .filter_map(AudioFile::probed)
+            .filter_map(|probed| probed.cue_source.as_ref())
             .find(|cue| {
                 matches!(
                     cue.status,
@@ -262,7 +215,8 @@ impl FileListInfo {
         if files.len() > 1
             && files
                 .iter()
-                .any(|file| file.chapter_plan.as_ref().is_some_and(|plan| plan.from_cue))
+                .filter_map(AudioFile::probed)
+                .any(|probed| probed.chapter_plan.from_cue)
         {
             return Err(MediaError::InvalidInput(
                 "Merging CUE-bearing inputs is not supported. Separate the titles or ignore CUE chapters."
@@ -278,12 +232,13 @@ impl FileListInfo {
         let mut valid_count = 0;
         let mut invalid_count = 0;
         for file in &files {
-            if file.is_ready() {
-                total_duration += file
-                    .duration
+            if let Some(probed) = file.probed() {
+                total_duration += Some(probed.duration)
                     .filter(|value| value.is_finite())
                     .unwrap_or(0.0);
-                total_size += file.size.filter(|value| value.is_finite()).unwrap_or(0.0);
+                total_size += Some(probed.size)
+                    .filter(|value| value.is_finite())
+                    .unwrap_or(0.0);
                 valid_count += 1;
             } else {
                 invalid_count += 1;
@@ -303,17 +258,21 @@ pub fn apply_chapter_plans(
     files: &mut FileListInfo,
     plans: Option<&std::collections::HashMap<String, crate::metadata::ChapterPlan>>,
 ) -> Result<()> {
-    for file in files.files.iter_mut().filter(|file| file.is_ready()) {
-        let accepted = plans.and_then(|plans| file.path.to_str().and_then(|path| plans.get(path)));
+    for file in &mut files.files {
+        let path = file.path.clone();
+        let Some(probed) = file.probed_mut() else {
+            continue;
+        };
+        let accepted = plans.and_then(|plans| path.to_str().and_then(|key| plans.get(key)));
         if let Some(plan) = accepted {
             crate::metadata::validate_chapter_plan(
-                &file.path,
-                (file.duration.unwrap_or(0.0) * 1000.0).round() as i64,
+                &path,
+                (probed.duration * 1000.0).round() as i64,
                 plan,
             )?;
-            file.chapter_plan = Some(plan.clone());
-            file.cue_source = None;
-        } else if let Some(cue) = &file.cue_source {
+            probed.chapter_plan = plan.clone();
+            probed.cue_source = None;
+        } else if let Some(cue) = &probed.cue_source {
             return Err(cue_review_error(cue));
         }
     }

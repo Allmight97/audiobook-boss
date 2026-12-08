@@ -1,21 +1,24 @@
 use super::*;
+use crate::test_cases::support::audio::{failed, probed_audio, probed_mut, ready};
 use abb_media_pipeline::audio::AudioChapter;
-use abb_media_pipeline::metadata::ChapterPlan;
-use std::path::PathBuf;
 
 fn source(name: &str, duration: f64, size: f64, chapters: usize) -> AudioFile {
-    let mut file = AudioFile::new(PathBuf::from(format!("/books/{name}")));
-    file.input_id = name.to_string();
-    file.status = abb_media_pipeline::audio::TitleStatus::Ready;
-    file.duration = Some(duration);
-    file.size = Some(size);
-    file.chapters = (0..chapters)
+    let chapters: Vec<AudioChapter> = (0..chapters)
         .map(|index| AudioChapter {
             title: Some(format!("Chapter {index}")),
             start_ms: index as i64,
             end_ms: index as i64 + 1,
         })
         .collect();
+    let mut probed = ProbedAudio {
+        duration,
+        size,
+        chapters: chapters.clone(),
+        ..probed_audio()
+    };
+    probed.chapter_plan.chapters = chapters;
+    let mut file = ready(format!("/books/{name}"), probed);
+    file.input_id = name.to_string();
     file
 }
 
@@ -54,15 +57,13 @@ fn a_group_with_real_chapters_counts_only_those() {
 #[test]
 fn a_chapter_plan_replaces_the_embedded_chapters() {
     let mut file = source("a.m4b", 60.0, 10.0, 5);
-    file.chapter_plan = Some(ChapterPlan {
-        chapters: vec![abb_media_pipeline::metadata::ChapterSpec {
-            title: None,
-            start_ms: 0,
-            end_ms: 1,
-        }],
-        from_cue: true,
-        source_fingerprint: String::new(),
-    });
+    let plan = &mut probed_mut(&mut file).chapter_plan;
+    plan.chapters = vec![abb_media_pipeline::metadata::ChapterSpec {
+        title: None,
+        start_ms: 0,
+        end_ms: 1,
+    }];
+    plan.from_cue = true;
 
     assert_eq!(totals(&singles([file])).by_title[0].chapter_count, 1);
 }
@@ -70,7 +71,7 @@ fn a_chapter_plan_replaces_the_embedded_chapters() {
 #[test]
 fn combined_size_counts_valid_sources_of_every_title() {
     let mut broken = source("broken.mp3", 10.0, 99.0, 0);
-    broken.status = abb_media_pipeline::audio::TitleStatus::Failed;
+    broken.status = failed("unreadable");
     let mut titles = vec![vec![
         source("a.mp3", 1.0, 10.0, 0),
         source("b.mp3", 1.0, 20.0, 0),
@@ -129,7 +130,7 @@ fn an_empty_list_reports_the_standard_preview_length() {
 #[test]
 fn a_title_with_no_valid_source_adds_no_preview_length() {
     let mut broken = source("broken.mp3", 10.0, 1.0, 0);
-    broken.status = abb_media_pipeline::audio::TitleStatus::Failed;
+    broken.status = failed("unreadable");
     let titles = singles([source("good.m4b", 600.0, 1.0, 0), broken]);
 
     assert_eq!(

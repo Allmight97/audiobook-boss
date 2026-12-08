@@ -1,7 +1,15 @@
 import { cleanup, render, screen } from '@solidjs/testing-library';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AppRuntimeProvider, createAppRuntime, type AppRuntime } from '../../../app/runtime';
-import type { OperationSnapshot, RestartOffer } from '../../../lib/generated/tauri';
+import type {
+	ChildEnd,
+	ChildJobSnapshot,
+	ChildJobStatus,
+	FinishedStatus,
+	OperationSnapshot,
+	OperationState,
+	RestartOffer,
+} from '../../../lib/generated/tauri';
 import { createFakeEngine } from '../../../test/fixtures/fakeEngine';
 import { WorkCenterView } from '..';
 
@@ -12,71 +20,75 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-function completedOperation(): OperationSnapshot {
-	const progress = {
-		stage: 'complete' as const,
-		percentage: 100,
-		message: 'Complete.',
-		etaSeconds: null,
+const progress = {
+	stage: 'complete' as const,
+	percentage: 100,
+	message: 'Complete.',
+	etaSeconds: null,
+};
+
+const RUNNING: OperationState = { phase: 'active', status: 'running', startedAtMs: 1_000 };
+
+function finished(
+	status: FinishedStatus,
+	startedAtMs: number | null = 1_000,
+	finishedAtMs = 20_000,
+): OperationState {
+	return { phase: 'finished', status, startedAtMs, finishedAtMs, cancelRequested: false };
+}
+
+function ended(finishedAtMs: number | null): ChildEnd {
+	return { startedAtMs: 2_000, finishedAtMs, cancelRequested: false };
+}
+
+function done(finishedAtMs: number | null, outputPath: string | null = null): ChildJobStatus {
+	return { kind: 'completed', ...ended(finishedAtMs), outputPath };
+}
+
+const RUNNING_TITLE: ChildJobStatus = { kind: 'running', startedAtMs: 2_000, cancel: 'offered' };
+
+function child(childJobId: string, label: string, status: ChildJobStatus): ChildJobSnapshot {
+	return {
+		childJobId,
+		operationId: 'batch',
+		label,
+		status,
+		progress,
+		warnings: [],
+		sourcePath: null,
+		inputIndex: null,
+		inputId: null,
+		jobId: null,
+		message: null,
+		supplementalWarning: null,
+		outputUpdate: null,
 	};
+}
+
+function operationWith(
+	state: OperationState = finished('completed'),
+	children: ChildJobSnapshot[] = [
+		child('first', 'A Change of Plans.m4b', done(19_685)),
+		child('second', 'Feedback.m4b', done(15_150)),
+	],
+): OperationSnapshot {
 	return {
 		operationId: 'batch',
 		sequence: 1,
 		revision: 1,
 		kind: 'processingBatch',
-		status: 'completed',
-		phase: 'finished',
+		...state,
 		title: 'Batch encode (2 files)',
-		startedAtMs: 1_000,
-		finishedAtMs: 20_000,
-		cancellable: false,
-		cancelRequested: false,
+		cancellable: state.phase === 'active',
 		progress,
 		counts: { queued: 0, running: 0, completed: 2, skipped: 0, cancelled: 0, failed: 0 },
-		children: [
-			{
-				childJobId: 'first',
-				operationId: 'batch',
-				label: 'A Change of Plans.m4b',
-				status: { kind: 'completed' },
-				progress,
-				cancellable: false,
-				cancelRequested: false,
-				startedAtMs: 2_000,
-				finishedAtMs: 19_685,
-				warnings: [],
-				sourcePath: null,
-				inputIndex: null,
-				inputId: null,
-				jobId: null,
-				message: null,
-				outputPath: null,
-				supplementalWarning: null,
-				outputUpdate: null,
-			},
-			{
-				childJobId: 'second',
-				operationId: 'batch',
-				label: 'Feedback.m4b',
-				status: { kind: 'completed' },
-				progress,
-				cancellable: false,
-				cancelRequested: false,
-				startedAtMs: 2_000,
-				finishedAtMs: 15_150,
-				warnings: [],
-				sourcePath: null,
-				inputIndex: null,
-				inputId: null,
-				jobId: null,
-				message: null,
-				outputPath: null,
-				supplementalWarning: null,
-				outputUpdate: null,
-			},
-		],
+		children,
 		logTail: [],
 	};
+}
+
+function completedOperation(): OperationSnapshot {
+	return operationWith();
 }
 
 async function showOperation(operation: OperationSnapshot, offers: RestartOffer[] = []) {
@@ -101,9 +113,10 @@ it('renders operation wall time and each file duration independently in the exis
 });
 
 it('keeps plain completion labels when timestamps are unavailable', async () => {
-	const operation = completedOperation();
-	operation.startedAtMs = null;
-	for (const child of operation.children) child.finishedAtMs = null;
+	const operation = operationWith(finished('completed', null), [
+		child('first', 'A Change of Plans.m4b', done(null)),
+		child('second', 'Feedback.m4b', done(null)),
+	]);
 	await showOperation(operation);
 	expect(screen.getByText('Completed')).toBeVisible();
 	expect(screen.getAllByText('Done')).toHaveLength(2);
@@ -111,18 +124,15 @@ it('keeps plain completion labels when timestamps are unavailable', async () => 
 });
 
 it('keeps durations beyond an hour in minutes and seconds', async () => {
-	const operation = completedOperation();
-	operation.finishedAtMs = 3_662_000;
-	await showOperation(operation);
+	await showOperation(operationWith(finished('completed', 1_000, 3_662_000)));
 	expect(screen.getByText('Completed in 61:01')).toBeVisible();
 });
 
 it('shows each failed file with its own reason', async () => {
-	const operation = completedOperation();
-	operation.status = 'mixed';
+	const operation = operationWith(finished('mixed'));
 	operation.children[0] = {
 		...operation.children[0],
-		status: { kind: 'failed' },
+		status: { kind: 'failed', ...ended(19_685) },
 		message: 'File validation failed: File not found: A Change of Plans.m4b',
 	};
 	operation.children[1] = { ...operation.children[1], message: 'Saved metadata: Feedback.m4b' };
@@ -163,15 +173,10 @@ it('shows why a finished title has no cover', async () => {
 });
 
 it('cancels one title in a running batch and hides title cancel for a single title', async () => {
-	const operation = completedOperation();
-	operation.status = 'running';
-	operation.phase = 'active';
-	operation.cancellable = true;
-	operation.children = operation.children.map((child) => ({
-		...child,
-		status: { kind: 'running' as const },
-		cancellable: true,
-	}));
+	const operation = operationWith(RUNNING, [
+		child('first', 'A Change of Plans.m4b', RUNNING_TITLE),
+		child('second', 'Feedback.m4b', RUNNING_TITLE),
+	]);
 	await showOperation(operation);
 	const cancel = vi.spyOn(runtime!.workOperations, 'cancel').mockResolvedValue();
 
@@ -185,28 +190,21 @@ it('cancels one title in a running batch and hides title cancel for a single tit
 });
 
 it("words a waiting title by the engine's place in the batch", async () => {
-	const operation = completedOperation();
-	operation.status = 'running';
-	operation.phase = 'active';
+	const operation = operationWith(RUNNING);
 	operation.children[1] = {
 		...operation.children[1],
-		status: { kind: 'queued', position: 1, of: 1 },
+		status: { kind: 'queued', position: 1, of: 1, cancel: 'offered' },
 	};
 	await showOperation(operation);
 	expect(screen.getByText('Queued • #1 of 1')).toBeVisible();
 });
 
 it('keeps each row and its buttons across a progress update', async () => {
-	const operation = completedOperation();
-	operation.status = 'running';
-	operation.phase = 'active';
-	operation.cancellable = true;
-	operation.children = operation.children.map((child) => ({
-		...child,
-		status: { kind: 'running' as const },
-		cancellable: true,
-	}));
-	operation.children[1].outputPath = '/Library/Feedback.m4b';
+	const operation = operationWith(RUNNING, [
+		child('first', 'A Change of Plans.m4b', RUNNING_TITLE),
+		child('second', 'Feedback.m4b', RUNNING_TITLE),
+		child('third', 'Third.m4b', done(15_150, '/Library/Third.m4b')),
+	]);
 	const engine = await showOperation(operation);
 	const titleCancel = screen.getByTitle('Cancel Feedback.m4b only');
 	const [operationCancel] = screen.getAllByRole('button', { name: 'Cancel' });
@@ -216,7 +214,11 @@ it('keeps each row and its buttons across a progress update', async () => {
 		...operation,
 		revision: 2,
 		progress: { ...operation.progress, percentage: 42 },
-		children: [{ ...operation.children[0], status: { kind: 'completed' } }, operation.children[1]],
+		children: [
+			{ ...operation.children[0], status: done(19_685) },
+			operation.children[1],
+			operation.children[2],
+		],
 	});
 
 	await screen.findByText('42%');
@@ -230,28 +232,26 @@ it('a child with an output path offers a reveal in the host file manager', async
 	const operation = completedOperation();
 	operation.children[0] = {
 		...operation.children[0],
-		outputPath: '/Library/A Change of Plans.m4b',
+		status: done(19_685, '/Library/A Change of Plans.m4b'),
 	};
 	await showOperation(operation);
 	const reveal = vi.spyOn(runtime!.workOperations, 'revealOutput').mockResolvedValue();
 	const buttons = screen.getAllByRole('button', { name: /^Show in / });
 	expect(buttons).toHaveLength(1);
 	buttons[0].click();
-	expect(reveal).toHaveBeenCalledWith(
-		expect.objectContaining({ outputPath: '/Library/A Change of Plans.m4b' }),
-	);
+	expect(reveal).toHaveBeenCalledWith('/Library/A Change of Plans.m4b');
 });
 
 it('says why a title was skipped or cancelled, and keeps its other notes', async () => {
 	const operation = completedOperation();
 	operation.children[0] = {
 		...operation.children[0],
-		status: { kind: 'skipped' },
+		status: { kind: 'skipped', ...ended(19_685) },
 		message: 'Skipped: output exists.',
 	};
 	operation.children[1] = {
 		...operation.children[1],
-		status: { kind: 'cancelled' },
+		status: { kind: 'cancelled', ...ended(15_150) },
 		message: 'Cancelled before it started.',
 		warnings: ['Cover was not embedded.'],
 	};

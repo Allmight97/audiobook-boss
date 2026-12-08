@@ -2,7 +2,9 @@ use std::fs;
 
 use crate::app_settings::{ConcurrencyPreference, SettingsIntent};
 use crate::session::{MetadataField, SelectionModifiers, SessionIntent};
-use crate::work_runtime::{ChildCounts, ChildJobStatus, OperationId, OperationSnapshot};
+use crate::work_runtime::{
+    ChildCounts, ChildJobStatus, OperationId, OperationSnapshot, TitleCancel,
+};
 use crate::ShutdownOutcome;
 use abb_media_pipeline::output_artifact::lock_output_file;
 
@@ -23,6 +25,14 @@ fn statuses(desk: &Desk, id: &OperationId) -> Vec<ChildJobStatus> {
         .into_iter()
         .map(|child| child.status)
         .collect()
+}
+
+fn queued(position: u32, of: u32) -> ChildJobStatus {
+    ChildJobStatus::Queued {
+        position,
+        of,
+        cancel: TitleCancel::Offered,
+    }
 }
 
 async fn three_titles_one_at_a_time(desk: &Desk) {
@@ -65,16 +75,10 @@ async fn titles_waiting_behind_a_running_one_read_their_place_and_the_counts_fol
     let hold = lock_output_file(&alpha_folder.join("Alpha.m4b"));
     let export = desk.export().await;
     desk.wait_until("alpha runs", |d| {
-        statuses(d, &export)[0] == ChildJobStatus::Running
+        matches!(statuses(d, &export)[0], ChildJobStatus::Running { .. })
     })
     .await;
-    assert_eq!(
-        statuses(&desk, &export)[1..],
-        [
-            ChildJobStatus::Queued { position: 1, of: 2 },
-            ChildJobStatus::Queued { position: 2, of: 2 },
-        ]
-    );
+    assert_eq!(statuses(&desk, &export)[1..], [queued(1, 2), queued(2, 2),]);
     assert_eq!(
         operation(&desk, &export).counts,
         ChildCounts {
@@ -89,13 +93,10 @@ async fn titles_waiting_behind_a_running_one_read_their_place_and_the_counts_fol
         .cancel_work_operation(export.clone(), Some(beta))
         .expect("cancel beta");
     desk.wait_until("beta settles", |d| {
-        statuses(d, &export)[1] == ChildJobStatus::Cancelled
+        matches!(statuses(d, &export)[1], ChildJobStatus::Cancelled(_))
     })
     .await;
-    assert_eq!(
-        statuses(&desk, &export)[2],
-        ChildJobStatus::Queued { position: 1, of: 1 }
-    );
+    assert_eq!(statuses(&desk, &export)[2], queued(1, 1));
     assert_eq!(
         operation(&desk, &export).counts,
         ChildCounts {

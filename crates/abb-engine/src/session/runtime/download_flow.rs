@@ -314,8 +314,7 @@ fn analyze_acquired_title(
     }
     if let Some(invalid) = analyzed.files.iter().find(|file| !file.is_ready()) {
         let reason = invalid
-            .error
-            .as_deref()
+            .error()
             .unwrap_or("audio analysis marked the part invalid");
         return Err(AppError::FileValidation(format!(
             "Title '{title_id}' could not be imported: {reason}"

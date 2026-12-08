@@ -1,9 +1,9 @@
+use crate::work_runtime::FinishedStatus;
 use abb_test_fixtures::wav::SAMPLE_RATE;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::session::{AudioEdit, CueChoice, MetadataField, SessionIntent, TitlePlan};
-use crate::work_runtime::WorkOperationStatus;
 use crate::ShutdownOutcome;
 use abb_media_pipeline::audio::{AudioIntent, AudiobookFormat, EncoderType};
 use abb_media_pipeline::metadata::{AudiobookMetadata, MetadataIntentPatch, PatchOp};
@@ -69,7 +69,7 @@ async fn export_to(desk: &Desk, folder: &str, edits: &[AudioEdit]) -> PathBuf {
     let operation_id = desk.finish_submitted_export().await;
     assert_eq!(
         desk.export_status(&operation_id),
-        WorkOperationStatus::Completed
+        Some(FinishedStatus::Completed)
     );
     desk.output_of(&operation_id)
 }

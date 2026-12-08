@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AudioFile, TitleSnapshot, TitleTotals } from '../../lib/generated/tauri';
-import { audioFile } from '../../test/fixtures/fakeEngine';
+import { failedFile, readyFile, removedFile } from '../../test/fixtures/fakeEngine';
 import { cueNotice } from './cueNotice';
 import { formatFileDetails, titleDetails } from './display';
 
@@ -9,32 +9,19 @@ const REMOVED =
 
 describe('file details', () => {
 	it('shows a failed file as an error', () => {
-		const file = audioFile('/books/broken.m4b', {
-			status: 'failed',
-			error: 'Broken audio source',
-		});
+		const file = failedFile('/books/broken.m4b', 'Broken audio source');
 
 		expect(formatFileDetails(file)).toBe('Error: Broken audio source');
 	});
 
-	it('names a failed file with no engine text as an invalid file', () => {
-		expect(formatFileDetails(audioFile('/books/x.m4b', { status: 'failed' }))).toBe(
-			'Error: Invalid file',
-		);
-	});
-
 	it('shows an exported title whose download was removed without an error prefix', () => {
-		const file = audioFile('/books/done.m4b', {
-			status: 'removedFinished',
-			error: REMOVED,
-		});
+		const file = removedFile('/books/done.m4b');
 
 		expect(formatFileDetails(file)).toBe(REMOVED);
 	});
 
 	it('shows a ready file by its facts, with --- for what the engine left out', () => {
-		const file = audioFile('/books/a.m4b', {
-			status: 'ready',
+		const file = readyFile('/books/a.m4b', {
 			artist: 'Author',
 			duration: 3600,
 			size: 2048,
@@ -42,9 +29,13 @@ describe('file details', () => {
 		});
 
 		expect(formatFileDetails(file)).toBe('Author • 1:00:00 • 2.0 KB • M4B');
-		expect(formatFileDetails({ ...file, duration: null, size: null })).toBe(
-			'Author • --- • --- • M4B',
-		);
+		const unmeasured = readyFile('/books/a.m4b', {
+			artist: 'Author',
+			duration: null,
+			size: null,
+			format: 'M4B',
+		});
+		expect(formatFileDetails(unmeasured)).toBe('Author • --- • --- • M4B');
 	});
 });
 
@@ -60,10 +51,10 @@ describe('title details', () => {
 		totals: withTotals,
 	});
 	const group = (anchor: AudioFile, withTotals = totals) =>
-		title(anchor, [anchor, audioFile('/books/z.m4b', { status: 'ready' })], withTotals);
+		title(anchor, [anchor, readyFile('/books/z.m4b')], withTotals);
 
 	it('combines a ready group from the engine totals', () => {
-		const anchor = audioFile('/books/a.m4b', { status: 'ready', artist: 'Author', format: 'M4B' });
+		const anchor = readyFile('/books/a.m4b', { artist: 'Author', format: 'M4B' });
 
 		expect(titleDetails(group(anchor))).toBe('Author • 2:00:00 • 4.0 KB • M4B • 3 chapters');
 		expect(
@@ -72,19 +63,15 @@ describe('title details', () => {
 	});
 
 	it('shows the engine text of a group that is not ready', () => {
-		const failed = audioFile('/books/a.m4b', {
-			status: 'failed',
-			error: 'Broken audio source',
-		});
-		const removed = audioFile('/books/b.m4b', { status: 'removedFinished', error: REMOVED });
+		const failed = failedFile('/books/a.m4b', 'Broken audio source');
+		const removed = removedFile('/books/b.m4b');
 
 		expect(titleDetails(group(failed))).toBe('Error: Broken audio source');
 		expect(titleDetails(group(removed))).toBe(REMOVED);
 	});
 
 	it('shows a single title by its own file', () => {
-		const file = audioFile('/books/a.m4b', {
-			status: 'ready',
+		const file = readyFile('/books/a.m4b', {
 			duration: 60,
 			size: 1024,
 			format: 'M4B',
@@ -99,8 +86,7 @@ describe('cue notice', () => {
 		status: 'ready' | 'needsConfirmation' | 'invalid' | 'ignored' | 'embeddedPreferred',
 		actions: ('confirmHundredths' | 'ignore')[],
 	) =>
-		audioFile('/books/a.mp3', {
-			status: 'ready',
+		readyFile('/books/a.mp3', {
 			chapterPlan: {
 				chapters: [{ title: 'One', startMs: 0, endMs: 1000 }],
 				fromCue: true,
@@ -135,6 +121,6 @@ describe('cue notice', () => {
 	});
 
 	it('has no notice without a CUE', () => {
-		expect(cueNotice(audioFile('/books/a.m4b', { status: 'ready' }))).toBeNull();
+		expect(cueNotice(readyFile('/books/a.m4b'))).toBeNull();
 	});
 });

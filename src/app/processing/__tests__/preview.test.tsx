@@ -6,12 +6,31 @@ import { AppRuntimeProvider } from '../../runtime';
 import { StatusPanelView } from '../../../ui/statusPanel';
 import { PreviewAudioControls } from '../../../ui/previewAudio';
 import { createFakeEngine } from '../../../test/fixtures/fakeEngine';
-import type { OutputSnapshot } from '../../../lib/generated/tauri';
+import type {
+	ChildJobStatus,
+	FinishedStatus,
+	OperationState,
+	OutputSnapshot,
+} from '../../../lib/generated/tauri';
 import { createAppRuntime, type AppRuntime } from '../../runtime';
 
 const PREVIEW_COVER = 'preview/0/preview-1';
 
-function preview(): NonNullable<OutputSnapshot['previewRun']> {
+const RUNNING: OperationState = { phase: 'active', status: 'running', startedAtMs: 1 };
+const CANCELLING: OperationState = { phase: 'active', status: 'cancelling', startedAtMs: 1 };
+const DONE: ChildJobStatus = {
+	kind: 'completed',
+	startedAtMs: 1,
+	finishedAtMs: 2,
+	cancelRequested: false,
+	outputPath: null,
+};
+
+function finished(status: FinishedStatus, cancelRequested = false): OperationState {
+	return { phase: 'finished', status, startedAtMs: 1, finishedAtMs: 2, cancelRequested };
+}
+
+function preview(state: OperationState = RUNNING): NonNullable<OutputSnapshot['previewRun']> {
 	const progress = {
 		stage: 'converting' as const,
 		percentage: 42,
@@ -26,13 +45,9 @@ function preview(): NonNullable<OutputSnapshot['previewRun']> {
 			sequence: 0,
 			revision: 2,
 			kind: 'processingBatch',
-			status: 'running',
-			phase: 'active',
+			...state,
 			title: 'Edited book',
-			startedAtMs: 1,
-			finishedAtMs: null,
 			cancellable: true,
-			cancelRequested: false,
 			progress,
 			logTail: [],
 			counts: { queued: 0, running: 1, completed: 0, skipped: 0, cancelled: 0, failed: 0 },
@@ -41,18 +56,13 @@ function preview(): NonNullable<OutputSnapshot['previewRun']> {
 					childJobId: 'input-0',
 					operationId: 'preview-1',
 					label: 'Book.m4b',
-					status: { kind: 'running' },
-					startedAtMs: 1,
-					finishedAtMs: null,
+					status: { kind: 'running', startedAtMs: 1, cancel: 'offered' },
 					progress,
 					sourcePath: '/books/Book.m4b',
 					inputIndex: 0,
 					inputId: 'title-1',
 					jobId: 'native-job',
-					cancellable: true,
-					cancelRequested: false,
 					message: null,
-					outputPath: null,
 					supplementalWarning: null,
 					warnings: [],
 					outputUpdate: null,
@@ -134,9 +144,7 @@ describe('engine preview adapter', () => {
 
 	it('moves the status bar only while the preview runs', async () => {
 		const engine = createFakeEngine();
-		const queued = preview();
-		queued.operation.status = 'accepted';
-		queued.operation.phase = 'accepted';
+		const queued = preview({ phase: 'accepted' });
 		engine.change((state) => {
 			state.output.previewRun = queued;
 		});
@@ -153,9 +161,7 @@ describe('engine preview adapter', () => {
 			state.output.previewRun = preview();
 		});
 		await vi.waitFor(() => expect(bar()).toHaveAttribute('data-active'));
-		const done = preview();
-		done.operation.status = 'completed';
-		done.operation.phase = 'finished';
+		const done = preview(finished('completed'));
 		engine.change((state) => {
 			state.output.previewRun = done;
 		});
@@ -200,11 +206,8 @@ describe('engine preview adapter', () => {
 		));
 		const cancel = () => screen.getByRole('button', { name: /^Cancel$/ });
 		await vi.waitFor(() => expect(cancel()).toBeEnabled());
-		const cancelling = preview();
-		cancelling.operation.status = 'cancelling';
-		cancelling.operation.phase = 'active';
+		const cancelling = preview(CANCELLING);
 		cancelling.operation.cancellable = false;
-		cancelling.operation.cancelRequested = true;
 		engine.change((state) => {
 			state.output.previewRun = cancelling;
 		});
@@ -216,18 +219,15 @@ describe('engine preview adapter', () => {
 		const engine = createFakeEngine();
 		const app = await createAppRuntime({ engine });
 		runtimes.push(app);
-		const run = preview();
-		run.operation.status = 'cancelling';
-		run.operation.cancelRequested = true;
+		const run = preview(CANCELLING);
 		const [first] = run.operation.children;
-		first.status = { kind: 'completed' };
-		first.cancelRequested = true;
+		first.status = { ...DONE, cancelRequested: true };
 		first.message = 'Preview ready.';
 		run.operation.children.push({
 			...first,
 			childJobId: 'input-1',
 			label: 'Second.m4b',
-			status: { kind: 'running' },
+			status: { kind: 'running', startedAtMs: 1, cancel: 'requested' },
 			message: null,
 		});
 		engine.change((state) => {
@@ -253,20 +253,20 @@ describe('engine preview adapter', () => {
 			etaSeconds: null,
 		};
 		run.operation.children = [
-			{ ...running, childJobId: 'input-0', label: 'Done.m4b', status: { kind: 'completed' } },
+			{ ...running, childJobId: 'input-0', label: 'Done.m4b', status: DONE },
 			running,
 			{
 				...running,
 				childJobId: 'input-2',
 				label: 'Next.m4b',
-				status: { kind: 'queued', position: 1, of: 2 },
+				status: { kind: 'queued', position: 1, of: 2, cancel: 'offered' },
 				progress: waiting,
 			},
 			{
 				...running,
 				childJobId: 'input-3',
 				label: 'Last.m4b',
-				status: { kind: 'queued', position: 2, of: 2 },
+				status: { kind: 'queued', position: 2, of: 2, cancel: 'offered' },
 				progress: waiting,
 			},
 		];
@@ -321,8 +321,7 @@ describe('engine preview adapter', () => {
 		const engine = createFakeEngine();
 		const app = await createAppRuntime({ engine });
 		runtimes.push(app);
-		const cancelled = preview();
-		cancelled.operation.status = 'cancelled';
+		const cancelled = preview(finished('cancelled'));
 		cancelled.operation.progress = {
 			stage: 'cancelled',
 			percentage: 42,
@@ -343,8 +342,7 @@ describe('engine preview adapter', () => {
 		const engine = createFakeEngine();
 		const app = await createAppRuntime({ engine });
 		runtimes.push(app);
-		const failed = preview();
-		failed.operation.status = 'failed';
+		const failed = preview(finished('failed'));
 		failed.operation.progress = {
 			stage: 'failed',
 			percentage: 100,
@@ -450,8 +448,7 @@ describe('engine preview adapter', () => {
 		};
 		const app = await createAppRuntime({ engine });
 		runtimes.push(app);
-		const complete = preview();
-		complete.operation.status = 'completed';
+		const complete = preview(finished('completed'));
 		complete.openReady = true;
 		complete.cover = null;
 		engine.change((state) => {
@@ -462,8 +459,7 @@ describe('engine preview adapter', () => {
 		);
 		const message = app.processing.status().stepText;
 
-		const revised = preview();
-		revised.operation.status = 'completed';
+		const revised = preview(finished('completed'));
 		revised.operation.revision += 1;
 		revised.openReady = true;
 		revised.cover = null;
@@ -488,8 +484,7 @@ describe('engine preview adapter', () => {
 		engine.respondPreviewOutput = () => '/tmp/Book.preview.m4b';
 		const app = await createAppRuntime({ engine });
 		runtimes.push(app);
-		const complete = preview();
-		complete.operation.status = 'completed';
+		const complete = preview(finished('completed'));
 		complete.openReady = true;
 		complete.cover = null;
 		engine.change((state) => {
@@ -500,10 +495,8 @@ describe('engine preview adapter', () => {
 			state.output.previewRun = { ...complete };
 		});
 		expect(engine.openedPreviews).toHaveLength(1);
-		const cancelled = preview();
+		const cancelled = preview(finished('cancelled', true));
 		cancelled.operation.operationId = 'preview-2';
-		cancelled.operation.status = 'cancelled';
-		cancelled.operation.cancelRequested = true;
 		cancelled.cover = null;
 		engine.change((state) => {
 			state.output.previewRun = cancelled;

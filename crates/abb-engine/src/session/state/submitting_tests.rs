@@ -393,8 +393,8 @@ fn a_cancel_after_the_preview_returned_ends_it_cancelled_and_opens_nothing() {
         .finish_submission(&draft, SubmissionStatus::PreviewFinished { result });
 
     let preview = desk.state.output_snapshot(0).preview_run.expect("preview");
-    assert!(preview.operation.cancel_requested);
-    assert!(preview.operation.is_finished());
+    assert!(preview.operation.state.cancel_requested());
+    assert!(preview.operation.state.is_finished());
     assert!(!preview.open_ready);
     assert_eq!(desk.state.preview.take_output(id.as_str()), None);
 }

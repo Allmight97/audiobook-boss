@@ -16,7 +16,7 @@ use crate::session::metadata_form::MetadataField;
 use crate::session::state::MetadataSnapshot;
 use crate::session::submission::SubmissionStatus;
 use crate::session::working_set::InputNotice;
-use abb_media_pipeline::audio::{AudioFile, AudioIntent, AudiobookFormat};
+use abb_media_pipeline::audio::{AudioIntent, AudiobookFormat};
 use abb_media_pipeline::metadata::{MetadataIntentPatch, PatchOp};
 use abb_media_pipeline::output_artifact::NamingPreset;
 use abb_media_pipeline::power::PowerManager;
@@ -203,9 +203,11 @@ impl Rig {
             let files = names
                 .iter()
                 .map(|name| {
-                    let mut file = AudioFile::new(path(name));
+                    let mut file = crate::test_cases::support::audio::ready(
+                        path(name),
+                        crate::test_cases::support::audio::probed_audio(),
+                    );
                     file.input_id = name.to_string();
-                    file.status = abb_media_pipeline::audio::TitleStatus::Ready;
                     file
                 })
                 .collect();

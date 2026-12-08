@@ -1,6 +1,10 @@
 use super::snapshot::{new_metadata_save_snapshot, new_processing_snapshot};
 use super::state::WorkRuntimeState;
-use super::{ChildJobStatus, OperationId, WorkOperationStatus, WorkProgressStage};
+use super::{ChildJobStatus, OperationId, WorkProgressStage};
+use crate::test_cases::support::work_status::{
+    active, finished, finished_at, finished_at_of, kind, title_cancel,
+};
+use crate::work_runtime::{ActiveStatus, FinishedStatus, OperationState, TitleCancel};
 use abb_media_pipeline::audio::{
     AudioIntent, EncoderSettings, OutputAudio, SampleRateConfig, TitleAudioRequest,
 };
@@ -72,9 +76,7 @@ fn snapshots_revision_each_operation_independently() {
     let progress = state
         .apply_progress_event(&operation_id, &converting_event(50.0, "Encoding", 0), 155)
         .expect("progress");
-    let cancelling = state
-        .request_cancel(&operation_id, 160)
-        .expect("request cancel");
+    let cancelling = state.request_cancel(&operation_id).expect("request cancel");
     let terminal = state
         .cancel(&operation_id, "Cancelled".to_string(), 170)
         .expect("cancel");
@@ -138,7 +140,7 @@ fn accepted_operation_preserves_immutable_child_identity() {
         .cloned()
         .expect("snapshot");
 
-    assert_eq!(snapshot.status, WorkOperationStatus::Accepted);
+    assert_eq!(snapshot.state, OperationState::Accepted);
     assert_eq!(snapshot.children.len(), 2);
     assert_eq!(snapshot.children[0].input_id.as_deref(), Some("input-1"));
     assert_eq!(snapshot.children[0].label, "first.m4b");
@@ -147,37 +149,31 @@ fn accepted_operation_preserves_immutable_child_identity() {
 #[test]
 fn request_cancel_marks_operation_and_children_without_terminalizing() {
     let (mut state, operation_id) = accepted_state();
-    let snapshot = state
-        .request_cancel(&operation_id, 200)
-        .expect("request cancel");
+    let snapshot = state.request_cancel(&operation_id).expect("request cancel");
 
-    assert_eq!(snapshot.status, WorkOperationStatus::Cancelling);
-    assert!(snapshot.cancel_requested);
-    assert!(snapshot.children.iter().all(|child| child.cancel_requested));
-    assert!(snapshot.finished_at_ms.is_none());
+    assert_eq!(active(&snapshot), Some(ActiveStatus::Cancelling));
+    assert!(snapshot
+        .children
+        .iter()
+        .all(|child| child.status.cancel_requested()));
 }
 
 #[test]
 fn mark_running_does_not_overwrite_pending_cancellation() {
     let (mut state, operation_id) = accepted_state();
-    state
-        .request_cancel(&operation_id, 200)
-        .expect("request cancel");
+    state.request_cancel(&operation_id).expect("request cancel");
     let snapshot = state.mark_running(&operation_id, 250).expect("running");
 
-    assert_eq!(snapshot.status, WorkOperationStatus::Cancelling);
-    assert!(snapshot.cancel_requested);
+    assert_eq!(active(&snapshot), Some(ActiveStatus::Cancelling));
     assert_eq!(snapshot.progress.message, "Cancellation requested.");
-    assert_eq!(snapshot.started_at_ms, Some(250));
+    assert_eq!(snapshot.state.started_at_ms(), Some(250));
 }
 
 #[test]
 fn late_progress_does_not_overwrite_pending_cancellation() {
     let (mut state, operation_id) = accepted_state();
     state.mark_running(&operation_id, 150).expect("running");
-    state
-        .request_cancel(&operation_id, 200)
-        .expect("request cancel");
+    state.request_cancel(&operation_id).expect("request cancel");
 
     let snapshot = state
         .apply_progress_event(
@@ -195,10 +191,10 @@ fn late_progress_does_not_overwrite_pending_cancellation() {
         )
         .expect("progress");
 
-    assert_eq!(snapshot.status, WorkOperationStatus::Cancelling);
+    assert_eq!(active(&snapshot), Some(ActiveStatus::Cancelling));
     assert_eq!(snapshot.progress.stage, WorkProgressStage::Cleaning);
     assert_eq!(snapshot.progress.message, "Cancellation requested.");
-    assert_eq!(snapshot.children[0].status, ChildJobStatus::Running);
+    assert_eq!(kind(&snapshot.children[0]), "running");
     assert_eq!(
         snapshot.children[0].progress.message,
         "Converting after cancel"
@@ -236,13 +232,13 @@ fn terminal_result_updates_summary_and_child_rows_in_input_order() {
         .complete_from_process_result(&operation_id, &result, 300)
         .expect("complete");
 
-    assert_eq!(snapshot.status, WorkOperationStatus::Mixed);
+    assert_eq!(finished(&snapshot), Some(FinishedStatus::Mixed));
     assert_eq!(snapshot.counts.failed, 1);
-    assert_eq!(snapshot.children[0].status, ChildJobStatus::Completed);
-    assert_eq!(snapshot.children[1].status, ChildJobStatus::Failed);
+    assert_eq!(kind(&snapshot.children[0]), "completed");
+    assert_eq!(kind(&snapshot.children[1]), "failed");
     assert_eq!(snapshot.children[1].job_id.as_deref(), Some("job-2"));
     assert_eq!(
-        snapshot.children[0].output_path.as_deref(),
+        snapshot.children[0].status.output_path(),
         Some("/library/first.m4b")
     );
 }
@@ -262,8 +258,8 @@ fn partial_publication_completes_child_and_carries_its_warning() {
         .complete_from_process_result(&operation_id, &result, 300)
         .expect("complete");
 
-    assert_eq!(snapshot.status, WorkOperationStatus::Completed);
-    assert_eq!(snapshot.children[0].status, ChildJobStatus::Completed);
+    assert_eq!(finished(&snapshot), Some(FinishedStatus::Completed));
+    assert_eq!(kind(&snapshot.children[0]), "completed");
     assert_eq!(
         snapshot.children[0].supplemental_warning.as_deref(),
         Some("PDF was not saved")
@@ -308,12 +304,12 @@ fn apply_batch_progress_updates_matched_child_and_aggregates_operation_progress(
         )
         .expect("progress");
 
-    assert_eq!(first_update.status, WorkOperationStatus::Running);
+    assert_eq!(active(&first_update), Some(ActiveStatus::Running));
     assert_eq!(first_update.progress.percentage, 12.5);
     assert_eq!(first_update.progress.stage, WorkProgressStage::Converting);
     assert_eq!(
-        first_update.children[0].status,
-        ChildJobStatus::Running,
+        kind(&first_update.children[0]),
+        "running",
         "first child should become running"
     );
 
@@ -333,16 +329,13 @@ fn apply_batch_progress_updates_matched_child_and_aggregates_operation_progress(
         )
         .expect("progress");
 
-    assert_eq!(terminal_update.status, WorkOperationStatus::Running);
+    assert_eq!(active(&terminal_update), Some(ActiveStatus::Running));
     assert_eq!(terminal_update.progress.percentage, 50.0);
     assert_eq!(
         terminal_update.progress.stage,
         WorkProgressStage::Converting
     );
-    assert_eq!(
-        terminal_update.children[0].status,
-        ChildJobStatus::Completed
-    );
+    assert_eq!(kind(&terminal_update.children[0]), "completed");
 }
 
 #[test]
@@ -366,8 +359,8 @@ fn apply_batch_progress_failure_keeps_operation_running_for_child_event() {
         )
         .expect("progress");
 
-    assert_eq!(snapshot.status, WorkOperationStatus::Running);
-    assert_eq!(snapshot.children[0].status, ChildJobStatus::Failed);
+    assert_eq!(active(&snapshot), Some(ActiveStatus::Running));
+    assert_eq!(kind(&snapshot.children[0]), "failed");
 }
 
 fn single_title_state(id: &str) -> (WorkRuntimeState, OperationId) {
@@ -396,10 +389,10 @@ fn a_single_title_export_mirrors_its_title_and_stays_running() {
             1_000,
         )
         .expect("progress");
-    assert_eq!(snapshot.status, WorkOperationStatus::Running);
+    assert_eq!(active(&snapshot), Some(ActiveStatus::Running));
     assert_eq!(snapshot.progress.stage, WorkProgressStage::Complete);
     assert_eq!(snapshot.progress.percentage, 100.0);
-    assert_eq!(snapshot.children[0].status, ChildJobStatus::Completed);
+    assert_eq!(kind(&snapshot.children[0]), "completed");
 
     let (mut state, operation_id) = single_title_state("single-failed");
     let snapshot = state
@@ -412,8 +405,8 @@ fn a_single_title_export_mirrors_its_title_and_stays_running() {
             1_000,
         )
         .expect("progress");
-    assert_eq!(snapshot.status, WorkOperationStatus::Running);
-    assert_eq!(snapshot.children[0].status, ChildJobStatus::Failed);
+    assert_eq!(active(&snapshot), Some(ActiveStatus::Running));
+    assert_eq!(kind(&snapshot.children[0]), "failed");
 }
 
 #[test]
@@ -429,7 +422,7 @@ fn success_plus_skipped_resolves_to_mixed_matching_canonical_classifier() {
         .complete_from_process_result(&operation_id, &result, 300)
         .expect("complete");
 
-    assert_eq!(snapshot.status, WorkOperationStatus::Mixed);
+    assert_eq!(finished(&snapshot), Some(FinishedStatus::Mixed));
     assert_eq!(
         snapshot.progress.message,
         "Finished with 1 succeeded and 1 skipped."
@@ -449,7 +442,7 @@ fn skipped_plus_cancelled_reports_mixed_message_counts() {
         .complete_from_process_result(&operation_id, &result, 300)
         .expect("complete");
 
-    assert_eq!(snapshot.status, WorkOperationStatus::Mixed);
+    assert_eq!(finished(&snapshot), Some(FinishedStatus::Mixed));
     assert_eq!(
         snapshot.progress.message,
         "Finished with 1 skipped and 1 cancelled."
@@ -469,7 +462,7 @@ fn skipped_only_resolves_to_completed() {
         .complete_from_process_result(&operation_id, &result, 300)
         .expect("complete");
 
-    assert_eq!(snapshot.status, WorkOperationStatus::Completed);
+    assert_eq!(finished(&snapshot), Some(FinishedStatus::Completed));
 }
 
 fn metadata_save_state() -> (WorkRuntimeState, OperationId) {
@@ -505,13 +498,13 @@ fn metadata_save_progress_updates_only_the_title_it_names() {
             200,
         )
         .expect("progress");
-    assert_eq!(snapshot.status, WorkOperationStatus::Running);
+    assert_eq!(active(&snapshot), Some(ActiveStatus::Running));
     assert_eq!(snapshot.children[0].label, "a.m4b");
     assert!(matches!(
         snapshot.children[0].status,
         ChildJobStatus::Queued { .. }
     ));
-    assert_eq!(snapshot.children[1].status, ChildJobStatus::Running);
+    assert_eq!(kind(&snapshot.children[1]), "running");
     assert_eq!(snapshot.children[1].progress.percentage, 50.0);
 
     let snapshot = state
@@ -521,9 +514,9 @@ fn metadata_save_progress_updates_only_the_title_it_names() {
             300,
         )
         .expect("progress");
-    assert_eq!(snapshot.status, WorkOperationStatus::Running);
-    assert_eq!(snapshot.children[0].status, ChildJobStatus::Completed);
-    assert_eq!(snapshot.children[1].status, ChildJobStatus::Running);
+    assert_eq!(active(&snapshot), Some(ActiveStatus::Running));
+    assert_eq!(kind(&snapshot.children[0]), "completed");
+    assert_eq!(kind(&snapshot.children[1]), "running");
     assert_eq!(snapshot.children[1].progress.percentage, 50.0);
     assert_eq!(snapshot.children[1].message.as_deref(), Some("Writing b"));
 }
@@ -557,17 +550,17 @@ fn complete_from_summary_terminalizes_metadata_save_children_by_index() {
         .complete_from_summary(&operation_id, &summary, &child_terminals, 300)
         .expect("complete");
 
-    assert_eq!(snapshot.status, WorkOperationStatus::Mixed);
+    assert_eq!(finished(&snapshot), Some(FinishedStatus::Mixed));
     assert_eq!(snapshot.counts.completed, 1);
     assert_eq!(snapshot.counts.failed, 1);
-    assert_eq!(snapshot.children[0].status, ChildJobStatus::Completed);
+    assert_eq!(kind(&snapshot.children[0]), "completed");
     assert_eq!(
         snapshot.children[0].message.as_deref(),
         Some("Saved metadata")
     );
-    assert_eq!(snapshot.children[1].status, ChildJobStatus::Failed);
+    assert_eq!(kind(&snapshot.children[1]), "failed");
     assert!(!snapshot.cancellable);
-    assert_eq!(snapshot.finished_at_ms, Some(300));
+    assert_eq!(finished_at(&snapshot), Some(300));
 }
 
 #[test]
@@ -579,13 +572,13 @@ fn cancel_terminalizes_metadata_save_operation_as_cancelled_not_failed() {
         .cancel(&operation_id, "Metadata save cancelled.".to_string(), 300)
         .expect("cancel");
 
-    assert_eq!(snapshot.status, WorkOperationStatus::Cancelled);
+    assert_eq!(finished(&snapshot), Some(FinishedStatus::Cancelled));
     assert!(snapshot
         .children
         .iter()
-        .all(|child| child.status == ChildJobStatus::Cancelled));
+        .all(|child| kind(child) == "cancelled"));
     assert!(!snapshot.cancellable);
-    assert_eq!(snapshot.finished_at_ms, Some(300));
+    assert_eq!(finished_at(&snapshot), Some(300));
 }
 
 pub(super) fn converting_event(
@@ -718,7 +711,8 @@ fn child_completion_timing_excludes_queue_and_survives_later_batch_settlement() 
             .operation(operation_id.as_str())
             .expect("operation timing snapshot")
             .children[0]
-            .started_at_ms,
+            .status
+            .started_at_ms(),
         None
     );
     state
@@ -731,9 +725,9 @@ fn child_completion_timing_excludes_queue_and_survives_later_batch_settlement() 
     let snapshot = state
         .apply_progress_event(&operation_id, &complete, 14_150)
         .expect("operation timing snapshot");
-    assert_eq!(snapshot.children[0].started_at_ms, Some(1_000));
-    assert_eq!(snapshot.children[0].finished_at_ms, Some(14_150));
-    assert_eq!(snapshot.children[1].started_at_ms, None);
+    assert_eq!(snapshot.children[0].status.started_at_ms(), Some(1_000));
+    assert_eq!(finished_at_of(&snapshot.children[0]), Some(14_150));
+    assert_eq!(snapshot.children[1].status.started_at_ms(), None);
     state
         .apply_progress_event(&operation_id, &complete, 15_000)
         .expect("operation timing snapshot");
@@ -744,10 +738,10 @@ fn child_completion_timing_excludes_queue_and_survives_later_batch_settlement() 
     let snapshot = state
         .complete_from_process_result(&operation_id, &result, 20_000)
         .expect("operation timing snapshot");
-    assert_eq!(snapshot.finished_at_ms, Some(20_000));
-    assert_eq!(snapshot.children[0].finished_at_ms, Some(14_150));
-    assert_eq!(snapshot.children[1].started_at_ms, None);
-    assert_eq!(snapshot.children[1].finished_at_ms, None);
+    assert_eq!(finished_at(&snapshot), Some(20_000));
+    assert_eq!(finished_at_of(&snapshot.children[0]), Some(14_150));
+    assert_eq!(snapshot.children[1].status.started_at_ms(), None);
+    assert_eq!(finished_at_of(&snapshot.children[1]), None);
 }
 
 #[test]
@@ -767,11 +761,18 @@ fn cancelling_one_title_leaves_its_siblings_running_and_stays_cancelled() {
 
     assert_eq!(title_index, Some(0));
     assert_eq!(repeated, None);
-    assert_eq!(snapshot.status, WorkOperationStatus::Running);
-    assert!(snapshot.children[0].cancel_requested);
-    assert!(!snapshot.children[1].cancel_requested && snapshot.children[1].cancellable);
-    assert!(
-        !after_progress.children[0].cancellable,
+    assert_eq!(active(&snapshot), Some(ActiveStatus::Running));
+    assert_eq!(
+        title_cancel(&snapshot.children[0]),
+        Some(TitleCancel::Requested)
+    );
+    assert_eq!(
+        title_cancel(&snapshot.children[1]),
+        Some(TitleCancel::Offered)
+    );
+    assert_eq!(
+        title_cancel(&after_progress.children[0]),
+        Some(TitleCancel::Requested),
         "progress must not re-offer cancel for a title already cancelling"
     );
 
@@ -784,12 +785,12 @@ fn cancelling_one_title_leaves_its_siblings_running_and_stays_cancelled() {
     let settled = state
         .apply_progress_event(&operation_id, &cancelled, 130)
         .expect("title cancelled");
-    assert_eq!(settled.children[0].status, ChildJobStatus::Cancelled);
+    assert_eq!(kind(&settled.children[0]), "cancelled");
     assert!(matches!(
         settled.children[1].status,
         ChildJobStatus::Queued { .. }
     ));
-    assert_eq!(settled.status, WorkOperationStatus::Running);
+    assert_eq!(active(&settled), Some(ActiveStatus::Running));
 }
 
 #[test]
@@ -804,7 +805,10 @@ fn metadata_save_items_cannot_be_cancelled_one_at_a_time() {
     ));
     let running = state.mark_running(&operation_id, 110).expect("running");
 
-    assert!(running.children.iter().all(|child| !child.cancellable));
+    assert!(running
+        .children
+        .iter()
+        .all(|child| title_cancel(child) == Some(TitleCancel::Unavailable)));
     assert!(state
         .request_child_cancel(&operation_id, "metadata-0")
         .is_err());
@@ -830,8 +834,7 @@ fn cancellation_and_failure_terminalize_queued_child_progress_for_reattachment()
                 }
             );
             assert_eq!(child.progress.percentage, 100.0);
-            assert_eq!(child.finished_at_ms, Some(200));
-            assert!(!child.cancellable);
+            assert_eq!(finished_at_of(&child), Some(200));
         }
     }
 }
