@@ -31,14 +31,13 @@ impl BlockedExport {
             intent: abb_media_pipeline::audio::AudioIntent::Encode,
             sample_rate: abb_media_pipeline::audio::SampleRateConfig::Auto,
         };
-        let payload: abb_media_pipeline::processing::ProcessPayload =
-            serde_json::from_value(serde_json::json!({
-                "inputFiles": sources,
-                "audioRequests": vec![request; titles],
-                "outputDir": output_dir,
-                "aacDecoder": "auto",
-            }))
-            .expect("export request");
+        let payload = super::super::media_fixtures::payload_of(
+            sources
+                .iter()
+                .map(|source| super::super::media_fixtures::payload_title(source, request.clone()))
+                .collect(),
+            &output_dir,
+        );
         let run =
             abb_media_pipeline::processing::run::inspect_processing_plan(&payload, None, false)
                 .expect("inspect the export");

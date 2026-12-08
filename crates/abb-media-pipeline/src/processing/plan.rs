@@ -10,7 +10,7 @@ use crate::output_artifact::{
     CollisionPolicy, OutputFolderRecords, OutputKind, OutputParentDirCleanup, OutputPlanLedger,
     OutputPlanReview, PlannedOutputAction, ResolvedOutputPlan,
 };
-use crate::processing::{ProcessPayload, ProcessingPreflightPlan};
+use crate::processing::{PayloadTitle, ProcessPayload, ProcessingPreflightPlan};
 use abb_output_artifact_core::CollisionChoices;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -92,7 +92,7 @@ fn resolve_output_kind(preview: bool) -> OutputKind {
 
 fn build_processing_inputs(payload: &ProcessPayload, preview: bool) -> Result<ProcessingInputs> {
     Ok(ProcessingInputs {
-        output_naming: payload.output_naming.clone().unwrap_or_default(),
+        output_naming: payload.naming.clone(),
         base_output_dir: resolve_output_dir(&payload.output_dir, false)?,
         output_kind: resolve_output_kind(preview),
     })
@@ -106,8 +106,6 @@ fn build_processing_plan(
 ) -> Result<ResolvedProcessingPlan> {
     let collision_policy = resolve_collision_policy(payload);
     let mut output_ledger = OutputPlanLedger::new();
-
-    payload.validate_audio_requests()?;
 
     let jobs = build_title_processing_jobs(
         payload,
@@ -204,7 +202,7 @@ pub(crate) fn prepare_inspected_execution(
     let mut ledger = OutputPlanLedger::new();
     for job in &mut plan.jobs {
         job.output = ledger.refresh(&job.output, plan.collision_policy, &sources)?;
-        check_companion_pdf_name(payload, job.input_index, &job.output)?;
+        check_companion_pdf_name(&payload.titles[job.input_index], &job.output)?;
     }
     plan.plan_signature = plan_signature::build(
         plan.output_kind(),
@@ -241,7 +239,7 @@ fn build_title_processing_jobs(
     output_ledger: &mut OutputPlanLedger,
     file_info: &FileListInfo,
 ) -> Result<Vec<PlannedProcessingJob>> {
-    if payload.input_files.is_empty() {
+    if payload.titles.is_empty() {
         return Err(MediaError::InvalidInput(
             "No input files provided for processing".to_string(),
         ));
@@ -253,14 +251,14 @@ fn build_title_processing_jobs(
         .collect();
 
     let mut jobs = Vec::new();
-    for (index, input) in payload.input_files.iter().enumerate() {
-        let path = crate::audio::validate_input_audio_path(Path::new(input))?;
-        let source_paths = payload
-            .sources_for(index)
+    for (index, title) in payload.titles.iter().enumerate() {
+        let path = crate::audio::validate_input_audio_path(Path::new(&title.anchor))?;
+        let source_paths = title
+            .sources
             .iter()
             .map(|source| crate::audio::validate_input_audio_path(Path::new(&source.path)))
             .collect::<Result<Vec<_>>>()?;
-        let file_patch = metadata.and_then(|map| map.get(input)).cloned();
+        let file_patch = metadata.and_then(|map| map.get(&title.anchor)).cloned();
         let metadata_outcome = plan_metadata_outcome(&path, file_patch.as_ref())?;
         let metadata_outcome: MetadataOutcomePlan = metadata_outcome;
         let requested_output = output_path_for(
@@ -270,11 +268,11 @@ fn build_title_processing_jobs(
                 anchor: &path,
             },
             &metadata_outcome.naming_metadata,
-            payload.audio_requests[index].format().extension(),
+            title.audio_request.format().extension(),
         )?;
         let info = title_file_info(file_info, &source_paths)?;
         let audio_plan = crate::audio::resolve_title_audio(
-            &payload.audio_requests[index],
+            &title.audio_request,
             &info,
             inputs.output_kind == OutputKind::Preview,
         )?;
@@ -284,7 +282,7 @@ fn build_title_processing_jobs(
             collision_policy,
             &validated_input_paths,
         )?;
-        check_companion_pdf_name(payload, index, &output)?;
+        check_companion_pdf_name(title, &output)?;
         jobs.push(PlannedProcessingJob {
             input_index: index,
             input_path: path,
@@ -301,14 +299,8 @@ fn build_title_processing_jobs(
     Ok(jobs)
 }
 
-fn check_companion_pdf_name(
-    payload: &ProcessPayload,
-    index: usize,
-    output: &ResolvedOutputPlan,
-) -> Result<()> {
-    if output.kind != OutputKind::Final
-        || super::run::supplemental_assets_for_input(payload, index).is_empty()
-    {
+fn check_companion_pdf_name(title: &PayloadTitle, output: &ResolvedOutputPlan) -> Result<()> {
+    if output.kind != OutputKind::Final || title.companions().is_empty() {
         return Ok(());
     }
     abb_output_artifact_core::check_supplemental_pdf_name(&output.resolved_path).map_err(Into::into)

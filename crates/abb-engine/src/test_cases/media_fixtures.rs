@@ -10,7 +10,9 @@ use abb_media_pipeline::metadata::{
     extract_passthrough_metadata, MetadataIntentPatch, PassthroughSource,
 };
 use abb_media_pipeline::processing::run::{inspect_processing_plan, InspectedRun, ProcessingRoots};
-use abb_media_pipeline::processing::{JobRegistry, ProcessPayload, ProcessingPreflightPlan};
+use abb_media_pipeline::processing::{
+    JobRegistry, PayloadTitle, ProcessPayload, ProcessingPreflightPlan, TitleSource,
+};
 use abb_test_fixtures::wav::write_sine_wav;
 use tempfile::TempDir;
 
@@ -81,10 +83,33 @@ pub(crate) fn single_title_payload(
     request: TitleAudioRequest,
 ) -> ProcessPayload {
     fs::create_dir_all(output_dir).expect("output folder");
-    serde_json::from_value(serde_json::json!({
-        "inputFiles": [source], "audioRequests": [request], "outputDir": output_dir, "aacDecoder": "auto"
-    }))
-    .expect("single-title request")
+    payload_of(vec![payload_title(source, request)], output_dir)
+}
+
+pub(crate) fn payload_title(source: &Path, request: TitleAudioRequest) -> PayloadTitle {
+    let path = source.to_string_lossy().into_owned();
+    PayloadTitle {
+        input_id: path.clone(),
+        anchor: path.clone(),
+        sources: vec![TitleSource {
+            path: path.clone(),
+            input_id: path,
+            chapter_plan: None,
+            companions: Vec::new(),
+        }],
+        audio_request: request,
+    }
+}
+
+pub(crate) fn payload_of(titles: Vec<PayloadTitle>, output_dir: &Path) -> ProcessPayload {
+    ProcessPayload {
+        titles,
+        output_dir: output_dir.to_string_lossy().into_owned(),
+        naming: Default::default(),
+        collision_policy: None,
+        preflight_signature: None,
+        aac_decoder: Some(AacDecoder::Auto),
+    }
 }
 
 pub(crate) fn preflight_payload(

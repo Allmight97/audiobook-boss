@@ -104,7 +104,7 @@ impl SessionState {
         if self.writes.is_writing() {
             return Err(SubmitRefusal::SaveInProgress);
         }
-        if !self.working_set.files().is_empty() {
+        if !self.working_set.titles().is_empty() {
             match self.stage_bound_form() {
                 StageOutcome::Staged => {}
                 StageOutcome::NoTarget => return Err(SubmitRefusal::NoTarget),
@@ -113,36 +113,22 @@ impl SessionState {
                 }
             }
         }
-        let required = self.working_set.audio_choice_required();
         let titles: Vec<SubmittedTitle<'_>> = self
             .working_set
-            .files()
+            .titles()
             .iter()
-            .filter(|file| only.is_none_or(|title_id| file.input_id == title_id))
-            .map(|file| SubmittedTitle {
-                anchor: file,
-                sources: self.working_set.sources_for(file),
-                request: self.working_set.audio_request(&file.input_id).map_or_else(
-                    || self.audio.request(),
-                    |request| self.audio.title_view(request).request,
-                ),
-                choice_required: required.contains(&file.input_id),
-                has_title: self.has_title(file),
+            .filter(|title| only.is_none_or(|title_id| title.id() == title_id))
+            .map(|title| SubmittedTitle {
+                title,
+                request: self.audio.title_view(title.request()).request,
+                has_title: self.has_title(title.anchor()),
             })
             .collect();
-        let supplemental_assets = self.companions.assets_for(
-            titles
-                .iter()
-                .filter(|title| title.is_submittable())
-                .flat_map(|title| title.sources)
-                .map(|source| source.input_id.as_str()),
-        );
         let draft = build_draft(
             &titles,
             DraftInputs {
                 output_directory: self.output.naming_directory(),
                 naming: self.output.naming(),
-                supplemental_assets,
                 preview,
             },
             |paths| {
@@ -183,16 +169,11 @@ impl SessionState {
         operation_id: &OperationId,
         outputs: &[Arc<TitleOutput>],
     ) {
-        let ids = draft.payload.input_ids.clone().unwrap_or_default();
         let titles = draft
             .payload
-            .input_files
+            .titles
             .iter()
-            .enumerate()
-            .map(|(index, path)| {
-                let id = ids.get(index).cloned().flatten().unwrap_or_default();
-                (id, PathBuf::from(path))
-            });
+            .map(|title| (title.input_id.clone(), PathBuf::from(&title.anchor)));
         self.exports.link(operation_id, titles, outputs);
     }
 

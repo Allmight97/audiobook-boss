@@ -121,7 +121,7 @@ impl WorkRuntime {
         let operation_id = request.operation_id.clone();
         let sequence = self.inner.sequence.fetch_add(1, Ordering::SeqCst);
         let snapshot = build_processing_snapshot(&request, sequence);
-        let cancel_tokens = CancelTokens::per_title(request.payload.input_files.len());
+        let cancel_tokens = CancelTokens::per_title(request.payload.titles.len());
         let export_titles: Vec<ExportTitle> = cancel_tokens
             .titles()
             .into_iter()
@@ -506,13 +506,15 @@ struct ExportEnd {
 fn title_source_paths(
     payload: &abb_media_pipeline::processing::ProcessPayload,
 ) -> Vec<Vec<PathBuf>> {
-    (0..payload.input_files.len())
-        .map(|index| {
-            payload
-                .sources_for(index)
-                .into_iter()
+    payload
+        .titles
+        .iter()
+        .map(|title| {
+            title
+                .sources
+                .iter()
                 .map(|source| {
-                    let path = PathBuf::from(source.path);
+                    let path = PathBuf::from(&source.path);
                     std::fs::canonicalize(&path).unwrap_or(path)
                 })
                 .collect()
@@ -589,26 +591,12 @@ fn build_processing_snapshot(
     request: &SubmitProcessingOperationRequest,
     sequence: u64,
 ) -> OperationSnapshot {
-    let title = request.title.trim().to_string();
-    let input_ids = request.payload.input_ids.as_deref();
-    let mut snapshot = new_processing_snapshot(
+    new_processing_snapshot(
         request.operation_id.clone(),
         sequence,
-        title,
-        &request.payload.input_files,
-        input_ids,
-    );
-    for child in &mut snapshot.children {
-        if let Some(index) = child.input_index {
-            child.source_input_ids = request
-                .payload
-                .sources_for(index)
-                .into_iter()
-                .filter_map(|source| source.input_id)
-                .collect();
-        }
-    }
-    snapshot
+        request.title.trim().to_string(),
+        &request.payload.titles,
+    )
 }
 
 fn terminalize_aborted_run(

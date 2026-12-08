@@ -28,7 +28,7 @@ describe('workflows recorded from the real engine', () => {
 
 	async function importTitles(runtime: AppRuntime, paths: string[]): Promise<void> {
 		await runtime.input.importIntent({ type: 'importPaths', paths });
-		await vi.waitFor(() => expect(runtime.input.view().files.length).toBeGreaterThanOrEqual(1));
+		await vi.waitFor(() => expect(runtime.input.view().titles.length).toBeGreaterThanOrEqual(1));
 	}
 
 	function form(runtime: AppRuntime) {
@@ -107,7 +107,10 @@ describe('workflows recorded from the real engine', () => {
 
 		const view = runtime.input.view();
 		expect(view.selectedAnchor).toBe(0);
-		const next = interpretFileListKeyDown(new KeyboardEvent('keydown', { key: 'ArrowDown' }), view);
+		const next = interpretFileListKeyDown(new KeyboardEvent('keydown', { key: 'ArrowDown' }), {
+			fileCount: view.titles.length,
+			selectedAnchor: view.selectedAnchor,
+		});
 		expect(next).toEqual({ type: 'navigate', index: 1 });
 		replay.finish();
 	});
@@ -117,18 +120,18 @@ describe('workflows recorded from the real engine', () => {
 		const runtime = await open();
 		await importTitles(runtime, [ALPHA, BETA, GAMMA]);
 		await runtime.input.selectFile({ index: 2, modifiers: SINGLE });
-		const [first] = runtime.input.view().files;
+		const [first] = runtime.input.view().titles.map((title) => title.anchor);
 
 		runtime.input.removeFile(first);
-		await vi.waitFor(() => expect(runtime.input.view().files).toHaveLength(2));
+		await vi.waitFor(() => expect(runtime.input.view().titles).toHaveLength(2));
 
 		const view = runtime.input.view();
-		expect(view.files.map((file) => file.path)).toEqual([BETA, GAMMA]);
+		expect(view.titles.map((title) => title.anchor.path)).toEqual([BETA, GAMMA]);
 		expect(view.selectedIndices).toEqual([1]);
 		expect(form(runtime).selectionCount).toBe(0);
 
 		runtime.input.clearAllFiles();
-		await vi.waitFor(() => expect(runtime.input.view().files).toHaveLength(0));
+		await vi.waitFor(() => expect(runtime.input.view().titles).toHaveLength(0));
 		expect(runtime.input.view().selectedIndices).toEqual([]);
 		replay.finish();
 	});
@@ -144,11 +147,11 @@ describe('workflows recorded from the real engine', () => {
 				'No new files added. All analyzed files were already in the list.',
 			),
 		);
-		expect(runtime.input.view().files).toHaveLength(1);
+		expect(runtime.input.view().titles).toHaveLength(1);
 
 		await runtime.input.importIntent({ type: 'importPaths', paths: [BETA, BETA] });
 		await vi.waitFor(() => expect(runtime.input.view().errorMessage).toBe(''));
-		expect(runtime.input.view().files.map((file) => file.path)).toEqual([ALPHA, BETA]);
+		expect(runtime.input.view().titles.map((title) => title.anchor.path)).toEqual([ALPHA, BETA]);
 		replay.finish();
 	});
 

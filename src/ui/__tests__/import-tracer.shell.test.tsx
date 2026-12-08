@@ -13,7 +13,8 @@ function engineImportingAlpha(facts: Partial<AudioFile> = {}): FakeEngine {
 		if (intent.kind !== 'import') return undefined;
 		const outcome = engine.restore('duplicates', 1);
 		engine.change((state) => {
-			Object.assign(state.titles.files[0], facts);
+			Object.assign(state.titles.titles[0].anchor, facts);
+			Object.assign(state.titles.titles[0].sources[0].file, facts);
 		});
 		return outcome;
 	};

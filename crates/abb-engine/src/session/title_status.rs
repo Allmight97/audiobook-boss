@@ -1,22 +1,22 @@
-use std::collections::BTreeMap;
-
 use abb_media_pipeline::audio::{AudioFile, TitleStatus};
 
-pub(super) fn publish(files: &mut [AudioFile], title_sources: &BTreeMap<String, Vec<AudioFile>>) {
-    for file in files {
-        if let Some(sources) = title_sources.get(&file.input_id) {
-            file.status = combined(sources, &mut file.error);
-        }
-    }
+pub(super) fn displayed<'a>(
+    anchor: &AudioFile,
+    sources: impl Iterator<Item = &'a AudioFile> + Clone,
+) -> AudioFile {
+    let mut shown = anchor.clone();
+    shown.status = combined(sources, &mut shown.error);
+    shown
 }
 
-fn combined(sources: &[AudioFile], error: &mut Option<String>) -> TitleStatus {
+fn combined<'a>(
+    mut sources: impl Iterator<Item = &'a AudioFile> + Clone,
+    error: &mut Option<String>,
+) -> TitleStatus {
     let failed = sources
-        .iter()
+        .clone()
         .find(|source| source.status == TitleStatus::Failed);
-    let removed = sources
-        .iter()
-        .find(|source| source.status == TitleStatus::RemovedFinished);
+    let removed = sources.find(|source| source.status == TitleStatus::RemovedFinished);
     let Some(unusable) = failed.or(removed) else {
         return TitleStatus::Ready;
     };

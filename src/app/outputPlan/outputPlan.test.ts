@@ -107,7 +107,7 @@ describe('output plan owner', () => {
 
 	it('words each title estimate from the engine', async () => {
 		const app = await open();
-		const [title] = app.input.view().files;
+		const [{ anchor: title }] = app.input.view().titles;
 		const id = title.inputId;
 		expect(app.output.estimateTitleSizeText(title)).toBe('Est. ~ 8.2 KB');
 

@@ -245,7 +245,7 @@ async fn a_saved_pdf_lands_where_its_audiobook_would_go_and_a_second_save_takes_
         rig.audible_message()
     );
     let titles = rig.session.snapshot().titles.expect("titles part");
-    assert!(titles.files.is_empty(), "a PDF save imports no audiobook");
+    assert!(titles.titles.is_empty(), "a PDF save imports no audiobook");
 
     assert_eq!(rig.save_pdf().await, SessionOutcome::Applied);
     let second = rig.done_after(Some(first.job_id.clone())).await;

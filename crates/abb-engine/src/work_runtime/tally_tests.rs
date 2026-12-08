@@ -1,5 +1,6 @@
 use super::snapshot::new_processing_snapshot;
 use super::state::WorkRuntimeState;
+use super::state_tests::payload_titles;
 use super::{ChildCounts, ChildJobStatus, OperationId, OperationSnapshot, WorkOperationStatus};
 use abb_media_pipeline::processing::{
     EventStage, ProcessCommandResult, ProcessResultEntry, ProcessResultStatus, ProgressEvent,
@@ -12,12 +13,11 @@ fn three_title_batch() -> (WorkRuntimeState, OperationId) {
         operation_id.clone(),
         1,
         "Batch".to_string(),
-        &[
+        &payload_titles(&[
             "/a.m4b".to_string(),
             "/b.m4b".to_string(),
             "/c.m4b".to_string(),
-        ],
-        None,
+        ]),
     ));
     (state, operation_id)
 }

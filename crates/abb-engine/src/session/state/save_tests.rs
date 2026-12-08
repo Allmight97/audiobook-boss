@@ -335,7 +335,7 @@ fn a_download_being_removed_is_neither_written_nor_submitted() {
         .finish_staged_removal("job-1", true, Instant::now());
     assert!(desk.state.staged.is_empty());
     assert!(
-        !desk.state.working_set.files()[0].is_ready(),
+        !desk.state.working_set.titles()[0].anchor().is_ready(),
         "the removed download remains only as history"
     );
     let defaults = desk.state.audio.request();
@@ -351,7 +351,12 @@ fn a_download_being_removed_is_neither_written_nor_submitted() {
         .begin_submission(false)
         .expect("the next batch excludes removed files");
     assert_eq!(
-        draft.payload.input_files,
+        draft
+            .payload
+            .titles
+            .iter()
+            .map(|title| title.anchor.clone())
+            .collect::<Vec<_>>(),
         vec![path("beta").to_string_lossy().into_owned()]
     );
 }
@@ -591,7 +596,7 @@ fn an_immediate_write_names_the_listed_title_and_carries_the_new_size() {
     desk.state
         .finish_save(epoch, &plan, OutputEdits::default(), Ok(batch_of(outcomes)));
 
-    let file = &desk.state.working_set.files()[0];
+    let file = desk.state.working_set.titles()[0].anchor();
     assert_eq!(file.label, "Written Title");
     assert_eq!(file.size, Some(4242.0));
 }
@@ -607,7 +612,7 @@ fn a_waiting_write_names_the_listed_title_and_carries_the_new_size() {
 
     desk.state.finish_deferred(&outcomes);
 
-    let file = &desk.state.working_set.files()[0];
+    let file = desk.state.working_set.titles()[0].anchor();
     assert_eq!(file.label, "Written Title");
     assert_eq!(file.size, Some(4242.0));
 }

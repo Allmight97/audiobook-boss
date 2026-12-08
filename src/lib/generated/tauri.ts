@@ -827,6 +827,11 @@ export type SkippedImportPath = {
 
 export type SortDirection = "none" | "ascending" | "descending";
 
+export type SourceSnapshot = {
+	file: AudioFile,
+	companions: string[],
+};
+
 export type StartupBehavior = "rememberLastState" | "pinnedDefaults";
 
 export type SubmissionStatus = { kind: "preparing"; preview: boolean } | { kind: "refused"; reason: SubmitRefusal } | { kind: "reviewRequired" } | { kind: "blocked"; message: string } | { kind: "failed"; error: AppErrorEnvelope } | { kind: "submitted"; operationId: OperationId; title: string; leftOut: number } | { kind: "previewing" } | { kind: "previewFinished"; result: ProcessCommandResult } | { kind: "cancelled" } | { kind: "finishedBeforeRestart"; outputs: OutputEdits };
@@ -875,6 +880,12 @@ export type TitleAudioRequest = {
 
 export type TitlePlan = { kind: "pending" } | { kind: "resolved"; plan: TitleAudioPlan } | { kind: "failed"; message: string; field: AudioPlanField | null } | { kind: "choiceRequired" };
 
+export type TitleSnapshot = {
+	anchor: AudioFile,
+	sources: SourceSnapshot[],
+	totals: TitleTotals,
+};
+
 export type TitleStatus = "ready" | "failed" | "removedFinished";
 
 export type TitleTotals = {
@@ -887,16 +898,13 @@ export type TitlesHandoff = { kind: "imported"; count: number } | { kind: "remov
 
 export type TitlesSnapshot = {
 	revision: number,
-	files: AudioFile[],
-	titleSourcesByIdentity: { [key in string]: AudioFile[] },
-	titleTotals: { [key in string]: TitleTotals },
+	titles: TitleSnapshot[],
 	totalSizeBytes: number | null,
 	previewLength: PreviewLength,
 	sortDirection: SortDirection,
 	orderLocked: boolean,
 	notice: InputNotice | null,
 	orderDiffersFromImport: boolean,
-	companions: { [key in string]: string[] },
 };
 
 export type WorkOperationStatus = "accepted" | "running" | "cancelling" | "completed" | "cancelled" | "failed" | "mixed";

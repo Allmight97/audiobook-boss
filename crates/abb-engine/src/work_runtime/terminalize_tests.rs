@@ -1,5 +1,6 @@
 use super::snapshot::new_processing_snapshot;
 use super::state::WorkRuntimeState;
+use super::state_tests::{identified, payload_titles};
 use super::{ChildJobStatus, OperationId, OperationPhase, WorkOperationStatus, WorkProgressStage};
 use abb_media_pipeline::processing::{
     EventStage, ProcessCommandResult, ProcessResultEntry, ProcessResultStatus, ProgressEvent,
@@ -13,8 +14,10 @@ fn accepted_state() -> (WorkRuntimeState, OperationId) {
         operation_id.clone(),
         1,
         "Batch encode (2 files)".to_string(),
-        &["/tmp/first.m4b".to_string(), "/tmp/second.m4b".to_string()],
-        Some(&[Some("input-1".to_string()), Some("input-2".to_string())]),
+        &identified(
+            payload_titles(&["/tmp/first.m4b".to_string(), "/tmp/second.m4b".to_string()]),
+            &["input-1", "input-2"],
+        ),
     ));
     (state, operation_id)
 }
@@ -104,8 +107,7 @@ fn a_single_title_cancel_event_mirrors_the_stage_and_leaves_the_export_running()
         operation_id.clone(),
         1,
         "Book".to_string(),
-        &["/tmp/only.m4b".to_string()],
-        None,
+        &payload_titles(&["/tmp/only.m4b".to_string()]),
     ));
     state.mark_running(&operation_id, 150).expect("running");
     let cancelled = event(EventStage::Cancelled, "Processing was cancelled");

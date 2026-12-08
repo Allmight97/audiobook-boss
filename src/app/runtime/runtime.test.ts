@@ -100,14 +100,14 @@ describe('app runtime', () => {
 		engine.restore('duplicates', 1);
 		first.input.setDragOver(true);
 		expect(first.input.view().isDragOver).toBe(true);
-		expect(first.input.view().fileCount).toBe(1);
+		expect(first.input.view().titles.length).toBe(1);
 
 		first.dispose();
 
 		const second = await createAppRuntime({ engine });
 		dispose = () => second.dispose();
 		expect(second.input.view().isDragOver).toBe(false);
-		expect(second.input.view().fileCount).toBe(1);
+		expect(second.input.view().titles.length).toBe(1);
 	});
 
 	it('publishes nothing when the engine answers after disposal', async () => {

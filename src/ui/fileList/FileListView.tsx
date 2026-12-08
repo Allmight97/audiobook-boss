@@ -57,7 +57,7 @@ export function FileListView(props: {
 	const reorderHandlers = createFileListPointerReorder({
 		setDragState,
 		isBlocked: () => view().orderLocked,
-		rowKeys: () => view().files.map(fileIdentityKey),
+		rowKeys: () => view().titles.map((title) => fileIdentityKey(title.anchor)),
 		onReorder: (fromIndex, toIndex) => reorderFiles({ fromIndex, toIndex }),
 	});
 
@@ -95,7 +95,7 @@ export function FileListView(props: {
 		if (!eventInList(event)) return;
 		if (isInteractiveListTarget(event.target)) return;
 		const command = interpretFileListKeyDown(event, {
-			fileCount: view().fileCount,
+			fileCount: view().titles.length,
 			selectedAnchor: view().selectedAnchor,
 		});
 		if (!command) return;
@@ -125,8 +125,8 @@ export function FileListView(props: {
 				<div class="file-list-toolbar-row">
 					<div class="file-list-meta">
 						<span class="muted-text file-list-meta-text" id="file-count-display">
-							{view().fileCount} {view().fileCount === 1 ? 'title' : 'titles'} ·{' '}
-							{view().sourceFiles.length} files
+							{view().titles.length} {view().titles.length === 1 ? 'title' : 'titles'} ·{' '}
+							{view().sources.length} files
 						</span>
 						<span
 							class="muted-text file-list-meta-text"
@@ -139,7 +139,7 @@ export function FileListView(props: {
 					</div>
 					<Button
 						id="sort-toggle-btn"
-						style={{ display: view().showSortButton ? 'block' : 'none' }}
+						style={{ display: view().titles.length > 1 ? 'block' : 'none' }}
 						disabled={view().orderLocked}
 						aria-label={`Sort files ${view().sortDirection === 'ascending' ? 'descending' : 'ascending'}`}
 						aria-describedby="file-sort-status"
@@ -165,7 +165,7 @@ export function FileListView(props: {
 					</Button>
 					<Button
 						id="clear-files-btn"
-						style={{ display: view().showClearButton ? 'block' : 'none' }}
+						style={{ display: view().titles.length > 0 ? 'block' : 'none' }}
 						disabled={view().orderLocked}
 						onClick={() => clearAllFiles()}
 					>
@@ -181,7 +181,7 @@ export function FileListView(props: {
 				<button
 					type="button"
 					class={['drop-zone-header', { 'drag-over': view().isDragOver }]}
-					data-has-files={String(view().hasFiles)}
+					data-has-files={String(view().titles.length > 0)}
 					aria-label="Add audio files"
 					onClick={() => props.onHeaderClick()}
 				>
@@ -209,10 +209,11 @@ export function FileListView(props: {
 						handleFileListClick(index, event);
 					}}
 				>
-					<For each={view().files} keyed={(file) => file.inputId}>
-						{(file, index) => {
+					<For each={view().titles} keyed={(title) => title.anchor.inputId}>
+						{(title, index) => {
 							const [expanded, setExpanded] = createSignal(false);
-							const sources = () => input.sourcesFor(file());
+							const file = () => title().anchor;
+							const sources = () => title().sources;
 							const grouped = () => sources().length > 1;
 							const failed = () => file().status === 'failed';
 							const selected = () => input.isSelected(file());
@@ -309,7 +310,7 @@ export function FileListView(props: {
 														<span class="title-source-count">{sources().length} files</span>
 													</Show>
 												</button>
-												{sources().some((source) => input.hasCompanions(source.inputId)) ? (
+												{sources().some((source) => source.companions.length > 0) ? (
 													<span class="companion-chip" title="Supplemental PDF attached">
 														PDF
 													</span>
@@ -320,7 +321,7 @@ export function FileListView(props: {
 													orderLocked={view().orderLocked}
 												/>
 											</div>
-											<div class="file-details">{input.detailsFor(file())}</div>
+											<div class="file-details">{input.detailsFor(title())}</div>
 											<div class="file-audio-row">
 												<Show when={file().status === 'ready' && !grouped()}>
 													<div class="file-details file-audio-details">
@@ -329,7 +330,7 @@ export function FileListView(props: {
 												</Show>
 											</div>
 											<Show when={grouped() && expanded()}>
-												<TitleSources file={file()} id={`title-sources-${index()}`} />
+												<TitleSources title={title()} id={`title-sources-${index()}`} />
 											</Show>
 											<Show when={input.cueNoticeFor(file())}>
 												{(cue) => (
@@ -375,7 +376,7 @@ export function FileListView(props: {
 										<button
 											class="move-down-btn"
 											type="button"
-											disabled={index() === view().files.length - 1 || view().orderLocked}
+											disabled={index() === view().titles.length - 1 || view().orderLocked}
 											onClick={(event) => {
 												event.stopPropagation();
 												moveFile({ index: index(), direction: 'down' });

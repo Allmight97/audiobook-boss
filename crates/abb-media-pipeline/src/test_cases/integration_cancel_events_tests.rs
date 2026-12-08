@@ -1,12 +1,13 @@
+use super::media_fixtures::{payload_of, single_title};
 use super::support::encoders::native_encoder_settings;
-use crate::audio::{AacDecoder, AudioIntent, OutputAudio, SampleRateConfig, TitleAudioRequest};
+use crate::audio::{AudioIntent, OutputAudio, SampleRateConfig, TitleAudioRequest};
 use crate::errors::MediaError;
 use crate::power::PowerManager;
 use crate::processing::run::{
     inspect_processing_plan, preflight_title_outputs, process_inspected_with_options, ExportTitle,
     ProcessingRoots, ProcessingRun, RunMode,
 };
-use crate::processing::{EventStage, JobRegistry, ProcessPayload, ProgressEvent};
+use crate::processing::{EventStage, JobRegistry, ProgressEvent};
 use abb_test_fixtures::poll::until_true;
 use abb_test_fixtures::wav::write_sine_wav;
 use std::fs;
@@ -37,25 +38,14 @@ async fn a_cancel_during_the_encode_reports_one_cancelled_event_after_the_staged
     fs::create_dir_all(&output_dir).expect("output dir");
     let roots = ProcessingRoots::for_cache(&tmp.path().join("cache"));
     let workspace_root = roots.workspace.clone();
-    let payload = ProcessPayload {
-        input_files: vec![source.to_string_lossy().into_owned()],
-        title_sources: None,
-        chapter_plans: None,
-        input_ids: None,
-        output_dir: output_dir.to_string_lossy().into_owned(),
-        audio_requests: vec![TitleAudioRequest {
-            output: OutputAudio::M4b {
-                settings: native_encoder_settings(),
-            },
-            intent: AudioIntent::Encode,
-            sample_rate: SampleRateConfig::Auto,
-        }],
-        output_naming: None,
-        collision_policy: None,
-        preflight_signature: None,
-        supplemental_assets_by_input_id: None,
-        aac_decoder: Some(AacDecoder::Auto),
+    let request = TitleAudioRequest {
+        output: OutputAudio::M4b {
+            settings: native_encoder_settings(),
+        },
+        intent: AudioIntent::Encode,
+        sample_rate: SampleRateConfig::Auto,
     };
+    let payload = payload_of(vec![single_title(&source, request)], &output_dir);
     let inspected = inspect_processing_plan(&payload, None, false)
         .expect("inspect")
         .expect_export();
@@ -146,22 +136,13 @@ async fn a_title_that_fails_reports_failed_before_a_later_title_ends() {
     fs::create_dir_all(&output_dir).expect("output dir");
     let roots = ProcessingRoots::for_cache(&tmp.path().join("cache"));
     let workspace_root = roots.workspace.clone();
-    let payload = ProcessPayload {
-        input_files: vec![
-            failing.to_string_lossy().into_owned(),
-            running.to_string_lossy().into_owned(),
+    let payload = payload_of(
+        vec![
+            single_title(&failing, encode_request()),
+            single_title(&running, encode_request()),
         ],
-        title_sources: None,
-        chapter_plans: None,
-        input_ids: None,
-        output_dir: output_dir.to_string_lossy().into_owned(),
-        audio_requests: vec![encode_request(), encode_request()],
-        output_naming: None,
-        collision_policy: None,
-        preflight_signature: None,
-        supplemental_assets_by_input_id: None,
-        aac_decoder: Some(AacDecoder::Auto),
-    };
+        &output_dir,
+    );
     let inspected = inspect_processing_plan(&payload, None, false)
         .expect("inspect")
         .expect_export();

@@ -1,6 +1,6 @@
 use super::media_fixtures::{
-    accepted_chapters, audio_packet_bytes, chapters_of, picture_codecs, preflight_payload,
-    run_planned_title, MediaLane,
+    accepted_chapters, audio_packet_bytes, chapters_of, payload_of, payload_title, picture_codecs,
+    preflight_payload, run_planned_title, MediaLane,
 };
 use super::support::encoders::native_encoder_settings;
 use crate::audio::{
@@ -27,7 +27,6 @@ use tempfile::TempDir;
 )]
 async fn opus_title_plan_writes_chapters_cover_and_truthful_audio_in_both_containers() {
     use crate::audio::{AudioIntent, AudiobookFormat, TitleAudioRequest};
-    use crate::processing::ProcessPayload;
     for (format, source_rate, input_rate) in [
         (AudiobookFormat::M4aOpus, 22_050, 24_000),
         (AudiobookFormat::MkaOpus, 44_100, 48_000),
@@ -65,10 +64,7 @@ async fn opus_title_plan_writes_chapters_cover_and_truthful_audio_in_both_contai
             intent: AudioIntent::Auto,
             sample_rate: SampleRateConfig::Auto,
         };
-        let payload: ProcessPayload = serde_json::from_value(serde_json::json!({
-            "inputFiles": [&anchor], "titleSources": {&anchor: paths.iter().map(|path| serde_json::json!({"path": path})).collect::<Vec<_>>()},
-            "audioRequests": [request], "outputDir": out, "aacDecoder": "auto"
-        })).expect("fixture value");
+        let payload = payload_of(vec![payload_title(&anchor, &paths, request)], &out);
         let intent = std::collections::HashMap::from([(
             anchor.clone(),
             MetadataIntentPatch {

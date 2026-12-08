@@ -1,4 +1,6 @@
-use super::media_fixtures::{preflight_payload, run_planned_title, single_title_payload};
+use super::media_fixtures::{
+    payload_of, payload_title, preflight_payload, run_planned_title, single_title_payload,
+};
 use super::support::encoders::{native_encoder_settings, opus_encoder_settings};
 use super::tag_interop_dump::{assert_snapshot, dump_tags, sha256_hex};
 use super::tag_interop_seed::{
@@ -123,13 +125,10 @@ async fn export_section(
         [only] => single_title_payload(only, &out_dir, request(output, intent)),
         _ => {
             fs::create_dir_all(&out_dir).expect("output folder");
-            serde_json::from_value(serde_json::json!({
-                "inputFiles": [anchor],
-                "titleSources": {anchor.to_str().expect("utf8 path"): sources.iter().map(|path| serde_json::json!({"path": path})).collect::<Vec<_>>()},
-                "audioRequests": [request(output, intent)],
-                "outputDir": out_dir, "aacDecoder": "auto"
-            }))
-            .expect("grouped title request")
+            payload_of(
+                vec![payload_title(anchor, sources, request(output, intent))],
+                &out_dir,
+            )
         }
     };
     let metadata = (edit != Edit::Untouched)

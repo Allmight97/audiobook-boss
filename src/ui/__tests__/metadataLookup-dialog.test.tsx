@@ -53,7 +53,7 @@ describe('metadata lookup dialog', () => {
 			input: { openFiles: vi.fn(async () => ['/books/alpha.m4b', '/books/beta.m4b']) },
 		});
 		await userEvent.click(screen.getByRole('button', { name: 'Add audio files' }));
-		await waitFor(() => expect(app.input.view().files.length).toBe(2));
+		await waitFor(() => expect(app.input.view().titles.length).toBe(2));
 		app.input.selectAll();
 		await userEvent.click(screen.getByRole('button', { name: 'Find Metadata' }));
 		await waitFor(() => expect(lookupDialog()).toHaveAttribute('data-state', 'open'));

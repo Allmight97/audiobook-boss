@@ -1,34 +1,37 @@
 use crate::audio;
-use crate::errors::Result;
+use crate::errors::{MediaError, Result};
 use crate::processing::ProcessPayload;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use crate::audio::FileListInfo;
 
 pub(super) fn inspect_and_validate_external_processing_contract(
     payload: &ProcessPayload,
 ) -> Result<FileListInfo> {
-    payload.validate_title_sources()?;
-    payload.validate_audio_requests()?;
-    let input_paths: Vec<PathBuf> = (0..payload.input_files.len())
-        .flat_map(|index| payload.sources_for(index))
-        .map(|source| PathBuf::from(source.path))
-        .collect();
-    let input_paths = input_paths
-        .iter()
-        .map(|path| audio::validate_input_audio_path(path))
+    if payload.titles.iter().any(|title| {
+        !title
+            .sources
+            .iter()
+            .any(|source| source.path == title.anchor)
+    }) {
+        return Err(MediaError::InvalidInput(
+            "Every title needs its metadata source among its ordered audio sources.".into(),
+        ));
+    }
+    let sources = || payload.titles.iter().flat_map(|title| &title.sources);
+    let input_paths = sources()
+        .map(|source| audio::validate_input_audio_path(Path::new(&source.path)))
         .collect::<Result<Vec<_>>>()?;
-    if input_paths
-        .iter()
-        .collect::<std::collections::HashSet<_>>()
-        .len()
-        != input_paths.len()
-    {
-        return Err(crate::errors::MediaError::InvalidInput(
+    if input_paths.iter().collect::<HashSet<_>>().len() != input_paths.len() {
+        return Err(MediaError::InvalidInput(
             "An audio source can belong to only one output title.".into(),
         ));
     }
+    let chapter_plans: HashMap<String, crate::metadata::ChapterPlan> = sources()
+        .filter_map(|source| Some((source.path.clone(), source.chapter_plan.clone()?)))
+        .collect();
     let mut file_info = audio::get_file_list_info(&input_paths, payload.accepted_aac_decoder()?)?;
-    audio::apply_chapter_plans(&mut file_info, payload.chapter_plans.as_ref())?;
+    audio::apply_chapter_plans(&mut file_info, Some(&chapter_plans))?;
     Ok(file_info)
 }

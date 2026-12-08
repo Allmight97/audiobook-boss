@@ -27,13 +27,13 @@ describe('input owner', () => {
 
 		await app.input.importIntent({ type: 'importPaths', paths: ['/fixture/media/alpha.wav'] });
 
-		await vi.waitFor(() => expect(app.input.view().files).toHaveLength(1));
+		await vi.waitFor(() => expect(app.input.view().titles).toHaveLength(1));
 		expect(engine.sessionIntents).toContainEqual({
 			kind: 'import',
 			paths: ['/fixture/media/alpha.wav'],
 		});
 		const view = app.input.view();
-		expect(view.files.map((file) => file.path)).toEqual(['/fixture/media/alpha.wav']);
+		expect(view.titles.map((title) => title.anchor.path)).toEqual(['/fixture/media/alpha.wav']);
 	});
 
 	it('words the reason an import added nothing', async () => {
@@ -139,7 +139,7 @@ describe('input owner', () => {
 	it('addresses removal by the title the user clicked', async () => {
 		const app = await open();
 		engine.restore('pair', 1);
-		const [clicked] = app.input.view().files;
+		const [clicked] = app.input.view().titles.map((title) => title.anchor);
 		app.input.removeFile(clicked);
 		app.input.removeFile(clicked);
 		await vi.waitFor(() =>
@@ -153,7 +153,7 @@ describe('input owner', () => {
 	it('returns at once and shows the change when the engine replies', async () => {
 		const app = await open();
 		engine.restore('removal', 2);
-		const [clicked] = app.input.view().files;
+		const [clicked] = app.input.view().titles.map((title) => title.anchor);
 		let release: () => void = () => {};
 		engine.respond = (intent) =>
 			intent.kind === 'removeFile'
@@ -166,11 +166,11 @@ describe('input owner', () => {
 		await vi.waitFor(() =>
 			expect(engine.sessionIntents.map((intent) => intent.kind)).toContain('removeFile'),
 		);
-		expect(app.input.view().files).toHaveLength(3);
+		expect(app.input.view().titles).toHaveLength(3);
 
 		release();
 		await vi.waitFor(() =>
-			expect(app.input.view().files.map((file) => file.path)).toEqual([
+			expect(app.input.view().titles.map((title) => title.anchor.path)).toEqual([
 				'/fixture/media/beta.wav',
 				'/fixture/media/gamma.wav',
 			]),
@@ -197,7 +197,7 @@ describe('input owner', () => {
 		app.input.clearAllFiles();
 
 		await vi.waitFor(() => expect(app.engine.refusal()).toBe('The list is locked.'));
-		expect(app.input.view().files).toHaveLength(1);
+		expect(app.input.view().titles).toHaveLength(1);
 	});
 
 	it('keeps drag-over state in the view and out of the engine', async () => {
@@ -212,7 +212,7 @@ describe('input owner', () => {
 	it('shows the selected source position and counts every source in a grouped title', async () => {
 		const app = await open();
 		engine.restore('scatter', 2);
-		const inspect = () => toInspectorViewFromInput(app.input.view(), app.input.companionSummary);
+		const inspect = () => toInspectorViewFromInput(app.input.view());
 		expect(inspect().contextDetail).toBe('2 of 3');
 		engine.restore('grouping', 5);
 		expect(inspect().contextText).toBe('2 files selected');
@@ -222,15 +222,15 @@ describe('input owner', () => {
 		const app = await open();
 		engine.restore('removal', 1);
 		engine.change((state) => {
-			const [, bad, gone] = state.titles.files;
-			bad.status = 'failed';
-			gone.status = 'removedFinished';
+			const [, bad, gone] = state.titles.titles;
+			for (const file of [bad.anchor, bad.sources[0].file]) file.status = 'failed';
+			for (const file of [gone.anchor, gone.sources[0].file]) file.status = 'removedFinished';
 		});
 		const inspect = (index: number) => {
 			engine.change((state) => {
 				state.selection.selectedIndices = [index];
 			});
-			return toInspectorViewFromInput(app.input.view(), app.input.companionSummary);
+			return toInspectorViewFromInput(app.input.view());
 		};
 		expect(inspect(0).codecText).toBe('PCM S16LE');
 		expect(inspect(1).codecText).toBe('---');
@@ -241,9 +241,9 @@ describe('input owner', () => {
 		engine = createFakeEngine();
 		engine.restore('scatter', 4);
 		runtime = await createAppRuntime({ engine });
-		const [a, b, c] = runtime.input.view().files;
+		const [a, b, c] = runtime.input.view().titles.map((title) => title.anchor);
 
-		expect(runtime.input.view().selectedTitles.map((file) => file.inputId)).toEqual([
+		expect(runtime.input.view().selectedTitles.map((title) => title.anchor.inputId)).toEqual([
 			a.inputId,
 			c.inputId,
 		]);
@@ -256,7 +256,7 @@ describe('input owner', () => {
 		engine = createFakeEngine();
 		engine.restore('grouping', 5);
 		runtime = await createAppRuntime({ engine });
-		const [title] = runtime.input.view().files;
+		const [title] = runtime.input.view().titles;
 
 		expect(runtime.input.detailsFor(title)).toBe('Ann Author • 0:02 • 172.5 KB • WAV • 2 chapters');
 	});

@@ -293,10 +293,14 @@ fn print_session(session: &SessionUpdate) {
     let Some(titles) = &session.titles else {
         return;
     };
-    println!("Titles: {}", titles.files.len());
-    for file in &titles.files {
-        let state = if file.is_ready() { "" } else { "  [invalid]" };
-        println!("  {}{state}", file.path.display());
+    println!("Titles: {}", titles.titles.len());
+    for title in &titles.titles {
+        let state = if title.anchor.is_ready() {
+            ""
+        } else {
+            "  [invalid]"
+        };
+        println!("  {}{state}", title.anchor.path.display());
     }
     if let Some(notice) = &titles.notice {
         println!("Import notice: {notice:?}");
@@ -341,7 +345,13 @@ async fn plan(engine: &Engine, options: &Options) -> Result<(), String> {
     let title_ids: Vec<String> = engine
         .session_snapshot()
         .titles
-        .map(|titles| titles.files.into_iter().map(|file| file.input_id).collect())
+        .map(|titles| {
+            titles
+                .titles
+                .into_iter()
+                .map(|title| title.anchor.input_id)
+                .collect()
+        })
         .unwrap_or_default();
     for edit in &options.audio {
         send(
@@ -683,7 +693,7 @@ fn nothing_imported(session: &SessionUpdate) -> bool {
     session
         .titles
         .as_ref()
-        .is_none_or(|titles| titles.files.is_empty())
+        .is_none_or(|titles| titles.titles.is_empty())
 }
 
 enum AbbDevStatus {

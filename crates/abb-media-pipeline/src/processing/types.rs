@@ -6,28 +6,42 @@ use crate::output_artifact::{
 };
 use abb_output_artifact_core::CollisionChoices;
 pub use abb_processing_core::ProcessResultStatus;
-use std::collections::HashMap;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct TitleSource {
     pub path: String,
-    pub input_id: Option<String>,
+    pub input_id: String,
+    pub chapter_plan: Option<crate::metadata::ChapterPlan>,
+    pub companions: Vec<SupplementalProcessingAsset>,
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
+pub struct PayloadTitle {
+    pub input_id: String,
+    pub anchor: String,
+    pub sources: Vec<TitleSource>,
+    pub audio_request: audio::TitleAudioRequest,
+}
+
+impl PayloadTitle {
+    pub(crate) fn companions(&self) -> Vec<SupplementalProcessingAsset> {
+        let mut seen_paths = std::collections::HashSet::new();
+        self.sources
+            .iter()
+            .flat_map(|source| &source.companions)
+            .filter(|asset| seen_paths.insert(asset.path.clone()))
+            .cloned()
+            .collect()
+    }
+}
+
+#[derive(Clone)]
 pub struct ProcessPayload {
-    pub input_files: Vec<String>,
-    pub title_sources: Option<HashMap<String, Vec<TitleSource>>>,
-    pub chapter_plans: Option<HashMap<String, crate::metadata::ChapterPlan>>,
-    pub input_ids: Option<Vec<Option<String>>>,
+    pub titles: Vec<PayloadTitle>,
     pub output_dir: String,
-    pub audio_requests: Vec<audio::TitleAudioRequest>,
-    pub output_naming: Option<OutputNamingConfig>,
+    pub naming: OutputNamingConfig,
     pub collision_policy: Option<CollisionPolicy>,
     pub preflight_signature: Option<String>,
-    pub supplemental_assets_by_input_id: Option<HashMap<String, Vec<SupplementalProcessingAsset>>>,
     pub aac_decoder: Option<audio::AacDecoder>,
 }
 
@@ -38,56 +52,6 @@ impl ProcessPayload {
                 "This export did not record its AAC decoder when it was accepted.".into(),
             )
         })
-    }
-
-    pub fn sources_for(&self, index: usize) -> Vec<TitleSource> {
-        let anchor = &self.input_files[index];
-        self.title_sources
-            .as_ref()
-            .and_then(|groups| groups.get(anchor))
-            .cloned()
-            .unwrap_or_else(|| {
-                vec![TitleSource {
-                    path: anchor.clone(),
-                    input_id: self
-                        .input_ids
-                        .as_ref()
-                        .and_then(|ids| ids.get(index))
-                        .cloned()
-                        .flatten(),
-                }]
-            })
-    }
-
-    pub(crate) fn validate_title_sources(&self) -> crate::errors::Result<()> {
-        use crate::errors::MediaError;
-        if self.title_sources.as_ref().is_some_and(|groups| {
-            groups
-                .keys()
-                .any(|anchor| !self.input_files.contains(anchor))
-        }) {
-            return Err(MediaError::InvalidInput(
-                "Title sources must belong to a requested output title.".into(),
-            ));
-        }
-        for (index, anchor) in self.input_files.iter().enumerate() {
-            let sources = self.sources_for(index);
-            if !sources.iter().any(|source| &source.path == anchor) {
-                return Err(MediaError::InvalidInput(
-                    "Every title needs its metadata source among its ordered audio sources.".into(),
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn validate_audio_requests(&self) -> crate::errors::Result<()> {
-        if self.audio_requests.len() != self.input_files.len() {
-            return Err(crate::errors::MediaError::InvalidInput(
-                "Audio requests must align with output titles.".into(),
-            ));
-        }
-        Ok(())
     }
 }
 

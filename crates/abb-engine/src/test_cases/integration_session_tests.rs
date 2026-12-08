@@ -132,10 +132,10 @@ async fn importing_one_audiobook_selects_it_and_shows_its_tags() {
 
     let snapshot = desk.engine.session_snapshot();
     let titles = snapshot.titles.expect("titles part");
-    assert_eq!(titles.files.len(), 1);
-    assert!(titles.files[0].is_ready());
+    assert_eq!(titles.titles.len(), 1);
+    assert!(titles.titles[0].anchor.is_ready());
     let audio = snapshot.audio.expect("audio part");
-    assert!(audio.titles.contains_key(&titles.files[0].input_id));
+    assert!(audio.titles.contains_key(&titles.titles[0].anchor.input_id));
     assert_eq!(
         snapshot.selection.expect("selection part").selected_indices,
         [0]
@@ -149,7 +149,7 @@ async fn importing_one_audiobook_selects_it_and_shows_its_tags() {
             .session_snapshot()
             .titles
             .expect("titles part")
-            .files
+            .titles
             .len(),
         1
     );
@@ -203,7 +203,13 @@ async fn a_title_saved_in_place_still_takes_audio_choices() {
         .await;
     desk.import(&book).await;
     desk.edit_genre_and_save().await;
-    let title_id = desk.engine.session_snapshot().titles.expect("titles").files[0]
+    let title_id = desk
+        .engine
+        .session_snapshot()
+        .titles
+        .expect("titles")
+        .titles[0]
+        .anchor
         .input_id
         .clone();
 
@@ -614,7 +620,13 @@ async fn save_updates_finished_outputs_in_every_supported_container() {
             .audiobook(&desk.root.path().join("source.m4b"), 0.2)
             .await;
         desk.import(&source).await;
-        let id = desk.engine.session_snapshot().titles.expect("titles").files[0]
+        let id = desk
+            .engine
+            .session_snapshot()
+            .titles
+            .expect("titles")
+            .titles[0]
+            .anchor
             .input_id
             .clone();
         desk.send(SessionIntent::SetTitleAudio {
@@ -812,7 +824,7 @@ async fn the_aac_decoder_setting_chooses_faad3_for_import() {
     desk.import(&book).await;
     let titles = desk.engine.session_snapshot().titles.expect("titles part");
     assert_eq!(
-        titles.files[0].selected_decoder.as_deref(),
+        titles.titles[0].anchor.selected_decoder.as_deref(),
         Some("FAAD3 (bundled)")
     );
 }

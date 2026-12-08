@@ -231,11 +231,13 @@ impl Desk {
     fn source_covers(&mut self) -> Vec<(PathBuf, Option<String>)> {
         self.state.settle();
         let titles = self.state.update_since(None).titles.expect("titles part");
-        let sources = titles.title_sources_by_identity.into_values().flatten();
         titles
-            .files
+            .titles
             .into_iter()
-            .chain(sources)
+            .flat_map(|title| {
+                std::iter::once(title.anchor)
+                    .chain(title.sources.into_iter().map(|source| source.file))
+            })
             .map(|file| (file.path, file.cover))
             .collect()
     }

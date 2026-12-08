@@ -3,29 +3,31 @@ use super::types::{
     ChildCounts, ChildJobSnapshot, OperationId, OperationPhase, OperationSnapshot,
     ProgressSnapshot, WorkOperationStatus,
 };
-use abb_media_pipeline::processing::OperationKind;
+use abb_media_pipeline::processing::{OperationKind, PayloadTitle};
 use std::path::Path;
 
 pub(crate) fn new_processing_snapshot(
     operation_id: OperationId,
     sequence: u64,
     title: String,
-    input_files: &[String],
-    input_ids: Option<&[Option<String>]>,
+    titles: &[PayloadTitle],
 ) -> OperationSnapshot {
-    let children = input_files
+    let children = titles
         .iter()
         .enumerate()
-        .map(|(index, path)| {
-            new_child(
+        .map(|(index, title)| ChildJobSnapshot {
+            input_id: Some(title.input_id.clone()),
+            source_input_ids: title
+                .sources
+                .iter()
+                .map(|source| source.input_id.clone())
+                .collect(),
+            ..new_child(
                 &operation_id,
                 format!("input-{index}"),
-                basename(path),
-                Some(path.clone()),
+                basename(&title.anchor),
+                Some(title.anchor.clone()),
                 Some(index),
-                input_ids
-                    .and_then(|ids| ids.get(index))
-                    .and_then(|value| value.clone()),
             )
         })
         .collect();
@@ -67,7 +69,6 @@ pub(crate) fn new_metadata_save_snapshot(
                 basename(path),
                 Some(path.clone()),
                 Some(index),
-                None,
             )
         })
         .collect();
@@ -99,7 +100,6 @@ fn new_child(
     label: String,
     source_path: Option<String>,
     input_index: Option<usize>,
-    input_id: Option<String>,
 ) -> ChildJobSnapshot {
     ChildJobSnapshot {
         child_job_id,
@@ -111,8 +111,8 @@ fn new_child(
         progress: ProgressSnapshot::pending("Queued."),
         source_path,
         input_index,
-        source_input_ids: input_id.iter().cloned().collect(),
-        input_id,
+        source_input_ids: Vec::new(),
+        input_id: None,
         job_id: None,
         cancellable: false,
         cancel_requested: false,

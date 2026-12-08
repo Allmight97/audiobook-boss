@@ -296,7 +296,8 @@ async fn ignoring_a_cue_sheet_keeps_its_chapters_out_of_the_export() {
         .session_snapshot()
         .titles
         .expect("titles")
-        .files[0]
+        .titles[0]
+        .anchor
         .input_id
         .clone();
     ignored

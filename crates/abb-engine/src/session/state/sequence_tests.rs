@@ -141,7 +141,7 @@ impl Run {
                 desk.import(&[(name, None)]);
             }
             Step::Select(indices) => {
-                let count = desk.state.working_set.files().len();
+                let count = desk.state.working_set.titles().len();
                 let indices: Vec<usize> =
                     indices.into_iter().filter(|index| *index < count).collect();
                 #[expect(
@@ -154,16 +154,9 @@ impl Run {
                 let removed: Vec<PathBuf> = desk
                     .state
                     .working_set
-                    .files()
+                    .titles()
                     .get(index)
-                    .map(|file| {
-                        desk.state
-                            .working_set
-                            .sources_for(file)
-                            .iter()
-                            .map(|source| source.path.clone())
-                            .collect()
-                    })
+                    .map(|title| title.source_paths().cloned().collect())
                     .unwrap_or_default();
                 if desk
                     .change(|set| {
@@ -423,9 +416,16 @@ proptest! {
         if desk.metadata().status == Some(MetadataStatus::SaveInvalid) {
             return Ok(());
         }
-        let files: Vec<AudioFile> = desk.state.working_set.files().to_vec();
+        let files: Vec<AudioFile> = desk
+            .state
+            .working_set
+            .titles()
+            .iter()
+            .filter(|title| !title.is_grouped())
+            .map(|title| title.anchor().clone())
+            .collect();
         for file in files {
-            if !file.is_ready() || desk.state.working_set.sources_for(&file).len() != 1 {
+            if !file.is_ready() {
                 continue;
             }
             prop_assert!(

@@ -133,11 +133,9 @@ impl Session {
                 });
                 let linked: Vec<String> = draft
                     .payload
-                    .input_ids
+                    .titles
                     .iter()
-                    .flatten()
-                    .flatten()
-                    .cloned()
+                    .map(|title| title.input_id.clone())
                     .collect();
                 self.catch_up_outputs(&linked).await;
                 SubmissionStatus::Submitted {
@@ -284,9 +282,9 @@ impl Session {
 fn draft_title_id(draft: &Draft) -> String {
     draft
         .payload
-        .input_ids
-        .as_ref()
-        .and_then(|ids| ids.first().cloned().flatten())
+        .titles
+        .first()
+        .map(|title| title.input_id.clone())
         .unwrap_or_default()
 }
 

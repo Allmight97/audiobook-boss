@@ -309,7 +309,7 @@ fn applying_a_lookup_after_blanking_stages_the_looked_up_value() {
         desk.state.stage_bound_form(),
         super::super::bound_form::StageOutcome::Staged
     );
-    let path = desk.state.working_set.files()[0].path.clone();
+    let path = desk.state.working_set.titles()[0].anchor().path.clone();
     let pending = desk.state.tags.pending(&path).expect("staged lookup edit");
     assert_eq!(
         pending.patch.title,

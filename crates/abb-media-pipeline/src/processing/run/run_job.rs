@@ -11,8 +11,7 @@ use crate::power::PowerManager;
 use crate::processing::job_registry::{JobId, RegisteredJob};
 use crate::processing::ProgressEventListener;
 use crate::processing::{
-    AudioHandling, JobIdentity, OperationKind, OutputConfig, ProcessPayload, ProcessingContext,
-    ProcessingSession,
+    AudioHandling, JobIdentity, OperationKind, OutputConfig, ProcessingContext, ProcessingSession,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -172,27 +171,6 @@ fn describe_requested_fields(patch: Option<&crate::metadata::MetadataIntentPatch
     } else {
         described.join(",")
     }
-}
-
-pub fn supplemental_assets_for_input(
-    payload: &ProcessPayload,
-    index: usize,
-) -> Vec<SupplementalProcessingAsset> {
-    let mut seen_paths = std::collections::HashSet::new();
-    payload
-        .sources_for(index)
-        .into_iter()
-        .filter_map(|source| source.input_id)
-        .flat_map(|input_id| {
-            payload
-                .supplemental_assets_by_input_id
-                .as_ref()
-                .and_then(|assets| assets.get(&input_id))
-                .cloned()
-                .unwrap_or_default()
-        })
-        .filter(|asset| seen_paths.insert(asset.path.clone()))
-        .collect()
 }
 
 #[expect(

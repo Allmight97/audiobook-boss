@@ -4,12 +4,11 @@ import {
 	type CueChoice,
 	SUPPORTED_AUDIO_IMPORT_EXTENSIONS,
 	type SessionIntent,
-	type TitleTotals,
+	type TitleSnapshot,
 } from '../../lib/generated/tauri';
 import { toUserMessage } from '../../lib/tauri/appError';
 import { liveInputCapability, type InputCapability } from '../../lib/tauri/capabilities/input';
 import type { EngineLink } from '../engineLink';
-import { companionSummary, type CompanionSummary } from './companions';
 import { cueNotice, type CueNotice } from './cueNotice';
 import { titleDetails, toInputView } from './display';
 import {
@@ -22,16 +21,12 @@ import {
 export type InputOwner = {
 	readonly view: Accessor<InputView>;
 	readonly capability: InputCapability;
-	sourcesFor: (file: AudioFile) => ReadonlyArray<AudioFile>;
-	totalsFor: (file: AudioFile) => TitleTotals | undefined;
-	detailsFor: (file: AudioFile) => string;
+	detailsFor: (title: TitleSnapshot) => string;
 	cueNoticeFor: (file: AudioFile) => CueNotice | null;
 	isSelected: (file: AudioFile) => boolean;
 	groupSelected: () => void;
 	ungroup: (file: AudioFile) => void;
 	reorderSources: (file: AudioFile, from: number, to: number) => void;
-	hasCompanions: (inputId: string | undefined) => boolean;
-	companionSummary: (inputIds: ReadonlyArray<string | undefined>) => CompanionSummary;
 	importIntent: (intent: ImportIntent) => Promise<void>;
 	selectFile: (command: {
 		readonly index: number;
@@ -73,16 +68,8 @@ export function createInputOwner(deps: InputOwnerDeps): InputOwner {
 		});
 	};
 
-	function sourcesFor(file: AudioFile): ReadonlyArray<AudioFile> {
-		return link.titles().titleSourcesByIdentity[fileIdentityKey(file)] ?? [file];
-	}
-
-	function totalsFor(file: AudioFile): TitleTotals | undefined {
-		return link.titles().titleTotals[fileIdentityKey(file)];
-	}
-
-	function detailsFor(file: AudioFile): string {
-		return titleDetails(file, sourcesFor(file).length > 1, totalsFor(file));
+	function anchorAt(index: number): AudioFile | undefined {
+		return link.titles().titles[index]?.anchor;
 	}
 
 	async function applied(intent: SessionIntent): Promise<boolean> {
@@ -140,20 +127,12 @@ export function createInputOwner(deps: InputOwnerDeps): InputOwner {
 	}
 
 	return {
-		sourcesFor,
-		totalsFor,
-		detailsFor,
+		detailsFor: titleDetails,
 		cueNoticeFor: cueNotice,
 		isSelected(file) {
 			return link
 				.selection()
-				.selectedIndices.some((index) => link.titles().files[index]?.inputId === file.inputId);
-		},
-		hasCompanions(inputId) {
-			return Boolean(inputId && link.titles().companions[inputId]?.length);
-		},
-		companionSummary(inputIds) {
-			return companionSummary(link.titles().companions, inputIds);
+				.selectedIndices.some((index) => anchorAt(index)?.inputId === file.inputId);
 		},
 		groupSelected() {
 			link.post({ kind: 'groupSelected' });
@@ -182,7 +161,7 @@ export function createInputOwner(deps: InputOwnerDeps): InputOwner {
 			await runImport(intent);
 		},
 		selectFile(command) {
-			const file = link.titles().files[command.index];
+			const file = anchorAt(command.index);
 			if (!file) return Promise.resolve(false);
 			return applied({
 				kind: 'selectFile',
@@ -208,7 +187,7 @@ export function createInputOwner(deps: InputOwnerDeps): InputOwner {
 			link.post({ kind: 'clearAll' });
 		},
 		moveFile(command) {
-			const file = link.titles().files[command.index];
+			const file = anchorAt(command.index);
 			if (!file) return;
 			link.post({
 				kind: 'moveFile',
@@ -217,7 +196,7 @@ export function createInputOwner(deps: InputOwnerDeps): InputOwner {
 			});
 		},
 		reorderFiles(command) {
-			const file = link.titles().files[command.fromIndex];
+			const file = anchorAt(command.fromIndex);
 			if (!file) return;
 			link.post({
 				kind: 'reorderFiles',

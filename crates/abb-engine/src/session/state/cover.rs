@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::super::cover_address;
+use super::super::title::Title;
 use super::super::working_set::TitlesSnapshot;
 use super::{CoverNotice, SessionState};
 use crate::session::tag_cache::ReadTicket;
@@ -40,8 +41,11 @@ impl SourceCovers {
 
     pub(super) fn publish(&mut self, titles: &mut TitlesSnapshot) {
         self.published = self.written;
-        let sources = titles.title_sources_by_identity.values_mut().flatten();
-        for file in titles.files.iter_mut().chain(sources) {
+        let files = titles.titles.iter_mut().flat_map(|title| {
+            std::iter::once(&mut title.anchor)
+                .chain(title.sources.iter_mut().map(|source| &mut source.file))
+        });
+        for file in files {
             file.cover = file.is_ready().then(|| {
                 let revision = self.revisions.get(&file.path).copied().unwrap_or(0);
                 cover_address::audio(&file.path, revision)
@@ -73,8 +77,9 @@ impl SessionState {
         match valid.as_slice() {
             [] => self
                 .working_set
-                .files()
+                .titles()
                 .iter()
+                .map(Title::anchor)
                 .find(|file| file.is_ready())
                 .map(|file| file.path.clone()),
             [only] => Some(only.path.clone()),
@@ -116,7 +121,7 @@ impl SessionState {
         let selected = self.working_set.selected_files();
         selected
             .into_iter()
-            .chain(self.working_set.files())
+            .chain(self.working_set.titles().iter().map(Title::anchor))
             .find(|file| file.is_ready())
             .map(|file| file.path.clone())
     }
@@ -139,12 +144,11 @@ impl SessionState {
     }
 
     pub(crate) fn lists_source(&self, path: &std::path::Path) -> bool {
-        self.working_set.files().iter().any(|file| {
-            self.working_set
-                .sources_for(file)
-                .iter()
-                .any(|source| source.path == path)
-        })
+        self.working_set
+            .titles()
+            .iter()
+            .flat_map(Title::source_paths)
+            .any(|source| source == path)
     }
 
     pub(super) fn set_cover_notice(&mut self, notice: CoverNotice) {

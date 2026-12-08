@@ -585,77 +585,6 @@
           "revision": 2,
           "selection": null,
           "titles": {
-            "companions": {},
-            "files": [
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-1",
-                "label": "Alpha",
-                "path": "/fixture/media/alpha.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88320.0,
-                "status": "ready"
-              },
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-2",
-                "label": "Beta",
-                "path": "/fixture/media/beta.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88324.0,
-                "status": "ready"
-              },
-              {
-                "artist": null,
-                "bitrate": null,
-                "channels": null,
-                "chapterPlan": null,
-                "chapters": [],
-                "codecLabel": null,
-                "cover": null,
-                "cueSource": null,
-                "duration": null,
-                "error": "FFmpeg error: cannot open the input: Invalid data found when processing input",
-                "format": null,
-                "inputId": "title-3",
-                "label": "broken.wav",
-                "path": "/fixture/media/broken.wav",
-                "sampleRate": null,
-                "selectedDecoder": null,
-                "size": 20.0,
-                "status": "failed"
-              }
-            ],
             "notice": null,
             "orderDiffersFromImport": false,
             "orderLocked": false,
@@ -665,24 +594,180 @@
             },
             "revision": 2,
             "sortDirection": "none",
-            "titleSourcesByIdentity": {},
-            "titleTotals": {
-              "title-1": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88320.0
+            "titles": [
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-1",
+                  "label": "Alpha",
+                  "path": "/fixture/media/alpha.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88320.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-1",
+                      "label": "Alpha",
+                      "path": "/fixture/media/alpha.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88320.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88320.0
+                }
               },
-              "title-2": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88324.0
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-2",
+                  "label": "Beta",
+                  "path": "/fixture/media/beta.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88324.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-2",
+                      "label": "Beta",
+                      "path": "/fixture/media/beta.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88324.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88324.0
+                }
               },
-              "title-3": {
-                "chapterCount": 0,
-                "durationSeconds": 0.0,
-                "sizeBytes": 20.0
+              {
+                "anchor": {
+                  "artist": null,
+                  "bitrate": null,
+                  "channels": null,
+                  "chapterPlan": null,
+                  "chapters": [],
+                  "codecLabel": null,
+                  "cover": null,
+                  "cueSource": null,
+                  "duration": null,
+                  "error": "FFmpeg error: cannot open the input: Invalid data found when processing input",
+                  "format": null,
+                  "inputId": "title-3",
+                  "label": "broken.wav",
+                  "path": "/fixture/media/broken.wav",
+                  "sampleRate": null,
+                  "selectedDecoder": null,
+                  "size": 20.0,
+                  "status": "failed"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": null,
+                      "bitrate": null,
+                      "channels": null,
+                      "chapterPlan": null,
+                      "chapters": [],
+                      "codecLabel": null,
+                      "cover": null,
+                      "cueSource": null,
+                      "duration": null,
+                      "error": "FFmpeg error: cannot open the input: Invalid data found when processing input",
+                      "format": null,
+                      "inputId": "title-3",
+                      "label": "broken.wav",
+                      "path": "/fixture/media/broken.wav",
+                      "sampleRate": null,
+                      "selectedDecoder": null,
+                      "size": 20.0,
+                      "status": "failed"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 0.0,
+                  "sizeBytes": 20.0
+                }
               }
-            },
+            ],
             "totalSizeBytes": 176644.0
           }
         }
@@ -3987,81 +4072,6 @@
           "revision": 2,
           "selection": null,
           "titles": {
-            "companions": {},
-            "files": [
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-1",
-                "label": "Alpha",
-                "path": "/fixture/media/alpha.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88320.0,
-                "status": "ready"
-              },
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-2",
-                "label": "Beta",
-                "path": "/fixture/media/beta.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88324.0,
-                "status": "ready"
-              },
-              {
-                "artist": "Gus Writer",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Fgamma.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-3",
-                "label": "Gamma",
-                "path": "/fixture/media/gamma.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88320.0,
-                "status": "ready"
-              }
-            ],
             "notice": null,
             "orderDiffersFromImport": false,
             "orderLocked": false,
@@ -4071,24 +4081,188 @@
             },
             "revision": 2,
             "sortDirection": "none",
-            "titleSourcesByIdentity": {},
-            "titleTotals": {
-              "title-1": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88320.0
+            "titles": [
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-1",
+                  "label": "Alpha",
+                  "path": "/fixture/media/alpha.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88320.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-1",
+                      "label": "Alpha",
+                      "path": "/fixture/media/alpha.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88320.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88320.0
+                }
               },
-              "title-2": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88324.0
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-2",
+                  "label": "Beta",
+                  "path": "/fixture/media/beta.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88324.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-2",
+                      "label": "Beta",
+                      "path": "/fixture/media/beta.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88324.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88324.0
+                }
               },
-              "title-3": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88320.0
+              {
+                "anchor": {
+                  "artist": "Gus Writer",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Fgamma.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-3",
+                  "label": "Gamma",
+                  "path": "/fixture/media/gamma.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88320.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Gus Writer",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Fgamma.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-3",
+                      "label": "Gamma",
+                      "path": "/fixture/media/gamma.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88320.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88320.0
+                }
               }
-            },
+            ],
             "totalSizeBytes": 264964.0
           }
         }
@@ -5485,57 +5659,6 @@
             ]
           },
           "titles": {
-            "companions": {},
-            "files": [
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-2",
-                "label": "Beta",
-                "path": "/fixture/media/beta.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88324.0,
-                "status": "ready"
-              },
-              {
-                "artist": "Gus Writer",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Fgamma.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-3",
-                "label": "Gamma",
-                "path": "/fixture/media/gamma.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88320.0,
-                "status": "ready"
-              }
-            ],
             "notice": null,
             "orderDiffersFromImport": false,
             "orderLocked": false,
@@ -5545,19 +5668,128 @@
             },
             "revision": 4,
             "sortDirection": "none",
-            "titleSourcesByIdentity": {},
-            "titleTotals": {
-              "title-2": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88324.0
+            "titles": [
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-2",
+                  "label": "Beta",
+                  "path": "/fixture/media/beta.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88324.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-2",
+                      "label": "Beta",
+                      "path": "/fixture/media/beta.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88324.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88324.0
+                }
               },
-              "title-3": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88320.0
+              {
+                "anchor": {
+                  "artist": "Gus Writer",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Fgamma.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-3",
+                  "label": "Gamma",
+                  "path": "/fixture/media/gamma.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88320.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Gus Writer",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Fgamma.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-3",
+                      "label": "Gamma",
+                      "path": "/fixture/media/gamma.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88320.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88320.0
+                }
               }
-            },
+            ],
             "totalSizeBytes": 176644.0
           }
         }
@@ -5833,8 +6065,6 @@
             "selectedIndices": []
           },
           "titles": {
-            "companions": {},
-            "files": [],
             "notice": null,
             "orderDiffersFromImport": false,
             "orderLocked": false,
@@ -5844,8 +6074,7 @@
             },
             "revision": 5,
             "sortDirection": "none",
-            "titleSourcesByIdentity": {},
-            "titleTotals": {},
+            "titles": [],
             "totalSizeBytes": 0.0
           }
         }
@@ -6384,33 +6613,6 @@
             ]
           },
           "titles": {
-            "companions": {},
-            "files": [
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-1",
-                "label": "Alpha",
-                "path": "/fixture/media/alpha.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88320.0,
-                "status": "ready"
-              }
-            ],
             "notice": null,
             "orderDiffersFromImport": false,
             "orderLocked": false,
@@ -6420,14 +6622,68 @@
             },
             "revision": 2,
             "sortDirection": "none",
-            "titleSourcesByIdentity": {},
-            "titleTotals": {
-              "title-1": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88320.0
+            "titles": [
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-1",
+                  "label": "Alpha",
+                  "path": "/fixture/media/alpha.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88320.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-1",
+                      "label": "Alpha",
+                      "path": "/fixture/media/alpha.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88320.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88320.0
+                }
               }
-            },
+            ],
             "totalSizeBytes": 88320.0
           }
         }
@@ -6453,33 +6709,6 @@
           "revision": 3,
           "selection": null,
           "titles": {
-            "companions": {},
-            "files": [
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-1",
-                "label": "Alpha",
-                "path": "/fixture/media/alpha.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88320.0,
-                "status": "ready"
-              }
-            ],
             "notice": {
               "kind": "duplicatesOnly"
             },
@@ -6491,14 +6720,68 @@
             },
             "revision": 3,
             "sortDirection": "none",
-            "titleSourcesByIdentity": {},
-            "titleTotals": {
-              "title-1": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88320.0
+            "titles": [
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-1",
+                  "label": "Alpha",
+                  "path": "/fixture/media/alpha.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88320.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-1",
+                      "label": "Alpha",
+                      "path": "/fixture/media/alpha.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88320.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88320.0
+                }
               }
-            },
+            ],
             "totalSizeBytes": 88320.0
           }
         }
@@ -7043,57 +7326,6 @@
           "revision": 4,
           "selection": null,
           "titles": {
-            "companions": {},
-            "files": [
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-1",
-                "label": "Alpha",
-                "path": "/fixture/media/alpha.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88320.0,
-                "status": "ready"
-              },
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-2",
-                "label": "Beta",
-                "path": "/fixture/media/beta.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88324.0,
-                "status": "ready"
-              }
-            ],
             "notice": null,
             "orderDiffersFromImport": false,
             "orderLocked": false,
@@ -7103,19 +7335,128 @@
             },
             "revision": 4,
             "sortDirection": "none",
-            "titleSourcesByIdentity": {},
-            "titleTotals": {
-              "title-1": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88320.0
+            "titles": [
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-1",
+                  "label": "Alpha",
+                  "path": "/fixture/media/alpha.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88320.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-1",
+                      "label": "Alpha",
+                      "path": "/fixture/media/alpha.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88320.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88320.0
+                }
               },
-              "title-2": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88324.0
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-2",
+                  "label": "Beta",
+                  "path": "/fixture/media/beta.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88324.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-2",
+                      "label": "Beta",
+                      "path": "/fixture/media/beta.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88324.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88324.0
+                }
               }
-            },
+            ],
             "totalSizeBytes": 176644.0
           }
         }
@@ -7582,57 +7923,6 @@
           "revision": 2,
           "selection": null,
           "titles": {
-            "companions": {},
-            "files": [
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-1",
-                "label": "Alpha",
-                "path": "/fixture/media/alpha.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88320.0,
-                "status": "ready"
-              },
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-2",
-                "label": "Beta",
-                "path": "/fixture/media/beta.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88324.0,
-                "status": "ready"
-              }
-            ],
             "notice": null,
             "orderDiffersFromImport": false,
             "orderLocked": false,
@@ -7642,19 +7932,128 @@
             },
             "revision": 2,
             "sortDirection": "none",
-            "titleSourcesByIdentity": {},
-            "titleTotals": {
-              "title-1": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88320.0
+            "titles": [
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-1",
+                  "label": "Alpha",
+                  "path": "/fixture/media/alpha.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88320.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-1",
+                      "label": "Alpha",
+                      "path": "/fixture/media/alpha.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88320.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88320.0
+                }
               },
-              "title-2": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88324.0
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-2",
+                  "label": "Beta",
+                  "path": "/fixture/media/beta.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88324.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-2",
+                      "label": "Beta",
+                      "path": "/fixture/media/beta.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88324.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88324.0
+                }
               }
-            },
+            ],
             "totalSizeBytes": 176644.0
           }
         }
@@ -9219,81 +9618,6 @@
           "revision": 2,
           "selection": null,
           "titles": {
-            "companions": {},
-            "files": [
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-1",
-                "label": "Alpha",
-                "path": "/fixture/media/alpha.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88320.0,
-                "status": "ready"
-              },
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-2",
-                "label": "Beta",
-                "path": "/fixture/media/beta.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88324.0,
-                "status": "ready"
-              },
-              {
-                "artist": "Gus Writer",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Fgamma.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-3",
-                "label": "Gamma",
-                "path": "/fixture/media/gamma.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88320.0,
-                "status": "ready"
-              }
-            ],
             "notice": null,
             "orderDiffersFromImport": false,
             "orderLocked": false,
@@ -9303,24 +9627,188 @@
             },
             "revision": 2,
             "sortDirection": "none",
-            "titleSourcesByIdentity": {},
-            "titleTotals": {
-              "title-1": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88320.0
+            "titles": [
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-1",
+                  "label": "Alpha",
+                  "path": "/fixture/media/alpha.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88320.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-1",
+                      "label": "Alpha",
+                      "path": "/fixture/media/alpha.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88320.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88320.0
+                }
               },
-              "title-2": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88324.0
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-2",
+                  "label": "Beta",
+                  "path": "/fixture/media/beta.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88324.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-2",
+                      "label": "Beta",
+                      "path": "/fixture/media/beta.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88324.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88324.0
+                }
               },
-              "title-3": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88320.0
+              {
+                "anchor": {
+                  "artist": "Gus Writer",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Fgamma.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-3",
+                  "label": "Gamma",
+                  "path": "/fixture/media/gamma.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88320.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Gus Writer",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Fgamma.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-3",
+                      "label": "Gamma",
+                      "path": "/fixture/media/gamma.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88320.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88320.0
+                }
               }
-            },
+            ],
             "totalSizeBytes": 264964.0
           }
         }
@@ -11036,81 +11524,6 @@
           "revision": 2,
           "selection": null,
           "titles": {
-            "companions": {},
-            "files": [
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-1",
-                "label": "Alpha",
-                "path": "/fixture/media/alpha.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88320.0,
-                "status": "ready"
-              },
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-2",
-                "label": "Beta",
-                "path": "/fixture/media/beta.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88324.0,
-                "status": "ready"
-              },
-              {
-                "artist": "Gus Writer",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Fgamma.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-3",
-                "label": "Gamma",
-                "path": "/fixture/media/gamma.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88320.0,
-                "status": "ready"
-              }
-            ],
             "notice": null,
             "orderDiffersFromImport": false,
             "orderLocked": false,
@@ -11120,24 +11533,188 @@
             },
             "revision": 2,
             "sortDirection": "none",
-            "titleSourcesByIdentity": {},
-            "titleTotals": {
-              "title-1": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88320.0
+            "titles": [
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-1",
+                  "label": "Alpha",
+                  "path": "/fixture/media/alpha.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88320.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-1",
+                      "label": "Alpha",
+                      "path": "/fixture/media/alpha.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88320.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88320.0
+                }
               },
-              "title-2": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88324.0
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-2",
+                  "label": "Beta",
+                  "path": "/fixture/media/beta.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88324.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-2",
+                      "label": "Beta",
+                      "path": "/fixture/media/beta.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88324.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88324.0
+                }
               },
-              "title-3": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88320.0
+              {
+                "anchor": {
+                  "artist": "Gus Writer",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Fgamma.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-3",
+                  "label": "Gamma",
+                  "path": "/fixture/media/gamma.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88320.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Gus Writer",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Fgamma.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-3",
+                      "label": "Gamma",
+                      "path": "/fixture/media/gamma.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88320.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88320.0
+                }
               }
-            },
+            ],
             "totalSizeBytes": 264964.0
           }
         }
@@ -17674,33 +18251,6 @@
             ]
           },
           "titles": {
-            "companions": {},
-            "files": [
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-1",
-                "label": "Alpha",
-                "path": "/fixture/media/alpha.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88320.0,
-                "status": "ready"
-              }
-            ],
             "notice": null,
             "orderDiffersFromImport": false,
             "orderLocked": false,
@@ -17710,14 +18260,68 @@
             },
             "revision": 2,
             "sortDirection": "none",
-            "titleSourcesByIdentity": {},
-            "titleTotals": {
-              "title-1": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88320.0
+            "titles": [
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-1",
+                  "label": "Alpha",
+                  "path": "/fixture/media/alpha.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88320.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-1",
+                      "label": "Alpha",
+                      "path": "/fixture/media/alpha.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88320.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88320.0
+                }
               }
-            },
+            ],
             "totalSizeBytes": 88320.0
           }
         }
@@ -18385,33 +18989,6 @@
             ]
           },
           "titles": {
-            "companions": {},
-            "files": [
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-1",
-                "label": "Alpha",
-                "path": "/fixture/media/alpha.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88320.0,
-                "status": "ready"
-              }
-            ],
             "notice": null,
             "orderDiffersFromImport": false,
             "orderLocked": false,
@@ -18421,14 +18998,68 @@
             },
             "revision": 2,
             "sortDirection": "none",
-            "titleSourcesByIdentity": {},
-            "titleTotals": {
-              "title-1": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88320.0
+            "titles": [
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-1",
+                  "label": "Alpha",
+                  "path": "/fixture/media/alpha.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88320.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-1",
+                      "label": "Alpha",
+                      "path": "/fixture/media/alpha.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88320.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88320.0
+                }
               }
-            },
+            ],
             "totalSizeBytes": 88320.0
           }
         }
@@ -19442,81 +20073,6 @@
           "revision": 2,
           "selection": null,
           "titles": {
-            "companions": {},
-            "files": [
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-1",
-                "label": "Alpha",
-                "path": "/fixture/media/alpha.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88320.0,
-                "status": "ready"
-              },
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-2",
-                "label": "Beta",
-                "path": "/fixture/media/beta.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88324.0,
-                "status": "ready"
-              },
-              {
-                "artist": "Gus Writer",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Fgamma.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-3",
-                "label": "Gamma",
-                "path": "/fixture/media/gamma.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88320.0,
-                "status": "ready"
-              }
-            ],
             "notice": null,
             "orderDiffersFromImport": false,
             "orderLocked": false,
@@ -19526,24 +20082,188 @@
             },
             "revision": 2,
             "sortDirection": "none",
-            "titleSourcesByIdentity": {},
-            "titleTotals": {
-              "title-1": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88320.0
+            "titles": [
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-1",
+                  "label": "Alpha",
+                  "path": "/fixture/media/alpha.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88320.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-1",
+                      "label": "Alpha",
+                      "path": "/fixture/media/alpha.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88320.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88320.0
+                }
               },
-              "title-2": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88324.0
+              {
+                "anchor": {
+                  "artist": "Ann Author",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-2",
+                  "label": "Beta",
+                  "path": "/fixture/media/beta.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88324.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-2",
+                      "label": "Beta",
+                      "path": "/fixture/media/beta.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88324.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88324.0
+                }
               },
-              "title-3": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88320.0
+              {
+                "anchor": {
+                  "artist": "Gus Writer",
+                  "bitrate": 705600,
+                  "channels": 1,
+                  "chapterPlan": {
+                    "chapters": [],
+                    "fromCue": false,
+                    "sourceFingerprint": "fixture"
+                  },
+                  "chapters": [],
+                  "codecLabel": "PCM S16LE",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Fgamma.wav",
+                  "cueSource": null,
+                  "duration": 1.0,
+                  "error": null,
+                  "format": "WAV",
+                  "inputId": "title-3",
+                  "label": "Gamma",
+                  "path": "/fixture/media/gamma.wav",
+                  "sampleRate": 44100,
+                  "selectedDecoder": "FFmpeg default decoder",
+                  "size": 88320.0,
+                  "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Gus Writer",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Fgamma.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-3",
+                      "label": "Gamma",
+                      "path": "/fixture/media/gamma.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88320.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88320.0
+                }
               }
-            },
+            ],
             "totalSizeBytes": 264964.0
           }
         }
@@ -22319,57 +23039,6 @@
             ]
           },
           "titles": {
-            "companions": {},
-            "files": [
-              {
-                "artist": "Ann Author",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-1",
-                "label": "Alpha",
-                "path": "/fixture/media/alpha.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88320.0,
-                "status": "ready"
-              },
-              {
-                "artist": "Gus Writer",
-                "bitrate": 705600,
-                "channels": 1,
-                "chapterPlan": {
-                  "chapters": [],
-                  "fromCue": false,
-                  "sourceFingerprint": "fixture"
-                },
-                "chapters": [],
-                "codecLabel": "PCM S16LE",
-                "cover": "audio/0/%2Ffixture%2Fmedia%2Fgamma.wav",
-                "cueSource": null,
-                "duration": 1.0,
-                "error": null,
-                "format": "WAV",
-                "inputId": "title-3",
-                "label": "Gamma",
-                "path": "/fixture/media/gamma.wav",
-                "sampleRate": 44100,
-                "selectedDecoder": "FFmpeg default decoder",
-                "size": 88320.0,
-                "status": "ready"
-              }
-            ],
             "notice": null,
             "orderDiffersFromImport": false,
             "orderLocked": false,
@@ -22379,9 +23048,9 @@
             },
             "revision": 6,
             "sortDirection": "none",
-            "titleSourcesByIdentity": {
-              "title-1": [
-                {
+            "titles": [
+              {
+                "anchor": {
                   "artist": "Ann Author",
                   "bitrate": 705600,
                   "channels": 1,
@@ -22405,8 +23074,71 @@
                   "size": 88320.0,
                   "status": "ready"
                 },
-                {
-                  "artist": "Ann Author",
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Falpha.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-1",
+                      "label": "Alpha",
+                      "path": "/fixture/media/alpha.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88320.0,
+                      "status": "ready"
+                    }
+                  },
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Ann Author",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-2",
+                      "label": "Beta",
+                      "path": "/fixture/media/beta.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88324.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 2,
+                  "durationSeconds": 2.0,
+                  "sizeBytes": 176644.0
+                }
+              },
+              {
+                "anchor": {
+                  "artist": "Gus Writer",
                   "bitrate": 705600,
                   "channels": 1,
                   "chapterPlan": {
@@ -22416,33 +23148,55 @@
                   },
                   "chapters": [],
                   "codecLabel": "PCM S16LE",
-                  "cover": "audio/0/%2Ffixture%2Fmedia%2Fbeta.wav",
+                  "cover": "audio/0/%2Ffixture%2Fmedia%2Fgamma.wav",
                   "cueSource": null,
                   "duration": 1.0,
                   "error": null,
                   "format": "WAV",
-                  "inputId": "title-2",
-                  "label": "Beta",
-                  "path": "/fixture/media/beta.wav",
+                  "inputId": "title-3",
+                  "label": "Gamma",
+                  "path": "/fixture/media/gamma.wav",
                   "sampleRate": 44100,
                   "selectedDecoder": "FFmpeg default decoder",
-                  "size": 88324.0,
+                  "size": 88320.0,
                   "status": "ready"
+                },
+                "sources": [
+                  {
+                    "companions": [],
+                    "file": {
+                      "artist": "Gus Writer",
+                      "bitrate": 705600,
+                      "channels": 1,
+                      "chapterPlan": {
+                        "chapters": [],
+                        "fromCue": false,
+                        "sourceFingerprint": "fixture"
+                      },
+                      "chapters": [],
+                      "codecLabel": "PCM S16LE",
+                      "cover": "audio/0/%2Ffixture%2Fmedia%2Fgamma.wav",
+                      "cueSource": null,
+                      "duration": 1.0,
+                      "error": null,
+                      "format": "WAV",
+                      "inputId": "title-3",
+                      "label": "Gamma",
+                      "path": "/fixture/media/gamma.wav",
+                      "sampleRate": 44100,
+                      "selectedDecoder": "FFmpeg default decoder",
+                      "size": 88320.0,
+                      "status": "ready"
+                    }
+                  }
+                ],
+                "totals": {
+                  "chapterCount": 0,
+                  "durationSeconds": 1.0,
+                  "sizeBytes": 88320.0
                 }
-              ]
-            },
-            "titleTotals": {
-              "title-1": {
-                "chapterCount": 2,
-                "durationSeconds": 2.0,
-                "sizeBytes": 176644.0
-              },
-              "title-3": {
-                "chapterCount": 0,
-                "durationSeconds": 1.0,
-                "sizeBytes": 88320.0
               }
-            },
+            ],
             "totalSizeBytes": 264964.0
           }
         }

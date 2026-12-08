@@ -1,6 +1,7 @@
-import type { AudioFile } from '../../lib/generated/tauri';
+import type { AudioFile, SourceSnapshot } from '../../lib/generated/tauri';
 import { formatAudioBitrate, formatFileSize } from '../../lib/format/audio';
 import { pathBasename } from '../../lib/path/basename';
+import { companionSummary } from './companions';
 import type { InputView } from './types';
 
 type InspectorContextVariant = 'empty' | 'single' | 'multi';
@@ -35,35 +36,21 @@ const EMPTY_INSPECTOR_VIEW: InspectorView = {
 	combinedSizeText: '--- MB',
 };
 
-export function toInspectorViewFromInput(
-	view: InputView,
-	companionSummaryForInputIds: (inputIds: ReadonlyArray<string | undefined>) => {
-		readonly text: string;
-		readonly title: string;
-	},
-): InspectorView {
-	return inspectorFromFiles(
-		view.sourceFiles,
-		view.sourceFiles.flatMap((file, index) =>
-			view.selectedSourceFiles.some((selected) => selected.path === file.path) ? [index] : [],
-		),
-		view.hasFiles ? formatFileSize(view.totalSizeBytes) : '--- MB',
-		companionSummaryForInputIds,
+export function toInspectorViewFromInput(view: InputView): InspectorView {
+	return inspectorFromSources(
+		view.sources,
+		view.selectedSourceIndices,
+		view.titles.length > 0 ? formatFileSize(view.totalSizeBytes) : '--- MB',
 	);
 }
 
-function inspectorFromFiles(
-	files: ReadonlyArray<AudioFile>,
+function inspectorFromSources(
+	sources: ReadonlyArray<SourceSnapshot>,
 	selectedIndices: ReadonlyArray<number>,
 	combinedSizeText: string,
-	companionSummaryForInputIds: (inputIds: ReadonlyArray<string | undefined>) => {
-		readonly text: string;
-		readonly title: string;
-	},
 ): InspectorView {
-	const selectedFiles = selectedIndices
-		.map((index) => files[index])
-		.filter((file): file is AudioFile => Boolean(file));
+	const selectedSources = selectedIndices.flatMap((index) => sources[index] ?? []);
+	const selectedFiles = selectedSources.map((source) => source.file);
 
 	if (selectedFiles.length === 0) {
 		return { ...EMPTY_INSPECTOR_VIEW, combinedSizeText };
@@ -72,14 +59,14 @@ function inspectorFromFiles(
 	if (selectedFiles.length === 1 && selectedFiles[0]) {
 		const file = selectedFiles[0];
 		const index = selectedIndices[0] ?? 0;
-		const companion = companionSummaryForInputIds([file.inputId]);
+		const companion = companionSummary(selectedSources);
 		if (file.status !== 'ready') {
 			return {
 				...EMPTY_INSPECTOR_VIEW,
 				combinedSizeText,
 				contextText: pathBasename(file.path, { fallback: 'path' }),
 				contextVariant: 'single',
-				contextDetail: `${index + 1} of ${files.length}`,
+				contextDetail: `${index + 1} of ${sources.length}`,
 				companionsText: companion.text,
 				companionsTitle: companion.title,
 			};
@@ -87,7 +74,7 @@ function inspectorFromFiles(
 		return {
 			contextText: pathBasename(file.path, { fallback: 'path' }),
 			contextVariant: 'single',
-			contextDetail: `${index + 1} of ${files.length}`,
+			contextDetail: `${index + 1} of ${sources.length}`,
 			bitrateText: formatAudioBitrate(file.bitrate),
 			sampleRateText: file.sampleRate ? `${file.sampleRate} Hz` : 'N/A',
 			channelsText: file.channels ? `${file.channels} ch` : 'N/A',
@@ -100,7 +87,7 @@ function inspectorFromFiles(
 		};
 	}
 
-	const companion = companionSummaryForInputIds(selectedFiles.map((file) => file.inputId));
+	const companion = companionSummary(selectedSources);
 	return {
 		contextText: `${selectedFiles.length} files selected`,
 		contextVariant: 'multi',

@@ -23,10 +23,7 @@ fn removed(name: &str) -> AudioFile {
 }
 
 fn listed(sources: Vec<AudioFile>) -> AudioFile {
-    let mut files = vec![sources[0].clone()];
-    let by_title = BTreeMap::from([(sources[0].input_id.clone(), sources)]);
-    publish(&mut files, &by_title);
-    files.remove(0)
+    displayed(&sources[0], sources.iter())
 }
 
 #[test]

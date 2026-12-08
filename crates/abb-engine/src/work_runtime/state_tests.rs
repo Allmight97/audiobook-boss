@@ -1,10 +1,48 @@
 use super::snapshot::{new_metadata_save_snapshot, new_processing_snapshot};
 use super::state::WorkRuntimeState;
 use super::{ChildJobStatus, OperationId, WorkOperationStatus, WorkProgressStage};
+use abb_media_pipeline::audio::{
+    AudioIntent, EncoderSettings, OutputAudio, SampleRateConfig, TitleAudioRequest,
+};
 use abb_media_pipeline::processing::{
     EventStage, OperationResultSummary, ProcessCommandResult, ProcessResultEntry,
     ProcessResultStatus, ProgressEvent,
 };
+use abb_media_pipeline::processing::{PayloadTitle, TitleSource};
+
+pub(super) fn payload_titles(anchors: &[String]) -> Vec<PayloadTitle> {
+    let request = TitleAudioRequest {
+        output: OutputAudio::M4b {
+            settings: EncoderSettings::default(),
+        },
+        intent: AudioIntent::Auto,
+        sample_rate: SampleRateConfig::Auto,
+    };
+    anchors
+        .iter()
+        .map(|anchor| PayloadTitle {
+            input_id: anchor.clone(),
+            anchor: anchor.clone(),
+            sources: vec![TitleSource {
+                path: anchor.clone(),
+                input_id: anchor.clone(),
+                chapter_plan: None,
+                companions: Vec::new(),
+            }],
+            audio_request: request.clone(),
+        })
+        .collect()
+}
+
+pub(super) fn identified(mut titles: Vec<PayloadTitle>, ids: &[&str]) -> Vec<PayloadTitle> {
+    for (title, id) in titles.iter_mut().zip(ids) {
+        title.input_id = (*id).to_string();
+        for source in &mut title.sources {
+            source.input_id = (*id).to_string();
+        }
+    }
+    titles
+}
 
 pub(super) fn accepted_state() -> (WorkRuntimeState, OperationId) {
     let mut state = WorkRuntimeState::default();
@@ -13,8 +51,10 @@ pub(super) fn accepted_state() -> (WorkRuntimeState, OperationId) {
         operation_id.clone(),
         1,
         "Batch encode (2 files)".to_string(),
-        &["/tmp/first.m4b".to_string(), "/tmp/second.m4b".to_string()],
-        Some(&[Some("input-1".to_string()), Some("input-2".to_string())]),
+        &identified(
+            payload_titles(&["/tmp/first.m4b".to_string(), "/tmp/second.m4b".to_string()]),
+            &["input-1", "input-2"],
+        ),
     ));
     (state, operation_id)
 }
@@ -337,8 +377,7 @@ fn single_title_state(id: &str) -> (WorkRuntimeState, OperationId) {
         operation_id.clone(),
         1,
         "Book".to_string(),
-        &["/tmp/only.m4b".to_string()],
-        None,
+        &payload_titles(&["/tmp/only.m4b".to_string()]),
     ));
     state.mark_running(&operation_id, 150).expect("running");
     (state, operation_id)
@@ -595,8 +634,7 @@ fn prune_terminal_operations_keeps_cap_most_recent_and_never_prunes_active() {
             id.clone(),
             sequence,
             format!("Batch {sequence}"),
-            &["/tmp/f.m4b".to_string()],
-            None,
+            &payload_titles(&["/tmp/f.m4b".to_string()]),
         ));
         state
             .fail(&id, "boom".to_string(), 100 + sequence as i64)
@@ -608,8 +646,7 @@ fn prune_terminal_operations_keeps_cap_most_recent_and_never_prunes_active() {
         running_id.clone(),
         1,
         "Running".to_string(),
-        &["/tmp/r.m4b".to_string()],
-        None,
+        &payload_titles(&["/tmp/r.m4b".to_string()]),
     ));
     state.mark_running(&running_id, 500).expect("running");
 
@@ -640,8 +677,7 @@ fn prune_orders_by_terminalization_so_a_just_finished_long_runner_survives() {
         long_runner.clone(),
         1,
         "Long batch".to_string(),
-        &["/tmp/long.m4b".to_string()],
-        None,
+        &payload_titles(&["/tmp/long.m4b".to_string()]),
     ));
     state.mark_running(&long_runner, 100).expect("running");
 
@@ -651,8 +687,7 @@ fn prune_orders_by_terminalization_so_a_just_finished_long_runner_survives() {
             id.clone(),
             sequence,
             format!("Batch {sequence}"),
-            &["/tmp/f.m4b".to_string()],
-            None,
+            &payload_titles(&["/tmp/f.m4b".to_string()]),
         ));
         state
             .fail(&id, "boom".to_string(), 100 + sequence as i64)

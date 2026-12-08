@@ -1,4 +1,5 @@
 use super::*;
+use crate::work_runtime::state_tests::payload_titles;
 use std::path::Path;
 
 fn accepted_runtime(source: &Path) -> (WorkRuntime, OperationId) {
@@ -8,8 +9,7 @@ fn accepted_runtime(source: &Path) -> (WorkRuntime, OperationId) {
         operation_id.clone(),
         1,
         "Book".to_string(),
-        &[source.display().to_string()],
-        None,
+        &payload_titles(&[source.display().to_string()]),
     );
     runtime.operations().accept(
         snapshot,
@@ -138,11 +138,10 @@ fn work_operation_record_format_is_stable_and_path_free() {
         OperationId("operation-123".to_string()),
         1,
         "Batch encode".to_string(),
-        &[
+        &payload_titles(&[
             "/private/library/first.m4b".to_string(),
             "/private/library/second.m4b".to_string(),
-        ],
-        None,
+        ]),
     );
 
     let accepted = format_work_operation_record(WorkOperationLogEvent::Accepted, &snapshot);

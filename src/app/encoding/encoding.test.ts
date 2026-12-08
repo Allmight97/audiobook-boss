@@ -36,7 +36,7 @@ describe('encoding owner', () => {
 	}
 
 	function titles(app: AppRuntime) {
-		return app.input.view().files;
+		return app.input.view().titles.map((title) => title.anchor);
 	}
 
 	it('sends each control as a typed edit and drops values no control offers', async () => {

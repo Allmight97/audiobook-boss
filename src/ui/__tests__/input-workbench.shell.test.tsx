@@ -40,7 +40,7 @@ async function importBooks(
 	paths: string[],
 ): Promise<void> {
 	await runtime.input.importIntent({ type: 'importPaths', paths });
-	await waitFor(() => expect(runtime.input.view().files.length).toBeGreaterThan(0));
+	await waitFor(() => expect(runtime.input.view().titles.length).toBeGreaterThan(0));
 }
 
 describe('Solid input workbench', () => {
@@ -54,7 +54,7 @@ describe('Solid input workbench', () => {
 		await user.click(screen.getByRole('button', { name: 'Add audio files' }));
 		const row = await screen.findByRole('option', { name: 'Alpha' });
 		expect(within(row).getByText('705.6 kbps · 44.1 kHz · Mono · PCM S16LE')).toBeVisible();
-		expect(runtime.input.view().files).toHaveLength(1);
+		expect(runtime.input.view().titles).toHaveLength(1);
 		expect(screen.getByRole('button', { name: 'Group as one title' })).toBeDisabled();
 		expect(runtime.input.view().selectedIndices).toEqual([0]);
 	});
@@ -166,7 +166,7 @@ describe('Solid input workbench', () => {
 		const { runtime } = await start({ imported: ['grouping', 5] });
 		await importBooks(runtime, THREE_BOOKS);
 		engine.change((state) => {
-			const [anchor] = state.titles.files;
+			const [{ anchor }] = state.titles.titles;
 			anchor.status = 'failed';
 			anchor.error = 'Broken audio source';
 		});
@@ -181,7 +181,7 @@ describe('Solid input workbench', () => {
 		const { runtime } = await start({ imported: ['duplicates', 1] });
 		await importBooks(runtime, [ALPHA]);
 		engine.change((state) => {
-			const [done] = state.titles.files;
+			const [{ anchor: done }] = state.titles.titles;
 			done.status = 'removedFinished';
 			done.error = REMOVAL_NOTE;
 		});
@@ -206,7 +206,9 @@ describe('Solid input workbench', () => {
 		const { runtime } = await start({ imported: ['grouping', 5] });
 		await importBooks(runtime, THREE_BOOKS);
 		engine.change((state) => {
-			state.titles.companions = { 'title-2': ['Guide.pdf'] };
+			const [group] = state.titles.titles;
+			const later = group.sources.find((source) => source.file.inputId === 'title-2');
+			if (later) later.companions = ['Guide.pdf'];
 		});
 		await waitFor(() => {
 			const row = screen.getByRole('option', { name: 'Alpha' });
@@ -231,7 +233,7 @@ describe('Solid input workbench', () => {
 				intent.kind === 'applyDefaultAudio' ? engine.restore('grouping', 6) : undefined,
 		});
 		await importBooks(runtime, THREE_BOOKS);
-		const stack = () => runtime.input.view().files[0];
+		const stack = () => runtime.input.view().titles[0].anchor;
 		await waitFor(() => expect(runtime.encoding.plan(stack()).kind).toBe('choiceRequired'));
 		const indicator = screen.getByRole('button', {
 			name: 'Audio plan for Alpha',

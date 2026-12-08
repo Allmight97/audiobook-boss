@@ -507,7 +507,13 @@ fn session_input_ids(engine: &Engine) -> HashSet<String> {
     engine
         .session_snapshot()
         .titles
-        .map(|titles| titles.files.into_iter().map(|file| file.input_id).collect())
+        .map(|titles| {
+            titles
+                .titles
+                .into_iter()
+                .map(|title| title.anchor.input_id)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -517,10 +523,10 @@ fn files_added_since(engine: &Engine, known: &HashSet<String>) -> Vec<PathBuf> {
         .titles
         .map(|titles| {
             titles
-                .files
+                .titles
                 .into_iter()
-                .filter(|file| !known.contains(&file.input_id))
-                .map(|file| file.path)
+                .filter(|title| !known.contains(&title.anchor.input_id))
+                .map(|title| title.anchor.path)
                 .collect()
         })
         .unwrap_or_default()

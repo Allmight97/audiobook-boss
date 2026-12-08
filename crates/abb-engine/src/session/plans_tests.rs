@@ -106,18 +106,18 @@ fn kept_audio_is_estimated_from_source_sizes_and_encoded_audio_from_bitrate() {
     let encode = request(AudioIntent::Encode, cbr(64));
 
     assert_eq!(
-        estimate_size(&preserve, &TitlePlan::Pending, &sources, None),
+        estimate_size(&preserve, &TitlePlan::Pending, sources.iter(), None),
         Some(SizeEstimate::Bytes { bytes: 3_000 })
     );
     let expected_bytes = 150 * 64_000 / 8 * 103 / 100;
     assert_eq!(
-        estimate_size(&encode, &TitlePlan::Pending, &sources, Some(64)),
+        estimate_size(&encode, &TitlePlan::Pending, sources.iter(), Some(64)),
         Some(SizeEstimate::Bytes {
             bytes: expected_bytes
         })
     );
     assert_eq!(
-        estimate_size(&encode, &TitlePlan::Pending, &sources, None),
+        estimate_size(&encode, &TitlePlan::Pending, sources.iter(), None),
         Some(SizeEstimate::VariesWithAudio)
     );
 }
@@ -127,7 +127,7 @@ fn auto_waits_for_its_plan_and_a_missing_fact_means_no_estimate() {
     let sources = [source("one", 100.0, 1_000.0)];
     let auto = request(AudioIntent::Auto, cbr(64));
     assert_eq!(
-        estimate_size(&auto, &TitlePlan::Pending, &sources, Some(64)),
+        estimate_size(&auto, &TitlePlan::Pending, sources.iter(), Some(64)),
         None
     );
 
@@ -142,13 +142,16 @@ fn auto_waits_for_its_plan_and_a_missing_fact_means_no_estimate() {
         },
     };
     assert_eq!(
-        estimate_size(&auto, &kept, &sources, Some(64)),
+        estimate_size(&auto, &kept, sources.iter(), Some(64)),
         Some(SizeEstimate::Bytes { bytes: 1_000 })
     );
 
     let mut unknown = source("one", 100.0, 1_000.0);
     unknown.size = None;
-    assert_eq!(estimate_size(&auto, &kept, &[unknown], Some(64)), None);
+    assert_eq!(
+        estimate_size(&auto, &kept, [&unknown].into_iter(), Some(64)),
+        None
+    );
 }
 
 #[test]
@@ -258,7 +261,7 @@ fn an_invalid_source_has_no_size_estimate() {
         let estimate = estimate_size(
             &request(intent, cbr(64)),
             &TitlePlan::Pending,
-            std::slice::from_ref(&broken),
+            std::iter::once(&broken),
             Some(64),
         );
         assert_eq!(estimate, None, "{intent:?}");

@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use serde::Serialize;
 
 use abb_media_pipeline::audio::AudioFile;
@@ -35,7 +33,7 @@ impl PreviewLength {
 
 #[derive(Debug, Clone)]
 pub(super) struct ListTotals {
-    pub by_title: BTreeMap<String, TitleTotals>,
+    pub by_title: Vec<TitleTotals>,
     pub total_size_bytes: f64,
     pub preview_length: PreviewLength,
 }
@@ -46,18 +44,16 @@ fn accepted_chapter_count(file: &AudioFile) -> usize {
         .map_or(file.chapters.len(), |plan| plan.chapters.len())
 }
 
-pub(super) fn title_totals(
-    files: &[AudioFile],
-    title_sources: &BTreeMap<String, Vec<AudioFile>>,
-) -> ListTotals {
-    let mut by_title = BTreeMap::new();
+pub(super) fn list_totals<'a>(titles: impl IntoIterator<Item = Vec<&'a AudioFile>>) -> ListTotals {
+    let mut by_title = Vec::new();
     let mut total_size_bytes = 0.0;
     let mut preview_seconds = Vec::new();
-    for file in files {
-        let sources = title_sources
-            .get(&file.input_id)
-            .map_or(std::slice::from_ref(file), Vec::as_slice);
-        let valid: Vec<&AudioFile> = sources.iter().filter(|source| source.is_ready()).collect();
+    for sources in titles {
+        let valid: Vec<&AudioFile> = sources
+            .iter()
+            .copied()
+            .filter(|source| source.is_ready())
+            .collect();
         let size_of = |source: &AudioFile| source.size.unwrap_or(0.0);
         let joined_sources: Vec<_> = valid
             .iter()
@@ -75,17 +71,14 @@ pub(super) fn title_totals(
                 .collect();
             preview_seconds.push(title_seconds(&durations).round() as u32);
         }
-        by_title.insert(
-            file.input_id.clone(),
-            TitleTotals {
-                chapter_count: join_chapters(&joined_sources).count,
-                duration_seconds: sources
-                    .iter()
-                    .map(|source| source.duration.unwrap_or(0.0))
-                    .sum(),
-                size_bytes: sources.iter().map(size_of).sum(),
-            },
-        );
+        by_title.push(TitleTotals {
+            chapter_count: join_chapters(&joined_sources).count,
+            duration_seconds: sources
+                .iter()
+                .map(|source| source.duration.unwrap_or(0.0))
+                .sum(),
+            size_bytes: sources.iter().map(|source| size_of(source)).sum(),
+        });
     }
     ListTotals {
         by_title,

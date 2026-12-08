@@ -1,5 +1,6 @@
 use super::operations::{CancelTokens, Live, Operations};
 use crate::work_runtime::snapshot::new_processing_snapshot;
+use crate::work_runtime::state_tests::payload_titles;
 use crate::work_runtime::{OperationId, WorkOperationStatus};
 use crate::AppError;
 use abb_media_pipeline::processing::{
@@ -23,11 +24,10 @@ fn accepted() -> (Operations, OperationId) {
         id.clone(),
         1,
         "Two books".to_string(),
-        &[
+        &payload_titles(&[
             first().display().to_string(),
             second().display().to_string(),
-        ],
-        None,
+        ]),
     );
     operations.accept(
         snapshot,

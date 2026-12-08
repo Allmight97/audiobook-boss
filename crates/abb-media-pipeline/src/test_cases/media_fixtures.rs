@@ -112,16 +112,56 @@ pub(crate) async fn run_planned_title(
     Ok((destination, outcome))
 }
 
+pub(crate) fn payload_title<S: AsRef<Path>>(
+    anchor: impl AsRef<Path>,
+    sources: &[S],
+    request: crate::audio::TitleAudioRequest,
+) -> crate::processing::PayloadTitle {
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    crate::processing::PayloadTitle {
+        input_id: text(anchor.as_ref()),
+        anchor: text(anchor.as_ref()),
+        sources: sources
+            .iter()
+            .map(|path| crate::processing::TitleSource {
+                path: text(path.as_ref()),
+                input_id: text(path.as_ref()),
+                chapter_plan: None,
+                companions: Vec::new(),
+            })
+            .collect(),
+        audio_request: request,
+    }
+}
+
+pub(crate) fn single_title(
+    source: impl AsRef<Path>,
+    request: crate::audio::TitleAudioRequest,
+) -> crate::processing::PayloadTitle {
+    payload_title(&source, std::slice::from_ref(&source), request)
+}
+
+pub(crate) fn payload_of(
+    titles: Vec<crate::processing::PayloadTitle>,
+    output_dir: impl AsRef<Path>,
+) -> crate::processing::ProcessPayload {
+    crate::processing::ProcessPayload {
+        titles,
+        output_dir: output_dir.as_ref().to_string_lossy().into_owned(),
+        naming: Default::default(),
+        collision_policy: None,
+        preflight_signature: None,
+        aac_decoder: Some(crate::audio::AacDecoder::Auto),
+    }
+}
+
 pub(crate) fn single_title_payload(
     source: &Path,
     output_dir: &Path,
     request: crate::audio::TitleAudioRequest,
 ) -> crate::processing::ProcessPayload {
     fs::create_dir_all(output_dir).expect("output folder");
-    serde_json::from_value(serde_json::json!({
-        "inputFiles": [source], "audioRequests": [request], "outputDir": output_dir, "aacDecoder": "auto"
-    }))
-    .expect("single-title request")
+    payload_of(vec![single_title(source, request)], output_dir)
 }
 
 pub(crate) fn audio_packet_bytes(path: &Path) -> Vec<Vec<u8>> {

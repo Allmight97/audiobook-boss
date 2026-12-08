@@ -137,8 +137,9 @@ impl Desk {
             .session_snapshot()
             .titles
             .expect("titles")
-            .files
+            .titles
             .into_iter()
+            .map(|title| title.anchor)
             .map(|file| file.input_id)
             .collect()
     }

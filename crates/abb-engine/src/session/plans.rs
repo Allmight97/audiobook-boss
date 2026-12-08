@@ -33,9 +33,7 @@ pub enum SizeEstimate {
     VariesWithAudio,
 }
 
-pub(crate) fn chapter_plans_for(
-    sources: &[AudioFile],
-) -> Result<HashMap<String, ChapterPlan>, String> {
+pub(crate) fn review_cues(sources: &[AudioFile]) -> Result<(), String> {
     FileListInfo::check_cue_chapters(sources).map_err(|error| match error {
         abb_media_pipeline::errors::MediaError::InvalidInput(message) => message,
         other @ (abb_media_pipeline::errors::MediaError::FileValidation(_)
@@ -46,7 +44,13 @@ pub(crate) fn chapter_plans_for(
         | abb_media_pipeline::errors::MediaError::General(_)
         | abb_media_pipeline::errors::MediaError::ImageProcessing(_)
         | abb_media_pipeline::errors::MediaError::Cancellation(_)) => other.to_string(),
-    })?;
+    })
+}
+
+pub(crate) fn chapter_plans_for(
+    sources: &[AudioFile],
+) -> Result<HashMap<String, ChapterPlan>, String> {
+    review_cues(sources)?;
     Ok(sources
         .iter()
         .filter(|file| file.is_ready())
@@ -204,13 +208,14 @@ fn sum_known(values: impl Iterator<Item = Option<f64>>) -> Option<f64> {
     values.sum()
 }
 
-pub(crate) fn estimate_size(
+pub(crate) fn estimate_size<'a>(
     request: &TitleAudioRequest,
     plan: &TitlePlan,
-    sources: &[AudioFile],
+    sources: impl Iterator<Item = &'a AudioFile> + Clone,
     request_kbps: Option<u16>,
 ) -> Option<SizeEstimate> {
-    if sources.is_empty() || sources.iter().any(|source| !source.is_ready()) {
+    let mut sources = sources.peekable();
+    if sources.peek().is_none() || sources.clone().any(|source| !source.is_ready()) {
         return None;
     }
     let resolved = match plan {
@@ -223,12 +228,12 @@ pub(crate) fn estimate_size(
         AudioIntent::Auto => resolved?.handling.preserves(),
     };
     if preserve {
-        let bytes = sum_known(sources.iter().map(|source| source.size))?;
+        let bytes = sum_known(sources.map(|source| source.size))?;
         return Some(SizeEstimate::Bytes {
             bytes: bytes.round() as u64,
         });
     }
-    let duration = sum_known(sources.iter().map(|source| source.duration))?;
+    let duration = sum_known(sources.map(|source| source.duration))?;
     let kbps = match resolved.map(|plan| &plan.handling) {
         Some(AudioHandling::Encode { settings }) => {
             settings.bitrate_mode.fixed_kbps(settings.bitrate_kbps)

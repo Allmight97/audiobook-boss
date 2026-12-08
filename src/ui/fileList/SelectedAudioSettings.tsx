@@ -6,7 +6,7 @@ import './fileList.css';
 
 export function SelectedAudioSettings(): JSX.Element {
 	const runtime = useAppRuntime();
-	const selected = () => runtime.input.view().selectedTitles;
+	const selected = () => runtime.input.view().selectedTitles.map((title) => title.anchor);
 	const selectionKey = () => JSON.stringify(selected().map((file) => file.inputId));
 	const [openedFor, setOpenedFor] = createSignal<string | undefined>(undefined);
 	const [position, setPosition] = createSignal({ left: 12, top: 12 });

@@ -29,10 +29,35 @@ fn set_with(names: &[&str]) -> WorkingSet {
 }
 
 fn names(set: &WorkingSet) -> Vec<&str> {
-    set.files()
+    set.titles().iter().map(Title::id).collect()
+}
+
+fn anchors(set: &WorkingSet) -> Vec<&AudioFile> {
+    set.titles().iter().map(Title::anchor).collect()
+}
+
+fn audio_request<'a>(set: &'a WorkingSet, title_id: &str) -> Option<&'a TitleAudioRequest> {
+    set.title(title_id).map(Title::request)
+}
+
+fn choice_required(set: &WorkingSet) -> Vec<&str> {
+    set.titles()
         .iter()
-        .map(|file| file.input_id.as_str())
+        .filter(|title| title.choice_required())
+        .map(Title::id)
         .collect()
+}
+
+fn source_names(set: &WorkingSet, index: usize) -> Vec<&str> {
+    set.titles()[index]
+        .sources()
+        .iter()
+        .map(|source| source.file.input_id.as_str())
+        .collect()
+}
+
+fn has_grouped_titles(set: &WorkingSet) -> bool {
+    set.titles().iter().any(Title::is_grouped)
 }
 
 fn selected_names(set: &WorkingSet) -> Vec<&str> {
@@ -82,18 +107,18 @@ fn later_imports_append_only_unseen_files_and_report_duplicates() {
         "append keeps the selection"
     );
     assert_eq!(
-        set.audio_request("c.m4b").expect("request").intent,
+        audio_request(&set, "c.m4b").expect("request").intent,
         AudioIntent::Encode,
         "a new title takes the defaults current at its import"
     );
     assert_eq!(
-        set.audio_request("a.m4b").expect("request").intent,
+        audio_request(&set, "a.m4b").expect("request").intent,
         AudioIntent::Auto,
         "loaded titles keep their own request"
     );
 
     set.append_analyzed(vec![file("a.m4b")], &request(AudioIntent::Auto));
-    assert_eq!(set.titles(0).notice, Some(InputNotice::DuplicatesOnly));
+    assert_eq!(set.snapshot(0).notice, Some(InputNotice::DuplicatesOnly));
     assert_eq!(names(&set), ["a.m4b", "b.m4b", "c.m4b"]);
 }
 
@@ -162,8 +187,8 @@ fn reordering_and_sorting_keep_the_selected_titles_selected() {
     set.toggle_sort();
     assert_eq!(names(&set), ["part 1.m4b", "Part 2.m4b", "Part 10.m4b"]);
     assert_eq!(selected_names(&set), ["Part 2.m4b"]);
-    assert_eq!(set.titles(0).sort_direction, SortDirection::Ascending);
-    assert!(set.titles(0).order_differs_from_import);
+    assert_eq!(set.snapshot(0).sort_direction, SortDirection::Ascending);
+    assert!(set.snapshot(0).order_differs_from_import);
 
     set.toggle_sort();
     assert_eq!(names(&set), ["Part 10.m4b", "Part 2.m4b", "part 1.m4b"]);
@@ -173,7 +198,7 @@ fn reordering_and_sorting_keep_the_selected_titles_selected() {
     assert_eq!(names(&set), ["Part 2.m4b", "Part 10.m4b", "part 1.m4b"]);
     assert_eq!(selected_names(&set), ["Part 2.m4b"]);
     assert_eq!(
-        set.titles(0).sort_direction,
+        set.snapshot(0).sort_direction,
         SortDirection::None,
         "a manual reorder clears the sort claim"
     );
@@ -185,7 +210,7 @@ fn reordering_and_sorting_keep_the_selected_titles_selected() {
     set.restore_import_order();
     assert_eq!(names(&set), ["Part 10.m4b", "Part 2.m4b", "part 1.m4b"]);
     assert_eq!(selected_names(&set), ["Part 2.m4b"]);
-    assert!(!set.titles(0).order_differs_from_import);
+    assert!(!set.snapshot(0).order_differs_from_import);
 }
 
 #[test]
@@ -206,7 +231,7 @@ fn a_locked_order_blocks_every_mutation() {
 
     assert_eq!(names(&set), ["a", "b", "c"]);
     assert_eq!(
-        set.audio_request("a").expect("request").intent,
+        audio_request(&set, "a").expect("request").intent,
         AudioIntent::Auto
     );
 }
@@ -218,18 +243,18 @@ fn audio_choices_follow_title_identity_through_reorder_and_end_with_removal() {
     set.reorder_files(1, 0);
     set.toggle_sort();
     assert_eq!(
-        set.audio_request("b").expect("request").intent,
+        audio_request(&set, "b").expect("request").intent,
         AudioIntent::Preserve
     );
 
     let index = set.index_of("b").expect("b is loaded");
     let removed = set.remove_file(index);
     assert_eq!(removed.len(), 1);
-    assert!(set.audio_request("b").is_none());
+    assert!(audio_request(&set, "b").is_none());
 
     set.set_audio_request("b", request(AudioIntent::Encode));
     assert!(
-        set.audio_request("b").is_none(),
+        audio_request(&set, "b").is_none(),
         "a removed title cannot receive a choice"
     );
 }
@@ -243,21 +268,15 @@ fn grouping_keeps_the_first_title_as_anchor_and_splitting_restores_the_sources()
 
     assert_eq!(names(&set), ["a", "b"]);
     assert_eq!(selected_names(&set), ["a"]);
-    let anchor = set.files()[0].clone();
-    let sources: Vec<&str> = set
-        .sources_for(&anchor)
-        .iter()
-        .map(|source| source.input_id.as_str())
-        .collect();
-    assert_eq!(sources, ["a", "c"]);
+    assert_eq!(source_names(&set, 0), ["a", "c"]);
 
     set.reorder_sources("a", 0, 1);
     assert_eq!(names(&set), ["a", "b"], "a source reorder keeps the anchor");
-    assert_eq!(set.sources_for(&anchor)[0].input_id, "c");
+    assert_eq!(source_names(&set, 0)[0], "c");
 
     set.append_analyzed(vec![file("c")], &request(AudioIntent::Auto));
     assert_eq!(
-        set.titles(0).notice,
+        set.snapshot(0).notice,
         Some(InputNotice::DuplicatesOnly),
         "a source hidden inside a group is not imported again"
     );
@@ -265,7 +284,7 @@ fn grouping_keeps_the_first_title_as_anchor_and_splitting_restores_the_sources()
     assert!(set.ungroup("a"));
     assert_eq!(names(&set), ["c", "a", "b"]);
     assert_eq!(selected_names(&set), ["c", "a"]);
-    assert!(set.titles(0).title_sources_by_identity.is_empty());
+    assert!(!has_grouped_titles(&set));
 }
 
 #[test]
@@ -274,15 +293,31 @@ fn grouping_titles_with_different_audio_choices_requires_an_explicit_choice() {
     set.set_audio_request("b", request(AudioIntent::Preserve));
     set.select_all();
     assert!(set.group_selected());
-    assert_eq!(set.audio_choice_required(), ["a"]);
+    assert_eq!(choice_required(&set), ["a"]);
 
     set.set_audio_request("a", request(AudioIntent::Encode));
-    assert!(set.audio_choice_required().is_empty());
+    assert!(choice_required(&set).is_empty());
 
     let mut same = set_with(&["a", "b"]);
     same.select_all();
     assert!(same.group_selected());
-    assert!(same.audio_choice_required().is_empty());
+    assert!(choice_required(&same).is_empty());
+}
+
+#[test]
+fn ungrouping_returns_each_source_its_own_audio_choice_and_the_anchor_the_group_choice() {
+    let mut set = set_with(&["a", "b"]);
+    set.set_audio_request("b", request(AudioIntent::Preserve));
+    set.select_all();
+    assert!(set.group_selected());
+    set.set_audio_request("a", request(AudioIntent::Encode));
+
+    assert!(set.ungroup("a"));
+
+    let intent = |set: &WorkingSet, id: &str| audio_request(set, id).expect("listed").intent;
+    assert_eq!(intent(&set, "a"), AudioIntent::Encode);
+    assert_eq!(intent(&set, "b"), AudioIntent::Preserve);
+    assert!(choice_required(&set).is_empty());
 }
 
 #[test]
@@ -295,7 +330,7 @@ fn removing_a_grouped_title_removes_every_source() {
     let removed = set.remove_file(0);
     assert_eq!(removed.len(), 2);
     assert_eq!(names(&set), ["c"]);
-    assert!(set.titles(0).title_sources_by_identity.is_empty());
+    assert!(!has_grouped_titles(&set));
     assert_eq!(set.source_paths().len(), 1);
 }
 
@@ -330,7 +365,7 @@ fn a_cue_choice_confirms_or_ignores_without_touching_other_sources() {
         &request(AudioIntent::Auto),
     );
 
-    let cue = |set: &WorkingSet| set.files()[0].cue_source.clone().expect("cue source");
+    let cue = |set: &WorkingSet| anchors(set)[0].cue_source.clone().expect("cue source");
     assert_eq!(
         cue(&set).actions,
         [CueChoice::ConfirmHundredths, CueChoice::Ignore]
@@ -346,10 +381,10 @@ fn a_cue_choice_confirms_or_ignores_without_touching_other_sources() {
     set.choose_cue("cue.mp3", CueChoice::Ignore);
     assert_eq!(cue(&set).status, CueStatus::Ignored);
     assert!(cue(&set).actions.is_empty());
-    let plan = set.files()[0].chapter_plan.clone().expect("chapter plan");
+    let plan = anchors(&set)[0].chapter_plan.clone().expect("chapter plan");
     assert!(!plan.from_cue);
     assert_eq!(plan.chapters, embedded);
-    assert!(set.files()[1].cue_source.is_none());
+    assert!(anchors(&set)[1].cue_source.is_none());
 }
 
 #[derive(Debug, Clone)]
@@ -390,7 +425,7 @@ fn step() -> impl Strategy<Value = Step> {
 }
 
 fn id_at(set: &WorkingSet, index: usize) -> Option<String> {
-    set.files().get(index).map(|f| f.input_id.clone())
+    set.titles().get(index).map(|title| title.id().to_string())
 }
 
 fn anchor_id(set: &WorkingSet) -> Option<String> {
@@ -460,9 +495,9 @@ proptest! {
                 Step::Import(_) | Step::Select(..) | Step::SelectAll | Step::ClearSelection | Step::Group | Step::Ungroup(_) | Step::ReorderSources(..) | Step::Lock(_) | Step::ClearAll => false,
             };
             apply(&mut set, step);
-            let snapshot = set.titles(0);
+            let snapshot = set.snapshot(0);
             let selection = set.selection(0);
-            let count = snapshot.files.len();
+            let count = snapshot.titles.len();
 
             let mut sorted = selection.selected_indices.clone();
             sorted.sort_unstable();
@@ -488,24 +523,20 @@ proptest! {
             }
 
             let mut paths = Vec::new();
-            for file in &snapshot.files {
-                for source in set.sources_for(file) {
-                    paths.push(source.path.clone());
+            for title in &snapshot.titles {
+                for source in &title.sources {
+                    paths.push(source.file.path.clone());
                 }
             }
             let unique: HashSet<_> = paths.iter().cloned().collect();
             prop_assert_eq!(unique.len(), paths.len());
 
-            for file in &snapshot.files {
-                prop_assert!(set.audio_request(&file.input_id).is_some());
-                if let Some(sources) = snapshot.title_sources_by_identity.get(&file.input_id) {
-                    prop_assert!(sources.len() >= 2);
-                    prop_assert!(sources.iter().any(|source| source.input_id == file.input_id));
-                }
+            for title in &snapshot.titles {
+                prop_assert!(title.sources.iter().any(|source| source.file.input_id == title.anchor.input_id));
             }
-            let ids: HashSet<&str> = snapshot.files.iter().map(|f| f.input_id.as_str()).collect();
-            prop_assert!(snapshot.title_sources_by_identity.keys().all(|id| ids.contains(id.as_str())));
-            prop_assert!(set.audio_choice_required().iter().all(|id| ids.contains(id.as_str())));
+            for title in set.titles() {
+                prop_assert!(title.is_grouped() || !title.choice_required());
+            }
         }
     }
 }
@@ -527,7 +558,7 @@ fn a_tag_write_moves_a_chapter_plan_only_when_the_file_was_as_inspected() {
         &request(AudioIntent::Auto),
     );
     let fingerprint = |set: &WorkingSet, name: &str| {
-        set.files()
+        anchors(set)
             .iter()
             .find(|file| file.input_id == name)
             .and_then(|file| file.chapter_plan.as_ref())
@@ -568,17 +599,20 @@ fn a_removed_download_stays_as_finished_history_and_leaves_other_rows_alone() {
 
     set.sources_removed(&[PathBuf::from("/books/c"), PathBuf::from("/books/b")]);
 
-    let snapshot = set.titles(0);
+    let snapshot = set.snapshot(0);
     let removed = |file: &AudioFile| (file.status, file.error.is_some());
     assert_eq!(
-        removed(&snapshot.files[1]),
+        removed(&snapshot.titles[1].anchor),
         (TitleStatus::RemovedFinished, true)
     );
-    let sources = &snapshot.title_sources_by_identity["a"];
-    assert_eq!(removed(&sources[0]), (TitleStatus::Ready, false));
-    assert_eq!(removed(&sources[1]), (TitleStatus::RemovedFinished, true));
+    let sources = &snapshot.titles[0].sources;
+    assert_eq!(removed(&sources[0].file), (TitleStatus::Ready, false));
     assert_eq!(
-        sources[1].error.as_deref(),
+        removed(&sources[1].file),
+        (TitleStatus::RemovedFinished, true)
+    );
+    assert_eq!(
+        sources[1].file.error.as_deref(),
         Some("Exported. Its download was removed to save space; acquire it again to export it again.")
     );
 }
@@ -602,11 +636,7 @@ fn a_saved_title_and_author_rename_the_listed_source_and_clearing_returns_the_fi
     );
 
     let listed = |set: &WorkingSet, name: &str| {
-        let file = set
-            .files()
-            .iter()
-            .find(|file| file.input_id == name)
-            .expect("listed");
+        let file = set.title(name).expect("listed").anchor();
         (file.label.clone(), file.artist.clone())
     };
     assert_eq!(

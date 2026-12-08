@@ -96,8 +96,7 @@ impl Preview {
             id.clone(),
             0,
             draft.title.clone(),
-            &draft.payload.input_files,
-            draft.payload.input_ids.as_deref(),
+            &draft.payload.titles,
         ));
     }
 

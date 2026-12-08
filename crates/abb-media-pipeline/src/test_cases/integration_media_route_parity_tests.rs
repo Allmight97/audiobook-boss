@@ -1,7 +1,7 @@
 use super::media_fixtures::chapters_of;
 use super::media_fixtures::{
-    audio_packet_bytes, duration_ms, picture_codecs, picture_payloads, preflight_payload,
-    run_planned_title, single_title_payload,
+    audio_packet_bytes, duration_ms, payload_of, payload_title, picture_codecs, picture_payloads,
+    preflight_payload, run_planned_title, single_title_payload,
 };
 use super::support::encoders::{native_encoder_settings, opus_encoder_settings};
 use crate::audio::{
@@ -238,13 +238,10 @@ fn route_payload(route: &Route, output_dir: &Path) -> crate::processing::Process
         return single_title_payload(only, output_dir, request);
     }
     fs::create_dir_all(output_dir).expect("output folder");
-    let anchor = &route.sources[0];
-    serde_json::from_value(serde_json::json!({
-        "inputFiles": [anchor],
-        "titleSources": {anchor.to_str().expect("utf8 path"): route.sources.iter().map(|path| serde_json::json!({"path": path})).collect::<Vec<_>>()},
-        "audioRequests": [request], "outputDir": output_dir, "aacDecoder": "auto"
-    }))
-    .expect("grouped title request")
+    payload_of(
+        vec![payload_title(&route.sources[0], &route.sources, request)],
+        output_dir,
+    )
 }
 
 fn assert_planned_tags(route: &Route, output: &Path) {
@@ -532,17 +529,12 @@ async fn a_preserved_merge_follows_the_users_order_and_takes_the_chosen_cover() 
         let title_sources = |order: &[&PathBuf]| -> crate::processing::ProcessPayload {
             let output_dir = tmp.path().join(format!("out-{name}"));
             fs::create_dir_all(&output_dir).expect("output folder");
-            serde_json::from_value(serde_json::json!({
-                "inputFiles": [&anchor],
-                "titleSources": {anchor.to_str().expect("utf8 path"): order.iter().map(|path| serde_json::json!({"path": path})).collect::<Vec<_>>()},
-                "audioRequests": [TitleAudioRequest {
-                    output: output.clone(),
-                    intent,
-                    sample_rate: SampleRateConfig::Auto,
-                }],
-                "outputDir": output_dir, "aacDecoder": "auto"
-            }))
-            .expect("grouped title request")
+            let request = TitleAudioRequest {
+                output: output.clone(),
+                intent,
+                sample_rate: SampleRateConfig::Auto,
+            };
+            payload_of(vec![payload_title(&anchor, order, request)], &output_dir)
         };
         let payload = title_sources(&[&sources[1], &sources[0]]);
         let natural = title_sources(&[&sources[0], &sources[1]]);

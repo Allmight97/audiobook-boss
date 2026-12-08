@@ -17,8 +17,9 @@ fn id_of(desk: &Desk, name: &str) -> String {
         .session_snapshot()
         .titles
         .expect("titles")
-        .files
+        .titles
         .into_iter()
+        .map(|title| title.anchor)
         .find(|file| file.path.file_name().is_some_and(|found| found == name))
         .unwrap_or_else(|| panic!("{name} is listed"))
         .input_id
@@ -36,7 +37,11 @@ async fn only(desk: &Desk, name: &str) {
 
 fn listed_cover(desk: &Desk) -> Option<String> {
     let titles = desk.engine.session_snapshot().titles.expect("titles");
-    titles.files.into_iter().next().and_then(|file| file.cover)
+    titles
+        .titles
+        .into_iter()
+        .next()
+        .and_then(|title| title.anchor.cover)
 }
 
 fn tags(path: &Path) -> AudiobookMetadata {
@@ -129,8 +134,9 @@ async fn a_save_changes_the_title_and_author_the_list_shows() {
             .session_snapshot()
             .titles
             .expect("titles")
-            .files
-            .remove(0);
+            .titles
+            .remove(0)
+            .anchor;
         (file.label, file.artist)
     };
     assert_eq!(
@@ -188,7 +194,7 @@ async fn a_save_lists_the_new_file_size_and_keeps_the_resolved_plan() {
     let saved = fs::metadata(&book).expect("source").len();
     assert_ne!(saved, imported);
     let titles = desk.engine.session_snapshot().titles.expect("titles");
-    assert_eq!(titles.files[0].size, Some(saved as f64));
+    assert_eq!(titles.titles[0].anchor.size, Some(saved as f64));
     assert_eq!(titles.total_size_bytes, saved as f64);
     assert!(matches!(desk.plan(), TitlePlan::Resolved { .. }));
 }

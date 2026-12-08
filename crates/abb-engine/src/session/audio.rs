@@ -6,8 +6,7 @@ use super::audio_choice::{AudioChoice, AudioChoiceFacts, AudioEdit, EditResult, 
 use super::plans::{SizeEstimate, TitlePlan};
 use crate::app_settings::EncoderDefaults;
 use abb_media_pipeline::audio::{
-    AudioPlanField, AudiobookFormat, ChannelConfig, EncoderSettingsCapabilities, SampleRateConfig,
-    TitleAudioRequest,
+    AudioPlanField, ChannelConfig, EncoderSettingsCapabilities, SampleRateConfig, TitleAudioRequest,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
@@ -285,10 +284,6 @@ impl AudioDefaults {
 
     pub(crate) fn request(&self) -> TitleAudioRequest {
         self.choice.request(self.caps.as_ref())
-    }
-
-    pub(crate) fn format(&self) -> AudiobookFormat {
-        self.choice.format
     }
 
     pub(crate) fn edit(&mut self, edit: AudioEdit) -> Option<EncoderDefaults> {

@@ -15,7 +15,6 @@ mod run_job;
 mod run_options;
 mod run_validation;
 
-pub(crate) use run_job::supplemental_assets_for_input;
 pub use run_options::{ExportPlan, ExportTitle, InspectedRun, PreviewPlan, ProcessingRun, RunMode};
 use run_validation::inspect_and_validate_external_processing_contract;
 
@@ -126,10 +125,10 @@ pub fn preflight_title_outputs(
                 sources: crate::audio::passthrough_sources_from_audio_files(&sources),
                 base: job.source_metadata.clone(),
                 accepted: metadata
-                    .and_then(|map| map.get(&payload.input_files[job.input_index]))
+                    .and_then(|map| map.get(&payload.titles[job.input_index].anchor))
                     .cloned(),
                 output_dir: PathBuf::from(&payload.output_dir),
-                naming: payload.output_naming.clone().unwrap_or_default(),
+                naming: payload.naming.clone(),
                 extension: job.audio_plan.format.extension().to_string(),
                 requested: job.output.requested_path.clone(),
             })

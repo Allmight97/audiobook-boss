@@ -107,7 +107,7 @@ impl Session {
         let staged = &self.inner.deps.temporary_root;
         let is_temporary = |path: &Path| path.starts_with(staged);
         let plan = self.transition(|state| {
-            if state.working_set.files().is_empty() {
+            if state.working_set.titles().is_empty() {
                 return None;
             }
             let in_use = self.inner.deps.work.sources_in_use();

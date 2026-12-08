@@ -43,7 +43,13 @@ async fn two_titles(desk: &Desk, seconds: f64) -> (PathBuf, PathBuf) {
         ],
     })
     .await;
-    let beta_id = desk.engine.session_snapshot().titles.expect("titles").files[1]
+    let beta_id = desk
+        .engine
+        .session_snapshot()
+        .titles
+        .expect("titles")
+        .titles[1]
+        .anchor
         .input_id
         .clone();
     desk.send(SessionIntent::SelectFile {

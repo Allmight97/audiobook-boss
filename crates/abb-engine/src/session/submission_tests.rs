@@ -20,14 +20,40 @@ fn request() -> TitleAudioRequest {
     crate::test_cases::support::audio::default_m4b(AudioIntent::Auto)
 }
 
-fn title<'a>(anchor: &'a AudioFile, sources: &'a [AudioFile]) -> SubmittedTitle<'a> {
-    SubmittedTitle {
-        anchor,
-        sources,
-        request: request(),
-        choice_required: false,
-        has_title: true,
-    }
+fn title(anchor: &AudioFile, sources: &[AudioFile]) -> Title {
+    let at = sources
+        .iter()
+        .position(|source| source.input_id == anchor.input_id)
+        .expect("the anchor is among its sources");
+    let mut ordered = vec![Title::new(anchor.clone(), request())];
+    ordered.extend(
+        sources
+            .iter()
+            .filter(|source| source.input_id != anchor.input_id)
+            .map(|source| Title::new(source.clone(), request())),
+    );
+    let mut title = Title::joined(ordered).expect("a title");
+    title.reorder(0, at);
+    title
+}
+
+fn submitted(titles: &[Title]) -> Vec<SubmittedTitle<'_>> {
+    titles
+        .iter()
+        .map(|title| SubmittedTitle {
+            title,
+            request: request(),
+            has_title: true,
+        })
+        .collect()
+}
+
+fn anchors(payload: &ProcessPayload) -> Vec<&str> {
+    payload
+        .titles
+        .iter()
+        .map(|title| title.anchor.as_str())
+        .collect()
 }
 
 fn inputs() -> DraftInputs {
@@ -38,7 +64,6 @@ fn inputs() -> DraftInputs {
             include_year: false,
             custom_template: None,
         },
-        supplemental_assets: None,
         preview: false,
     }
 }
@@ -58,13 +83,17 @@ fn invalid_standalone_titles_are_left_out_and_the_rest_are_sent_in_order() {
         title(&beta, std::slice::from_ref(&beta)),
     ];
 
-    let draft = build_draft(&titles, inputs(), no_edits, title_label).expect("draft");
+    let draft = build_draft(&submitted(&titles), inputs(), no_edits, title_label).expect("draft");
 
     assert_eq!(
-        draft.payload.input_files,
+        anchors(&draft.payload),
         ["/books/alpha.m4b", "/books/beta.m4b"]
     );
-    assert_eq!(draft.payload.audio_requests.len(), 2);
+    assert!(draft
+        .payload
+        .titles
+        .iter()
+        .all(|title| title.audio_request == request()));
     assert_eq!(draft.title, "alpha.m4b + 1 more");
     assert_eq!(draft.sources.len(), 2);
     assert_eq!(draft.left_out, 1);
@@ -77,10 +106,11 @@ fn a_grouped_title_sends_its_ordered_sources_and_refuses_an_invalid_one() {
     let sources = [second.clone(), first.clone()];
     let titles = [title(&first, &sources)];
 
-    let draft = build_draft(&titles, inputs(), no_edits, title_label).expect("draft");
-    let grouped = &draft.payload.title_sources.as_ref().expect("sources")["/books/part1.m4b"];
+    let draft = build_draft(&submitted(&titles), inputs(), no_edits, title_label).expect("draft");
+    assert_eq!(anchors(&draft.payload), ["/books/part1.m4b"]);
     assert_eq!(
-        grouped
+        draft.payload.titles[0]
+            .sources
             .iter()
             .map(|source| source.path.as_str())
             .collect::<Vec<_>>(),
@@ -88,17 +118,22 @@ fn a_grouped_title_sends_its_ordered_sources_and_refuses_an_invalid_one() {
     );
 
     let broken = [first.clone(), file("broken", false)];
-    let refused = build_draft(&[title(&first, &broken)], inputs(), no_edits, title_label);
+    let refused = build_draft(
+        &submitted(&[title(&first, &broken)]),
+        inputs(),
+        no_edits,
+        title_label,
+    );
     assert_eq!(refused.err(), Some(SubmitRefusal::InvalidSource));
 
     let anchor = file("broken", false);
     let led_by_broken = [anchor.clone(), first.clone()];
     let other = file("other", true);
     let refused = build_draft(
-        &[
+        &submitted(&[
             title(&anchor, &led_by_broken),
             title(&other, std::slice::from_ref(&other)),
-        ],
+        ]),
         inputs(),
         no_edits,
         title_label,
@@ -110,15 +145,21 @@ fn a_grouped_title_sends_its_ordered_sources_and_refuses_an_invalid_one() {
 fn a_submission_refuses_what_it_cannot_send() {
     let alpha = file("alpha", true);
     let one = [alpha.clone()];
-    let mut choosing = title(&alpha, &one);
-    choosing.choice_required = true;
+    let mut preserve = request();
+    preserve.intent = AudioIntent::Preserve;
+    let choosing = Title::joined(vec![
+        Title::new(alpha.clone(), request()),
+        Title::new(file("alpha2", true), preserve),
+    ])
+    .expect("a group");
+    assert!(choosing.choice_required());
     assert_eq!(
-        build_draft(&[choosing], inputs(), no_edits, title_label).err(),
+        build_draft(&submitted(&[choosing]), inputs(), no_edits, title_label).err(),
         Some(SubmitRefusal::AudioChoiceRequired)
     );
     assert_eq!(
         build_draft(
-            &[title(&alpha, &one)],
+            &submitted(&[title(&alpha, &one)]),
             DraftInputs {
                 output_directory: None,
                 ..inputs()
@@ -130,13 +171,13 @@ fn a_submission_refuses_what_it_cannot_send() {
         Some(SubmitRefusal::NoOutputDirectory)
     );
     assert_eq!(
-        build_draft(&[], inputs(), no_edits, title_label).err(),
+        build_draft(&submitted(&[]), inputs(), no_edits, title_label).err(),
         Some(SubmitRefusal::NoTitles)
     );
     let broken = file("broken", false);
     assert_eq!(
         build_draft(
-            &[title(&broken, std::slice::from_ref(&broken))],
+            &submitted(&[title(&broken, std::slice::from_ref(&broken))]),
             inputs(),
             no_edits,
             title_label
@@ -152,7 +193,7 @@ fn a_submission_refuses_what_it_cannot_send() {
         String::new(),
     ));
     let refused = build_draft(
-        &[title(&cue, std::slice::from_ref(&cue))],
+        &submitted(&[title(&cue, std::slice::from_ref(&cue))]),
         inputs(),
         no_edits,
         title_label,
@@ -185,14 +226,27 @@ fn the_operation_is_named_after_the_edited_title_and_carries_pending_edits() {
             .collect()
     };
 
-    let draft = build_draft(&[title(&alpha, &one)], inputs(), edits, title_label).expect("draft");
+    let draft = build_draft(
+        &submitted(&[title(&alpha, &one)]),
+        inputs(),
+        edits,
+        title_label,
+    )
+    .expect("draft");
 
     assert_eq!(draft.title, "Dune");
     assert!(draft
         .metadata
         .expect("edits")
         .contains_key("/books/alpha.m4b"));
-    assert_eq!(draft.payload.chapter_plans.expect("plans").len(), 1);
+    assert_eq!(
+        draft.payload.titles[0]
+            .sources
+            .iter()
+            .filter(|source| source.chapter_plan.is_some())
+            .count(),
+        1
+    );
     assert_eq!(title_label(&alpha), "Tagged");
 }
 
@@ -211,10 +265,10 @@ fn a_finished_grouped_title_is_left_out_of_both_start_and_preview() {
 
     for preview in [false, true] {
         let draft = build_draft(
-            &[
+            &submitted(&[
                 title(&part1, &finished),
                 title(&next, std::slice::from_ref(&next)),
-            ],
+            ]),
             DraftInputs {
                 preview,
                 ..inputs()
@@ -224,7 +278,7 @@ fn a_finished_grouped_title_is_left_out_of_both_start_and_preview() {
         )
         .expect("draft");
 
-        assert_eq!(draft.payload.input_files, ["/books/next.m4b"]);
+        assert_eq!(anchors(&draft.payload), ["/books/next.m4b"]);
         assert_eq!(draft.sources, std::slice::from_ref(&next.path));
         assert_eq!(draft.left_out, 1);
     }
@@ -238,10 +292,10 @@ fn a_group_with_one_removed_and_one_failed_source_still_refuses() {
     let next = file("next", true);
 
     let refusal = build_draft(
-        &[
+        &submitted(&[
             title(&part1, &mixed),
             title(&next, std::slice::from_ref(&next)),
-        ],
+        ]),
         inputs(),
         no_edits,
         title_label,
@@ -259,17 +313,17 @@ fn a_group_with_one_removed_and_one_valid_source_is_history() {
     let next = file("next", true);
 
     let draft = build_draft(
-        &[
+        &submitted(&[
             title(&part1, &mixed),
             title(&next, std::slice::from_ref(&next)),
-        ],
+        ]),
         inputs(),
         no_edits,
         title_label,
     )
     .expect("draft");
 
-    assert_eq!(draft.payload.input_files, ["/books/next.m4b"]);
+    assert_eq!(anchors(&draft.payload), ["/books/next.m4b"]);
     assert_eq!(draft.left_out, 1);
 }
 
@@ -279,7 +333,13 @@ fn only_finished_titles_leave_nothing_to_submit() {
     let finished = [part1.clone(), removed("part2")];
 
     assert_eq!(
-        build_draft(&[title(&part1, &finished)], inputs(), no_edits, title_label).err(),
+        build_draft(
+            &submitted(&[title(&part1, &finished)]),
+            inputs(),
+            no_edits,
+            title_label
+        )
+        .err(),
         Some(SubmitRefusal::NoValidTitles)
     );
 }
@@ -292,10 +352,10 @@ fn a_group_with_a_failed_source_that_was_not_removed_still_refuses() {
     let next = file("next", true);
 
     let refused = build_draft(
-        &[
+        &submitted(&[
             title(&part1, &broken),
             title(&next, std::slice::from_ref(&next)),
-        ],
+        ]),
         inputs(),
         no_edits,
         title_label,

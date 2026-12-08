@@ -209,7 +209,6 @@ impl SessionState {
             };
         }
         self.working_set.sources_removed(&paths);
-        self.companions.remove_paths(&paths);
         self.staged.removed(job_id);
         FinishedRemoval {
             reads: self.rebind(),

@@ -31,8 +31,9 @@ fn grouped_surround_sources_publish_downmix_warning_only_for_explicit_channels()
         .edit_title(
             state
                 .working_set
-                .audio_request("first")
-                .expect("group audio"),
+                .title("first")
+                .expect("group audio")
+                .request(),
             AudioEdit::Channels(abb_media_pipeline::audio::ChannelConfig::Stereo),
         )
         .expect("accepted channel choice");

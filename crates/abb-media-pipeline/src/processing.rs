@@ -14,7 +14,7 @@ pub use abb_processing_core::{
 pub use job_registry::MaxConcurrentJobsCapabilities;
 pub use title_output::{OutputUpdate, OutputUpdateStatus};
 pub use types::{
-    ProcessCommandResult, ProcessPayload, ProcessResultEntry, ProcessResultStatus,
+    PayloadTitle, ProcessCommandResult, ProcessPayload, ProcessResultEntry, ProcessResultStatus,
     ProcessingPreflightPlan, TitleSource,
 };
 

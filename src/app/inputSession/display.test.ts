@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { AudioFile, TitleSnapshot, TitleTotals } from '../../lib/generated/tauri';
 import { audioFile } from '../../test/fixtures/fakeEngine';
 import { cueNotice } from './cueNotice';
 import { formatFileDetails, titleDetails } from './display';
@@ -48,17 +49,26 @@ describe('file details', () => {
 });
 
 describe('title details', () => {
-	const totals = {
+	const totals: TitleTotals = {
 		chapterCount: 3,
 		durationSeconds: 7200,
 		sizeBytes: 4096,
 	};
+	const title = (anchor: AudioFile, files: AudioFile[], withTotals = totals): TitleSnapshot => ({
+		anchor,
+		sources: files.map((file) => ({ file, companions: [] })),
+		totals: withTotals,
+	});
+	const group = (anchor: AudioFile, withTotals = totals) =>
+		title(anchor, [anchor, audioFile('/books/z.m4b', { status: 'ready' })], withTotals);
 
 	it('combines a ready group from the engine totals', () => {
 		const anchor = audioFile('/books/a.m4b', { status: 'ready', artist: 'Author', format: 'M4B' });
 
-		expect(titleDetails(anchor, true, totals)).toBe('Author • 2:00:00 • 4.0 KB • M4B • 3 chapters');
-		expect(titleDetails(anchor, true, undefined)).toBe('Author • --- • --- • M4B');
+		expect(titleDetails(group(anchor))).toBe('Author • 2:00:00 • 4.0 KB • M4B • 3 chapters');
+		expect(
+			titleDetails(group(anchor, { chapterCount: 0, durationSeconds: null, sizeBytes: null })),
+		).toBe('Author • --- • --- • M4B');
 	});
 
 	it('shows the engine text of a group that is not ready', () => {
@@ -68,8 +78,8 @@ describe('title details', () => {
 		});
 		const removed = audioFile('/books/b.m4b', { status: 'removedFinished', error: REMOVED });
 
-		expect(titleDetails(failed, true, totals)).toBe('Error: Broken audio source');
-		expect(titleDetails(removed, true, totals)).toBe(REMOVED);
+		expect(titleDetails(group(failed))).toBe('Error: Broken audio source');
+		expect(titleDetails(group(removed))).toBe(REMOVED);
 	});
 
 	it('shows a single title by its own file', () => {
@@ -80,7 +90,7 @@ describe('title details', () => {
 			format: 'M4B',
 		});
 
-		expect(titleDetails(file, false, totals)).toBe('1:00 • 1.0 KB • M4B');
+		expect(titleDetails(title(file, [file]))).toBe('1:00 • 1.0 KB • M4B');
 	});
 });
 
