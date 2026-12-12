@@ -26,13 +26,14 @@ struct EncodingRunDiagnostics {
 
 pub(super) fn encode(
     context: &ProcessingContext,
-    settings: &EncoderSettings,
+    target: &super::ResolvedEncode,
     workspace: &Workspace,
     files: &[AudioFile],
     total_duration: f64,
     metadata: Option<&AudiobookMetadata>,
     passthrough: Option<&PassthroughMetadata>,
 ) -> Result<PathBuf> {
+    let settings = &target.settings;
     let temp_output = workspace
         .dir()
         .join(TEMP_MERGED_FILENAME)
@@ -57,6 +58,7 @@ pub(super) fn encode(
             &temp_output,
             settings,
             context.sample_rate,
+            target.channels,
             metadata,
             passthrough,
         )

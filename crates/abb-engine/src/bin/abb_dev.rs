@@ -277,12 +277,12 @@ async fn shut_down(engine: &Engine) {
     }
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "the dev tool reports any other outcome as unexpected"
-)]
 async fn send(engine: &Engine, intent: SessionIntent) -> Result<(), String> {
     let description = format!("{intent:?}");
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "the dev tool reports any other outcome as unexpected"
+    )]
     match engine.session_dispatch(intent).await.outcome {
         SessionOutcome::Applied => Ok(()),
         outcome => Err(format!("{description} was not applied: {outcome:?}")),
@@ -543,15 +543,15 @@ fn child_word(status: &ChildJobStatus) -> String {
     }
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "the dev tool reports any other outcome as unexpected"
-)]
 async fn produce(
     engine: &Engine,
     feed: &mut OperationFeed,
     options: &Options,
 ) -> Result<(), AbbDevStatus> {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "the dev tool reports any other outcome as unexpected"
+    )]
     match submit(engine, options).await? {
         SubmissionStatus::Submitted {
             operation_id,
@@ -577,6 +577,10 @@ async fn produce(
                 let output = entry.output_path.clone().unwrap_or_default();
                 println!("Preview {}: {:?} {output}", entry.input_index, entry.status);
             }
+            #[expect(
+                clippy::wildcard_enum_match_arm,
+                reason = "the dev tool reports any other terminal class as unexpected"
+            )]
             match result.terminal_class {
                 abb_engine::processing::RunTerminalClass::Success => Ok(()),
                 other => Err(format!("the preview ended {other:?}").into()),

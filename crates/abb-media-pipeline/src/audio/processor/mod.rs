@@ -179,6 +179,11 @@ async fn execute_preserved(request: AudioExecutionRequest) -> Result<AudioRunOut
     })?
 }
 
+pub(super) struct ResolvedEncode {
+    pub(super) settings: EncoderSettings,
+    pub(super) channels: i32,
+}
+
 #[expect(clippy::disallowed_methods, reason = "joined by execute_audio_engine")]
 pub async fn execute_audio_engine(request: AudioExecutionRequest) -> Result<AudioRunOutcome> {
     let mut settings = match request.handling {
@@ -188,6 +193,11 @@ pub async fn execute_audio_engine(request: AudioExecutionRequest) -> Result<Audi
     let requested_channels = settings.channels;
     let resolved_channels =
         resolution::resolve_output_channels(requested_channels, &request.file_info.files)?;
+    let target_channels = i32::from(resolved_channels.forced_channels().ok_or_else(|| {
+        crate::errors::MediaError::InvalidInput(
+            "Output channels must be resolved before encoding.".into(),
+        )
+    })?);
     settings.channels = resolved_channels;
     log::info!(
         "audio output channels: requested={:?} resolved={:?}",
@@ -207,8 +217,12 @@ pub async fn execute_audio_engine(request: AudioExecutionRequest) -> Result<Audi
     settings.resolve_encoder(encoder_type);
     let metadata = request.metadata;
     let cover_art_passthrough = request.cover_art_passthrough;
+    let target = ResolvedEncode {
+        settings,
+        channels: target_channels,
+    };
     tokio::task::spawn_blocking(move || {
-        process_audiobook_with_context(context, settings, files, metadata, cover_art_passthrough)
+        process_audiobook_with_context(context, target, files, metadata, cover_art_passthrough)
     })
     .await
     .map_err(|join_error| {
@@ -218,7 +232,7 @@ pub async fn execute_audio_engine(request: AudioExecutionRequest) -> Result<Audi
 
 fn process_audiobook_with_context(
     context: ProcessingContext,
-    settings: EncoderSettings,
+    target: ResolvedEncode,
     files: Vec<AudioFile>,
     metadata: Option<AudiobookMetadata>,
     cover_art_passthrough: CoverArtPassthroughPolicy,
@@ -241,7 +255,7 @@ fn process_audiobook_with_context(
 
     let merged_output = engine::encode(
         &context,
-        &settings,
+        &target,
         &workspace,
         &files,
         total_duration,

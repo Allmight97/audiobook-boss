@@ -440,25 +440,16 @@ function receiptPath(root: string, lane: string): string {
 	);
 }
 
-export function selectLocalLanes(
-	selected: readonly string[],
-	table: LaneInfo[],
-	platform: NodeJS.Platform = process.platform,
-): string[] {
-	const lanes = [...selected];
-	if (platform === 'darwin' && lanes.some((lane) => nativeLaneNames(table).includes(lane))) {
-		for (const lane of darwinOnlyLaneNames(table)) {
-			if (!lanes.includes(lane)) lanes.push(lane);
+function remaining(root: string, plan: Config, files: string[]): string[] {
+	const selected = requiredLanes(plan.map, plan.lanes, files, existsIn(root));
+	if (
+		process.platform === 'darwin' &&
+		selected.some((lane) => nativeLaneNames(plan.table).includes(lane))
+	) {
+		for (const lane of darwinOnlyLaneNames(plan.table)) {
+			if (!selected.includes(lane)) selected.push(lane);
 		}
 	}
-	return lanes;
-}
-
-function remaining(root: string, plan: Config, files: string[]): string[] {
-	const selected = selectLocalLanes(
-		requiredLanes(plan.map, plan.lanes, files, existsIn(root)),
-		plan.table,
-	);
 	return selected.filter(
 		(lane) =>
 			!receiptMatches(readReceipt(receiptPath(root, lane)), inputs(root, lane, plan).fingerprint),

@@ -18,8 +18,8 @@ within_tolerance() {
 work="${INPUTS}/synthetic"
 mkdir -p "${work}"
 
-part1="${work}/part1.wav"
-part2="${work}/part2.wav"
+part1="${work}/part1.mp3"
+part2="${work}/part2.mp3"
 book="${work}/book.m4b"
 meta="${work}/chapters.ffmeta"
 
@@ -42,8 +42,8 @@ END=3000
 title=Chapter 2
 EOF
 
-ffmpeg -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=440:duration=2" -ar 44100 -ac 1 "${part1}"
-ffmpeg -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=660:duration=2" -ar 44100 -ac 1 "${part2}"
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=440:duration=2" -c:a libmp3lame -b:a 128k -ar 44100 -ac 1 "${part1}"
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=660:duration=2" -c:a libmp3lame -b:a 128k -ar 44100 -ac 1 "${part2}"
 ffmpeg -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=520:duration=3" -i "${meta}" \
 	-map 0:a -map_metadata 1 -c:a aac -b:a 64k -ar 44100 -ac 1 -f ipod "${book}"
 
@@ -71,6 +71,8 @@ out_preserve_2="${work}/out-preserve-2"
 abb_dev synthetic-preserve-2 --intent preserve --out "${out_preserve_2}" --export "${book}" \
 	>"${EVIDENCE}/synthetic-preserve-2.txt" 2>&1
 preserved_2="$(find "${out_preserve_2}" -type f -name '*.m4b')"
+[[ -n "${preserved_2}" && "$(printf '%s\n' "${preserved_2}" | wc -l)" -eq 1 ]] ||
+	fail "second preserve expected one m4b, found: ${preserved_2}"
 abb_dev_parity record "${preserved}" --reference "${parity_ref}" \
 	>"${EVIDENCE}/synthetic-parity-record.txt" 2>&1
 abb_dev_parity check "${preserved_2}" --reference "${parity_ref}" \

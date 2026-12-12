@@ -25,7 +25,6 @@ import {
 	formatExplanation,
 	toolingRatchetIdentity,
 	parseLaneTable,
-	selectLocalLanes,
 	TOOL_PROBES,
 } from './verification';
 
@@ -91,16 +90,6 @@ describe('plan --explain', () => {
 		expect(formatExplanation('CHANGELOG.md', explainPath(yaml, laneNames, 'CHANGELOG.md'))).toBe(
 			'CHANGELOG.md\n  no-lane  CHANGELOG.md  release history, written by hand',
 		);
-	});
-
-	it('deduplicates darwin-only lanes when a path selects both native and apple', () => {
-		expect(selectLocalLanes(['engine', 'media', 'apple'], described, 'darwin')).toEqual([
-			'engine',
-			'media',
-			'apple',
-		]);
-		expect(selectLocalLanes(['engine'], described, 'darwin')).toEqual(['engine', 'apple']);
-		expect(selectLocalLanes(['engine'], described, 'linux')).toEqual(['engine']);
 	});
 });
 

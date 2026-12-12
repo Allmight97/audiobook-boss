@@ -121,10 +121,6 @@ fn registration_request_body(
     })
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "serde_json::Value: any non-string JSON shape is read as a number"
-)]
 fn registration_from_reply(reply: &Value, device_serial: &str) -> Result<Registration> {
     let success = &reply["response"]["success"];
     let tokens = &success["tokens"];
@@ -134,6 +130,10 @@ fn registration_from_reply(reply: &Value, device_serial: &str) -> Result<Registr
             .map(str::to_string)
             .ok_or_else(|| provider_private_failure("device registration response"))
     };
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "serde_json::Value: any non-string JSON shape is read as a number"
+    )]
     let expires_in = match &tokens["bearer"]["expires_in"] {
         Value::String(text) => text.parse::<i64>().ok(),
         value => value.as_i64(),

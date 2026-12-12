@@ -109,15 +109,10 @@ pub(in crate::audio::processor) fn setup_encoder(
     output_path: &std::path::Path,
     encoder_settings: &EncoderSettings,
     target_sample_rate: u32,
+    target_channels: i32,
     metadata: Option<&crate::metadata::AudiobookMetadata>,
     passthrough: Option<&crate::metadata::PassthroughMetadata>,
 ) -> Result<EncoderSession> {
-    let target_channels = encoder_settings
-        .channels
-        .forced_channels()
-        .map(i32::from)
-        .expect("output channels are resolved");
-
     let resolved_encoder_type = encoder_settings.encoder_type;
     settings_encoder::validate_encoder_settings(encoder_settings)?;
 

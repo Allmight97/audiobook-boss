@@ -34,6 +34,10 @@ fi
 
 app_bin="${bundle_path}/Contents/MacOS/audiobook-boss"
 [[ -x "${app_bin}" ]] || fail "test bundle binary not executable: ${app_bin}"
+case "${bundle_id}" in
+	com.audiobook-boss.dev.*) ;;
+	*) fail "refusing to touch settings for non-dev bundle id: ${bundle_id}" ;;
+esac
 
 config_dir="${HOME}/Library/Application Support/${bundle_id}"
 settings_file="${config_dir}/settings.toml"

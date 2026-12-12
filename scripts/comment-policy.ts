@@ -1,6 +1,3 @@
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import {
 	extractC,
 	extractHtml,
@@ -418,26 +415,4 @@ export function commentFindings(file: string, source: string): Finding[] {
 	return decisions(file, source)
 		.filter((decision) => !decision.keep)
 		.map((decision) => ({ file, line: decision.line, message: messageFor(decision) }));
-}
-
-function tracked(repoRoot: string): string[] {
-	return execFileSync('git', ['ls-files'], { cwd: repoRoot, encoding: 'utf8' })
-		.split('\n')
-		.filter(Boolean);
-}
-
-function main(): number {
-	const repoRoot = path.resolve(import.meta.dirname, '..');
-	const files = tracked(repoRoot).filter(isPolicyFile);
-	const findings = files.flatMap((file) =>
-		commentFindings(file, readFileSync(path.join(repoRoot, file), 'utf8')),
-	);
-	for (const finding of findings) {
-		console.error(`${finding.file}:${finding.line}: ${finding.message}`);
-	}
-	return findings.length === 0 ? 0 : 1;
-}
-
-if (import.meta.main) {
-	process.exit(main());
 }
