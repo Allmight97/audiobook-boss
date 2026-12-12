@@ -1,4 +1,3 @@
-use crate::remote_source::job_state::Registered;
 use crate::remote_source::tests::{recorded_job_ids, test_runtime, test_runtime_acquiring};
 use crate::remote_source::types::{
     AcquisitionPlan, AcquisitionSelection, AcquisitionWork, RemoteAcquisitionFailureKind,
@@ -14,8 +13,9 @@ async fn settled_diagnostics(
     for _ in 0..500 {
         {
             let jobs = runtime.inner.lifecycle.jobs.lock().expect("jobs");
-            if let Some(job) = jobs.values().next().filter(|job| Registered::is_done(job)) {
+            if let Some(job) = jobs.values().next().filter(|job| job.state.is_done()) {
                 return job
+                    .state
                     .snapshot()
                     .diagnostics
                     .iter()

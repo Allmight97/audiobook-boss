@@ -30,21 +30,6 @@ pub struct AppSettings {
     pub indexer_connection: IndexerConnection,
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct AppSettingsPatch {
-    pub keep_awake_while_working: Option<bool>,
-    pub press_quit_twice: Option<bool>,
-    pub max_concurrent_jobs: Option<ConcurrencyPreference>,
-    pub encoder_defaults: Option<EncoderDefaults>,
-    pub output_defaults: Option<OutputDefaults>,
-    pub startup_behavior: Option<StartupBehavior>,
-    pub pinned_defaults: Option<PinnedDefaults>,
-    pub default_acquisition_lane: Option<AcquisitionLane>,
-    pub aac_decoder: Option<AacDecoder>,
-    pub indexer_connection: Option<IndexerConnection>,
-}
-
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexerConnection {
@@ -188,45 +173,11 @@ impl Default for EncoderDefaults {
 }
 
 impl AppSettings {
-    pub(super) fn merge(mut self, patch: AppSettingsPatch) -> Result<Self> {
-        let Self {
-            keep_awake_while_working,
-            press_quit_twice,
-            max_concurrent_jobs,
-            encoder_defaults,
-            output_defaults,
-            startup_behavior,
-            pinned_defaults,
-            default_acquisition_lane,
-            aac_decoder,
-            indexer_connection,
-        } = &mut self;
-        let AppSettingsPatch {
-            keep_awake_while_working: patch_keep_awake_while_working,
-            press_quit_twice: patch_press_quit_twice,
-            max_concurrent_jobs: patch_max_concurrent_jobs,
-            encoder_defaults: patch_encoder_defaults,
-            output_defaults: patch_output_defaults,
-            startup_behavior: patch_startup_behavior,
-            pinned_defaults: patch_pinned_defaults,
-            default_acquisition_lane: patch_default_acquisition_lane,
-            aac_decoder: patch_aac_decoder,
-            indexer_connection: patch_indexer_connection,
-        } = patch;
-        replace_with(keep_awake_while_working, patch_keep_awake_while_working);
-        replace_with(press_quit_twice, patch_press_quit_twice);
-        replace_with(max_concurrent_jobs, patch_max_concurrent_jobs);
-        replace_with(encoder_defaults, patch_encoder_defaults);
-        replace_with(output_defaults, patch_output_defaults);
-        replace_with(startup_behavior, patch_startup_behavior);
-        if patch_pinned_defaults.is_some() {
-            *pinned_defaults = patch_pinned_defaults;
-        }
-        replace_with(default_acquisition_lane, patch_default_acquisition_lane);
-        replace_with(aac_decoder, patch_aac_decoder);
-        replace_with(indexer_connection, patch_indexer_connection);
-        self.validate()?;
-        Ok(self)
+    pub(super) fn changed(&self, change: impl FnOnce(&mut Self)) -> Result<Self> {
+        let mut next = self.clone();
+        change(&mut next);
+        next.validate()?;
+        Ok(next)
     }
 
     pub(super) fn launch(&self) -> PinnedDefaults {
@@ -257,12 +208,6 @@ impl AppSettings {
             pinned.validate()?;
         }
         Ok(())
-    }
-}
-
-fn replace_with<T>(target: &mut T, patch: Option<T>) {
-    if let Some(value) = patch {
-        *target = value;
     }
 }
 

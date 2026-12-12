@@ -136,11 +136,9 @@ impl super::UiState {
         job: crate::remote_source::AcquisitionSnapshot,
     ) -> crate::session::SessionUpdate {
         let remote_before = self.snapshot.current();
-        if job.provider_id == ProviderId::Audible
-            && job.diagnostics.iter().any(|diagnostic| {
-                diagnostic.kind == crate::remote_source::RemoteAcquisitionFailureKind::AuthRequired
-            })
-        {
+        if job.diagnostics.iter().any(|diagnostic| {
+            diagnostic.kind == crate::remote_source::RemoteAcquisitionFailureKind::AuthRequired
+        }) {
             self.reject_sign_in();
             self.changed();
         }

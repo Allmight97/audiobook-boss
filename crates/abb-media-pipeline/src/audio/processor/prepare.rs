@@ -4,41 +4,33 @@ use crate::execution::preview_config;
 use crate::execution::ProcessingContext;
 
 use super::workspace::Workspace;
-use super::ProcessingWorkflow;
 
-fn validate_processing_inputs(files: &[AudioFile]) -> Result<()> {
+fn validate_processing_inputs(files: &[AudioFile]) -> Result<Vec<f64>> {
     if files.is_empty() {
         return Err(MediaError::InvalidInput("No files to process".to_string()));
     }
 
+    let mut durations = Vec::with_capacity(files.len());
     for file in files {
-        if !file.is_ready() {
+        let Some(probed) = file.probed() else {
             return Err(MediaError::FileValidation(format!(
                 "Invalid file: {} - {}",
                 sanitize_path_for_display(&file.path),
-                file.error.as_deref().unwrap_or("Unknown error")
+                file.error().unwrap_or("Unknown error")
             )));
-        }
+        };
         let source = crate::audio::path_validation::validate_input_audio_path(&file.path)?;
-        let expected = file.chapter_plan.as_ref().ok_or_else(|| {
-            MediaError::InvalidInput(
-                "Audio source identity is missing. Remove and import it again.".into(),
-            )
-        })?;
         crate::metadata::validate_source_fingerprint(
             &std::fs::metadata(source)?,
-            &expected.source_fingerprint,
+            &probed.chapter_plan.source_fingerprint,
         )?;
+        durations.push(probed.duration);
     }
 
-    Ok(())
+    Ok(durations)
 }
 
-fn progress_total_duration(files: &[AudioFile], preview: bool) -> f64 {
-    let durations: Vec<f64> = files
-        .iter()
-        .map(|file| file.duration.unwrap_or_default())
-        .collect();
+fn progress_total_duration(durations: Vec<f64>, preview: bool) -> f64 {
     if preview {
         preview_config::title_seconds(&durations)
     } else {
@@ -49,16 +41,16 @@ fn progress_total_duration(files: &[AudioFile], preview: bool) -> f64 {
 pub(super) fn prepare(
     context: &ProcessingContext,
     files: &[AudioFile],
-) -> Result<ProcessingWorkflow> {
-    validate_processing_inputs(files)?;
+) -> Result<(Workspace, f64)> {
+    let durations = validate_processing_inputs(files)?;
     let workspace = Workspace::open(context)?;
     if context.is_cancelled() {
         return Err(MediaError::cancelled());
     }
-    Ok(ProcessingWorkflow {
+    Ok((
         workspace,
-        total_duration: progress_total_duration(files, context.is_preview()),
-    })
+        progress_total_duration(durations, context.is_preview()),
+    ))
 }
 
 #[cfg(test)]

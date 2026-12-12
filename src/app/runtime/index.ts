@@ -44,7 +44,6 @@ export async function createAppRuntime(
 		createEffect(settingsDialogOpen, (open) => {
 			if (open) void remoteSource.indexerConnection.load();
 		});
-		let disposed = false;
 		return {
 			engine: {
 				refusal: link.refusal,
@@ -61,15 +60,6 @@ export async function createAppRuntime(
 			processing,
 			workOperations,
 			dispose(): void {
-				if (disposed) return;
-				disposed = true;
-				workOperations.reset();
-				processing.reset();
-				remoteSource.reset();
-				output.reset();
-				lookup.reset();
-				metadata.reset();
-				input.reset();
 				link.dispose();
 				disposeRoot();
 			},

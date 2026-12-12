@@ -1,8 +1,8 @@
+use crate::work_runtime::FinishedStatus;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::session::{AudioEdit, MetadataField, SessionIntent, SubmissionStatus, TitlePlan};
-use crate::work_runtime::WorkOperationStatus;
 use abb_media_pipeline::audio::{
     AudioIntent, AudiobookFormat, ChannelConfig, EncoderType, SampleRateConfig,
 };
@@ -93,7 +93,7 @@ async fn export_when_planned(desk: &Desk) -> PathBuf {
         .await;
     assert_eq!(
         desk.export_status(&operation_id),
-        WorkOperationStatus::Completed
+        Some(FinishedStatus::Completed)
     );
     desk.output_of(&operation_id)
 }

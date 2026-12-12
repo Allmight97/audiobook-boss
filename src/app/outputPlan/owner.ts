@@ -1,4 +1,4 @@
-import { createSignal, type Accessor } from 'solid-js';
+import type { Accessor } from 'solid-js';
 import type {
 	AudioFile,
 	CollisionPolicy,
@@ -7,7 +7,7 @@ import type {
 } from '../../lib/generated/tauri';
 import { formatFileSize } from '../../lib/format/audio';
 import { tauriClient } from '../../lib/tauri/client';
-import type { EngineLink } from '../engineLink';
+import { createDraft, type EngineLink } from '../engineLink';
 import { collisionView, type CollisionView } from './collision';
 import { EMPTY_PREVIEW_TEXT, EMPTY_PREVIEW_TITLE, type OutputView } from './types';
 
@@ -16,13 +16,12 @@ export type OutputPlanOwner = {
 	estimateTitleSizeText: (file: AudioFile) => string | null;
 	readonly collision: Accessor<CollisionView>;
 	browseDirectory: () => Promise<void>;
-	selectNamingPreset: (value: NamingPreset) => void;
+	selectNamingPreset: (value: NamingPreset) => Promise<void>;
 	setAbsIncludeYear: (value: boolean) => void;
 	editNamingTemplate: (value: string) => void;
 	commitNamingTemplate: () => Promise<void>;
 	chooseCollisionPolicy: (reviewId: number, policy: CollisionPolicy) => void;
 	cancelCollisionReview: (reviewId: number) => void;
-	reset: () => void;
 };
 
 export type OutputOwnerDeps = {
@@ -46,45 +45,19 @@ function previewText(preview: OutputPreview, directory: string | null): string {
 
 export function createOutputOwner(deps: OutputOwnerDeps): OutputPlanOwner {
 	const { link } = deps;
-	const [rev, bump] = createSignal(0, { ownedWrite: true });
-	let templateDraft: string | undefined;
-	let draftTimer: ReturnType<typeof setTimeout> | undefined;
-
-	function changed(): void {
-		bump((n) => n + 1);
-	}
-
-	function clearDraftTimer(): void {
-		if (draftTimer !== undefined) {
-			clearTimeout(draftTimer);
-			draftTimer = undefined;
-		}
-	}
-
-	async function commitNamingTemplate(): Promise<void> {
-		clearDraftTimer();
-		const template = templateDraft;
-		if (template === undefined) return;
-		try {
-			await link.send({ kind: 'setNamingTemplate', template });
-		} catch (error) {
-			link.refuse('setNamingTemplate', error);
-		} finally {
-			if (templateDraft === template) {
-				templateDraft = undefined;
-				changed();
-			}
-		}
-	}
+	const template = createDraft<string>({
+		debounceMs: TEMPLATE_DEBOUNCE_MS,
+		send: (value) => link.send({ kind: 'setNamingTemplate', template: value }),
+		refuse: (error) => link.refuse('setNamingTemplate', error),
+	});
 
 	const view: Accessor<OutputView> = () => {
-		rev();
 		const output = link.output();
 		const text = previewText(output.preview, output.directory);
 		return {
 			outputDirectory: output.directory ?? '',
 			namingPreset: output.preset,
-			namingTemplate: templateDraft ?? output.template,
+			namingTemplate: template.value() ?? output.template,
 			absIncludeYear: output.includeYear,
 			previewText: text,
 			previewTitle: output.preview.kind === 'noDirectory' ? EMPTY_PREVIEW_TITLE : text,
@@ -112,36 +85,21 @@ export function createOutputOwner(deps: OutputOwnerDeps): OutputPlanOwner {
 			}
 		},
 		selectNamingPreset(value) {
-			clearDraftTimer();
-			if (templateDraft !== undefined) {
-				templateDraft = undefined;
-				changed();
-			}
-			link.post({ kind: 'setNamingPreset', preset: value });
+			template.discard();
+			return link.postAndWait({ kind: 'setNamingPreset', preset: value });
 		},
 		setAbsIncludeYear(includeYear) {
 			link.post({ kind: 'setIncludeYear', includeYear });
 		},
-		editNamingTemplate(template) {
-			templateDraft = template;
-			changed();
-			clearDraftTimer();
-			draftTimer = setTimeout(() => {
-				draftTimer = undefined;
-				void commitNamingTemplate();
-			}, TEMPLATE_DEBOUNCE_MS);
+		editNamingTemplate: template.set,
+		async commitNamingTemplate() {
+			await template.flush();
 		},
-		commitNamingTemplate,
 		chooseCollisionPolicy(reviewId, policy) {
 			link.post({ kind: 'chooseCollisionPolicy', reviewId, policy });
 		},
 		cancelCollisionReview(reviewId) {
 			link.post({ kind: 'cancelCollisionReview', reviewId });
-		},
-		reset() {
-			clearDraftTimer();
-			templateDraft = undefined;
-			changed();
 		},
 	};
 }

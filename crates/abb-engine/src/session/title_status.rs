@@ -1,29 +1,23 @@
-use std::collections::BTreeMap;
+use abb_media_pipeline::audio::{AudioFile, AudioStatus};
 
-use abb_media_pipeline::audio::{AudioFile, TitleStatus};
-
-pub(super) fn publish(files: &mut [AudioFile], title_sources: &BTreeMap<String, Vec<AudioFile>>) {
-    for file in files {
-        if let Some(sources) = title_sources.get(&file.input_id) {
-            file.status = combined(sources, &mut file.error);
-        }
+pub(super) fn displayed<'a>(
+    anchor: &AudioFile,
+    sources: impl Iterator<Item = &'a AudioFile> + Clone,
+) -> AudioFile {
+    let mut shown = anchor.clone();
+    if let Some(status) = unusable(sources) {
+        shown.status = status;
     }
+    shown
 }
 
-fn combined(sources: &[AudioFile], error: &mut Option<String>) -> TitleStatus {
+fn unusable<'a>(mut sources: impl Iterator<Item = &'a AudioFile> + Clone) -> Option<AudioStatus> {
     let failed = sources
-        .iter()
-        .find(|source| source.status == TitleStatus::Failed);
-    let removed = sources
-        .iter()
-        .find(|source| source.status == TitleStatus::RemovedFinished);
-    let Some(unusable) = failed.or(removed) else {
-        return TitleStatus::Ready;
-    };
-    if unusable.error.is_some() {
-        error.clone_from(&unusable.error);
-    }
-    unusable.status
+        .clone()
+        .find(|source| matches!(source.status, AudioStatus::Failed { .. }));
+    failed
+        .or_else(|| sources.find(|source| matches!(source.status, AudioStatus::RemovedFinished)))
+        .map(|source| source.status.clone())
 }
 
 #[cfg(test)]

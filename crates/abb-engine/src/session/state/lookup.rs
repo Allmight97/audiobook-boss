@@ -443,7 +443,7 @@ impl SessionState {
         let Some(index) = self.working_set.index_of(&title.title_id) else {
             return false;
         };
-        if self.working_set.files()[index].path != title.path || self.gate().is_err() {
+        if self.working_set.titles()[index].anchor().path != title.path || self.gate().is_err() {
             return false;
         }
         self.working_set

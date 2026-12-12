@@ -1,5 +1,4 @@
 use super::*;
-use abb_engine::remote_source::ProviderId;
 use abb_engine::remote_source::{
     AcquisitionJob, AcquisitionJobState, AcquisitionSnapshot, JobEnding, RemoteTitleAvailability,
     RemoteTitleAvailabilityStatus,
@@ -13,7 +12,6 @@ fn job(
     AcquisitionSnapshot {
         job: AcquisitionJob {
             job_id: "job".into(),
-            provider_id: ProviderId::Audible,
             progress: acquisition_progress(AcquisitionStage::Download, Some(1.0), None, None),
             diagnostics,
         },
@@ -152,7 +150,6 @@ fn json_outcomes_name_the_title_by_id_and_by_the_reference_the_logs_use() {
 #[test]
 fn library_rows_show_what_the_engine_reports_and_flag_a_title_that_cannot_be_acquired() {
     let mut title = RemoteTitle {
-        provider_id: ProviderId::Audible,
         title_id: "B0A".into(),
         title: "A Book".into(),
         authors: vec!["Ann".into(), "Bo".into()],

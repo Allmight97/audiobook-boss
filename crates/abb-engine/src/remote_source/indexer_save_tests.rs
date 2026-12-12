@@ -314,8 +314,7 @@ async fn a_test_that_finishes_after_a_reset_cannot_write_the_old_connection_back
     assert_eq!(connection.category_ids, [3000, 3030]);
     assert!(!connection.api_key_configured);
     assert_eq!(connection.save, RemoteDraftStatus::Idle);
-    assert_eq!(connection.test, RemoteDraftStatus::Idle);
-    assert_eq!(connection.test_result, None);
+    assert_eq!(connection.test, ConnectionTest::Idle);
 }
 
 #[tokio::test]
@@ -425,7 +424,6 @@ async fn a_reset_clears_an_old_save_failure() {
 
 fn release(indexer_id: i64) -> crate::remote_source::types::RemoteRelease {
     crate::remote_source::types::RemoteRelease {
-        provider_id: ProviderId::Indexer,
         key: release_key(indexer_id, "shared-guid"),
         guid: "shared-guid".into(),
         indexer_id: JsSafeI64::try_from(indexer_id).expect("JS-safe test value"),
@@ -457,7 +455,6 @@ async fn select_both_found_releases(runtime: &RemoteSourceRuntime, url: &str) {
         state.searched(
             request,
             &Ok(RemoteReleaseSearchResponse {
-                provider_id: ProviderId::Indexer,
                 releases: vec![release(1), release(2)],
                 diagnostics: vec![],
             }),
@@ -580,7 +577,6 @@ async fn connection_save_persists_the_accepted_draft_and_invalidates_old_release
         ui.searched(
             request,
             &Ok(RemoteReleaseSearchResponse {
-                provider_id: ProviderId::Indexer,
                 releases: vec![release(1)],
                 diagnostics: vec![],
             }),
@@ -713,7 +709,6 @@ async fn an_admitted_reset_refuses_a_new_search_or_grab_until_it_ends() {
         state.searched(
             request,
             &Ok(RemoteReleaseSearchResponse {
-                provider_id: ProviderId::Indexer,
                 releases: vec![release(1)],
                 diagnostics: vec![],
             }),

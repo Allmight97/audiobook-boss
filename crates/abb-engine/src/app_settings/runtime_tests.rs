@@ -29,9 +29,9 @@ fn start() -> Rig {
     start_in(TempDir::new().expect("temp dir"))
 }
 
-fn start_with(saved: AppSettingsPatch) -> Rig {
+fn start_with(saved: impl FnOnce(&mut AppSettings)) -> Rig {
     let root = TempDir::new().expect("temp dir");
-    let settings = AppSettings::default().merge(saved).expect("valid seed");
+    let settings = AppSettings::default().changed(saved).expect("valid seed");
     storage::save(&config_dir(&root), &settings).expect("seed settings");
     start_in(root)
 }
@@ -173,15 +173,14 @@ fn a_launch_starts_from_pinned_defaults_only_when_chosen_and_pinned() {
 
 #[tokio::test]
 async fn a_launch_applies_the_saved_concurrency_without_rewriting_it() {
-    let rig = start_with(AppSettingsPatch {
-        max_concurrent_jobs: Some(ConcurrencyPreference::Fixed(1)),
-        startup_behavior: Some(StartupBehavior::PinnedDefaults),
-        pinned_defaults: Some(PinnedDefaults {
+    let rig = start_with(|settings: &mut AppSettings| {
+        settings.max_concurrent_jobs = ConcurrencyPreference::Fixed(1);
+        settings.startup_behavior = StartupBehavior::PinnedDefaults;
+        settings.pinned_defaults = Some(PinnedDefaults {
             max_concurrent_jobs: ConcurrencyPreference::Fixed(2),
             encoder_defaults: EncoderDefaults::default(),
             output_defaults: OutputDefaults::default(),
-        }),
-        ..Default::default()
+        });
     });
 
     let snapshot = rig.settings.snapshot().await;
@@ -547,16 +546,15 @@ async fn pinning_captures_the_current_defaults() {
 
 #[tokio::test]
 async fn pinning_after_a_pinned_launch_keeps_the_defaults_on_screen() {
-    let rig = start_with(AppSettingsPatch {
-        encoder_defaults: Some(kept_audio_defaults()),
-        output_defaults: Some(output_in("/last-used")),
-        startup_behavior: Some(StartupBehavior::PinnedDefaults),
-        pinned_defaults: Some(PinnedDefaults {
+    let rig = start_with(|settings: &mut AppSettings| {
+        settings.encoder_defaults = kept_audio_defaults();
+        settings.output_defaults = output_in("/last-used");
+        settings.startup_behavior = StartupBehavior::PinnedDefaults;
+        settings.pinned_defaults = Some(PinnedDefaults {
             max_concurrent_jobs: ConcurrencyPreference::Fixed(2),
             encoder_defaults: EncoderDefaults::default(),
             output_defaults: output_in("/pinned"),
-        }),
-        ..Default::default()
+        });
     });
 
     rig.remember_output("/edited").await;
@@ -844,25 +842,19 @@ fn a_file_kept_aside_before_a_failed_save_is_still_named_when_the_retry_saves() 
     let mut state = State {
         persistence: Persistence::Pending {
             error: None,
-            set_aside_first: true,
-            kept: None,
+            aside: Aside::Needed,
         },
         ..State::default()
     };
 
     state.settle_write(
-        true,
-        Some("settings.toml.unusable-1".to_string()),
+        Aside::Kept("settings.toml.unusable-1".to_string()),
         Err(AppError::General("disk full".into())),
     );
     assert!(state.persistence.error().is_some());
-    assert!(
-        !state.persistence.set_aside_first(),
-        "the file is already kept; the retry must not set it aside again"
-    );
 
     state.persistence = state.persistence.unsaved();
-    state.settle_write(false, None, Ok(()));
+    state.settle_write(state.persistence.aside(), Ok(()));
 
     assert!(state.persistence.error().is_none());
     assert_eq!(

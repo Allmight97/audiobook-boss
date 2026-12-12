@@ -60,7 +60,9 @@ fn not_asked(_: &QuitConsent) -> Result<(), RunningWork> {
 fn asks(quit: &Quit, input: QuitInput, running: RunningWork) -> QuitConsent {
     match quit.advance(input, |_| Err(running)) {
         QuitAction::Ask(running) => running.consent,
-        other => panic!("asked nothing although work is running: {other:?}"),
+        other @ (QuitAction::ShutDown | QuitAction::Nothing | QuitAction::Release) => {
+            panic!("asked nothing although work is running: {other:?}")
+        }
     }
 }
 

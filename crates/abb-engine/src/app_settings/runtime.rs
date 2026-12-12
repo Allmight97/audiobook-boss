@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use super::edit_stamp::TEMPLATE_PAUSE;
 use super::{
-    storage, AcquisitionLane, AppSettings, AppSettingsPatch, ConcurrencyPreference, EditStamp,
-    EncoderDefaults, IndexerConnection, LatestEdit, OutputDefaults, PinnedDefaults,
-    SettingsRecovery, StartupBehavior,
+    storage, AcquisitionLane, AppSettings, ConcurrencyPreference, EditStamp, EncoderDefaults,
+    IndexerConnection, LatestEdit, OutputDefaults, PinnedDefaults, SettingsRecovery,
+    StartupBehavior,
 };
 use crate::ManagedJobRegistry;
 use crate::{AppError, AppErrorEnvelope};
@@ -120,7 +120,7 @@ enum Change {
     },
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 enum Persistence {
     #[default]
     Saved,
@@ -129,9 +129,16 @@ enum Persistence {
     },
     Pending {
         error: Option<AppErrorEnvelope>,
-        set_aside_first: bool,
-        kept: Option<String>,
+        aside: Aside,
     },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+enum Aside {
+    #[default]
+    NotNeeded,
+    Needed,
+    Kept(String),
 }
 
 impl Persistence {
@@ -139,18 +146,9 @@ impl Persistence {
         match self {
             Self::Saved | Self::Unreadable { .. } => Self::Pending {
                 error: None,
-                set_aside_first: false,
-                kept: None,
+                aside: Aside::NotNeeded,
             },
-            Self::Pending {
-                error,
-                set_aside_first,
-                kept,
-            } => Self::Pending {
-                error: error.clone(),
-                set_aside_first: *set_aside_first,
-                kept: kept.clone(),
-            },
+            Self::Pending { .. } => self.clone(),
         }
     }
 
@@ -162,21 +160,11 @@ impl Persistence {
         }
     }
 
-    fn kept(&self) -> Option<String> {
+    fn aside(&self) -> Aside {
         match self {
-            Self::Saved | Self::Unreadable { .. } => None,
-            Self::Pending { kept, .. } => kept.clone(),
+            Self::Saved | Self::Unreadable { .. } => Aside::NotNeeded,
+            Self::Pending { aside, .. } => aside.clone(),
         }
-    }
-
-    fn set_aside_first(&self) -> bool {
-        matches!(
-            self,
-            Self::Pending {
-                set_aside_first: true,
-                ..
-            }
-        )
     }
 }
 
@@ -190,18 +178,11 @@ struct State {
 }
 
 impl State {
-    fn settle_write(
-        &mut self,
-        set_aside_first: bool,
-        kept: Option<String>,
-        saved: crate::Result<()>,
-    ) {
-        let kept_aside = kept.is_some();
-        let kept = kept.or_else(|| self.persistence.kept());
+    fn settle_write(&mut self, aside: Aside, saved: crate::Result<()>) {
         match saved {
             Ok(()) => {
                 self.persistence = Persistence::Saved;
-                if let Some(name) = kept {
+                if let Aside::Kept(name) = aside {
                     self.recovery.get_or_insert_default().set_aside_as = Some(name);
                 }
             }
@@ -209,8 +190,7 @@ impl State {
                 log::warn!("App settings were not saved: {error}");
                 self.persistence = Persistence::Pending {
                     error: Some(AppErrorEnvelope::from(&error)),
-                    set_aside_first: set_aside_first && !kept_aside,
-                    kept,
+                    aside,
                 };
             }
         }
@@ -276,8 +256,7 @@ impl SettingsRuntime {
             Some(storage::LoadIssue::CorruptSetAside(Err(error))) => {
                 state.persistence = Persistence::Pending {
                     error: Some(AppErrorEnvelope::from(&not_kept(&error))),
-                    set_aside_first: true,
-                    kept: None,
+                    aside: Aside::Needed,
                 };
             }
             Some(storage::LoadIssue::ReadFailed(error)) => {
@@ -502,24 +481,20 @@ impl SettingsRuntime {
                 if output_defaults.is_some() {
                     state.applied.output = state.applied.output.max(stamp.output);
                 }
-                self.accept(
-                    &mut state,
-                    AppSettingsPatch {
-                        encoder_defaults,
-                        output_defaults,
-                        ..Default::default()
-                    },
-                )
+                self.accept(&mut state, |settings| {
+                    if let Some(encoder_defaults) = encoder_defaults {
+                        settings.encoder_defaults = encoder_defaults;
+                    }
+                    if let Some(output_defaults) = output_defaults {
+                        settings.output_defaults = output_defaults;
+                    }
+                })
                 .await
             }
             Change::IndexerConnection(connection) => {
-                self.accept(
-                    &mut state,
-                    AppSettingsPatch {
-                        indexer_connection: Some(connection),
-                        ..Default::default()
-                    },
-                )
+                self.accept(&mut state, |settings| {
+                    settings.indexer_connection = connection
+                })
                 .await
             }
         };
@@ -533,57 +508,29 @@ impl SettingsRuntime {
     async fn apply(&self, state: &mut State, intent: SettingsIntent) -> SettingsOutcome {
         match intent {
             SettingsIntent::SetDefaultAcquisitionLane { lane } => {
-                self.accept(
-                    state,
-                    AppSettingsPatch {
-                        default_acquisition_lane: Some(lane),
-                        ..Default::default()
-                    },
-                )
-                .await
+                self.accept(state, |settings| settings.default_acquisition_lane = lane)
+                    .await
             }
             SettingsIntent::SetConcurrency { preference } => {
                 self.set_concurrency(state, preference).await
             }
             SettingsIntent::SetKeepAwake { enabled } => {
-                self.accept(
-                    state,
-                    AppSettingsPatch {
-                        keep_awake_while_working: Some(enabled),
-                        ..Default::default()
-                    },
-                )
+                self.accept(state, |settings| {
+                    settings.keep_awake_while_working = enabled
+                })
                 .await
             }
             SettingsIntent::SetPressQuitTwice { enabled } => {
-                self.accept(
-                    state,
-                    AppSettingsPatch {
-                        press_quit_twice: Some(enabled),
-                        ..Default::default()
-                    },
-                )
-                .await
+                self.accept(state, |settings| settings.press_quit_twice = enabled)
+                    .await
             }
             SettingsIntent::SetAacDecoder { decoder } => {
-                self.accept(
-                    state,
-                    AppSettingsPatch {
-                        aac_decoder: Some(decoder),
-                        ..Default::default()
-                    },
-                )
-                .await
+                self.accept(state, |settings| settings.aac_decoder = decoder)
+                    .await
             }
             SettingsIntent::SetStartupBehavior { behavior } => {
-                self.accept(
-                    state,
-                    AppSettingsPatch {
-                        startup_behavior: Some(behavior),
-                        ..Default::default()
-                    },
-                )
-                .await
+                self.accept(state, |settings| settings.startup_behavior = behavior)
+                    .await
             }
             SettingsIntent::PinCurrentDefaults => self.pin_current_defaults(state).await,
             SettingsIntent::Retry => {
@@ -594,8 +541,12 @@ impl SettingsRuntime {
         }
     }
 
-    async fn accept(&self, state: &mut State, patch: AppSettingsPatch) -> SettingsOutcome {
-        match state.accepted.clone().merge(patch) {
+    async fn accept(
+        &self,
+        state: &mut State,
+        change: impl FnOnce(&mut AppSettings),
+    ) -> SettingsOutcome {
+        match state.accepted.changed(change) {
             Ok(next) => state.accepted = next,
             Err(error) => return rejected(&error),
         }
@@ -615,27 +566,29 @@ impl SettingsRuntime {
         }
         let config_dir = self.inner.config_dir.clone();
         let settings = state.accepted.clone();
-        let set_aside_first = state.persistence.set_aside_first();
+        let aside = state.persistence.aside();
+        let before = aside.clone();
         #[expect(clippy::disallowed_methods, reason = "joined by write")]
-        let (kept, saved) = tokio::task::spawn_blocking(move || {
-            let kept = if set_aside_first {
-                match storage::set_aside(&config_dir) {
-                    Ok(kept) => kept,
-                    Err(error) => return (None, Err(not_kept(&error))),
-                }
-            } else {
-                None
+        let (aside, saved) = tokio::task::spawn_blocking(move || {
+            let aside = match aside {
+                Aside::Needed => match storage::set_aside(&config_dir) {
+                    Ok(Some(name)) => Aside::Kept(name),
+                    Ok(None) => Aside::NotNeeded,
+                    Err(error) => return (Aside::Needed, Err(not_kept(&error))),
+                },
+                kept @ (Aside::NotNeeded | Aside::Kept(_)) => kept,
             };
-            (kept, storage::save(&config_dir, &settings))
+            let saved = storage::save(&config_dir, &settings);
+            (aside, saved)
         })
         .await
         .unwrap_or_else(|error| {
             (
-                None,
+                before,
                 Err(AppError::General(format!("Settings write failed: {error}"))),
             )
         });
-        state.settle_write(set_aside_first, kept, saved);
+        state.settle_write(aside, saved);
     }
 
     pub(crate) async fn flush(&self) -> Option<AppErrorEnvelope> {
@@ -672,26 +625,14 @@ impl SettingsRuntime {
             Err(error) => return rejected(&AppError::from(error)),
         };
         let accepted = preference.accepted(effective);
-        self.accept(
-            state,
-            AppSettingsPatch {
-                max_concurrent_jobs: Some(accepted),
-                ..Default::default()
-            },
-        )
-        .await
+        self.accept(state, |settings| settings.max_concurrent_jobs = accepted)
+            .await
     }
 
     async fn pin_current_defaults(&self, state: &mut State) -> SettingsOutcome {
         let pinned = state.accepted.launch();
-        self.accept(
-            state,
-            AppSettingsPatch {
-                pinned_defaults: Some(pinned),
-                ..Default::default()
-            },
-        )
-        .await
+        self.accept(state, |settings| settings.pinned_defaults = Some(pinned))
+            .await
     }
 
     async fn reset(&self, state: &mut State) -> SettingsOutcome {
@@ -707,8 +648,7 @@ impl SettingsRuntime {
             accepted: settings,
             persistence: Persistence::Pending {
                 error: None,
-                set_aside_first: state.persistence.set_aside_first(),
-                kept: state.persistence.kept(),
+                aside: state.persistence.aside(),
             },
             recovery: None,
             applied: state.applied,

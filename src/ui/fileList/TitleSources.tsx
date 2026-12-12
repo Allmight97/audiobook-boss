@@ -3,7 +3,7 @@ import type { JSX } from '@solidjs/web';
 import { useAppRuntime } from '../../app/runtime';
 import { fileIdentityKey, formatFileDetails, formatAudioProperties } from '../../app/inputSession';
 import { pathBasename } from '../../lib/path/basename';
-import type { AudioFile } from '../../lib/generated/tauri';
+import type { TitleSnapshot } from '../../lib/generated/tauri';
 import {
 	createFileListPointerReorder,
 	dropEdgeForRow,
@@ -13,18 +13,18 @@ import {
 } from './pointerReorder';
 
 export function TitleSources(props: {
-	readonly file: AudioFile;
+	readonly title: TitleSnapshot;
 	readonly id: string;
 }): JSX.Element {
 	const input = useAppRuntime().input;
 	let list: HTMLOListElement | undefined;
-	const sources = () => input.sourcesFor(props.file);
+	const sources = () => props.title.sources.map((source) => source.file);
 	const [drag, setDragState] = createSignal<FileListDragState>(IDLE_DRAG_STATE);
 	const reorder = createFileListPointerReorder({
 		setDragState,
 		isBlocked: () => input.view().orderLocked,
 		rowKeys: () => sources().map(fileIdentityKey),
-		onReorder: (from, to) => input.reorderSources(props.file, from, to),
+		onReorder: (from, to) => input.reorderSources(props.title.anchor, from, to),
 		hitTest: (x, y) => {
 			const row = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-source-key]');
 			if (!row?.dataset.sourceKey || !list?.contains(row)) return null;
@@ -75,7 +75,7 @@ export function TitleSources(props: {
 								type="button"
 								aria-label={`Move source ${index() + 1} up`}
 								disabled={input.view().orderLocked || index() === 0}
-								onClick={() => input.reorderSources(props.file, index(), index() - 1)}
+								onClick={() => input.reorderSources(props.title.anchor, index(), index() - 1)}
 							>
 								↑
 							</button>
@@ -83,7 +83,7 @@ export function TitleSources(props: {
 								type="button"
 								aria-label={`Move source ${index() + 1} down`}
 								disabled={input.view().orderLocked || index() === sources().length - 1}
-								onClick={() => input.reorderSources(props.file, index(), index() + 1)}
+								onClick={() => input.reorderSources(props.title.anchor, index(), index() + 1)}
 							>
 								↓
 							</button>
@@ -95,8 +95,8 @@ export function TitleSources(props: {
 				type="button"
 				class="ungroup-title"
 				disabled={input.view().orderLocked}
-				title={`Title edits stay with ${pathBasename(props.file.path, { fallback: 'path' })}. Other files retain their own drafts.`}
-				onClick={() => input.ungroup(props.file)}
+				title={`Title edits stay with ${pathBasename(props.title.anchor.path, { fallback: 'path' })}. Other files retain their own drafts.`}
+				onClick={() => input.ungroup(props.title.anchor)}
 			>
 				Separate into individual titles
 			</button>

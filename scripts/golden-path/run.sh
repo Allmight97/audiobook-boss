@@ -2,9 +2,30 @@
 set -euo pipefail
 harness_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "${harness_dir}/../.." && pwd)"
+usage() {
+	cat <<'USAGE'
+Usage: bash scripts/golden-path/run.sh [feature ...]
+
+Features:
+  synthetic   Self-contained CLI check (generate audio, save, preserve+parity, encode, merge, collision)
+  corpus      Real-audiobook corpus check (requires ABB_CORPUS_DIR; works only on copies)
+  gui-smoke   Isolated macOS test-bundle GUI smoke check via cua-driver
+
+With no arguments, runs synthetic (or corpus when ABB_CORPUS_DIR is set).
+USAGE
+}
+
+if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
+	usage
+	exit 0
+fi
+
 eval "$("${repo_root}/scripts/setup.sh" --print-env)"
 
-features=(corpus)
+features=(synthetic)
+if [[ -n "${ABB_CORPUS_DIR:-}" ]]; then
+	features=(corpus)
+fi
 if [[ $# -gt 0 ]]; then
 	features=("$@")
 fi

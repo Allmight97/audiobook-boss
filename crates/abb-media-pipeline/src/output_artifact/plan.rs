@@ -2,7 +2,6 @@ use super::collision::{
     detect_output_collision, find_case_insensitive_claim_conflict, next_rename_candidate,
     OutputCollisionCache,
 };
-use super::derive_output_artifact_path;
 use super::types::{CollisionPolicy, OutputKind, PlannedOutputAction, ResolvedOutputPlan};
 use crate::errors::{MediaError, Result};
 use abb_output_artifact_core::RenameOption;
@@ -28,7 +27,8 @@ impl OutputPlanLedger {
         policy: CollisionPolicy,
         source_paths: &[PathBuf],
     ) -> Result<ResolvedOutputPlan> {
-        let requested = derive_output_artifact_path(requested_final_path, kind)?;
+        let requested =
+            abb_output_artifact_core::derive_output_artifact_path(requested_final_path, kind)?;
         self.resolve_requested(&requested, kind, policy, source_paths)
     }
 
@@ -120,7 +120,9 @@ fn resolve_output_plan_with_cache(
             .as_ref()
             .and_then(|value| value.conflicting_path.clone())
             .unwrap_or_else(|| requested_path.clone()),
-        _ => requested_path.clone(),
+        PlannedOutputAction::Write
+        | PlannedOutputAction::SkipExisting
+        | PlannedOutputAction::ReviewRequired => requested_path.clone(),
     };
 
     let choices = abb_output_artifact_core::output_choices(

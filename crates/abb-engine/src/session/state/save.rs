@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use super::super::exports::{OutputEdit, OutputEdits};
+use super::super::title::Title;
 use super::{MetadataStatus, SaveItem, SessionState, StageOutcome, WriteOutcome};
 use crate::{AppErrorEnvelope, Result};
 
@@ -39,7 +40,7 @@ impl SessionState {
         is_temporary: impl Fn(&Path) -> bool,
     ) -> Option<SavePlan> {
         let in_use = &self.busy(in_use);
-        if self.working_set.files().is_empty() {
+        if self.working_set.titles().is_empty() {
             return None;
         }
         if self.writes.save_running() {
@@ -51,13 +52,13 @@ impl SessionState {
             return None;
         }
 
-        let files = self.working_set.files();
-        let grouped = files
+        let titles = self.working_set.titles();
+        let grouped = titles.iter().any(Title::is_grouped);
+        let items: Vec<SaveItem> = titles
             .iter()
-            .any(|file| self.working_set.sources_for(file).len() > 1);
-        let items: Vec<SaveItem> = files
-            .iter()
-            .filter(|file| file.is_ready() && self.working_set.sources_for(file).len() == 1)
+            .filter(|title| !title.is_grouped())
+            .map(Title::anchor)
+            .filter(|file| file.is_ready())
             .filter_map(|file| {
                 self.tags.pending(&file.path).map(|pending| SaveItem {
                     path: file.path.clone(),

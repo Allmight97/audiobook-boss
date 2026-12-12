@@ -85,7 +85,7 @@ struct MetadataSaveProgress {
 
 impl MetadataSaveBatchResult {
     fn new(results: Vec<MetadataSaveResultEntry>) -> Self {
-        let summary = abb_processing_core::summarize_result_statuses(
+        let summary = abb_media_pipeline::processing::summarize_result_statuses(
             results
                 .iter()
                 .map(|result| ProcessResultStatus::from(result.status)),

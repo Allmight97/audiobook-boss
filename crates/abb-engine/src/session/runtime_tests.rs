@@ -16,7 +16,7 @@ use crate::session::metadata_form::MetadataField;
 use crate::session::state::MetadataSnapshot;
 use crate::session::submission::SubmissionStatus;
 use crate::session::working_set::InputNotice;
-use abb_media_pipeline::audio::{AudioFile, AudioIntent, AudiobookFormat};
+use abb_media_pipeline::audio::{AudioIntent, AudiobookFormat};
 use abb_media_pipeline::metadata::{MetadataIntentPatch, PatchOp};
 use abb_media_pipeline::output_artifact::NamingPreset;
 use abb_media_pipeline::power::PowerManager;
@@ -36,7 +36,7 @@ impl EventSink for Events {
         match event {
             EngineEvent::Session(update) => self.0.lock().expect("events").push(update),
             EngineEvent::Settings(snapshot) => self.1.lock().expect("events").push(*snapshot),
-            _ => {}
+            EngineEvent::WorkOperations(_) | EngineEvent::QuitPressAgain { .. } => {}
         }
     }
 }
@@ -203,9 +203,11 @@ impl Rig {
             let files = names
                 .iter()
                 .map(|name| {
-                    let mut file = AudioFile::new(path(name));
+                    let mut file = crate::test_cases::support::audio::ready(
+                        path(name),
+                        crate::test_cases::support::audio::probed_audio(),
+                    );
                     file.input_id = name.to_string();
-                    file.status = abb_media_pipeline::audio::TitleStatus::Ready;
                     file
                 })
                 .collect();
@@ -231,8 +233,9 @@ impl Rig {
             .snapshot()
             .titles
             .expect("titles")
-            .files
+            .titles
             .into_iter()
+            .map(|title| title.anchor)
             .map(|file| file.path)
             .collect()
     }
@@ -274,9 +277,10 @@ impl Rig {
             .snapshot()
             .titles
             .expect("titles")
-            .files
+            .titles
             .get(index)
             .expect("title")
+            .anchor
             .input_id
             .clone()
     }
@@ -403,8 +407,9 @@ async fn a_select_file_begun_after_a_reorder_still_targets_the_same_title() {
     let titles = rig.session.snapshot().titles.expect("titles");
     assert_eq!(
         titles
-            .files
+            .titles
             .iter()
+            .map(|title| &title.anchor)
             .map(|file| file.input_id.as_str())
             .collect::<Vec<_>>(),
         ["beta", "gamma", "alpha"]
@@ -412,7 +417,7 @@ async fn a_select_file_begun_after_a_reorder_still_targets_the_same_title() {
     assert_eq!(
         rig.selected()
             .into_iter()
-            .map(|index| titles.files[index].input_id.as_str())
+            .map(|index| titles.titles[index].anchor.input_id.as_str())
             .collect::<Vec<_>>(),
         ["beta"]
     );
@@ -469,7 +474,7 @@ async fn clear_all_empties_the_session() {
     rig.send(SessionIntent::ClearAll).await;
 
     let snapshot = rig.session.snapshot();
-    assert!(snapshot.titles.expect("titles").files.is_empty());
+    assert!(snapshot.titles.expect("titles").titles.is_empty());
     assert!(snapshot
         .selection
         .expect("selection")
@@ -531,8 +536,9 @@ async fn repeated_removal_targets_one_title_and_preserves_its_neighbours_edits()
             .snapshot()
             .titles
             .expect("titles")
-            .files
+            .titles
             .iter()
+            .map(|title| &title.anchor)
             .map(|file| file.input_id.as_str())
             .collect::<Vec<_>>(),
         ["beta"]
@@ -588,7 +594,11 @@ fn output(rig: &Rig) -> crate::session::OutputSnapshot {
 fn preview_path(rig: &Rig) -> String {
     match output(rig).preview {
         crate::session::OutputPreview::Path { path } => path,
-        other => panic!("no preview path: {other:?}"),
+        other @ (crate::session::OutputPreview::NoDirectory
+        | crate::session::OutputPreview::NoTitle
+        | crate::session::OutputPreview::Unavailable { .. }) => {
+            panic!("no preview path: {other:?}")
+        }
     }
 }
 
@@ -692,8 +702,9 @@ async fn moves_name_the_title_so_a_second_click_moves_the_same_title_again() {
         .snapshot()
         .titles
         .expect("titles")
-        .files
+        .titles
         .into_iter()
+        .map(|title| title.anchor)
         .map(|file| file.input_id)
         .collect();
     assert_eq!(order, ["gamma", "alpha", "beta"]);

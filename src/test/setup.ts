@@ -53,9 +53,6 @@ Object.defineProperty(window, '__TAURI_INTERNALS__', {
 function startFakeEngine(): void {
 	resetFakeEngine();
 	const engine = fakeEngine();
-	engine.analyze = () => {
-		throw new Error('seed analyze');
-	};
 	void engine.listenSessionUpdates((update) => emitTestEvent('session-update', update));
 }
 

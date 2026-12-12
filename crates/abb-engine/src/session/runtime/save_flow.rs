@@ -23,7 +23,9 @@ pub(super) async fn apply_published(title: &Arc<TitleOutput>) -> Result<()> {
 pub(super) fn output_update_failure(title: &TitleOutput) -> Option<String> {
     match title.update_state()?.status {
         OutputUpdateStatus::Failed { message } => Some(message),
-        _ => None,
+        OutputUpdateStatus::Waiting
+        | OutputUpdateStatus::Applied
+        | OutputUpdateStatus::NotApplied => None,
     }
 }
 
@@ -105,7 +107,7 @@ impl Session {
         let staged = &self.inner.deps.temporary_root;
         let is_temporary = |path: &Path| path.starts_with(staged);
         let plan = self.transition(|state| {
-            if state.working_set.files().is_empty() {
+            if state.working_set.titles().is_empty() {
                 return None;
             }
             let in_use = self.inner.deps.work.sources_in_use();

@@ -1,7 +1,8 @@
+use crate::work_runtime::FinishedStatus;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::work_runtime::{ChildJobStatus, OperationId, WorkOperationStatus};
+use crate::work_runtime::{ChildJobStatus, OperationId};
 
 use super::integration_session_desk::Desk;
 use abb_media_pipeline::output_artifact::lock_output_file;
@@ -49,7 +50,9 @@ fn title_is_running(desk: &Desk, operation: &OperationId) -> bool {
         .operations
         .into_iter()
         .find(|snapshot| &snapshot.operation_id == operation)
-        .is_some_and(|snapshot| snapshot.children[0].status == ChildJobStatus::Running)
+        .is_some_and(|snapshot| {
+            matches!(snapshot.children[0].status, ChildJobStatus::Running { .. })
+        })
 }
 
 async fn imported_book(desk: &Desk, seconds: f64) {
@@ -78,7 +81,7 @@ async fn a_published_title_writes_a_started_and_a_success_record() {
     let operation = desk.export_and_finish().await;
     assert_eq!(
         desk.export_status(&operation),
-        WorkOperationStatus::Completed
+        Some(FinishedStatus::Completed)
     );
     assert_job_records(&operation, |elapsed| {
         format!("status=success elapsed_ms={elapsed}")
@@ -98,7 +101,7 @@ async fn a_cancelled_title_writes_a_started_and_a_cancelled_record() {
         .await;
     assert_eq!(
         desk.export_status(&operation),
-        WorkOperationStatus::Cancelled
+        Some(FinishedStatus::Cancelled)
     );
     assert_job_records(&operation, |elapsed| {
         format!("status=cancelled elapsed_ms={elapsed}")
@@ -115,7 +118,7 @@ async fn a_title_that_cannot_publish_writes_a_started_and_a_failed_record_with_i
     drop(hold);
     desk.wait_until("the export finishes", |d| d.export_finished(&operation))
         .await;
-    assert_eq!(desk.export_status(&operation), WorkOperationStatus::Failed);
+    assert_eq!(desk.export_status(&operation), Some(FinishedStatus::Failed));
     assert_eq!(
         fs::read(&users_file).expect("the arrived file"),
         b"a book that arrived while the export ran"

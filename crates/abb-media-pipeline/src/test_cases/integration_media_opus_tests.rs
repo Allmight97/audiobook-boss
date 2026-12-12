@@ -1,6 +1,6 @@
 use super::media_fixtures::{
-    accepted_chapters, audio_packet_bytes, chapters_of, picture_codecs, preflight_payload,
-    run_planned_title, MediaLane,
+    accepted_chapters, audio_packet_bytes, chapters_of, payload_of, payload_title, picture_codecs,
+    preflight_payload, run_planned_title, MediaLane,
 };
 use super::support::encoders::native_encoder_settings;
 use crate::audio::{
@@ -12,6 +12,7 @@ use crate::metadata::{
     MetadataIntentPatch, PatchOp,
 };
 use crate::processing::{OutputConfig, ProcessingContext};
+use crate::test_cases::support::audio::probed;
 use crate::test_cases::support::session::idle_session;
 use abb_test_fixtures::media::{decode_pcm_f32, ffmpeg, minimal_jpg_bytes};
 use abb_test_fixtures::wav::{write_stereo_sine_wav, SAMPLE_RATE};
@@ -27,7 +28,6 @@ use tempfile::TempDir;
 )]
 async fn opus_title_plan_writes_chapters_cover_and_truthful_audio_in_both_containers() {
     use crate::audio::{AudioIntent, AudiobookFormat, TitleAudioRequest};
-    use crate::processing::ProcessPayload;
     for (format, source_rate, input_rate) in [
         (AudiobookFormat::M4aOpus, 22_050, 24_000),
         (AudiobookFormat::MkaOpus, 44_100, 48_000),
@@ -65,10 +65,7 @@ async fn opus_title_plan_writes_chapters_cover_and_truthful_audio_in_both_contai
             intent: AudioIntent::Auto,
             sample_rate: SampleRateConfig::Auto,
         };
-        let payload: ProcessPayload = serde_json::from_value(serde_json::json!({
-            "inputFiles": [&anchor], "titleSources": {&anchor: paths.iter().map(|path| serde_json::json!({"path": path})).collect::<Vec<_>>()},
-            "audioRequests": [request], "outputDir": out, "aacDecoder": "auto"
-        })).expect("fixture value");
+        let payload = payload_of(vec![payload_title(&anchor, &paths, request)], &out);
         let intent = std::collections::HashMap::from([(
             anchor.clone(),
             MetadataIntentPatch {
@@ -97,7 +94,7 @@ async fn opus_title_plan_writes_chapters_cover_and_truthful_audio_in_both_contai
                 .expect("Opus title output");
         let audio = get_file_list_info(std::slice::from_ref(&destination), AacDecoder::Auto)
             .expect("fixture value");
-        assert!(audio.files[0]
+        assert!(probed(&audio.files[0])
             .codec_label
             .as_deref()
             .expect("fixture value")

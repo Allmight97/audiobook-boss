@@ -5,10 +5,10 @@ use super::super::exports::RestartOffer;
 use super::super::lookup::LookupSnapshot;
 use super::super::metadata_form::MetadataForm;
 use super::super::output::{OutputPlan, OutputPreview, OutputSnapshot};
+use super::super::title::Title;
 use super::super::working_set::{SelectionSnapshot, TitlesSnapshot, WorkingSet};
 use super::lookup::LookupState;
 use super::{CoverSnapshot, MetadataSnapshot, SessionState, SessionUpdate, TagPreview};
-use abb_media_pipeline::audio::{AudioFile, TitleAudioRequest};
 use abb_media_pipeline::metadata::{processing_album_sort, AudiobookMetadata};
 
 pub(super) struct Parts {
@@ -31,7 +31,7 @@ impl Parts {
     ) -> Self {
         Self {
             revision: 0,
-            titles: working_set.titles(0),
+            titles: working_set.snapshot(0),
             titles_changes: working_set.titles_changes(),
             selection: working_set.selection(0),
             metadata: MetadataSnapshot {
@@ -86,24 +86,13 @@ impl SessionState {
 
         let listed = self.working_set.source_ids();
         self.staged.finish_unlisted(&listed);
-        self.companions.retain(&listed);
-        let titles: HashSet<&str> = self
-            .working_set
-            .files()
-            .iter()
-            .map(|file| file.input_id.as_str())
-            .collect();
+        let titles: HashSet<&str> = self.working_set.titles().iter().map(Title::id).collect();
         self.exports.retain_listed(&titles);
-        let companions = self.companions.names();
         if self.working_set.titles_changes() != self.parts.titles_changes
-            || companions != self.parts.titles.companions
             || self.source_covers.unpublished()
         {
             self.parts.titles_changes = self.working_set.titles_changes();
-            let mut titles = TitlesSnapshot {
-                companions,
-                ..self.working_set.titles(next)
-            };
+            let mut titles = self.working_set.snapshot(next);
             self.source_covers.publish(&mut titles);
             self.parts.titles = titles;
             changed = true;
@@ -156,24 +145,24 @@ impl SessionState {
         }
     }
 
-    fn preview_title(&self) -> Option<&AudioFile> {
-        let files = self.working_set.files();
+    fn preview_title(&self) -> Option<&Title> {
+        let titles = self.working_set.titles();
         self.working_set
             .selected_indices()
             .iter()
             .min()
-            .and_then(|index| files.get(*index))
-            .or_else(|| files.iter().find(|file| file.is_ready()))
+            .and_then(|index| titles.get(*index))
+            .or_else(|| titles.iter().find(|title| title.anchor().is_ready()))
     }
 
     pub(super) fn output_snapshot(&self, revision: u64) -> OutputSnapshot {
         let metadata = self.form.metadata();
-        let title = self.preview_title().map(|file| {
-            let format = self
-                .working_set
-                .audio_request(&file.input_id)
-                .map_or_else(|| self.audio.format(), TitleAudioRequest::format);
-            (&metadata, file.path.as_path(), format)
+        let title = self.preview_title().map(|title| {
+            (
+                &metadata,
+                title.anchor().path.as_path(),
+                title.request().format(),
+            )
         });
         let preview = self.output.preview(title);
         OutputSnapshot {

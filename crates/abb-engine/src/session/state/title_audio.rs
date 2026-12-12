@@ -9,34 +9,33 @@ impl SessionState {
     pub(super) fn audio_snapshot(&self, revision: u64) -> AudioSnapshot {
         let titles = self
             .working_set
-            .files()
+            .titles()
             .iter()
-            .filter_map(|file| {
-                let id = &file.input_id;
-                let request = self.working_set.audio_request(id)?;
+            .map(|title| {
+                let request = title.request();
                 let mut view = self.audio.title_view(request);
                 view.facts.downmix_warning = view.choice.channels
                     != abb_media_pipeline::audio::ChannelConfig::Auto
-                    && self.working_set.sources_for(file).iter().any(|source| {
-                        source.is_ready() && source.channels.is_some_and(|channels| channels > 2)
+                    && title.files().any(|source| {
+                        source
+                            .probed()
+                            .and_then(|probed| probed.channels)
+                            .is_some_and(|channels| channels > 2)
                     });
-                let plan = self.plans.plan(id);
-                let estimate = estimate_size(
-                    request,
-                    &plan,
-                    self.working_set.sources_for(file),
-                    view.facts.estimate_kbps,
-                );
-                Some((id.clone(), TitleAudio::new(view, plan, estimate)))
+                let plan = self.plans.plan(title.id());
+                let estimate =
+                    estimate_size(request, &plan, title.files(), view.facts.estimate_kbps);
+                (
+                    title.id().to_string(),
+                    TitleAudio::new(view, plan, estimate),
+                )
             })
             .collect::<std::collections::BTreeMap<_, _>>();
-        let files = self.working_set.files();
         let selected: Vec<_> = self
             .working_set
-            .selected_indices()
-            .iter()
-            .filter_map(|index| files.get(*index))
-            .filter_map(|file| titles.get_key_value(&file.input_id))
+            .selected_titles()
+            .into_iter()
+            .filter_map(|title| titles.get_key_value(title.id()))
             .collect();
         AudioSnapshot {
             revision,
@@ -57,19 +56,15 @@ impl SessionState {
             return Vec::new();
         }
         self.plans_seen = seen;
-        let required = self.working_set.audio_choice_required();
         let inputs: Vec<PlanInput<'_>> = self
             .working_set
-            .files()
+            .titles()
             .iter()
-            .filter_map(|file| {
-                let request = self.working_set.audio_request(&file.input_id)?;
-                Some(PlanInput {
-                    title_id: &file.input_id,
-                    request,
-                    sources: self.working_set.sources_for(file).to_vec(),
-                    choice_required: required.contains(&file.input_id),
-                })
+            .map(|title| PlanInput {
+                title_id: title.id(),
+                request: title.request(),
+                sources: title.source_files(),
+                choice_required: title.choice_required(),
             })
             .collect();
         self.plans.refresh(inputs)
@@ -87,10 +82,10 @@ impl SessionState {
         let mut next = Vec::new();
         let mut refusing: Vec<String> = Vec::new();
         for id in title_ids {
-            let Some(request) = self.working_set.audio_request(id) else {
+            let Some(title) = self.working_set.title(id) else {
                 continue;
             };
-            match self.audio.edit_title(request, edit) {
+            match self.audio.edit_title(title.request(), edit) {
                 Some(request) => next.push((id, request)),
                 None => refusing.push(id.clone()),
             }
@@ -102,13 +97,8 @@ impl SessionState {
         } else {
             let labels = refusing
                 .iter()
-                .filter_map(|id| {
-                    self.working_set
-                        .files()
-                        .iter()
-                        .find(|file| &file.input_id == id)
-                })
-                .map(title_label)
+                .filter_map(|id| self.working_set.title(id))
+                .map(|title| title_label(title.anchor()))
                 .collect();
             Some(AudioRefusal::NotAccepted {
                 title_ids: refusing,

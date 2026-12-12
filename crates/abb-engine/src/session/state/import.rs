@@ -13,21 +13,21 @@ impl SessionState {
         companions: &HashMap<PathBuf, Vec<SupplementalProcessingAsset>>,
         skipped: &[SkippedImportPath],
     ) {
-        let before = self.working_set.source_paths();
         let default_audio = self.audio.request();
         self.working_set.append_analyzed(files, &default_audio);
-        for file in self.working_set.files() {
-            for source in self.working_set.sources_for(file) {
-                if !source.is_ready() {
-                    continue;
-                }
-                let Some(assets) = companions.get(&source.path) else {
-                    continue;
-                };
-                if !before.contains(&source.path) || !self.companions.has(&source.input_id) {
-                    self.companions.attach(&source.input_id, assets.clone());
-                }
-            }
+        let offered: Vec<(String, Vec<SupplementalProcessingAsset>)> = self
+            .working_set
+            .titles()
+            .iter()
+            .flat_map(|title| title.sources())
+            .filter(|source| source.file.is_ready() && source.companions.is_empty())
+            .filter_map(|source| {
+                let assets = companions.get(&source.file.path)?;
+                Some((source.file.input_id.clone(), assets.clone()))
+            })
+            .collect();
+        for (input_id, assets) in offered {
+            self.working_set.attach_companions(&input_id, assets);
         }
         if !skipped.is_empty() {
             self.working_set.set_notice(InputNotice::SkippedPaths {

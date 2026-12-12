@@ -11,7 +11,7 @@ async fn importing_a_folder_with_no_audio_explains_what_is_supported() {
     .await;
 
     let titles = rig.session.snapshot().titles.expect("titles part");
-    assert!(titles.files.is_empty());
+    assert!(titles.titles.is_empty());
     assert!(matches!(
         titles.notice,
         Some(InputNotice::NoSupportedFiles { .. })

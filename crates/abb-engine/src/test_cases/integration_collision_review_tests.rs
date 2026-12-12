@@ -1,3 +1,5 @@
+use crate::test_cases::support::work_status::finished;
+use crate::work_runtime::FinishedStatus;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -5,7 +7,6 @@ use std::time::Duration;
 use crate::session::{
     AudioEdit, CollisionReview, MetadataField, SessionIntent, SessionOutcome, SubmissionStatus,
 };
-use crate::work_runtime::WorkOperationStatus;
 use crate::ShutdownOutcome;
 
 use super::integration_session_desk::{collision_review, genre_on_disk, submission, Desk};
@@ -43,7 +44,7 @@ async fn submit_exports_the_session_reviews_a_collision_and_previews() {
     .await;
     assert_eq!(
         desk.export_status(&operation_id),
-        WorkOperationStatus::Completed
+        Some(FinishedStatus::Completed)
     );
 
     desk.send(SessionIntent::Submit).await;
@@ -59,7 +60,10 @@ async fn submit_exports_the_session_reviews_a_collision_and_previews() {
     })
     .await;
     let renamed = desk.finish_submitted_export().await;
-    assert_eq!(desk.export_status(&renamed), WorkOperationStatus::Completed);
+    assert_eq!(
+        desk.export_status(&renamed),
+        Some(FinishedStatus::Completed)
+    );
     let names: Vec<_> = files_under(&library)
         .iter()
         .filter_map(|path| path.file_name()?.to_str().map(str::to_string))
@@ -74,7 +78,10 @@ async fn submit_exports_the_session_reviews_a_collision_and_previews() {
         .expect("output")
         .preview_run
         .expect("preview snapshot");
-    assert_eq!(preview.operation.status, WorkOperationStatus::Completed);
+    assert_eq!(
+        finished(&preview.operation),
+        Some(FinishedStatus::Completed)
+    );
     assert!(preview.open_ready);
     let id = preview.operation.operation_id.to_string();
     assert!(matches!(
@@ -145,7 +152,13 @@ async fn a_collision_that_appears_during_review_is_reviewed_before_any_policy_ap
         ],
     })
     .await;
-    let beta_id = desk.engine.session_snapshot().titles.expect("titles").files[1]
+    let beta_id = desk
+        .engine
+        .session_snapshot()
+        .titles
+        .expect("titles")
+        .titles[1]
+        .anchor
         .input_id
         .clone();
     desk.send(SessionIntent::SelectFile {
@@ -232,7 +245,7 @@ async fn export_into(desk: &Desk, folder: &Path) -> Vec<PathBuf> {
     let operation = desk.finish_submitted_export().await;
     assert_eq!(
         desk.export_status(&operation),
-        WorkOperationStatus::Completed
+        Some(FinishedStatus::Completed)
     );
     files_under(folder)
 }
@@ -283,7 +296,7 @@ async fn a_decoder_change_during_collision_review_does_not_change_the_accepted_e
     let operation = desk.finish_submitted_export().await;
     assert_eq!(
         desk.export_status(&operation),
-        WorkOperationStatus::Completed
+        Some(FinishedStatus::Completed)
     );
 
     let reviewed = files_under(&faad_dir)
@@ -337,7 +350,7 @@ async fn a_decoder_change_after_submit_is_accepted_does_not_change_that_export()
     let operation = desk.finish_submitted_export().await;
     assert_eq!(
         desk.export_status(&operation),
-        WorkOperationStatus::Completed
+        Some(FinishedStatus::Completed)
     );
 
     assert!(
@@ -384,7 +397,7 @@ async fn replacing_a_file_that_differs_only_in_case_keeps_its_name() {
     let replaced = desk.finish_submitted_export().await;
     assert_eq!(
         desk.export_status(&replaced),
-        WorkOperationStatus::Completed
+        Some(FinishedStatus::Completed)
     );
 
     let names: Vec<_> = fs::read_dir(&folder)
@@ -439,7 +452,7 @@ async fn a_review_with_every_renamed_name_taken_offers_replace_and_refuses_renam
     let replaced = desk.finish_submitted_export().await;
     assert_eq!(
         desk.export_status(&replaced),
-        WorkOperationStatus::Completed
+        Some(FinishedStatus::Completed)
     );
     assert_eq!(desk.output_of(&replaced), published);
 }

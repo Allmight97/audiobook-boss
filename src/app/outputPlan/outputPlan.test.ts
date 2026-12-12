@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionOutcome } from '../../lib/generated/tauri';
-import { audioFile, createFakeEngine, type FakeEngine } from '../../test/fixtures/fakeEngine';
-import { titleAudioRequest } from '../../test/fixtures/titleAudio';
+import { createFakeEngine, type FakeEngine } from '../../test/fixtures/fakeEngine';
 import { tauriClient } from '../../lib/tauri/client';
 import { createAppRuntime, type AppRuntime } from '../runtime';
 
@@ -16,7 +15,7 @@ describe('output plan owner', () => {
 
 	async function open(): Promise<AppRuntime> {
 		engine = createFakeEngine();
-		engine.loadTitles([audioFile('/books/a.m4b', { status: 'ready', duration: 100, size: 1024 })]);
+		engine.restore('duplicates', 1);
 		runtime = await createAppRuntime({ engine });
 		return runtime;
 	}
@@ -52,7 +51,7 @@ describe('output plan owner', () => {
 				? new Promise<SessionOutcome>((resolve) => replies.push(resolve))
 				: undefined;
 
-		app.output.selectNamingPreset('customTemplate');
+		void app.output.selectNamingPreset('customTemplate');
 		app.output.setAbsIncludeYear(true);
 		app.output.editNamingTemplate('{author}');
 		app.output.editNamingTemplate('{author}/{title}');
@@ -108,15 +107,17 @@ describe('output plan owner', () => {
 
 	it('words each title estimate from the engine', async () => {
 		const app = await open();
-		const [title] = app.input.view().files;
+		const [{ anchor: title }] = app.input.view().titles;
 		const id = title.inputId;
-		expect(app.output.estimateTitleSizeText(title)).toBeNull();
+		expect(app.output.estimateTitleSizeText(title)).toBe('Est. ~ 8.2 KB');
 
-		engine.seedTitleAudio(id, titleAudioRequest(), {
-			estimate: { kind: 'bytes', bytes: 1_048_576 },
+		engine.change((state) => {
+			state.audio.titles[id].estimate = { kind: 'bytes', bytes: 1_048_576 };
 		});
 		expect(app.output.estimateTitleSizeText(title)).toBe('Est. ~ 1.0 MB');
-		engine.seedTitleAudio(id, titleAudioRequest(), { estimate: { kind: 'variesWithAudio' } });
+		engine.change((state) => {
+			state.audio.titles[id].estimate = { kind: 'variesWithAudio' };
+		});
 		expect(app.output.estimateTitleSizeText(title)).toBe('Size varies with audio');
 	});
 });

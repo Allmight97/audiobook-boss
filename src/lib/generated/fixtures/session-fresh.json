@@ -316,7 +316,6 @@
       "test": {
         "kind": "idle"
       },
-      "testResult": null,
       "usesHttp": false
     },
     "includePdfByTitleId": {},
@@ -359,8 +358,6 @@
     "selectedIndices": []
   },
   "titles": {
-    "companions": {},
-    "files": [],
     "notice": null,
     "orderDiffersFromImport": false,
     "orderLocked": false,
@@ -370,8 +367,7 @@
     },
     "revision": 0,
     "sortDirection": "none",
-    "titleSourcesByIdentity": {},
-    "titleTotals": {},
+    "titles": [],
     "totalSizeBytes": 0.0
   }
 }

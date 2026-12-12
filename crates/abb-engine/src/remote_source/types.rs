@@ -38,7 +38,6 @@ pub struct RemoteSourceAccountState {
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteAuthStartResponse {
-    pub provider_id: ProviderId,
     pub authorization_url: String,
 }
 
@@ -51,7 +50,6 @@ impl std::fmt::Debug for RemoteAuthStartResponse {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteTitle {
-    pub provider_id: ProviderId,
     pub title_id: String,
     pub title: String,
     pub authors: Vec<String>,
@@ -82,7 +80,6 @@ pub struct RemoteTitleAvailability {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteLibraryResponse {
-    pub provider_id: ProviderId,
     pub titles: Vec<RemoteTitle>,
     pub diagnostics: Vec<RemoteSourceDiagnostic>,
 }
@@ -109,7 +106,6 @@ pub struct RemoteReleaseCategory {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteRelease {
-    pub provider_id: ProviderId,
     pub key: String,
     pub guid: String,
     pub indexer_id: JsSafeI64,
@@ -127,13 +123,11 @@ pub struct RemoteRelease {
 pub struct RemoteReleaseSearchRequest {
     pub author: Option<String>,
     pub title: Option<String>,
-    pub query: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteReleaseSearchResponse {
-    pub provider_id: ProviderId,
     pub releases: Vec<RemoteRelease>,
     pub diagnostics: Vec<RemoteSourceDiagnostic>,
 }
@@ -144,12 +138,17 @@ pub struct RemoteReleaseGrabRequest {
     pub release: RemoteRelease,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+pub enum GrabDelivery {
+    Sent,
+    Unconfirmed,
+    Failed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteReleaseGrabResponse {
-    pub provider_id: ProviderId,
-    pub accepted: bool,
-    pub unconfirmed: bool,
+    pub delivery: GrabDelivery,
     pub message: String,
     pub diagnostics: Vec<RemoteSourceDiagnostic>,
 }
@@ -293,7 +292,6 @@ pub struct SupplementalAsset {
 #[serde(rename_all = "camelCase")]
 pub struct AcquisitionJob {
     pub job_id: String,
-    pub provider_id: ProviderId,
     pub progress: AcquisitionProgress,
     pub diagnostics: Vec<RemoteSourceDiagnostic>,
 }
@@ -324,7 +322,7 @@ impl AcquisitionJobState {
             Self::Done {
                 ending: JobEnding::Handoff { handoff },
             } => Some(handoff),
-            _ => None,
+            Self::Running | Self::HandingOver | Self::Done { .. } => None,
         }
     }
 }
@@ -365,7 +363,6 @@ impl AcquisitionJob {
         }
         Self {
             job_id: job_id.to_string(),
-            provider_id: ProviderId::Audible,
             progress,
             diagnostics: Vec::new(),
         }

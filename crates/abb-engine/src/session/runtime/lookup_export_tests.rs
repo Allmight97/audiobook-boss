@@ -1,6 +1,7 @@
 use super::*;
 use crate::test_cases::media_fixtures::{picture_codecs, MediaLane};
-use crate::work_runtime::{OperationPhase, WorkOperationStatus};
+use crate::test_cases::support::work_status::finished;
+use crate::work_runtime::FinishedStatus;
 use abb_media_pipeline::audio::EncoderType;
 use abb_test_fixtures::poll::{until, until_true};
 
@@ -71,14 +72,14 @@ async fn a_looked_up_result_and_its_cover_reach_the_exported_file() {
             .list_operations()
             .operations
             .into_iter()
-            .find(|operation| operation.phase == OperationPhase::Finished)
+            .find(|operation| operation.state.is_finished())
     })
     .await;
-    assert_eq!(export.status, WorkOperationStatus::Completed);
+    assert_eq!(finished(&export), Some(FinishedStatus::Completed));
     let output = PathBuf::from(
         export.children[0]
-            .output_path
-            .clone()
+            .status
+            .output_path()
             .expect("the title published"),
     );
 

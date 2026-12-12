@@ -28,11 +28,14 @@ fn sibling_cue_association_diagnostics_and_accepted_plan_isolation() {
     std::fs::write(dir.join("one.cue"), "FILE \"../unsafe.mp3\" MP3")
         .expect("change sidecar after intake");
     let files = [&one, &two].map(|path| {
-        let mut file = crate::audio::AudioFile::new(path.clone());
-        file.status = crate::audio::TitleStatus::Ready;
-        file.duration = Some(2.0);
-        file.sample_rate = Some(44_100);
-        file
+        crate::test_cases::support::audio::ready(
+            path.clone(),
+            crate::audio::ProbedAudio {
+                duration: 2.0,
+                sample_rate: Some(44_100),
+                ..crate::test_cases::support::audio::probed_audio()
+            },
+        )
     });
     let mut inputs = crate::audio::FileListInfo {
         files: files.to_vec(),
@@ -47,8 +50,11 @@ fn sibling_cue_association_diagnostics_and_accepted_plan_isolation() {
     ]);
     crate::audio::apply_chapter_plans(&mut inputs, Some(&accepted))
         .expect("job handoff retains accepted data despite changed CUE");
-    assert_eq!(inputs.files[0].chapter_plan.as_ref(), Some(&first));
-    assert_eq!(inputs.files[1].chapter_plan.as_ref(), Some(&second));
+    let plan = |index: usize| {
+        &crate::test_cases::support::audio::probed(&inputs.files[index]).chapter_plan
+    };
+    assert_eq!(plan(0), &first);
+    assert_eq!(plan(1), &second);
     assert_eq!(first.chapters[0].start_ms, 940);
     assert_eq!(second.chapters[0].start_ms, 1000);
     let grouped_title = crate::audio::TitleAudioRequest {

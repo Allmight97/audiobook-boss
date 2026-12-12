@@ -18,7 +18,6 @@ abb-media-core = { path = "../abb-media-core" }
 abb-media-pipeline = { path = "../abb-media-pipeline" }
 abb-metadata-core = { path = "../abb-metadata-core" }
 abb-output-artifact-core = { path = "../abb-output-artifact-core" }
-abb-processing-core = { path = "../abb-processing-core" }
 abb-remote-source-core = { path = "../abb-remote-source-core" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"

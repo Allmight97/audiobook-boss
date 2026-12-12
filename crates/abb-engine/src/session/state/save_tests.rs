@@ -282,7 +282,7 @@ fn a_download_waits_for_the_export_and_the_submission_reading_it() {
 
     desk.state
         .staged
-        .finish_export(&exported(&[("alpha", ChildJobStatus::Completed, false)]));
+        .finish_export(&exported(&[("alpha", completed(), false)]));
     desk.state.output.set_directory("/library".to_string());
     let draft = desk.state.begin_submission(false).expect("submission");
     assert!(desk
@@ -306,7 +306,7 @@ fn a_download_being_removed_is_neither_written_nor_submitted() {
         .register("job-1", "alpha", path("alpha"), Vec::new());
     desk.state
         .staged
-        .finish_export(&exported(&[("alpha", ChildJobStatus::Completed, false)]));
+        .finish_export(&exported(&[("alpha", completed(), false)]));
     assert_eq!(
         desk.state
             .begin_staged_removal(&HashSet::new(), Instant::now()),
@@ -335,12 +335,14 @@ fn a_download_being_removed_is_neither_written_nor_submitted() {
         .finish_staged_removal("job-1", true, Instant::now());
     assert!(desk.state.staged.is_empty());
     assert!(
-        !desk.state.working_set.files()[0].is_ready(),
+        !desk.state.working_set.titles()[0].anchor().is_ready(),
         "the removed download remains only as history"
     );
     let defaults = desk.state.audio.request();
-    let mut next = abb_media_pipeline::audio::AudioFile::new(path("beta"));
-    next.status = abb_media_pipeline::audio::TitleStatus::Ready;
+    let mut next = crate::test_cases::support::audio::ready(
+        path("beta"),
+        crate::test_cases::support::audio::probed_audio(),
+    );
     next.set_tag_title(Some("Beta".to_string()));
     desk.state
         .working_set
@@ -351,7 +353,12 @@ fn a_download_being_removed_is_neither_written_nor_submitted() {
         .begin_submission(false)
         .expect("the next batch excludes removed files");
     assert_eq!(
-        draft.payload.input_files,
+        draft
+            .payload
+            .titles
+            .iter()
+            .map(|title| title.anchor.clone())
+            .collect::<Vec<_>>(),
         vec![path("beta").to_string_lossy().into_owned()]
     );
 }
@@ -591,9 +598,9 @@ fn an_immediate_write_names_the_listed_title_and_carries_the_new_size() {
     desk.state
         .finish_save(epoch, &plan, OutputEdits::default(), Ok(batch_of(outcomes)));
 
-    let file = &desk.state.working_set.files()[0];
+    let file = desk.state.working_set.titles()[0].anchor();
     assert_eq!(file.label, "Written Title");
-    assert_eq!(file.size, Some(4242.0));
+    assert_eq!(crate::test_cases::support::audio::probed(file).size, 4242.0);
 }
 
 #[test]
@@ -607,9 +614,9 @@ fn a_waiting_write_names_the_listed_title_and_carries_the_new_size() {
 
     desk.state.finish_deferred(&outcomes);
 
-    let file = &desk.state.working_set.files()[0];
+    let file = desk.state.working_set.titles()[0].anchor();
     assert_eq!(file.label, "Written Title");
-    assert_eq!(file.size, Some(4242.0));
+    assert_eq!(crate::test_cases::support::audio::probed(file).size, 4242.0);
 }
 
 #[test]

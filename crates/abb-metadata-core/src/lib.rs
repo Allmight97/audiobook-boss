@@ -102,7 +102,6 @@ pub struct MetadataIntentFieldError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MetadataIntentValidationResult {
-    pub is_valid: bool,
     pub metadata_patch: MetadataIntentPatch,
     pub field_errors: Vec<MetadataIntentFieldError>,
 }
@@ -308,17 +307,6 @@ impl MetadataIntentPatch {
 }
 
 impl MetadataIntentValidationResult {
-    fn new(
-        metadata_patch: MetadataIntentPatch,
-        field_errors: Vec<MetadataIntentFieldError>,
-    ) -> Self {
-        Self {
-            is_valid: field_errors.is_empty(),
-            metadata_patch,
-            field_errors,
-        }
-    }
-
     pub fn into_result(self) -> Result<MetadataIntentPatch> {
         if self.field_errors.is_empty() {
             return Ok(self.metadata_patch);
@@ -356,7 +344,10 @@ pub fn validate_metadata_intent_patch(
         &mut field_errors,
     );
 
-    MetadataIntentValidationResult::new(normalized, field_errors)
+    MetadataIntentValidationResult {
+        metadata_patch: normalized,
+        field_errors,
+    }
 }
 
 pub fn normalize_publication_date(value: &str) -> Option<String> {

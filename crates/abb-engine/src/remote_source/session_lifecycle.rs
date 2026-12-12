@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use abb_remote_source_core::AcquisitionProgress as CoreAcquisitionProgress;
@@ -16,7 +16,7 @@ use crate::remote_source::types;
 use crate::{AppError, Result};
 
 use super::job_state::{AcquisitionOutcome, Registered};
-use super::{RemoteProviderId, RemoteSourceRuntime};
+use super::RemoteSourceRuntime;
 
 const PROGRESS_EVENT_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -104,17 +104,47 @@ async fn purge_cancelled_session(staging: &RemoteSourceStaging, job_id: &str) {
     }
 }
 
+pub(super) struct Job {
+    pub(super) state: Registered,
+    task: Option<AbortHandle>,
+    sent_at: Option<Instant>,
+}
+
+impl From<Registered> for Job {
+    fn from(state: Registered) -> Self {
+        Self {
+            state,
+            task: None,
+            sent_at: None,
+        }
+    }
+}
+
+impl Job {
+    fn abort(&mut self, job_id: &str) {
+        if let Some(handle) = self.task.take() {
+            handle.abort();
+            log::info!(
+                "remote_source acquisition job_id={} task_aborted=true",
+                job_id
+            );
+        }
+    }
+}
+
 pub(super) struct RemoteAcquisitionLifecycle {
     pub(super) staging: RemoteSourceStaging,
-    pub(super) jobs: Mutex<HashMap<String, Registered>>,
-    acquisition_tasks: Mutex<HashMap<String, AbortHandle>>,
+    pub(super) jobs: Mutex<HashMap<String, Job>>,
     host: Host,
     ui: std::sync::Arc<Mutex<super::ui::UiState>>,
-    progress_sent: Mutex<HashMap<String, Instant>>,
     acquire: AcquireTitles,
 }
 
 impl RemoteAcquisitionLifecycle {
+    fn locked_jobs(&self) -> MutexGuard<'_, HashMap<String, Job>> {
+        self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(super) fn new(
         staging: RemoteSourceStaging,
         host: Host,
@@ -124,32 +154,24 @@ impl RemoteAcquisitionLifecycle {
         Self {
             staging,
             jobs: Mutex::new(HashMap::new()),
-            acquisition_tasks: Mutex::new(HashMap::new()),
             host,
             ui,
-            progress_sent: Mutex::new(HashMap::new()),
             acquire,
         }
     }
 
     fn publish(&self, job_id: &str) {
         let update = {
-            let mut ui = self
-                .ui
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let Some(job) = self
-                .jobs
-                .lock()
-                .ok()
-                .and_then(|jobs| jobs.get(job_id).map(Registered::snapshot))
-            else {
-                return;
+            let mut ui = self.ui.lock().unwrap_or_else(PoisonError::into_inner);
+            let snapshot = {
+                let mut jobs = self.locked_jobs();
+                let Some(job) = jobs.get_mut(job_id) else {
+                    return;
+                };
+                job.sent_at = Some(Instant::now());
+                job.state.snapshot()
             };
-            if let Ok(mut sent) = self.progress_sent.lock() {
-                sent.insert(job_id.to_string(), Instant::now());
-            }
-            ui.acquisition_changed(job)
+            ui.acquisition_changed(snapshot)
         };
         self.host.emit(EngineEvent::Session(update));
     }
@@ -158,24 +180,15 @@ impl RemoteAcquisitionLifecycle {
         self.staging.cleanup_abandoned_sessions()
     }
 
-    pub(super) fn clear_jobs(&self, provider_id: RemoteProviderId) -> Result<()> {
-        self.jobs
-            .lock()
-            .map_err(|_| AppError::General("Remote acquisition job lock failed".to_string()))?
-            .retain(|_, job| job.provider_id() != provider_id);
-        Ok(())
+    pub(super) fn clear_jobs(&self) {
+        self.locked_jobs().clear();
     }
 
-    pub(super) fn cleanup_logout_sessions_without_handoff(
-        &self,
-        provider_id: RemoteProviderId,
-    ) -> Result<()> {
+    pub(super) fn cleanup_logout_sessions_without_handoff(&self) -> Result<()> {
         let mut job_ids = self
-            .jobs
-            .lock()
-            .map_err(|_| AppError::General("Remote acquisition job lock failed".to_string()))?
+            .locked_jobs()
             .iter()
-            .filter(|(_, job)| job.provider_id() == provider_id && !job.holds_staged_files())
+            .filter(|(_, job)| !job.state.holds_staged_files())
             .map(|(job_id, _)| job_id.clone())
             .collect::<Vec<_>>();
         job_ids.sort();
@@ -222,25 +235,16 @@ impl RemoteAcquisitionLifecycle {
         runtime: RemoteSourceRuntime,
         work: types::AcquisitionWork,
     ) -> Result<String> {
-        let mut registered = self
-            .acquisition_tasks
-            .lock()
-            .map_err(|_| AppError::General("Remote acquisition task lock failed".into()))?;
+        let mut jobs = self.locked_jobs();
         let job_id = uuid::Uuid::new_v4().to_string();
         let job_dir = self.staging.create_job_dir(&job_id)?;
-        {
-            let mut jobs = self
-                .jobs
-                .lock()
-                .map_err(|_| AppError::General("Remote acquisition job lock failed".into()))?;
-            if jobs.values().any(|job| !job.is_done()) {
-                self.staging.purge_session(&job_id)?;
-                return Err(AppError::InvalidInput(
-                    "An Audible acquisition is still running or handing off its files.".into(),
-                ));
-            }
-            jobs.insert(job_id.clone(), Registered::new(&job_id, &work));
+        if jobs.values().any(|job| !job.state.is_done()) {
+            self.staging.purge_session(&job_id)?;
+            return Err(AppError::InvalidInput(
+                "An Audible acquisition is still running or handing off its files.".into(),
+            ));
         }
+        let mut job = Job::from(Registered::new(&job_id, &work));
         let spawned_job_id = job_id.clone();
         let tasks = runtime.inner.tasks.clone();
         let abort_handle = tasks
@@ -252,7 +256,8 @@ impl RemoteAcquisitionLifecycle {
                     .await;
             })
             .abort_handle();
-        registered.insert(job_id.clone(), abort_handle);
+        job.task = Some(abort_handle);
+        jobs.insert(job_id.clone(), job);
         Ok(job_id)
     }
 
@@ -322,58 +327,41 @@ impl RemoteAcquisitionLifecycle {
             return;
         };
         let Some(job) = self
-            .jobs
-            .lock()
-            .ok()
-            .and_then(|jobs| jobs.get(job_id).and_then(Registered::job_for_handoff))
+            .locked_jobs()
+            .get(job_id)
+            .and_then(|job| job.state.job_for_handoff())
         else {
             return;
         };
         let result = handoff(job).await;
         let (updated, purge_after) = self
-            .jobs
-            .lock()
-            .ok()
-            .and_then(|mut jobs| {
-                let job = jobs.get_mut(job_id)?;
-                let done = job.handoff_done(result);
-                Some((done, done && job.purge_pending()))
+            .locked_jobs()
+            .get_mut(job_id)
+            .map(|job| {
+                let done = job.state.handoff_done(result);
+                (done, done && job.state.purge_pending())
             })
             .unwrap_or((false, false));
         if updated {
             self.publish(job_id);
         }
         if purge_after {
-            if let Ok(mut jobs) = self.jobs.lock() {
-                jobs.remove(job_id);
-            }
-            if let Ok(mut sent) = self.progress_sent.lock() {
-                sent.remove(job_id);
-            }
+            self.locked_jobs().remove(job_id);
         }
     }
 
     pub(super) fn update_job_progress(&self, job_id: &str, progress: CoreAcquisitionProgress) {
-        let changed = {
-            let Ok(mut jobs) = self.jobs.lock() else {
-                return;
-            };
-            let Some(job) = jobs.get_mut(job_id) else {
-                return;
-            };
-            job.show_progress(progress)
-                .is_some_and(|new_stage| new_stage || self.progress_due(job_id))
-        };
+        let changed = self.locked_jobs().get_mut(job_id).is_some_and(|job| {
+            job.state.show_progress(progress).is_some_and(|new_stage| {
+                new_stage
+                    || job
+                        .sent_at
+                        .is_none_or(|at| at.elapsed() >= PROGRESS_EVENT_INTERVAL)
+            })
+        });
         if changed {
             self.publish(job_id);
         }
-    }
-
-    fn progress_due(&self, job_id: &str) -> bool {
-        self.progress_sent.lock().map_or(true, |sent| {
-            sent.get(job_id)
-                .is_none_or(|at| at.elapsed() >= PROGRESS_EVENT_INTERVAL)
-        })
     }
 
     pub(super) fn apply_outcome(&self, job_id: &str, outcome: AcquisitionOutcome) {
@@ -387,63 +375,37 @@ impl RemoteAcquisitionLifecycle {
 
     fn change_job(&self, job_id: &str, change: impl FnOnce(&mut Registered) -> bool) {
         let changed = self
-            .jobs
-            .lock()
-            .ok()
-            .and_then(|mut jobs| jobs.get_mut(job_id).map(change))
-            .unwrap_or(false);
+            .locked_jobs()
+            .get_mut(job_id)
+            .is_some_and(|job| change(&mut job.state));
         if changed {
             self.publish(job_id);
         }
     }
 
     fn job_is_cancelled(&self, job_id: &str) -> bool {
-        self.jobs
-            .lock()
-            .ok()
-            .and_then(|jobs| jobs.get(job_id).map(Registered::is_cancelled))
-            .unwrap_or(false)
+        self.locked_jobs()
+            .get(job_id)
+            .is_some_and(|job| job.state.is_cancelled())
     }
 
     fn remove_acquisition_task(&self, job_id: &str) {
-        if let Ok(mut tasks) = self.acquisition_tasks.lock() {
-            tasks.remove(job_id);
-        }
-    }
-
-    fn abort_acquisition_task(&self, job_id: &str) {
-        if let Ok(mut tasks) = self.acquisition_tasks.lock() {
-            if let Some(handle) = tasks.remove(job_id) {
-                handle.abort();
-                log::info!(
-                    "remote_source acquisition job_id={} task_aborted=true",
-                    job_id
-                );
-            }
+        if let Some(job) = self.locked_jobs().get_mut(job_id) {
+            job.task = None;
         }
     }
 
     pub(super) fn running_acquisitions(&self) -> Vec<String> {
-        self.jobs.lock().map_or_else(
-            |_| Vec::new(),
-            |jobs| {
-                jobs.iter()
-                    .filter(|(_, job)| job.is_running())
-                    .map(|(job_id, _)| job_id.clone())
-                    .collect()
-            },
-        )
+        self.locked_jobs()
+            .iter()
+            .filter(|(_, job)| job.state.is_running())
+            .map(|(job_id, _)| job_id.clone())
+            .collect()
     }
 
     pub(super) fn abort_all_acquisition_tasks(&self) {
-        if let Ok(mut tasks) = self.acquisition_tasks.lock() {
-            for (job_id, handle) in tasks.drain() {
-                handle.abort();
-                log::info!(
-                    "remote_source acquisition job_id={} task_aborted=true",
-                    job_id
-                );
-            }
+        for (job_id, job) in self.locked_jobs().iter_mut() {
+            job.abort(job_id);
         }
     }
 
@@ -452,19 +414,17 @@ impl RemoteAcquisitionLifecycle {
         tasks: &EngineTasks,
         job_id: &str,
     ) -> Result<types::AcquisitionSnapshot> {
-        let mut jobs = self
-            .jobs
-            .lock()
-            .map_err(|_| AppError::General("Remote acquisition job lock failed".to_string()))?;
-        let job = jobs.get_mut(job_id).ok_or_else(|| {
-            AppError::InvalidInput("Remote acquisition job was not found.".to_string())
-        })?;
-        if !job.cancel() {
-            return Ok(job.snapshot());
-        }
-        let cancelled = job.snapshot();
-        drop(jobs);
-        self.abort_acquisition_task(job_id);
+        let cancelled = {
+            let mut jobs = self.locked_jobs();
+            let job = jobs.get_mut(job_id).ok_or_else(|| {
+                AppError::InvalidInput("Remote acquisition job was not found.".to_string())
+            })?;
+            if !job.state.cancel() {
+                return Ok(job.state.snapshot());
+            }
+            job.abort(job_id);
+            job.state.snapshot()
+        };
         let (staging, job_id_owned) = (self.staging.clone(), job_id.to_string());
         tasks.spawn(async move { purge_cancelled_session(&staging, &job_id_owned).await });
         self.publish(job_id);
@@ -472,19 +432,17 @@ impl RemoteAcquisitionLifecycle {
     }
 
     fn purge_session(&self, job_id: &str) -> Result<()> {
-        self.abort_acquisition_task(job_id);
-        self.staging.purge_session(job_id)?;
-        if let Ok(mut jobs) = self.jobs.lock() {
-            if let Some(job) = jobs.get_mut(job_id) {
-                if job.awaits_handoff() {
-                    job.request_purge();
-                } else {
-                    jobs.remove(job_id);
-                }
-            }
+        if let Some(job) = self.locked_jobs().get_mut(job_id) {
+            job.abort(job_id);
         }
-        if let Ok(mut sent) = self.progress_sent.lock() {
-            sent.remove(job_id);
+        self.staging.purge_session(job_id)?;
+        let mut jobs = self.locked_jobs();
+        if let Some(job) = jobs.get_mut(job_id) {
+            if job.state.awaits_handoff() {
+                job.state.request_purge();
+            } else {
+                jobs.remove(job_id);
+            }
         }
         Ok(())
     }

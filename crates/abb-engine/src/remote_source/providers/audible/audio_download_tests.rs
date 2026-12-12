@@ -65,11 +65,15 @@ fn ranged_reply(serve: Serve, start: u64) -> Reply {
     };
     let content_range = match serve {
         Serve::WrongSegment(header) => header.map(str::to_string),
-        _ => Some(format!("bytes {}-{}/{}", start, BODY_LEN - 1, total)),
+        Serve::Full | Serve::Truncate(_) | Serve::Pause(_) | Serve::Close | Serve::Resized => {
+            Some(format!("bytes {}-{}/{}", start, BODY_LEN - 1, total))
+        }
     };
     let remaining = match serve {
         Serve::WrongSegment(_) => &body[..remaining.len()],
-        _ => remaining,
+        Serve::Full | Serve::Truncate(_) | Serve::Pause(_) | Serve::Close | Serve::Resized => {
+            remaining
+        }
     };
     let head = format!(
         "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\n{}Connection: close\r\n\r\n",

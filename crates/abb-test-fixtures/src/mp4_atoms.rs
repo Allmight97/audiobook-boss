@@ -309,7 +309,12 @@ pub fn read_freeform_strings(path: &Path, mean: &str, name: &str) -> Vec<String>
         .flat_map(|entry| entry.data)
         .filter_map(|datum| match datum {
             RawAtomData::Utf8(s) | RawAtomData::Utf16(s) => Some(s),
-            _ => None,
+            RawAtomData::Reserved(_)
+            | RawAtomData::Jpeg(_)
+            | RawAtomData::Png(_)
+            | RawAtomData::BeSigned(_)
+            | RawAtomData::Bmp(_)
+            | RawAtomData::Unknown { .. } => None,
         })
         .collect()
 }

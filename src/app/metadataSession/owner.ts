@@ -1,4 +1,4 @@
-import { createEffect, createSignal, untrack, type Accessor } from 'solid-js';
+import { createEffect, createSignal, onCleanup, untrack, type Accessor } from 'solid-js';
 import {
 	COVER_IMAGE_EXTENSIONS,
 	type FieldAction,
@@ -6,7 +6,6 @@ import {
 	type MetadataSnapshot,
 	type MetadataStatus,
 	type OutputEdits,
-	type SessionIntent,
 	type TagPreview,
 } from '../../lib/generated/tauri';
 import { coverSrc } from '../../lib/tauri/coverSrc';
@@ -16,7 +15,7 @@ import {
 	liveMetadataCapability,
 	type MetadataCapability,
 } from '../../lib/tauri/capabilities/metadata';
-import type { EngineLink } from '../engineLink';
+import { createDraft, type Draft, type EngineLink } from '../engineLink';
 import {
 	COVER_MESSAGE_MS,
 	coverNoticeMessage,
@@ -42,7 +41,7 @@ export type MetadataOwner = {
 	setFieldAction: (command: {
 		readonly field: MetadataField;
 		readonly action: FieldAction;
-	}) => void;
+	}) => Promise<void>;
 	setCoverHovered: (hovered: boolean) => void;
 	setCoverDragOver: (dragOver: boolean) => void;
 	setCoverUrlInput: (value: string) => void;
@@ -51,7 +50,6 @@ export type MetadataOwner = {
 	loadCoverArtFromUrl: (rawInput: string) => void;
 	applyCoverArtDrop: (paths: ReadonlyArray<string>) => Promise<boolean>;
 	save: () => void;
-	reset: () => void;
 };
 
 type MetadataOwnerDeps = {
@@ -127,120 +125,73 @@ function statusText(status: MetadataStatus | null): string {
 	}
 }
 
-type EngineCoverSlot = { readonly kind: 'engine'; readonly serial: number };
-
-type CoverMessageSlot =
-	| { readonly kind: 'none' }
-	| {
-			readonly kind: 'local';
-			readonly message: CoverArtMessage;
-			readonly resumes?: EngineCoverSlot;
-	  }
-	| EngineCoverSlot;
-
-const NO_COVER_MESSAGE: CoverMessageSlot = { kind: 'none' };
 const DRAFT_DEBOUNCE_MS = 150;
+
+type FieldDraft = Draft<{ readonly value: string; readonly binding: number }>;
 
 export function createMetadataOwner(deps: MetadataOwnerDeps): MetadataOwner {
 	const { link } = deps;
 	const capabilityValue = deps.capability ?? liveMetadataCapability;
 	const [rev, bump] = createSignal(0, { ownedWrite: true });
+	let disposed = false;
 	let isHovered = false;
 	let isDragOver = false;
 	let urlInputValue = '';
-	let coverSlot: CoverMessageSlot = NO_COVER_MESSAGE;
-	let slotTimer: ReturnType<typeof setTimeout> | undefined;
-	const drafts = new Map<MetadataField, { readonly value: string; readonly binding: number }>();
-	let draftTimer: ReturnType<typeof setTimeout> | undefined;
+	let localMessage: CoverArtMessage | null = null;
+	let localTimer: ReturnType<typeof setTimeout> | undefined;
+	let engineSerial: number | null = null;
+	let engineTimer: ReturnType<typeof setTimeout> | undefined;
+	onCleanup(() => {
+		disposed = true;
+		clearTimeout(localTimer);
+		clearTimeout(engineTimer);
+	});
 
 	function changed(): void {
-		bump((n) => n + 1);
+		if (!disposed) bump((n) => n + 1);
 	}
 
-	function clearDraftTimer(): void {
-		if (draftTimer !== undefined) {
-			clearTimeout(draftTimer);
-			draftTimer = undefined;
-		}
+	function fieldDraft(field: MetadataField): FieldDraft {
+		return createDraft({
+			debounceMs: DRAFT_DEBOUNCE_MS,
+			send: (entry) => link.send({ kind: 'setField', field, ...entry }),
+			refuse: (error) => link.refuse('setField', error),
+		});
 	}
 
-	async function sendDraft(
-		field: MetadataField,
-		entry: { readonly value: string; readonly binding: number },
-	): Promise<void> {
-		const intent: SessionIntent = {
-			kind: 'setField',
-			binding: entry.binding,
-			field,
-			value: entry.value,
-		};
-		try {
-			await link.send(intent);
-		} catch (error) {
-			link.refuse(intent.kind, error);
-		} finally {
-			if (drafts.get(field) === entry) {
-				drafts.delete(field);
-				changed();
-			}
-		}
-	}
-
-	async function commitField(field: MetadataField): Promise<void> {
-		const entry = drafts.get(field);
-		if (!entry) return;
-		if (drafts.size === 1) clearDraftTimer();
-		await sendDraft(field, entry);
-	}
+	const drafts: Readonly<Record<MetadataField, FieldDraft>> = {
+		title: fieldDraft('title'),
+		date: fieldDraft('date'),
+		author: fieldDraft('author'),
+		narrator: fieldDraft('narrator'),
+		series: fieldDraft('series'),
+		seriesPart: fieldDraft('seriesPart'),
+		subseries: fieldDraft('subseries'),
+		subseriesPart: fieldDraft('subseriesPart'),
+		genre: fieldDraft('genre'),
+		description: fieldDraft('description'),
+	};
+	const allDrafts = Object.values(drafts);
 
 	async function flushPendingEdits(): Promise<void> {
-		clearDraftTimer();
-		const pending = [...drafts.entries()];
-		await Promise.all(
-			pending.map(([field, entry]) =>
-				drafts.get(field) === entry ? sendDraft(field, entry) : Promise.resolve(),
-			),
-		);
+		await Promise.all(allDrafts.map((draft) => draft.flush()));
 	}
 
-	function scheduleFlush(): void {
-		clearDraftTimer();
-		draftTimer = setTimeout(() => {
-			draftTimer = undefined;
-			void flushPendingEdits();
-		}, DRAFT_DEBOUNCE_MS);
-	}
-
-	function showInSlot(slot: CoverMessageSlot, hides: boolean): void {
-		if (slotTimer !== undefined) clearTimeout(slotTimer);
-		slotTimer = undefined;
-		coverSlot = slot;
+	function showLocalMessage(message: CoverArtMessage | null): void {
+		if (disposed) return;
+		clearTimeout(localTimer);
+		localMessage = message;
 		changed();
-		if (!hides) return;
-		slotTimer = setTimeout(() => {
-			slotTimer = undefined;
-			coverSlot = slot.kind === 'local' && slot.resumes ? slot.resumes : NO_COVER_MESSAGE;
-			changed();
-		}, COVER_MESSAGE_MS);
+		if (message === null) return;
+		localTimer = setTimeout(() => showLocalMessage(null), COVER_MESSAGE_MS);
 	}
 
-	function untimedNoticeInSlot(): EngineCoverSlot | undefined {
-		switch (coverSlot.kind) {
-			case 'local':
-				return coverSlot.resumes;
-			case 'engine': {
-				const { cover } = link.metadata();
-				return cover.notice?.kind === 'urlRequired' && cover.noticeSerial === coverSlot.serial
-					? coverSlot
-					: undefined;
-			}
-			case 'none':
-				return undefined;
-		}
-	}
-
-	function showLocalMessage(message: CoverArtMessage): void {
-		showInSlot({ kind: 'local', message, resumes: untimedNoticeInSlot() }, true);
+	function showEngineNotice(serial: number | null, hides: boolean): void {
+		if (disposed) return;
+		clearTimeout(engineTimer);
+		engineSerial = serial;
+		changed();
+		if (hides) engineTimer = setTimeout(() => showEngineNotice(null, false), COVER_MESSAGE_MS);
 	}
 
 	createEffect(
@@ -248,29 +199,24 @@ export function createMetadataOwner(deps: MetadataOwnerDeps): MetadataOwner {
 		(serial) => {
 			const notice = untrack(() => link.metadata().cover.notice);
 			if (!notice) return;
-			showInSlot({ kind: 'engine', serial }, notice.kind !== 'urlRequired');
+			showLocalMessage(null);
+			showEngineNotice(serial, notice.kind !== 'urlRequired');
 		},
 	);
 
 	function coverMessage(metadata: MetadataSnapshot): CoverArtMessage {
-		switch (coverSlot.kind) {
-			case 'none':
-				return HIDDEN_COVER_MESSAGE;
-			case 'local':
-				return coverSlot.message;
-			case 'engine':
-				return metadata.cover.noticeSerial === coverSlot.serial
-					? coverNoticeMessage(metadata.cover.notice)
-					: HIDDEN_COVER_MESSAGE;
-		}
+		if (localMessage) return localMessage;
+		return metadata.cover.noticeSerial === engineSerial
+			? coverNoticeMessage(metadata.cover.notice)
+			: HIDDEN_COVER_MESSAGE;
 	}
 
 	const view: Accessor<MetadataView> = () => {
 		rev();
 		const metadata = link.metadata();
 		const form = toFormState(metadata.form, (field) => {
-			const entry = drafts.get(field);
-			return entry && entry.binding === metadata.binding ? entry.value : undefined;
+			const entry = drafts[field].value();
+			return entry?.binding === metadata.binding ? entry.value : undefined;
 		});
 		return {
 			form,
@@ -303,18 +249,20 @@ export function createMetadataOwner(deps: MetadataOwnerDeps): MetadataOwner {
 	return {
 		view,
 		setFieldValue({ field, value }) {
-			drafts.set(field, { value, binding: link.metadata().binding });
-			changed();
-			scheduleFlush();
+			drafts[field].set({ value, binding: link.metadata().binding });
 		},
-		commitField,
+		async commitField(field) {
+			await drafts[field].flush();
+		},
 		flushPendingEdits,
 		setFieldAction({ field, action }) {
-			if (drafts.delete(field)) {
-				if (drafts.size === 0) clearDraftTimer();
-				changed();
-			}
-			link.post({ kind: 'setFieldAction', binding: link.metadata().binding, field, action });
+			drafts[field].discard();
+			return link.postAndWait({
+				kind: 'setFieldAction',
+				binding: link.metadata().binding,
+				field,
+				action,
+			});
 		},
 		setCoverHovered(hovered) {
 			isHovered = hovered;
@@ -330,8 +278,10 @@ export function createMetadataOwner(deps: MetadataOwnerDeps): MetadataOwner {
 		},
 		clearCoverArt() {
 			urlInputValue = '';
-			if (coverSlot.kind === 'local') showInSlot(NO_COVER_MESSAGE, false);
-			else changed();
+			if (localMessage) {
+				showLocalMessage(null);
+				showEngineNotice(null, false);
+			} else changed();
 			link.post({ kind: 'clearCover' });
 		},
 		async loadCoverArtFromPicker() {
@@ -349,7 +299,7 @@ export function createMetadataOwner(deps: MetadataOwnerDeps): MetadataOwner {
 				});
 				return;
 			}
-			if (selected) await loadCoverFromFile(selected);
+			if (!disposed && selected) await loadCoverFromFile(selected);
 		},
 		loadCoverArtFromUrl(rawInput) {
 			const url = rawInput.trim();
@@ -373,19 +323,14 @@ export function createMetadataOwner(deps: MetadataOwnerDeps): MetadataOwner {
 			}
 		},
 		save() {
-			if (drafts.size === 0) {
+			if (allDrafts.every((draft) => draft.value() === undefined)) {
 				link.post({ kind: 'save' });
 				return;
 			}
-			void flushPendingEdits().then(() => link.post({ kind: 'save' }));
-		},
-		reset() {
-			clearDraftTimer();
-			drafts.clear();
-			isHovered = false;
-			isDragOver = false;
-			urlInputValue = '';
-			showInSlot(NO_COVER_MESSAGE, false);
+			void (async () => {
+				await flushPendingEdits();
+				if (!disposed) link.post({ kind: 'save' });
+			})();
 		},
 	};
 }

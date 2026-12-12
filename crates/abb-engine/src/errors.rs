@@ -52,7 +52,14 @@ impl std::error::Error for AppError {
         match self {
             Self::Media(error) => Some(error),
             Self::Io(error) => Some(error),
-            _ => None,
+            Self::FileValidation(_)
+            | Self::InvalidInput(_)
+            | Self::StaleIntent(_)
+            | Self::SecureStorage(_)
+            | Self::General(_)
+            | Self::Cancellation(_)
+            | Self::Closing
+            | Self::AlreadyRunning(_) => None,
         }
     }
 }
@@ -64,7 +71,11 @@ impl From<MediaError> for AppError {
             MediaError::InvalidInput(message) => Self::InvalidInput(message),
             MediaError::Io(error) => Self::Io(error),
             MediaError::Cancellation(message) => Self::Cancellation(message),
-            other => Self::Media(other),
+            other @ (MediaError::Ffmpeg(_)
+            | MediaError::TempDirectoryCreation(_)
+            | MediaError::ResourceCleanup(_)
+            | MediaError::General(_)
+            | MediaError::ImageProcessing(_)) => Self::Media(other),
         }
     }
 }

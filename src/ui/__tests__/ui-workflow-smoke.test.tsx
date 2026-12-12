@@ -2,9 +2,8 @@ import { cleanup, render, waitFor, screen, within } from '@solidjs/testing-libra
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAppRuntime, AppRuntimeProvider } from '../../app/runtime';
-
-import type { AudioFile } from '../../lib/generated/tauri';
-import { audioFile, createFakeEngine, defaultAppSettings } from '../../test/fixtures/fakeEngine';
+import type { MetadataField } from '../../lib/generated/tauri';
+import { createFakeEngine } from '../../test/fixtures/fakeEngine';
 import { lookupResult } from '../../test/fixtures/lookup';
 import { App } from '../App';
 
@@ -17,25 +16,8 @@ const native = vi.hoisted(() => ({
 
 vi.mock('../../lib/tauri/client', () => ({ tauriClient: native }));
 
-const INPUT_PATH = '/library/Dune.m4b';
+const INPUT_PATH = '/fixture/media/alpha.wav';
 const OUTPUT_DIRECTORY = '/exports/audiobooks';
-
-function importedFile(): AudioFile {
-	return audioFile(INPUT_PATH, {
-		status: 'ready',
-		inputId: 'input-dune',
-		duration: 3600,
-		size: 1024,
-		format: 'm4b',
-		bitrate: 64_000,
-		sampleRate: 44100,
-		channels: 1,
-		codecLabel: 'AAC',
-		selectedDecoder: 'FFmpeg',
-		label: 'Dune (old tags)',
-		artist: 'Old Author',
-	});
-}
 
 const duneResult = lookupResult({
 	title: 'Dune',
@@ -59,14 +41,14 @@ describe('UI workflow intents', () => {
 		native.listen.mockResolvedValue(() => undefined);
 
 		const engine = createFakeEngine();
-		engine.analyze = () => [importedFile()];
+		const applied: Partial<Record<MetadataField, string>> = {
+			title: 'Dune',
+			author: 'Frank Herbert',
+		};
 		engine.respond = (intent) => {
-			if (intent.kind === 'import') {
-				engine.loadTitles(engine.analyze(intent.paths), [0]);
-				engine.seedForm({ title: 'Dune (old tags)', author: 'Old Author' });
-				engine.seedCover();
-				return { kind: 'applied' };
-			}
+			if (intent.kind === 'import') return engine.restore('encode', 1);
+			if (intent.kind === 'setTitleAudio' && intent.edit.field === 'intent')
+				return engine.restore('encode', 2);
 			if (intent.kind === 'lookupClose') {
 				engine.change((state) => {
 					state.lookup.open = false;
@@ -97,16 +79,18 @@ describe('UI workflow intents', () => {
 						open: true,
 						hasSearched: true,
 						results: [duneResult],
-						queuePosition: { index: 0, total: 1, path: INPUT_PATH, label: 'Dune (old tags)' },
+						queuePosition: { index: 0, total: 1, path: INPUT_PATH, label: 'Alpha' },
 						status: { kind: 'found', count: 1, partial: false, after: null },
 					};
 				});
 				return { kind: 'applied' };
 			}
 			if (intent.kind === 'lookupApply') {
-				engine.seedForm({ title: 'Dune', author: 'Frank Herbert' });
-				engine.seedCover();
 				engine.change((state) => {
+					for (const field of state.metadata.form.fields)
+						field.value = applied[field.field] ?? field.value;
+					state.metadata.cover.image = 'session/1/';
+					state.metadata.cover.custom = true;
 					state.lookup = { ...state.lookup, status: { kind: 'applied', coverFailed: false } };
 				});
 				return { kind: 'applied' };
@@ -127,9 +111,27 @@ describe('UI workflow intents', () => {
 			});
 			await user.click(screen.getByRole('button', { name: 'Add audio files' }));
 			await waitFor(() => {
-				expect(screen.getByLabelText('Book Title')).toHaveValue('Dune (old tags)');
+				expect(screen.getByLabelText('Book Title')).toHaveValue('Alpha');
 			});
 
+			await user.click(screen.getByRole('button', { name: /Audio plan for/ }));
+			const audioEditor = screen.getByRole('dialog', { name: 'Audio plan' });
+			await user.selectOptions(within(audioEditor).getByLabelText('Audio handling'), 'encode');
+			await user.click(await within(audioEditor).findByText(/Encoding settings/));
+			await user.selectOptions(within(audioEditor).getByLabelText('Encoder'), 'native_aac');
+			const targetBitrate = within(audioEditor).getByLabelText<HTMLInputElement>('Bitrate (kbps)');
+			await user.clear(targetBitrate);
+			await user.type(targetBitrate, '96');
+			await user.tab();
+			await user.selectOptions(within(audioEditor).getByLabelText('Sample Rate'), '44100');
+			await user.selectOptions(within(audioEditor).getByLabelText('Channels'), 'mono');
+			await waitFor(() =>
+				expect(engine.sessionIntents).toContainEqual({
+					kind: 'setTitleAudio',
+					titleIds: ['title-1'],
+					edit: { field: 'channels', value: 'mono' },
+				}),
+			);
 			await user.click(screen.getByRole('button', { name: 'Find Metadata' }));
 			const lookup = await screen.findByRole('dialog', { name: 'Find Metadata Online' });
 			const useMetadata = await within(lookup).findByRole('button', { name: 'Use Metadata' });
@@ -142,43 +144,6 @@ describe('UI workflow intents', () => {
 
 			await user.click(screen.getByTestId('metadata-lookup-close'));
 			await waitFor(() => expect(runtime.lookup.view().isOpen).toBe(false));
-			await user.click(screen.getByRole('button', { name: /Audio plan for/ }));
-			const audioEditor = screen.getByRole('dialog', { name: 'Audio plan' });
-			await user.selectOptions(within(audioEditor).getByLabelText('Audio handling'), 'encode');
-			engine.seedTitleAudio('input-dune', {
-				format: 'm4b',
-				intent: 'encode',
-				settings: defaultAppSettings().encoderDefaults.settings,
-				sampleRate: 'auto',
-			});
-			await user.click(await within(audioEditor).findByText(/Encoding settings/));
-			await user.selectOptions(within(audioEditor).getByLabelText('Encoder'), 'native_aac');
-			const targetBitrate = within(audioEditor).getByLabelText<HTMLInputElement>('Bitrate (kbps)');
-			await user.clear(targetBitrate);
-			await user.type(targetBitrate, '96');
-			await user.tab();
-			await user.selectOptions(within(audioEditor).getByLabelText('Sample Rate'), '44100');
-			await user.selectOptions(within(audioEditor).getByLabelText('Channels'), 'mono');
-			await waitFor(() =>
-				expect(engine.sessionIntents).toContainEqual({
-					kind: 'setTitleAudio',
-					titleIds: ['input-dune'],
-					edit: { field: 'channels', value: 'mono' },
-				}),
-			);
-			engine.seedTitleAudio('input-dune', {
-				format: 'm4b',
-				intent: 'encode',
-				settings: {
-					encoderType: 'native_aac',
-					bitrateKbps: 96,
-					bitrateMode: { mode: 'cbr' },
-					channels: 'mono',
-					nativeAacSpeed: 0,
-					faacProfile: 'auto',
-				},
-				sampleRate: { explicit: 44100 },
-			});
 			await user.click(screen.getByRole('button', { name: 'Browse output directory' }));
 			await user.click(screen.getByRole('checkbox', { name: 'Include year segment (YYYY)' }));
 			await waitFor(() => {

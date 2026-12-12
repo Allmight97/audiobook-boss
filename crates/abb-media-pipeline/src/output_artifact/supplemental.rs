@@ -258,7 +258,14 @@ pub fn publish_supplemental_pdf(
 fn supplemental_commit_failure(final_audio_path: &Path, error: MediaError) -> MediaError {
     let detail = match error {
         MediaError::FileValidation(message) => message,
-        other => other.to_string(),
+        other @ (MediaError::InvalidInput(_)
+        | MediaError::Io(_)
+        | MediaError::Ffmpeg(_)
+        | MediaError::TempDirectoryCreation(_)
+        | MediaError::ResourceCleanup(_)
+        | MediaError::General(_)
+        | MediaError::ImageProcessing(_)
+        | MediaError::Cancellation(_)) => other.to_string(),
     };
     MediaError::FileValidation(format!(
         "Audiobook output '{}' was created, but one or more requested Supplemental PDFs could not be committed: {detail}",

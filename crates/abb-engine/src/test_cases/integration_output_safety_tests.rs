@@ -1,3 +1,5 @@
+use crate::test_cases::support::work_status::{finished, kind};
+use crate::work_runtime::FinishedStatus;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -6,7 +8,7 @@ use crate::app_settings::{ConcurrencyPreference, SettingsIntent};
 use crate::session::{
     MetadataField, SelectionModifiers, SessionIntent, SessionOutcome, SubmissionStatus,
 };
-use crate::work_runtime::{ChildJobStatus, OperationId, OperationSnapshot, WorkOperationStatus};
+use crate::work_runtime::{ChildJobStatus, OperationId, OperationSnapshot};
 use crate::ShutdownOutcome;
 use abb_media_pipeline::output_artifact::{
     ensure_output_parent_dirs, lock_output_file, CollisionPolicy, OutputFolderRecords, OutputKind,
@@ -43,7 +45,13 @@ async fn two_titles(desk: &Desk, seconds: f64) -> (PathBuf, PathBuf) {
         ],
     })
     .await;
-    let beta_id = desk.engine.session_snapshot().titles.expect("titles").files[1]
+    let beta_id = desk
+        .engine
+        .session_snapshot()
+        .titles
+        .expect("titles")
+        .titles[1]
+        .anchor
         .input_id
         .clone();
     desk.send(SessionIntent::SelectFile {
@@ -98,7 +106,7 @@ async fn an_accepted_replace_puts_the_new_tags_at_the_same_path_and_touches_noth
         .await;
     assert_eq!(
         desk.export_status(&operation_id),
-        WorkOperationStatus::Completed
+        Some(FinishedStatus::Completed)
     );
     assert_eq!(desk.output_of(&operation_id), published);
     assert_eq!(names_in(&folder), ["Alpha.m4b", "notes.txt"]);
@@ -125,7 +133,10 @@ async fn restarting_a_title_queued_behind_another_removes_its_folders_before_ret
     let hold = lock_output_file(&alpha_folder.join("Alpha.m4b"));
     let first = desk.export().await;
     desk.wait_until("alpha runs", |d| {
-        operation(d, &first).children[0].status == ChildJobStatus::Running
+        matches!(
+            operation(d, &first).children[0].status,
+            ChildJobStatus::Running { .. }
+        )
     })
     .await;
     desk.send(SessionIntent::SetField {
@@ -161,9 +172,11 @@ async fn restarting_a_title_queued_behind_another_removes_its_folders_before_ret
         !beta_folder.exists(),
         "folders gone when the restart returns"
     );
-    assert_eq!(
-        operation(&desk, &first).children[0].status,
-        ChildJobStatus::Running,
+    assert!(
+        matches!(
+            operation(&desk, &first).children[0].status,
+            ChildJobStatus::Running { .. }
+        ),
         "alpha still held"
     );
     drop(hold);
@@ -196,9 +209,9 @@ async fn cancelling_one_title_keeps_its_sibling_and_leaves_no_residue() {
     drop(hold);
     desk.wait_until("done", |d| d.export_finished(&first)).await;
     let op = operation(&desk, &first);
-    assert_eq!(op.status, WorkOperationStatus::Mixed);
-    assert_eq!(op.children[1].status, ChildJobStatus::Cancelled);
-    assert!(PathBuf::from(op.children[0].output_path.clone().expect("alpha")).exists());
+    assert_eq!(finished(&op), Some(FinishedStatus::Mixed));
+    assert_eq!(kind(&op.children[1]), "cancelled");
+    assert!(Path::new(op.children[0].status.output_path().expect("alpha")).exists());
     assert!(!folder.exists());
     assert!(desk.residual_workspace_dirs().is_empty());
 }
@@ -212,7 +225,7 @@ async fn quitting_during_an_export_leaves_no_output_folder_or_workspace() {
     desk.import(&book).await;
     let first = desk.export().await;
     assert_eq!(desk.engine.shutdown().await, ShutdownOutcome::Settled);
-    assert_eq!(desk.export_status(&first), WorkOperationStatus::Cancelled);
+    assert_eq!(desk.export_status(&first), Some(FinishedStatus::Cancelled));
     assert_eq!(
         names_in(&desk.root.path().join("exports")),
         Vec::<String>::new()
@@ -382,11 +395,11 @@ async fn a_save_on_a_replacement_exports_destination_never_restores_the_old_audi
     desk.wait_until("the export finishes", |desk| desk.export_finished(&export))
         .await;
 
-    assert_eq!(desk.export_status(&export), WorkOperationStatus::Completed);
+    assert_eq!(desk.export_status(&export), Some(FinishedStatus::Completed));
     assert_eq!(desk.output_of(&export), existing);
     assert_eq!(
-        metadata_save(desk).map(|save| save.status),
-        Some(WorkOperationStatus::Completed)
+        metadata_save(desk).and_then(|save| finished(&save)),
+        Some(FinishedStatus::Completed)
     );
     let hz = tone_hz(&existing);
     assert!(

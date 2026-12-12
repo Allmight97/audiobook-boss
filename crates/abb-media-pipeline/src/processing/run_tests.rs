@@ -1,13 +1,12 @@
-use super::run_job::{
-    commit_supplemental_assets, register_job_and_validate_output, supplemental_assets_for_input,
-    title_outcome,
-};
+use super::run_job::{commit_supplemental_assets, register_job_and_validate_output, title_outcome};
 use crate::audio::{BitrateMode, ChannelConfig, EncoderSettings, EncoderType};
 use crate::output_artifact::{OutputFolderRecords, OutputKind, SupplementalProcessingAsset};
 use crate::processing::job_registry::JobId;
 use crate::processing::terminal_outcomes::TitleOutcome;
 use crate::processing::ProcessPayload;
-use crate::test_cases::media_fixtures::preflight_payload;
+use crate::test_cases::media_fixtures::{
+    payload_of, payload_title, preflight_payload, single_title,
+};
 use crate::test_cases::support::encoders::auto_encoder_settings;
 use crate::test_cases::support::session::idle_session;
 use abb_test_fixtures::media::{assert_ffprobe_tag, ffprobe_format_tags};
@@ -23,31 +22,28 @@ fn request_settings(request: &mut crate::audio::TitleAudioRequest) -> &mut Encod
     }
 }
 
-fn process_payload(overrides: impl FnOnce(&mut ProcessPayload)) -> ProcessPayload {
-    let mut payload = ProcessPayload {
-        title_sources: None,
-        chapter_plans: None,
-        input_files: vec!["/books/input.m4b".to_string()],
-        input_ids: None,
-        output_dir: "/tmp/out".to_string(),
-        audio_requests: vec![crate::audio::TitleAudioRequest {
-            output: crate::audio::OutputAudio::M4b {
-                settings: auto_encoder_settings(),
-            },
-            intent: crate::audio::AudioIntent::Encode,
-            sample_rate: crate::audio::SampleRateConfig::Auto,
-        }],
-        output_naming: None,
-        collision_policy: None,
-        preflight_signature: None,
-        supplemental_assets_by_input_id: None,
-        aac_decoder: Some(crate::audio::AacDecoder::Auto),
-    };
-    overrides(&mut payload);
-    payload
-        .audio_requests
-        .resize(payload.input_files.len(), payload.audio_requests[0].clone());
-    payload
+fn encode_request() -> crate::audio::TitleAudioRequest {
+    crate::audio::TitleAudioRequest {
+        output: crate::audio::OutputAudio::M4b {
+            settings: auto_encoder_settings(),
+        },
+        intent: crate::audio::AudioIntent::Encode,
+        sample_rate: crate::audio::SampleRateConfig::Auto,
+    }
+}
+
+fn process_payload(
+    paths: &[impl AsRef<std::path::Path>],
+    output_dir: impl AsRef<std::path::Path>,
+    overrides: impl FnOnce(&mut crate::audio::TitleAudioRequest),
+) -> ProcessPayload {
+    let mut request = encode_request();
+    overrides(&mut request);
+    let titles = paths
+        .iter()
+        .map(|path| single_title(path, request.clone()))
+        .collect();
+    payload_of(titles, output_dir)
 }
 
 #[test]
@@ -62,10 +58,7 @@ fn preflight_rejects_symlink_before_metadata_projection() {
     #[cfg(not(unix))]
     std::os::windows::fs::symlink_file(&source, &symlink).expect("create symlink");
 
-    let payload = process_payload(|payload| {
-        payload.input_files = vec![symlink.to_string_lossy().to_string()];
-        payload.output_dir = temp_dir.path().to_string_lossy().to_string();
-    });
+    let payload = process_payload(&[&symlink], temp_dir.path(), |_| {});
 
     let err = preflight_payload(payload, None, false)
         .expect_err("symlink should be rejected before metadata projection");
@@ -81,10 +74,7 @@ fn execution_inspection_rejects_a_source_replaced_after_preflight() {
     let temp_dir = TempDir::new().expect("temp dir");
     let source = temp_dir.path().join("source.wav");
     write_silence_wav(&source, 1);
-    let payload = process_payload(|payload| {
-        payload.input_files = vec![source.to_string_lossy().to_string()];
-        payload.output_dir = temp_dir.path().to_string_lossy().to_string();
-    });
+    let payload = process_payload(&[&source], temp_dir.path(), |_| {});
 
     preflight_payload(payload.clone(), None, false)
         .expect("valid source should be accepted during preflight");
@@ -122,14 +112,12 @@ fn native_target_ceiling_is_checked_before_output_planning() {
             true,
         ),
     ] {
-        let payload = process_payload(|payload| {
-            payload.input_files = vec![source.to_string_lossy().into_owned()];
-            payload.output_dir = output.to_string_lossy().into_owned();
-            request_settings(&mut payload.audio_requests[0]).encoder_type = EncoderType::NativeAac;
-            request_settings(&mut payload.audio_requests[0]).bitrate_mode = BitrateMode::Cbr;
-            request_settings(&mut payload.audio_requests[0]).bitrate_kbps = bitrate;
-            request_settings(&mut payload.audio_requests[0]).channels = channels;
-            payload.audio_requests[0].sample_rate = rate;
+        let payload = process_payload(&[&source], output, |request| {
+            request_settings(request).encoder_type = EncoderType::NativeAac;
+            request_settings(request).bitrate_mode = BitrateMode::Cbr;
+            request_settings(request).bitrate_kbps = bitrate;
+            request_settings(request).channels = channels;
+            request.sample_rate = rate;
         });
         let result = preflight_payload(payload, None, false);
         if accepted {
@@ -152,36 +140,22 @@ fn native_target_ceiling_is_checked_before_output_planning() {
 
 #[test]
 fn native_target_ceiling_uses_each_separate_title_but_combined_grouped_channels() {
-    use crate::processing::types::TitleSource;
     let temp = TempDir::new().expect("temp dir");
     let mono = temp.path().join("mono.wav");
     let stereo = temp.path().join("stereo.wav");
     write_silence_wav(&mono, 1);
     write_silence_wav(&stereo, 2);
-    let stereo = stereo.to_string_lossy().into_owned();
-    let mono = mono.to_string_lossy().into_owned();
     for grouped in [false, true] {
-        let payload = process_payload(|payload| {
-            payload.input_files = if grouped {
-                payload.title_sources = Some(HashMap::from([(
-                    stereo.clone(),
-                    [&stereo, &mono]
-                        .map(|path| TitleSource {
-                            path: path.clone(),
-                            input_id: None,
-                        })
-                        .to_vec(),
-                )]));
-                vec![stereo.clone()]
-            } else {
-                vec![stereo.clone(), mono.clone()]
-            };
-            payload.output_dir = temp.path().to_string_lossy().into_owned();
-            let settings = request_settings(&mut payload.audio_requests[0]);
+        let mut payload = process_payload(&[&stereo, &mono], temp.path(), |request| {
+            let settings = request_settings(request);
             settings.encoder_type = EncoderType::NativeAac;
             settings.bitrate_mode = BitrateMode::Cbr;
             settings.bitrate_kbps = 300;
         });
+        if grouped {
+            let request = payload.titles[0].audio_request.clone();
+            payload.titles = vec![payload_title(&stereo, &[&stereo, &mono], request)];
+        }
         let result = preflight_payload(payload, None, false);
         if grouped {
             result.expect("combined stereo output permits 300 kbps");
@@ -201,11 +175,8 @@ fn execution_rejected_by_review_does_not_create_the_output_root() {
     write_silence_wav(&source, 1);
     let missing_root = temp.path().join("deleted-library");
     std::fs::create_dir_all(&missing_root).expect("create library root");
-    let payload = process_payload(|payload| {
-        payload.input_files = vec![source.to_string_lossy().into_owned()];
-        payload.output_dir = missing_root.to_string_lossy().into_owned();
-        payload.preflight_signature = Some("stale review".into());
-    });
+    let mut payload = process_payload(&[&source], &missing_root, |_| {});
+    payload.preflight_signature = Some("stale review".into());
     let inspected = super::inspect_processing_plan(&payload, None, false)
         .expect("review source")
         .into_inspected();
@@ -231,7 +202,6 @@ fn execution_rejected_by_review_does_not_create_the_output_root() {
 #[test]
 fn stacked_title_plan_keeps_source_order_metadata_and_separate_outputs() {
     use crate::metadata::{MetadataIntentPatch, PatchOp};
-    use crate::processing::types::TitleSource;
     let temp = TempDir::new().expect("title plan workspace");
     let paths: Vec<_> = ["one.wav", "two.wav", "other.wav"]
         .iter()
@@ -245,26 +215,13 @@ fn stacked_title_plan_keeps_source_order_metadata_and_separate_outputs() {
         .iter()
         .map(|path| path.to_string_lossy().into_owned())
         .collect();
-    let mut payload = process_payload(|payload| {
-        payload.input_files = vec![names[0].clone(), names[2].clone()];
-        payload.title_sources = Some(HashMap::from([(
-            names[0].clone(),
-            vec![
-                TitleSource {
-                    path: names[1].clone(),
-                    input_id: Some("two".into()),
-                },
-                TitleSource {
-                    path: names[0].clone(),
-                    input_id: Some("one".into()),
-                },
-            ],
-        )]));
-        payload.output_dir = temp.path().to_string_lossy().into_owned();
-        let settings = request_settings(&mut payload.audio_requests[0]);
+    let mut payload = process_payload(&[&paths[0], &paths[2]], temp.path(), |request| {
+        let settings = request_settings(request);
         settings.encoder_type = EncoderType::NativeAac;
         settings.bitrate_mode = BitrateMode::Cbr;
     });
+    let request = payload.titles[0].audio_request.clone();
+    payload.titles[0] = payload_title(&paths[0], &[&paths[1], &paths[0]], request);
     let metadata = HashMap::from([
         (
             names[0].clone(),
@@ -355,14 +312,9 @@ fn metadata_batch_payload(
     intent: crate::audio::AudioIntent,
 ) -> ProcessPayload {
     std::fs::create_dir_all(output).expect("create output folder");
-    process_payload(|payload| {
-        payload.input_files = paths
-            .iter()
-            .map(|path| path.to_string_lossy().into())
-            .collect();
-        payload.output_dir = output.to_string_lossy().into();
-        payload.audio_requests[0].intent = intent;
-        let settings = request_settings(&mut payload.audio_requests[0]);
+    process_payload(paths, output, |request| {
+        request.intent = intent;
+        let settings = request_settings(request);
         settings.encoder_type = EncoderType::NativeAac;
         settings.bitrate_mode = BitrateMode::Cbr;
     })
@@ -616,19 +568,12 @@ fn preflight_refuses_a_too_long_companion_pdf_name_only_when_the_title_has_one()
             ..Default::default()
         },
     )]);
-    let without_pdf = process_payload(|payload| {
-        payload.input_files = vec![source_key.clone()];
-        payload.input_ids = Some(vec![Some("input-1".to_string())]);
-        payload.output_dir = temp_dir.path().join("out").to_string_lossy().to_string();
-    });
+    let without_pdf = process_payload(&[&source], temp_dir.path().join("out"), |_| {});
     let mut with_pdf = without_pdf.clone();
-    with_pdf.supplemental_assets_by_input_id = Some(HashMap::from([(
-        "input-1".to_string(),
-        vec![supplemental_asset(
-            temp_dir.path().join("book.pdf"),
-            b"%PDF-",
-        )],
-    )]));
+    with_pdf.titles[0].sources[0].companions = vec![supplemental_asset(
+        temp_dir.path().join("book.pdf"),
+        b"%PDF-",
+    )];
 
     preflight_payload(without_pdf, Some(metadata.clone()), false)
         .expect("a long name without a PDF plans");
@@ -640,7 +585,7 @@ fn preflight_refuses_a_too_long_companion_pdf_name_only_when_the_title_has_one()
 }
 
 #[test]
-fn supplemental_assets_for_input_selects_by_file_list_input_id_and_deduplicates_paths() {
+fn a_title_publishes_each_companion_of_its_sources_once() {
     let shared = SupplementalProcessingAsset {
         path: "/staged/book.pdf".into(),
         file_name: "Supplemental PDF.pdf".to_string(),
@@ -653,42 +598,18 @@ fn supplemental_assets_for_input_selects_by_file_list_input_id_and_deduplicates_
         size_bytes: 64,
         sha256: "hash-2".to_string(),
     };
-    let mut assets = HashMap::new();
-    assets.insert("current-input-2".to_string(), vec![shared.clone()]);
-    assets.insert(
-        "current-input-3".to_string(),
-        vec![shared.clone(), second.clone()],
+    let mut title = payload_title(
+        "/books/second.m4b",
+        &[&"/books/second.m4b", &"/books/third.m4b"],
+        encode_request(),
     );
-    let payload = process_payload(|payload| {
-        payload.input_files = vec![
-            "/books/first.m4b".to_string(),
-            "/books/second.m4b".to_string(),
-        ];
-        payload.input_ids = Some(vec![
-            Some("current-input-1".to_string()),
-            Some("current-input-2".to_string()),
-        ]);
-        payload.title_sources = Some(HashMap::from([(
-            "/books/second.m4b".to_string(),
-            vec![
-                crate::processing::TitleSource {
-                    path: "/books/second.m4b".to_string(),
-                    input_id: Some("current-input-2".to_string()),
-                },
-                crate::processing::TitleSource {
-                    path: "/books/third.m4b".to_string(),
-                    input_id: Some("current-input-3".to_string()),
-                },
-            ],
-        )]));
-        payload.supplemental_assets_by_input_id = Some(assets);
-    });
+    title.sources[0].companions = vec![shared.clone()];
+    title.sources[1].companions = vec![shared.clone(), second.clone()];
 
-    assert!(supplemental_assets_for_input(&payload, 0).is_empty());
-    assert_eq!(
-        supplemental_assets_for_input(&payload, 1),
-        vec![shared, second]
-    );
+    assert!(single_title("/books/first.m4b", encode_request())
+        .companions()
+        .is_empty());
+    assert_eq!(title.companions(), vec![shared, second]);
 }
 
 #[tokio::test]

@@ -28,7 +28,13 @@ pub(super) fn save_metadata_with_strategy(
     let expected_fingerprint = source_fingerprint(path)?;
     match route {
         Container::Mp4 => save_mp4_with_strategy(path, plan, &expected_fingerprint, before_commit),
-        non_mp4 => save_non_mp4(path, plan, &non_mp4, &expected_fingerprint, before_commit),
+        non_mp4 @ (Container::Matroska
+        | Container::Mp3
+        | Container::Adts
+        | Container::Wav
+        | Container::Other(_)) => {
+            save_non_mp4(path, plan, &non_mp4, &expected_fingerprint, before_commit)
+        }
     }
 }
 

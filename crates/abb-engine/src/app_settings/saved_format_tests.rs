@@ -293,6 +293,10 @@ const EVERY_UNIT: [SettingsUnit; 10] = [
     SettingsUnit::PinnedDefaults,
 ];
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "toml::Value: every non-table value is a saved leaf key"
+)]
 fn saved_keys(table: &toml::Table, prefix: &[String], into: &mut Vec<Vec<String>>) {
     for (key, value) in table {
         let mut path = prefix.to_vec();

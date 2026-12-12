@@ -3,19 +3,24 @@ import {
 	type InputNotice,
 	SUPPORTED_AUDIO_IMPORT_SUPPORT_TEXT,
 	type SelectionSnapshot,
-	type TitleTotals,
+	type TitleSnapshot,
 	type TitlesSnapshot,
 } from '../../lib/generated/tauri';
 import { formatAudioBitrate, formatDuration, formatFileSize } from '../../lib/format/audio';
 import { toUserMessage } from '../../lib/tauri/appError';
-import { fileIdentityKey, type InputView } from './types';
+import type { InputView } from './types';
 
-export function acceptedChapterCount(file: AudioFile): number {
-	return file.chapterPlan?.chapters.length ?? 0;
+type ReadyFile = AudioFile & { status: 'ready' };
+
+const REMOVED_FINISHED_TEXT =
+	'Exported. Its download was removed to save space; acquire it again to export it again.';
+
+export function acceptedChapterCount(file: ReadyFile): number {
+	return file.chapterPlan.chapters.length;
 }
 
 function readyDetails(
-	file: AudioFile,
+	file: ReadyFile,
 	duration: number | null | undefined,
 	size: number | null | undefined,
 	chapterCount: number,
@@ -26,7 +31,7 @@ function readyDetails(
 		: '';
 	const length = duration ? formatDuration(duration) : '---';
 	const bytes = size ? formatFileSize(size) : '---';
-	return `${artistPrefix}${length} • ${bytes} • ${file.format ?? '---'}${chapterSuffix}`;
+	return `${artistPrefix}${length} • ${bytes} • ${file.format}${chapterSuffix}`;
 }
 
 export function formatFileDetails(file: AudioFile): string {
@@ -34,19 +39,16 @@ export function formatFileDetails(file: AudioFile): string {
 		case 'ready':
 			return readyDetails(file, file.duration, file.size, acceptedChapterCount(file));
 		case 'removedFinished':
-			return file.error ?? '';
+			return REMOVED_FINISHED_TEXT;
 		case 'failed':
-			return `Error: ${file.error || 'Invalid file'}`;
+			return `Error: ${file.error}`;
 	}
 }
 
-export function titleDetails(
-	file: AudioFile,
-	grouped: boolean,
-	totals: TitleTotals | undefined,
-): string {
-	if (!grouped || file.status !== 'ready') return formatFileDetails(file);
-	return readyDetails(file, totals?.durationSeconds, totals?.sizeBytes, totals?.chapterCount ?? 0);
+export function titleDetails(title: TitleSnapshot): string {
+	const { anchor, totals } = title;
+	if (title.sources.length < 2 || anchor.status !== 'ready') return formatFileDetails(anchor);
+	return readyDetails(anchor, totals.durationSeconds, totals.sizeBytes, totals.chapterCount);
 }
 
 function inputNoticeText(notice: InputNotice | null): string {
@@ -79,23 +81,18 @@ export function toInputView(
 		readonly isDragOver: boolean;
 	},
 ): InputView {
-	const files = titles.files;
-	const sourcesOf = (file: AudioFile) =>
-		titles.titleSourcesByIdentity[fileIdentityKey(file)] ?? [file];
-	const sourceFiles = files.flatMap(sourcesOf);
+	const selected = new Set(selection.selectedIndices);
+	const rows = titles.titles.flatMap((title, index) =>
+		title.sources.map((source) => ({ source, selected: selected.has(index) })),
+	);
 	const locked = titles.orderLocked;
 	return {
-		files,
-		sourceFiles,
-		selectedSourceFiles: selection.selectedIndices.flatMap((index) => {
-			const file = files[index];
-			return file ? sourcesOf(file) : [];
-		}),
-		selectedTitles: selection.selectedIndices.flatMap((index) => files[index] ?? []),
+		titles: titles.titles,
+		sources: rows.map((row) => row.source),
+		selectedSourceIndices: rows.flatMap((row, index) => (row.selected ? [index] : [])),
+		selectedTitles: selection.selectedIndices.flatMap((index) => titles.titles[index] ?? []),
 		selectedIndices: selection.selectedIndices,
-		selectedAnchor: selection.selectedAnchor ?? -1,
-		fileCount: files.length,
-		hasFiles: files.length > 0,
+		selectedAnchor: selection.selectedAnchor,
 		orderLocked: locked,
 		errorMessage: local.errorMessage || inputNoticeText(titles.notice),
 		isDragOver: local.isDragOver,
@@ -103,8 +100,6 @@ export function toInputView(
 		sortDirection: titles.sortDirection,
 		sortLabel: titles.sortDirection === 'descending' ? 'Sort: Z-A' : 'Sort: A-Z',
 		orderDiffersFromImport: titles.orderDiffersFromImport,
-		showSortButton: files.length > 1,
-		showClearButton: files.length > 0,
 		showRestoreImportOrder: titles.orderDiffersFromImport && !locked,
 		totalSizeBytes: titles.totalSizeBytes ?? 0,
 		canGroup: selection.canGroup,
@@ -112,15 +107,16 @@ export function toInputView(
 }
 
 export function formatAudioProperties(file: AudioFile): string {
-	const bitrate = file.bitrate ? formatAudioBitrate(file.bitrate) : 'Bitrate unknown';
-	const rate = file.sampleRate ? `${file.sampleRate / 1000} kHz` : 'Sample rate unknown';
+	const probed = file.status === 'ready' ? file : null;
+	const bitrate = probed?.bitrate ? formatAudioBitrate(probed.bitrate) : 'Bitrate unknown';
+	const rate = probed?.sampleRate ? `${probed.sampleRate / 1000} kHz` : 'Sample rate unknown';
 	const channels =
-		file.channels === 1
+		probed?.channels === 1
 			? 'Mono'
-			: file.channels === 2
+			: probed?.channels === 2
 				? 'Stereo'
-				: file.channels
-					? `${file.channels} channels`
+				: probed?.channels
+					? `${probed.channels} channels`
 					: 'Channels unknown';
-	return [bitrate, rate, channels, file.codecLabel?.trim() || 'Codec unknown'].join(' · ');
+	return [bitrate, rate, channels, probed?.codecLabel?.trim() || 'Codec unknown'].join(' · ');
 }

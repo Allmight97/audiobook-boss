@@ -211,7 +211,15 @@ fn write_copy(
         abb_media_pipeline::MediaError::General(message) => {
             AppError::General(format!("Audible decrypt failed while {message}"))
         }
-        other => AppError::General(format!("Audible decrypt failed: {other}")),
+        other @ (abb_media_pipeline::MediaError::FileValidation(_)
+        | abb_media_pipeline::MediaError::InvalidInput(_)
+        | abb_media_pipeline::MediaError::Io(_)
+        | abb_media_pipeline::MediaError::Ffmpeg(_)
+        | abb_media_pipeline::MediaError::TempDirectoryCreation(_)
+        | abb_media_pipeline::MediaError::ResourceCleanup(_)
+        | abb_media_pipeline::MediaError::ImageProcessing(_)) => {
+            AppError::General(format!("Audible decrypt failed: {other}"))
+        }
     })
 }
 

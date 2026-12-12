@@ -14,7 +14,9 @@ fn reason_for(template: &str) -> String {
     let source = PathBuf::from("/books/a.m4b");
     match custom_template(template).preview(Some((&metadata, &source, AudiobookFormat::M4b))) {
         OutputPreview::Unavailable { message } => message,
-        other => panic!("expected an unavailable preview, got {other:?}"),
+        other @ (OutputPreview::NoDirectory
+        | OutputPreview::NoTitle
+        | OutputPreview::Path { .. }) => panic!("expected an unavailable preview, got {other:?}"),
     }
 }
 

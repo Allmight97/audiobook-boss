@@ -16,16 +16,8 @@ type KeyboardNavigationEvent = Pick<
 type NavigationTargetInput = {
 	command: FileListNavigationCommand;
 	fileCount: number;
-	selectedIndex: number;
+	selectedIndex: number | null;
 };
-
-function hasSelection(index: number, fileCount: number): boolean {
-	return index >= 0 && index < fileCount;
-}
-
-function clampIndex(index: number, fileCount: number): number {
-	return Math.min(Math.max(index, 0), fileCount - 1);
-}
 
 function fileListNavigationCommandFromKey(
 	event: KeyboardNavigationEvent,
@@ -62,11 +54,11 @@ function resolveFileListNavigationTarget({
 	}
 
 	const maxIndex = fileCount - 1;
-	if (!hasSelection(selectedIndex, fileCount)) {
+	if (selectedIndex === null || selectedIndex > maxIndex) {
 		return command === 'previous' || command === 'last' ? maxIndex : 0;
 	}
 
-	const currentIndex = clampIndex(selectedIndex, fileCount);
+	const currentIndex = selectedIndex;
 
 	switch (command) {
 		case 'previous':
@@ -91,7 +83,7 @@ export type FileListKeyCommand =
 
 export function interpretFileListKeyDown(
 	event: KeyboardEvent,
-	snapshot: { readonly fileCount: number; readonly selectedAnchor: number },
+	snapshot: { readonly fileCount: number; readonly selectedAnchor: number | null },
 ): FileListKeyCommand | null {
 	if (isTextInputTarget(event.target)) {
 		return null;

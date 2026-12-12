@@ -1,7 +1,7 @@
 use super::types::{
-    ChildJobStatus, OperationId, OperationLogEntry, OperationPhase, OperationSnapshot,
-    WorkOperationStatus, WorkOperationsSnapshot, WorkOperationsUpdate, WorkProgressStage,
-    OPERATION_LOG_TAIL_CAP,
+    ActiveStatus, ChildJobStatus, FinishedStatus, OperationId, OperationLogEntry,
+    OperationSnapshot, OperationState, TitleCancel, WorkOperationsSnapshot, WorkOperationsUpdate,
+    WorkProgressStage, OPERATION_LOG_TAIL_CAP,
 };
 use crate::{AppError, Result};
 use abb_media_pipeline::processing::ProgressEvent;
@@ -10,17 +10,10 @@ use abb_media_pipeline::processing::{
 };
 use std::collections::BTreeMap;
 
-use super::stage_table::{for_event, CANCELLING_STAGE};
+use super::stage_table::{for_event, ChildStep, CANCELLING_STAGE};
 use super::tally::tally;
 use super::terminal::{terminal_message, work_status_from_summary};
 use super::terminalize::{apply_terminal_plan, ChildOutcome, TerminalPlan};
-
-const TERMINAL_CHILD_STATUSES: [ChildJobStatus; 4] = [
-    ChildJobStatus::Completed,
-    ChildJobStatus::Skipped,
-    ChildJobStatus::Cancelled,
-    ChildJobStatus::Failed,
-];
 
 pub(super) fn push_operation_log(
     snapshot: &mut OperationSnapshot,
@@ -107,10 +100,10 @@ impl WorkRuntimeState {
     fn ordered(&self) -> Vec<&OperationSnapshot> {
         let mut operations = self.operations.values().collect::<Vec<_>>();
         operations.sort_by_key(|operation| {
-            let bucket = match operation.phase {
-                OperationPhase::Active => 0,
-                OperationPhase::Accepted => 1,
-                OperationPhase::Finished => 2,
+            let bucket = match operation.state {
+                OperationState::Active { .. } => 0,
+                OperationState::Accepted => 1,
+                OperationState::Finished { .. } => 2,
             };
             (bucket, std::cmp::Reverse(operation.sequence))
         });
@@ -127,14 +120,25 @@ impl WorkRuntimeState {
         now_ms: i64,
     ) -> Result<OperationSnapshot> {
         self.edit(operation_id, |snapshot| {
-            if snapshot.is_finished() {
-                return;
-            }
-            snapshot.started_at_ms.get_or_insert(now_ms);
-            if snapshot.cancel_requested {
-                return;
-            }
-            snapshot.set_status(WorkOperationStatus::Running);
+            let started_at_ms = match &mut snapshot.state {
+                OperationState::Finished { .. } => return,
+                OperationState::Active {
+                    status: ActiveStatus::Cancelling,
+                    started_at_ms,
+                } => {
+                    started_at_ms.get_or_insert(now_ms);
+                    return;
+                }
+                OperationState::Accepted => now_ms,
+                OperationState::Active {
+                    status: ActiveStatus::Running,
+                    started_at_ms,
+                } => started_at_ms.unwrap_or(now_ms),
+            };
+            snapshot.state = OperationState::Active {
+                status: ActiveStatus::Running,
+                started_at_ms: Some(started_at_ms),
+            };
             snapshot.progress.stage = WorkProgressStage::Analyzing;
             snapshot.progress.message = "Processing started.".to_string();
             push_operation_log(
@@ -145,9 +149,10 @@ impl WorkRuntimeState {
             );
             let titles_cancellable = titles_cancel_individually(snapshot.kind);
             for child in &mut snapshot.children {
-                if matches!(child.status, ChildJobStatus::Queued { .. }) && !child.cancel_requested
-                {
-                    child.cancellable = titles_cancellable;
+                if let ChildJobStatus::Queued { cancel, .. } = &mut child.status {
+                    if *cancel != TitleCancel::Requested {
+                        *cancel = title_cancel_offer(titles_cancellable);
+                    }
                 }
             }
         })
@@ -167,15 +172,15 @@ impl WorkRuntimeState {
     pub(crate) fn request_cancel(
         &mut self,
         operation_id: &OperationId,
-        now_ms: i64,
     ) -> Result<OperationSnapshot> {
         self.edit(operation_id, |snapshot| {
-            if snapshot.is_finished() {
-                snapshot.finished_at_ms.get_or_insert(now_ms);
+            if snapshot.state.is_finished() {
                 return;
             }
-            snapshot.set_status(WorkOperationStatus::Cancelling);
-            snapshot.cancel_requested = true;
+            snapshot.state = OperationState::Active {
+                status: ActiveStatus::Cancelling,
+                started_at_ms: snapshot.state.started_at_ms(),
+            };
             snapshot.cancellable = false;
             snapshot.progress.message = "Cancellation requested.".to_string();
             snapshot.progress.stage = CANCELLING_STAGE;
@@ -186,8 +191,7 @@ impl WorkRuntimeState {
                 None,
             );
             for child in &mut snapshot.children {
-                child.cancel_requested = true;
-                child.cancellable = false;
+                mark_cancel_requested(&mut child.status);
             }
         })
     }
@@ -252,13 +256,15 @@ impl WorkRuntimeState {
         now_ms: i64,
     ) -> Result<OperationSnapshot> {
         self.terminalize(operation_id, now_ms, |snapshot| TerminalPlan {
-            status: WorkOperationStatus::Failed,
+            status: FinishedStatus::Failed,
             message: message.clone(),
             cancel_requested: false,
             children: unsettled_children(snapshot, |status| {
                 !matches!(
                     status,
-                    ChildJobStatus::Completed | ChildJobStatus::Skipped | ChildJobStatus::Cancelled
+                    ChildJobStatus::Completed { .. }
+                        | ChildJobStatus::Skipped(_)
+                        | ChildJobStatus::Cancelled(_)
                 )
             })
             .into_iter()
@@ -276,11 +282,14 @@ impl WorkRuntimeState {
         now_ms: i64,
     ) -> Result<OperationSnapshot> {
         self.terminalize(operation_id, now_ms, |snapshot| TerminalPlan {
-            status: WorkOperationStatus::Cancelled,
+            status: FinishedStatus::Cancelled,
             message: message.clone(),
             cancel_requested: true,
             children: unsettled_children(snapshot, |status| {
-                !matches!(status, ChildJobStatus::Completed | ChildJobStatus::Skipped)
+                !matches!(
+                    status,
+                    ChildJobStatus::Completed { .. } | ChildJobStatus::Skipped(_)
+                )
             })
             .into_iter()
             .map(|position| {
@@ -328,7 +337,7 @@ impl WorkRuntimeState {
         self.operations
             .values()
             .filter(|operation| {
-                operation.kind == OperationKind::ProcessingBatch && !operation.is_finished()
+                operation.kind == OperationKind::ProcessingBatch && !operation.state.is_finished()
             })
             .map(|operation| operation.operation_id.clone())
             .collect()
@@ -394,20 +403,23 @@ fn request_title_cancel(
             "Items in this operation can't be cancelled one at a time.".to_string(),
         ));
     }
-    let operation_terminal = snapshot.is_finished();
+    let operation_terminal = snapshot.state.is_finished();
     let child = snapshot
         .children
         .iter_mut()
         .find(|child| child.child_job_id == child_job_id)
         .ok_or_else(|| AppError::InvalidInput("Work item was not found.".to_string()))?;
-    if operation_terminal
-        || TERMINAL_CHILD_STATUSES.contains(&child.status)
-        || child.cancel_requested
-    {
+    let cancel = match &mut child.status {
+        ChildJobStatus::Queued { cancel, .. } | ChildJobStatus::Running { cancel, .. } => cancel,
+        ChildJobStatus::Completed { .. }
+        | ChildJobStatus::Skipped(_)
+        | ChildJobStatus::Cancelled(_)
+        | ChildJobStatus::Failed(_) => return Ok(None),
+    };
+    if operation_terminal || *cancel == TitleCancel::Requested {
         return Ok(None);
     }
-    child.cancel_requested = true;
-    child.cancellable = false;
+    *cancel = TitleCancel::Requested;
     child.progress.message = "Cancellation requested.".to_string();
     let title_index = child.input_index;
     let message = format!("Cancellation requested for {}.", child.label);
@@ -421,7 +433,7 @@ fn request_title_cancel(
 }
 
 fn apply_progress(snapshot: &mut OperationSnapshot, event: &ProgressEvent, now_ms: i64) {
-    if snapshot.is_finished() {
+    if snapshot.state.is_finished() {
         return;
     }
 
@@ -443,20 +455,24 @@ fn apply_progress(snapshot: &mut OperationSnapshot, event: &ProgressEvent, now_m
         if let Some(job_id) = event.job_id.as_deref() {
             child.job_id = Some(job_id.to_string());
         }
-        if row.child == ChildJobStatus::Running {
-            child.started_at_ms.get_or_insert(now_ms);
-        } else {
-            child.finished_at_ms.get_or_insert(now_ms);
-        }
-        child.status = row.child;
+        child.status = match row.child {
+            ChildStep::Running => ChildJobStatus::Running {
+                started_at_ms: child.status.started_at_ms().unwrap_or(now_ms),
+                cancel: if child.status.cancel_requested() {
+                    TitleCancel::Requested
+                } else {
+                    title_cancel_offer(titles_cancellable && event.job_id.is_some())
+                },
+            },
+            ChildStep::Ended(ending) => ending.status(
+                child.status.ending(Some(now_ms), None),
+                child.status.output_path().map(str::to_string),
+            ),
+        };
         child.progress.stage = row.stage;
         child.progress.percentage = finite_percentage(event.percentage);
         child.progress.message = event.message.clone();
         child.progress.eta_seconds = event.eta_seconds;
-        child.cancellable = titles_cancellable
-            && row.child == ChildJobStatus::Running
-            && event.job_id.is_some()
-            && !child.cancel_requested;
         child.message = Some(event.message.clone());
     }
 
@@ -464,7 +480,7 @@ fn apply_progress(snapshot: &mut OperationSnapshot, event: &ProgressEvent, now_m
         return;
     }
 
-    if snapshot.cancel_requested {
+    if snapshot.state.cancel_requested() {
         return;
     }
 
@@ -501,19 +517,39 @@ fn child_position(snapshot: &OperationSnapshot, input_index: usize) -> Option<us
 
 fn unsettled_children(
     snapshot: &OperationSnapshot,
-    takes: impl Fn(ChildJobStatus) -> bool,
+    takes: impl Fn(&ChildJobStatus) -> bool,
 ) -> Vec<usize> {
     snapshot
         .children
         .iter()
         .enumerate()
-        .filter(move |(_, child)| takes(child.status))
+        .filter(move |(_, child)| takes(&child.status))
         .map(|(position, _)| position)
         .collect()
 }
 
 fn titles_cancel_individually(kind: OperationKind) -> bool {
     kind == OperationKind::ProcessingBatch
+}
+
+fn title_cancel_offer(offered: bool) -> TitleCancel {
+    if offered {
+        TitleCancel::Offered
+    } else {
+        TitleCancel::Unavailable
+    }
+}
+
+fn mark_cancel_requested(status: &mut ChildJobStatus) {
+    match status {
+        ChildJobStatus::Queued { cancel, .. } | ChildJobStatus::Running { cancel, .. } => {
+            *cancel = TitleCancel::Requested;
+        }
+        ChildJobStatus::Completed { end, .. }
+        | ChildJobStatus::Skipped(end)
+        | ChildJobStatus::Cancelled(end)
+        | ChildJobStatus::Failed(end) => end.cancel_requested = true,
+    }
 }
 
 fn finite_percentage(percentage: f32) -> f32 {
@@ -544,7 +580,7 @@ fn aggregate_child_progress(children: &[super::types::ChildJobSnapshot]) -> f32 
     let total = children
         .iter()
         .map(|child| {
-            if TERMINAL_CHILD_STATUSES.contains(&child.status) {
+            if child.status.end().is_some() {
                 100.0
             } else {
                 child.progress.percentage.clamp(0.0, 100.0)

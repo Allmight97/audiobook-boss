@@ -287,7 +287,6 @@ fn validation_normalizes_requested_fields_and_adds_none() {
         ..Default::default()
     });
 
-    assert!(result.is_valid);
     assert!(result.field_errors.is_empty());
     assert_eq!(
         result.metadata_patch,
@@ -333,7 +332,6 @@ fn metadata_intent_validation_reports_structured_field_codes() {
 
     let result = validate_metadata_intent_patch(&patch);
 
-    assert!(!result.is_valid);
     assert_eq!(result.field_errors.len(), 3);
     assert!(result.field_errors.iter().any(|error| {
         error.field == MetadataIntentValidationField::Date

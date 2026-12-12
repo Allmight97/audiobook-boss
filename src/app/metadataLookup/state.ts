@@ -59,19 +59,21 @@ const FIXED_STATUS: Record<FixedKind, Status> = {
 	),
 };
 
+function foundStatus(status: Extract<LookupStatus, { kind: 'found' }>): Status {
+	const found = status.partial
+		? `Found ${status.count} results. Some lookup data was unavailable; showing available results.`
+		: `Found ${status.count} results.`;
+	return {
+		message: `${afterStep(status.after)}${found}`,
+		variant: status.after === 'appliedWithoutCover' ? 'error' : status.partial ? 'info' : 'success',
+	};
+}
+
 function statusOf(status: LookupStatus | null): Status {
 	if (status === null) return { message: '', variant: 'info' };
 	switch (status.kind) {
-		case 'found': {
-			const found = status.partial
-				? `Found ${status.count} results. Some lookup data was unavailable; showing available results.`
-				: `Found ${status.count} results.`;
-			return {
-				message: `${afterStep(status.after)}${found}`,
-				variant:
-					status.after === 'appliedWithoutCover' ? 'error' : status.partial ? 'info' : 'success',
-			};
-		}
+		case 'found':
+			return foundStatus(status);
 		case 'queryRequired':
 			return error(`${afterStep(status.after)}Enter a title, author, or ASIN to search.`);
 		case 'nextTitleRejected':
@@ -88,7 +90,13 @@ function statusOf(status: LookupStatus | null): Status {
 			return status.coverFailed
 				? error('Queue complete, but cover art failed to load.')
 				: { message: 'Queue complete.', variant: 'success' };
-		default:
+		case 'noValidTitle':
+		case 'searching':
+		case 'searchSuperseded':
+		case 'applying':
+		case 'applySuperseded':
+		case 'noTitleQueued':
+		case 'applyRejected':
 			return FIXED_STATUS[status.kind];
 	}
 }

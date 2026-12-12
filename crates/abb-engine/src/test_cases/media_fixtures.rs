@@ -1,3 +1,5 @@
+use crate::test_cases::support::work_status::finished;
+use crate::work_runtime::FinishedStatus;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,14 +12,15 @@ use abb_media_pipeline::metadata::{
     extract_passthrough_metadata, MetadataIntentPatch, PassthroughSource,
 };
 use abb_media_pipeline::processing::run::{inspect_processing_plan, InspectedRun, ProcessingRoots};
-use abb_media_pipeline::processing::{JobRegistry, ProcessPayload, ProcessingPreflightPlan};
+use abb_media_pipeline::processing::{
+    JobRegistry, PayloadTitle, ProcessPayload, ProcessingPreflightPlan, TitleSource,
+};
 use abb_test_fixtures::wav::write_sine_wav;
 use tempfile::TempDir;
 
 use super::support::encoders::native_encoder_settings;
 use crate::work_runtime::{
-    OperationId, OperationSnapshot, SubmitProcessingOperationRequest, WorkOperationStatus,
-    WorkRuntime,
+    OperationId, OperationSnapshot, SubmitProcessingOperationRequest, WorkRuntime,
 };
 
 fn open_input(path: &Path) -> abb_ffmpeg::Input {
@@ -45,7 +48,7 @@ pub(crate) fn picture_codecs(path: &Path) -> Vec<abb_ffmpeg::CodecId> {
 
 pub(crate) fn duration_ms(path: &Path) -> i64 {
     let info = get_file_list_info(&[path], AacDecoder::Auto).expect("probe fixture length");
-    (info.files[0].duration.expect("fixture length") * 1000.0).round() as i64
+    (crate::test_cases::support::audio::probed(&info.files[0]).duration * 1000.0).round() as i64
 }
 
 pub(crate) fn audio_packet_bytes(path: &Path) -> Vec<Vec<u8>> {
@@ -66,7 +69,6 @@ pub(crate) fn chapters_of(path: &Path) -> Vec<(Option<String>, i64, i64)> {
         chapters: None,
         path: path.to_path_buf(),
         duration: None,
-        is_valid: true,
     }]);
     passthrough
         .chapters
@@ -81,10 +83,33 @@ pub(crate) fn single_title_payload(
     request: TitleAudioRequest,
 ) -> ProcessPayload {
     fs::create_dir_all(output_dir).expect("output folder");
-    serde_json::from_value(serde_json::json!({
-        "inputFiles": [source], "audioRequests": [request], "outputDir": output_dir, "aacDecoder": "auto"
-    }))
-    .expect("single-title request")
+    payload_of(vec![payload_title(source, request)], output_dir)
+}
+
+pub(crate) fn payload_title(source: &Path, request: TitleAudioRequest) -> PayloadTitle {
+    let path = source.to_string_lossy().into_owned();
+    PayloadTitle {
+        input_id: path.clone(),
+        anchor: path.clone(),
+        sources: vec![TitleSource {
+            path: path.clone(),
+            input_id: path,
+            chapter_plan: None,
+            companions: Vec::new(),
+        }],
+        audio_request: request,
+    }
+}
+
+pub(crate) fn payload_of(titles: Vec<PayloadTitle>, output_dir: &Path) -> ProcessPayload {
+    ProcessPayload {
+        titles,
+        output_dir: output_dir.to_string_lossy().into_owned(),
+        naming: Default::default(),
+        collision_policy: None,
+        preflight_signature: None,
+        aac_decoder: Some(AacDecoder::Auto),
+    }
 }
 
 pub(crate) fn preflight_payload(
@@ -146,7 +171,7 @@ impl MediaLane {
         let on_finished = {
             let settled = Arc::clone(&settled);
             Box::new(move |snapshot: OperationSnapshot| {
-                *settled.lock().expect("settled") = Some(snapshot.status);
+                *settled.lock().expect("settled") = finished(&snapshot);
             })
         };
         let runtime = WorkRuntime::new(crate::engine_tasks::EngineTasks::default());
@@ -176,7 +201,7 @@ impl MediaLane {
         .await;
         assert_eq!(
             *settled.lock().expect("settled"),
-            Some(WorkOperationStatus::Completed)
+            Some(FinishedStatus::Completed)
         );
         abb_test_fixtures::fs_listing::files_under(&output_dir)
             .into_iter()

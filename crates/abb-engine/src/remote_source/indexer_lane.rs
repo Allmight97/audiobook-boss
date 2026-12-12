@@ -1,10 +1,12 @@
+use super::super::types::GrabDelivery;
 use super::super::RemoteIndexerConnectionTestResult;
 use super::lane_status;
 use super::{
-    AppErrorEnvelope, IndexerCategoryOption, IndexerConnection, IndexerWorkSnapshot, ProviderId,
-    ReleaseGrabSnapshot, ReleaseGrabStatus, RemoteDraftStatus, RemoteIndexerConnectionUpdate,
-    RemoteRelease, RemoteReleaseGrabRequest, RemoteReleaseSearchRequest,
-    RemoteReleaseSearchResponse, RemoteSourceRuntime, UiAction, UiState,
+    AppErrorEnvelope, ConnectionTest, IndexerCategoryOption, IndexerConnection,
+    IndexerWorkSnapshot, ProviderId, ReleaseGrabSnapshot, ReleaseGrabStatus, RemoteDraftStatus,
+    RemoteIndexerConnectionUpdate, RemoteRelease, RemoteReleaseGrabRequest,
+    RemoteReleaseSearchRequest, RemoteReleaseSearchResponse, RemoteSourceRuntime, UiAction,
+    UiState,
 };
 use crate::app_settings::normalize_base_url;
 use crate::remote_source::providers::indexer::validate_api_key;
@@ -160,8 +162,7 @@ impl UiState {
         if !self.indexer_saving() {
             self.snapshot.connection.save = RemoteDraftStatus::Idle;
         }
-        self.snapshot.connection.test = RemoteDraftStatus::Idle;
-        self.snapshot.connection.test_result = None;
+        self.snapshot.connection.test = ConnectionTest::Idle;
         match refusal {
             Some(error) => {
                 self.changed();
@@ -246,17 +247,15 @@ impl UiState {
         if revision != self.indexer.edit_revision || request != self.indexer.test_request {
             return;
         }
-        match result {
-            Ok(result) => {
-                self.snapshot.connection.test = RemoteDraftStatus::Succeeded;
-                self.snapshot.connection.test_result = Some(result.clone());
-            }
-            Err(error) => {
-                self.snapshot.connection.test = RemoteDraftStatus::Failed {
-                    error: error.into(),
-                }
-            }
-        }
+        self.snapshot.connection.test = match result {
+            Ok(result) => ConnectionTest::Answered {
+                ok: result.ok,
+                message: result.message.clone(),
+            },
+            Err(error) => ConnectionTest::Failed {
+                error: error.into(),
+            },
+        };
         self.changed();
     }
 }
@@ -288,7 +287,6 @@ impl UiState {
             query: RemoteReleaseSearchRequest {
                 author: (!author.is_empty()).then(|| author.to_string()),
                 title: (!title.is_empty()).then(|| title.to_string()),
-                query: None,
             },
         })
     }
@@ -400,15 +398,19 @@ impl RemoteSourceRuntime {
                 }
                 Err(error) => Err(AppError::InvalidInput(error.to_string())),
             };
-            if result.as_ref().is_ok_and(|response| response.unconfirmed) {
+            if result
+                .as_ref()
+                .is_ok_and(|response| response.delivery == GrabDelivery::Unconfirmed)
+            {
                 unconfirmed += 1;
             }
             let outcome = match result {
                 Ok(response) => ReleaseGrabSnapshot {
-                    status: if response.accepted {
-                        ReleaseGrabStatus::Sent
-                    } else {
-                        ReleaseGrabStatus::Error
+                    status: match response.delivery {
+                        GrabDelivery::Sent => ReleaseGrabStatus::Sent,
+                        GrabDelivery::Unconfirmed | GrabDelivery::Failed => {
+                            ReleaseGrabStatus::Error
+                        }
                     },
                     message: if response.diagnostics.is_empty() {
                         response.message

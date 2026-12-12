@@ -1,6 +1,3 @@
-import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
 import {
 	extractC,
 	extractHtml,
@@ -249,7 +246,7 @@ function groupSpans(source: string, spans: Span[], take: (span: Span) => boolean
 	return groups;
 }
 
-interface Decision {
+export interface Decision {
 	start: number;
 	end: number;
 	line: number;
@@ -387,7 +384,7 @@ function markPlainGroup(source: string, group: Span[]): Decision[] {
 	return markGroup(group, claims, (span) => classify(span.text, source, span.end));
 }
 
-function decisions(file: string, source: string): Decision[] {
+export function decisions(file: string, source: string): Decision[] {
 	if (!isPolicyFile(file)) return [];
 	const spans = extract(file, source);
 	const claimed = new Set<Span>();
@@ -418,121 +415,4 @@ export function commentFindings(file: string, source: string): Finding[] {
 	return decisions(file, source)
 		.filter((decision) => !decision.keep)
 		.map((decision) => ({ file, line: decision.line, message: messageFor(decision) }));
-}
-
-export function keptComments(file: string, source: string): Array<{ line: number; id: string }> {
-	return decisions(file, source)
-		.filter((decision) => decision.keep && decision.id)
-		.map((decision) => ({ line: decision.line, id: decision.id as string }));
-}
-
-function lineIsOnlyComment(source: string, decision: Decision): boolean {
-	const lineStart = source.lastIndexOf('\n', decision.start - 1) + 1;
-	const lineEnd = source.indexOf('\n', decision.end);
-	const end = lineEnd < 0 ? source.length : lineEnd;
-	const rest = (source.slice(lineStart, decision.start) + source.slice(decision.end, end)).trim();
-	return rest === '';
-}
-
-export function stripComments(file: string, source: string): string {
-	const drops = decisions(file, source)
-		.filter((decision) => !decision.keep)
-		.toSorted((left, right) => right.start - left.start);
-	let next = source;
-	for (const decision of drops) {
-		let start = decision.start;
-		let end = decision.end;
-		if (lineIsOnlyComment(next, decision)) {
-			start = next.lastIndexOf('\n', decision.start - 1) + 1;
-			if (next[end] === '\n') end += 1;
-		} else if (next[start - 1] === ' ') {
-			start -= 1;
-		}
-		next = next.slice(0, start) + next.slice(end);
-	}
-	return next;
-}
-
-function commentLineCount(file: string, source: string): number {
-	const lines = new Set<number>();
-	for (const decision of decisions(file, source)) {
-		const covered = decision.text.split('\n').length;
-		for (let offset = 0; offset < covered; offset += 1) lines.add(decision.line + offset);
-	}
-	return lines.size;
-}
-
-function tracked(repoRoot: string): string[] {
-	return execFileSync('git', ['ls-files'], { cwd: repoRoot, encoding: 'utf8' })
-		.split('\n')
-		.filter(Boolean);
-}
-
-function languageOf(file: string): string {
-	if (isShellFile(file)) return 'shell';
-	const extension = path.extname(file).slice(1);
-	if (extension === 'rs') return 'rust';
-	if (/^[cm]?ts$|^tsx$/.test(extension)) return 'typescript';
-	if (/^[cm]?js$|^jsx$/.test(extension)) return 'javascript';
-	if (extension === 'yml' || extension === 'yaml') return 'yaml';
-	return extension;
-}
-
-function main(): number {
-	const repoRoot = path.resolve(import.meta.dirname, '..');
-	const mode = process.argv.includes('--count')
-		? 'count'
-		: process.argv.includes('--strip')
-			? 'strip'
-			: process.argv.includes('--kept')
-				? 'kept'
-				: 'check';
-	const files = tracked(repoRoot).filter(isPolicyFile);
-	if (mode === 'count') {
-		const totals = new Map<string, number>();
-		for (const file of files) {
-			const count = commentLineCount(file, readFileSync(path.join(repoRoot, file), 'utf8'));
-			totals.set(languageOf(file), (totals.get(languageOf(file)) ?? 0) + count);
-		}
-		console.log('language\tcomment_lines');
-		for (const language of [...totals.keys()].toSorted()) {
-			console.log(`${language}\t${totals.get(language)}`);
-		}
-		return 0;
-	}
-	if (mode === 'kept') {
-		for (const allow of ALLOWLIST) console.log(`allow\t${allow.id}\t${allow.reason}`);
-		for (const file of files) {
-			const source = readFileSync(path.join(repoRoot, file), 'utf8');
-			for (const kept of keptComments(file, source)) {
-				console.log(`${file}:${kept.line}\t${kept.id}`);
-			}
-		}
-		return 0;
-	}
-	if (mode === 'strip') {
-		let removed = 0;
-		for (const file of files) {
-			const full = path.join(repoRoot, file);
-			const source = readFileSync(full, 'utf8');
-			const next = stripComments(file, source);
-			if (next !== source) {
-				removed += commentLineCount(file, source) - commentLineCount(file, next);
-				writeFileSync(full, next);
-			}
-		}
-		console.log(`removed_comment_lines\t${removed}`);
-		return 0;
-	}
-	const findings = files.flatMap((file) =>
-		commentFindings(file, readFileSync(path.join(repoRoot, file), 'utf8')),
-	);
-	for (const finding of findings) {
-		console.error(`${finding.file}:${finding.line}: ${finding.message}`);
-	}
-	return findings.length === 0 ? 0 : 1;
-}
-
-if (import.meta.main) {
-	process.exit(main());
 }

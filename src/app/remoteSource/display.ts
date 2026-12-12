@@ -19,7 +19,7 @@ export function releaseProtocolLabel(protocol: RemoteReleaseProtocol): string {
 			return 'nzb';
 		case 'torrent':
 			return 'torrent';
-		default:
+		case 'unknown':
 			return 'unknown';
 	}
 }
@@ -38,10 +38,9 @@ export function progressTitleLabel(
 	progress: AcquisitionProgress,
 	title: RemoteTitle | undefined,
 ): string {
-	const ordinal =
-		progress.currentItemIndex != null && progress.totalItems != null
-			? `${progress.currentItemIndex}/${progress.totalItems}`
-			: null;
+	const ordinal = progress.position
+		? `${progress.position.index}/${progress.position.total}`
+		: null;
 	const titleLabel = title?.title ?? (progress.currentTitleId ? 'Selected title' : null);
 	const context = [ordinal, titleLabel].filter(Boolean).join(' - ');
 	if (!context) return progress.message;

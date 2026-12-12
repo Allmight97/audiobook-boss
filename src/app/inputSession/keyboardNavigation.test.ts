@@ -63,7 +63,7 @@ describe('file list keyboard navigation', () => {
 	});
 
 	it('selects an edge when no file is selected', () => {
-		const list = { fileCount: 5, selectedAnchor: -1 };
+		const list = { fileCount: 5, selectedAnchor: null };
 		expect(interpretFileListKeyDown(keyEvent('ArrowDown'), list)).toEqual({
 			type: 'navigate',
 			index: 0,
@@ -77,7 +77,7 @@ describe('file list keyboard navigation', () => {
 
 	it('leaves arrow keys in a text input alone', () => {
 		const event = keyEvent('ArrowDown', { target: document.createElement('input') });
-		expect(interpretFileListKeyDown(event, { fileCount: 5, selectedAnchor: -1 })).toBeNull();
+		expect(interpretFileListKeyDown(event, { fileCount: 5, selectedAnchor: null })).toBeNull();
 	});
 
 	it('maps select-all and Escape', () => {

@@ -8,6 +8,7 @@ use crate::metadata::{
     MetadataIntentPatch, PassthroughSource,
 };
 use crate::processing::{AudioHandling, OutputConfig, ProcessingContext, ProcessingSession};
+use crate::test_cases::support::audio::probed;
 use crate::test_cases::support::session::idle_session;
 use crate::MediaError;
 use abb_test_fixtures::media::decode_pcm_f32;
@@ -58,7 +59,7 @@ pub(crate) fn picture_payloads(path: &Path) -> Vec<(abb_ffmpeg::CodecId, Vec<u8>
 
 pub(crate) fn duration_ms(path: &Path) -> i64 {
     let info = get_file_list_info(&[path], AacDecoder::Auto).expect("probe fixture length");
-    (info.files[0].duration.expect("fixture length") * 1000.0).round() as i64
+    (probed(&info.files[0]).duration * 1000.0).round() as i64
 }
 
 pub(crate) async fn run_planned_title(
@@ -84,7 +85,11 @@ pub(crate) async fn run_planned_title(
         })
         .collect();
     let info = crate::audio::FileListInfo {
-        total_duration: files.iter().filter_map(|file| file.duration).sum(),
+        total_duration: files
+            .iter()
+            .filter_map(crate::audio::AudioFile::probed)
+            .map(|probed| probed.duration)
+            .sum(),
         total_size: 0.0,
         valid_count: files.len(),
         invalid_count: 0,
@@ -112,16 +117,56 @@ pub(crate) async fn run_planned_title(
     Ok((destination, outcome))
 }
 
+pub(crate) fn payload_title<S: AsRef<Path>>(
+    anchor: impl AsRef<Path>,
+    sources: &[S],
+    request: crate::audio::TitleAudioRequest,
+) -> crate::processing::PayloadTitle {
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    crate::processing::PayloadTitle {
+        input_id: text(anchor.as_ref()),
+        anchor: text(anchor.as_ref()),
+        sources: sources
+            .iter()
+            .map(|path| crate::processing::TitleSource {
+                path: text(path.as_ref()),
+                input_id: text(path.as_ref()),
+                chapter_plan: None,
+                companions: Vec::new(),
+            })
+            .collect(),
+        audio_request: request,
+    }
+}
+
+pub(crate) fn single_title(
+    source: impl AsRef<Path>,
+    request: crate::audio::TitleAudioRequest,
+) -> crate::processing::PayloadTitle {
+    payload_title(&source, std::slice::from_ref(&source), request)
+}
+
+pub(crate) fn payload_of(
+    titles: Vec<crate::processing::PayloadTitle>,
+    output_dir: impl AsRef<Path>,
+) -> crate::processing::ProcessPayload {
+    crate::processing::ProcessPayload {
+        titles,
+        output_dir: output_dir.as_ref().to_string_lossy().into_owned(),
+        naming: Default::default(),
+        collision_policy: None,
+        preflight_signature: None,
+        aac_decoder: Some(crate::audio::AacDecoder::Auto),
+    }
+}
+
 pub(crate) fn single_title_payload(
     source: &Path,
     output_dir: &Path,
     request: crate::audio::TitleAudioRequest,
 ) -> crate::processing::ProcessPayload {
     fs::create_dir_all(output_dir).expect("output folder");
-    serde_json::from_value(serde_json::json!({
-        "inputFiles": [source], "audioRequests": [request], "outputDir": output_dir, "aacDecoder": "auto"
-    }))
-    .expect("single-title request")
+    payload_of(vec![single_title(source, request)], output_dir)
 }
 
 pub(crate) fn audio_packet_bytes(path: &Path) -> Vec<Vec<u8>> {
@@ -208,6 +253,8 @@ impl MediaLane {
                 let source = get_file_list_info(&self.inputs[..1], self.aac_decoder)
                     .expect("probe the first source")
                     .files[0]
+                    .probed()
+                    .expect("a ready source")
                     .sample_rate
                     .expect("the first source has a sample rate");
                 crate::audio::automatic_sample_rate(
@@ -290,7 +337,6 @@ pub(crate) fn chapters_of(path: &Path) -> Vec<(Option<String>, i64, i64)> {
         chapters: None,
         path: path.to_path_buf(),
         duration: None,
-        is_valid: true,
     }]);
     passthrough
         .chapters
@@ -316,7 +362,11 @@ pub(crate) async fn assert_auto_merge_stereo(settings: EncoderSettings) {
         let output = lane.process(None).await;
         let probe =
             get_file_list_info(&[&output], AacDecoder::Auto).expect("re-probe mixed-channel M4B");
-        assert_eq!(probe.files[0].channels, Some(2), "Auto preserves stereo");
+        assert_eq!(
+            probed(&probe.files[0]).channels,
+            Some(2),
+            "Auto preserves stereo"
+        );
         let samples = decode_pcm_f32(&output);
         let frames = samples.as_chunks::<2>().0;
         let count = frames.len() as f64;
@@ -345,9 +395,9 @@ pub(crate) fn accepted_chapters(path: &Path) -> Vec<(Option<String>, i64, i64)> 
     get_file_list_info(&[path], AacDecoder::Auto)
         .expect("import fixture")
         .files[0]
+        .probed()
+        .expect("a ready source")
         .chapter_plan
-        .as_ref()
-        .expect("accepted chapter plan")
         .chapters
         .iter()
         .map(|chapter| (chapter.title.clone(), chapter.start_ms, chapter.end_ms))

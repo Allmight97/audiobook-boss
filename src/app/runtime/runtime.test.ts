@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AcquisitionSnapshot } from '../../lib/generated/tauri';
-import { audioFile, createFakeEngine } from '../../test/fixtures/fakeEngine';
+import { createFakeEngine } from '../../test/fixtures/fakeEngine';
 import { createAppRuntime } from './index';
 
 function createDeferred<T>() {
@@ -15,7 +15,6 @@ function runningJob(): AcquisitionSnapshot {
 	return {
 		state: { kind: 'running' },
 		jobId: 'remote-job-1',
-		providerId: 'audible',
 		progress: {
 			stage: 'download',
 			percentage: 10,
@@ -23,8 +22,7 @@ function runningJob(): AcquisitionSnapshot {
 			bytesDownloaded: null,
 			bytesTotal: null,
 			currentTitleId: null,
-			currentItemIndex: null,
-			totalItems: null,
+			position: null,
 		},
 		diagnostics: [],
 	};
@@ -97,17 +95,33 @@ describe('app runtime', () => {
 	it('a new runtime finds the session a disposed one left, without its view-local state', async () => {
 		const engine = createFakeEngine();
 		const first = await createAppRuntime({ engine });
-		engine.loadTitles([audioFile('/books/alpha.m4b', { status: 'ready' })]);
+		engine.restore('duplicates', 1);
 		first.input.setDragOver(true);
 		expect(first.input.view().isDragOver).toBe(true);
-		expect(first.input.view().fileCount).toBe(1);
+		expect(first.input.view().titles.length).toBe(1);
 
 		first.dispose();
 
 		const second = await createAppRuntime({ engine });
 		dispose = () => second.dispose();
 		expect(second.input.view().isDragOver).toBe(false);
-		expect(second.input.view().fileCount).toBe(1);
+		expect(second.input.view().titles.length).toBe(1);
+	});
+
+	it('sends no typed draft after disposal', async () => {
+		const engine = createFakeEngine();
+		const runtime = await createAppRuntime({ engine });
+		vi.useFakeTimers();
+		try {
+			runtime.metadata.setFieldValue({ field: 'title', value: 'Unsent' });
+			runtime.output.editNamingTemplate('{title}');
+			runtime.remoteSource.indexerConnection.patch({ baseUrlDraft: 'https://unsent.test' });
+			runtime.dispose();
+			await vi.advanceTimersByTimeAsync(1000);
+		} finally {
+			vi.useRealTimers();
+		}
+		expect(engine.sessionIntents).toEqual([]);
 	});
 
 	it('publishes nothing when the engine answers after disposal', async () => {

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@solidjs/testing-library';
 import { type AppRuntime, createAppRuntime, AppRuntimeProvider } from '../../app/runtime';
-import { audioFile, createFakeEngine, type FakeEngine } from '../../test/fixtures/fakeEngine';
+import { createFakeEngine, type FakeEngine } from '../../test/fixtures/fakeEngine';
 import { CoverArtView } from '../coverArt';
 
 describe('cover art paste', () => {
@@ -15,7 +15,7 @@ describe('cover art paste', () => {
 
 	async function renderCover() {
 		engine = createFakeEngine();
-		engine.loadTitles([audioFile('/books/a.m4b', { status: 'ready' })], [0]);
+		engine.restore('selection', 2);
 		runtime = await createAppRuntime({ engine });
 		render(() => (
 			<AppRuntimeProvider runtime={runtime!}>

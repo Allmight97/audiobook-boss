@@ -38,7 +38,6 @@ export type AcquisitionHandoff = { job: "titles"; outcome: TitlesHandoff } | { j
 
 export type AcquisitionJob = {
 	jobId: string,
-	providerId: ProviderId,
 	progress: AcquisitionProgress,
 	diagnostics: RemoteSourceDiagnostic[],
 };
@@ -54,8 +53,7 @@ export type AcquisitionProgress = {
 	bytesDownloaded: number | null,
 	bytesTotal: number | null,
 	currentTitleId: string | null,
-	currentItemIndex: number | null,
-	totalItems: number | null,
+	position: ItemPosition | null,
 };
 
 export type AcquisitionSnapshot = {
@@ -63,6 +61,8 @@ export type AcquisitionSnapshot = {
 } & AcquisitionJob;
 
 export type AcquisitionStage = "license" | "download" | "decryption" | "validation" | "importHandoff";
+
+export type ActiveStatus = "running" | "cancelling";
 
 export type AppErrorCategory = "validation" | "conflict" | "cancellation" | "toolchain" | "processing" | "resource" | "io" | "internal";
 
@@ -135,23 +135,9 @@ export type AudioField = "format" | "intent" | "encoder" | "faacProfile" | "rate
 export type AudioFile = {
 	inputId: string,
 	path: string,
-	size: number | null,
-	duration: number | null,
-	format: string | null,
-	bitrate: number | null,
-	sampleRate: number | null,
-	channels: number | null,
-	codecLabel: string | null,
-	selectedDecoder: string | null,
 	label: string,
 	artist: string | null,
-	chapters: ChapterSpec[],
-	chapterPlan: ChapterPlan | null,
-	cueSource: CueSource | null,
-	status: TitleStatus,
-	error: string | null,
-	cover: string | null,
-};
+} & AudioStatus;
 
 export type AudioHandling = { handling: "encode"; settings: EncoderSettings } | { handling: "preserve" };
 
@@ -169,6 +155,10 @@ export type AudioSnapshot = {
 	selection: SelectionAudio | null,
 	refusal: AudioRefusal | null,
 };
+
+export type AudioStatus = {
+	status: "ready",
+} & ProbedAudio | { status: "failed"; error: string } | ({ status: "removedFinished" }) & { error?: never };
 
 export type AudiobookFormat = "m4b" | "m4aOpus" | "mkaOpus";
 
@@ -206,28 +196,39 @@ export type ChildCounts = {
 	failed: number,
 };
 
+export type ChildEnd = {
+	startedAtMs: number | null,
+	finishedAtMs: number | null,
+	cancelRequested: boolean,
+};
+
 export type ChildJobSnapshot = {
 	childJobId: string,
 	operationId: OperationId,
 	label: string,
 	status: ChildJobStatus,
-	startedAtMs: number | null,
-	finishedAtMs: number | null,
 	progress: ProgressSnapshot,
 	sourcePath: string | null,
 	inputIndex: number | null,
 	inputId: string | null,
 	jobId: string | null,
-	cancellable: boolean,
-	cancelRequested: boolean,
 	message: string | null,
-	outputPath: string | null,
 	supplementalWarning: string | null,
 	warnings: string[],
 	outputUpdate: OutputUpdate | null,
 };
 
-export type ChildJobStatus = { kind: "queued"; position: number; of: number } | { kind: "running" } | { kind: "completed" } | { kind: "skipped" } | { kind: "cancelled" } | { kind: "failed" };
+export type ChildJobStatus = ({ kind: "queued"; position: number; of: number; cancel: TitleCancel }) & { startedAtMs?: never } | ({ kind: "running"; startedAtMs: number; cancel: TitleCancel }) & { of?: never; position?: never } | {
+	kind: "completed",
+} & {
+	outputPath: string | null,
+} & ChildEnd | {
+	kind: "skipped",
+} & ChildEnd | {
+	kind: "cancelled",
+} & ChildEnd | {
+	kind: "failed",
+} & ChildEnd;
 
 export type ChoiceAvailability = { kind: "available" } | { kind: "refused"; reason: RenameRefusal };
 
@@ -253,6 +254,8 @@ export type ConcurrencySnapshot = {
 	effective: number,
 	capabilities: MaxConcurrentJobsCapabilities,
 };
+
+export type ConnectionTest = { kind: "idle" } | { kind: "running" } | { kind: "answered"; ok: boolean; message: string } | { kind: "failed"; error: AppErrorEnvelope };
 
 export type CoverNotice = { kind: "urlRequired" } | { kind: "notAnImageUrl" } | { kind: "loadedFromUrl" } | { kind: "noTitleForCover" } | { kind: "loadFailed"; error: AppErrorEnvelope };
 
@@ -321,6 +324,8 @@ export type FieldSnapshot = {
 	mixed: boolean,
 };
 
+export type FinishedStatus = "completed" | "cancelled" | "failed" | "mixed";
+
 export type FormMode = "single" | "multi";
 
 export type FormatOption = {
@@ -364,8 +369,7 @@ export type IndexerDraftSnapshot = {
 	apiKeyConfigured: boolean,
 	apiKeyEntered: boolean,
 	save: RemoteDraftStatus,
-	test: RemoteDraftStatus,
-	testResult: RemoteIndexerConnectionTestResult | null,
+	test: ConnectionTest,
 	draftError: AppErrorEnvelope | null,
 	emptyCategoriesRefused: boolean,
 };
@@ -380,6 +384,11 @@ export type IndexerWorkSnapshot = {
 };
 
 export type InputNotice = { kind: "orderLocked" } | { kind: "noSupportedFiles"; formatsText: string } | { kind: "duplicatesOnly" } | { kind: "skippedPaths"; skipped: SkippedImportPath[] } | { kind: "analysisFailed"; error: AppErrorEnvelope };
+
+export type ItemPosition = {
+	index: number,
+	total: number,
+};
 
 export type JobEnding = { kind: "handoff"; handoff: AcquisitionHandoff } | { kind: "failed" } | { kind: "cancelled" };
 
@@ -472,8 +481,6 @@ export type OperationLogEntry = {
 	childJobId: string | null,
 };
 
-export type OperationPhase = "accepted" | "active" | "finished";
-
 export type OperationResultSummary = {
 	total: number,
 	succeeded: number,
@@ -487,18 +494,15 @@ export type OperationSnapshot = {
 	sequence: number,
 	revision: number,
 	kind: OperationKind,
-	status: WorkOperationStatus,
-	phase: OperationPhase,
 	title: string,
-	startedAtMs: number | null,
-	finishedAtMs: number | null,
 	cancellable: boolean,
-	cancelRequested: boolean,
 	progress: ProgressSnapshot,
 	children: ChildJobSnapshot[],
 	counts: ChildCounts,
 	logTail: OperationLogEntry[],
-};
+} & OperationState;
+
+export type OperationState = { phase: "accepted" } | { phase: "active"; status: ActiveStatus; startedAtMs: number | null } | { phase: "finished"; status: FinishedStatus; startedAtMs: number | null; finishedAtMs: number; cancelRequested: boolean };
 
 export type OutputAudio = { format: "m4b"; settings: EncoderSettings } | { format: "m4aOpus"; settings: EncoderSettings } | { format: "mkaOpus"; settings: EncoderSettings };
 
@@ -590,6 +594,21 @@ export type PreviewSnapshot = {
 	cover: string | null,
 };
 
+export type ProbedAudio = {
+	size: number | null,
+	duration: number | null,
+	format: string,
+	bitrate: number | null,
+	sampleRate: number | null,
+	channels: number | null,
+	codecLabel: string | null,
+	selectedDecoder: string,
+	chapters: ChapterSpec[],
+	chapterPlan: ChapterPlan,
+	cueSource: CueSource | null,
+	cover: string | null,
+};
+
 export type ProcessCommandResult = {
 	summary: OperationResultSummary,
 	terminalClass: RunTerminalClass,
@@ -641,16 +660,10 @@ export type RemoteAcquisitionSnapshot = {
 };
 
 export type RemoteAuthStartResponse = {
-	providerId: ProviderId,
 	authorizationUrl: string,
 };
 
 export type RemoteDraftStatus = { kind: "idle" } | { kind: "running" } | { kind: "succeeded" } | { kind: "failed"; error: AppErrorEnvelope };
-
-export type RemoteIndexerConnectionTestResult = {
-	ok: boolean,
-	message: string,
-};
 
 export type RemoteLibrarySnapshot = {
 	revision: number,
@@ -659,7 +672,6 @@ export type RemoteLibrarySnapshot = {
 };
 
 export type RemoteRelease = {
-	providerId: ProviderId,
 	key: string,
 	guid: string,
 	indexerId: number,
@@ -697,7 +709,6 @@ export type RemoteSourceProviderCapabilities = {
 };
 
 export type RemoteTitle = {
-	providerId: ProviderId,
 	titleId: string,
 	title: string,
 	authors: string[],
@@ -827,6 +838,11 @@ export type SkippedImportPath = {
 
 export type SortDirection = "none" | "ascending" | "descending";
 
+export type SourceSnapshot = {
+	file: AudioFile,
+	companions: string[],
+};
+
 export type StartupBehavior = "rememberLastState" | "pinnedDefaults";
 
 export type SubmissionStatus = { kind: "preparing"; preview: boolean } | { kind: "refused"; reason: SubmitRefusal } | { kind: "reviewRequired" } | { kind: "blocked"; message: string } | { kind: "failed"; error: AppErrorEnvelope } | { kind: "submitted"; operationId: OperationId; title: string; leftOut: number } | { kind: "previewing" } | { kind: "previewFinished"; result: ProcessCommandResult } | { kind: "cancelled" } | { kind: "finishedBeforeRestart"; outputs: OutputEdits };
@@ -873,9 +889,15 @@ export type TitleAudioRequest = {
 	sampleRate: SampleRateConfig,
 } & OutputAudio;
 
+export type TitleCancel = "unavailable" | "offered" | "requested";
+
 export type TitlePlan = { kind: "pending" } | { kind: "resolved"; plan: TitleAudioPlan } | { kind: "failed"; message: string; field: AudioPlanField | null } | { kind: "choiceRequired" };
 
-export type TitleStatus = "ready" | "failed" | "removedFinished";
+export type TitleSnapshot = {
+	anchor: AudioFile,
+	sources: SourceSnapshot[],
+	totals: TitleTotals,
+};
 
 export type TitleTotals = {
 	chapterCount: number,
@@ -887,19 +909,14 @@ export type TitlesHandoff = { kind: "imported"; count: number } | { kind: "remov
 
 export type TitlesSnapshot = {
 	revision: number,
-	files: AudioFile[],
-	titleSourcesByIdentity: { [key in string]: AudioFile[] },
-	titleTotals: { [key in string]: TitleTotals },
+	titles: TitleSnapshot[],
 	totalSizeBytes: number | null,
 	previewLength: PreviewLength,
 	sortDirection: SortDirection,
 	orderLocked: boolean,
 	notice: InputNotice | null,
 	orderDiffersFromImport: boolean,
-	companions: { [key in string]: string[] },
 };
-
-export type WorkOperationStatus = "accepted" | "running" | "cancelling" | "completed" | "cancelled" | "failed" | "mixed";
 
 export type WorkOperationsSnapshot = {
 	revision: number,

@@ -3,9 +3,9 @@ use super::providers::audible::{
 };
 use super::types::AcquisitionWork;
 use super::{
-    ProviderId, RemoteAcquisitionSnapshot, RemoteIndexerConnectionTestResult,
-    RemoteIndexerConnectionUpdate, RemoteRelease, RemoteReleaseGrabRequest,
-    RemoteReleaseSearchRequest, RemoteReleaseSearchResponse, RemoteSourceRuntime, RemoteTitle,
+    ProviderId, RemoteAcquisitionSnapshot, RemoteIndexerConnectionUpdate, RemoteRelease,
+    RemoteReleaseGrabRequest, RemoteReleaseSearchRequest, RemoteReleaseSearchResponse,
+    RemoteSourceRuntime, RemoteTitle,
 };
 use crate::app_settings::IndexerConnection;
 use crate::{AppError, AppErrorEnvelope, Result};
@@ -87,6 +87,21 @@ pub enum RemoteDraftStatus {
     },
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ConnectionTest {
+    #[default]
+    Idle,
+    Running,
+    Answered {
+        ok: bool,
+        message: String,
+    },
+    Failed {
+        error: AppErrorEnvelope,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexerCategoryOption {
@@ -105,8 +120,7 @@ pub struct IndexerDraftSnapshot {
     pub api_key_configured: bool,
     pub api_key_entered: bool,
     pub save: RemoteDraftStatus,
-    pub test: RemoteDraftStatus,
-    pub test_result: Option<RemoteIndexerConnectionTestResult>,
+    pub test: ConnectionTest,
     pub draft_error: Option<AppErrorEnvelope>,
     pub empty_categories_refused: bool,
 }
@@ -197,8 +211,7 @@ impl Default for UiState {
                     draft_error: None,
                     empty_categories_refused: false,
                     save: RemoteDraftStatus::Idle,
-                    test: RemoteDraftStatus::Idle,
-                    test_result: None,
+                    test: ConnectionTest::Idle,
                 },
                 busy: false,
                 audible_message: String::new(),
@@ -310,8 +323,7 @@ impl UiState {
             RemoteUiIntent::TestConnection => {
                 self.ensure_draft_usable()?;
                 self.indexer.test_request += 1;
-                self.snapshot.connection.test = RemoteDraftStatus::Running;
-                self.snapshot.connection.test_result = None;
+                self.snapshot.connection.test = ConnectionTest::Running;
                 return Ok(UiAction::Test {
                     request: self.indexer.test_request,
                     revision: self.indexer.edit_revision,
@@ -425,7 +437,23 @@ impl RemoteSourceRuntime {
             RemoteUiIntent::SavePdf { title_id } => {
                 self.ui().begin_save_pdf(title_id, output_folder_set)
             }
-            intent => self.ui().begin(intent),
+            intent @ (RemoteUiIntent::StartAuth
+            | RemoteUiIntent::CompleteAuth { .. }
+            | RemoteUiIntent::Disconnect
+            | RemoteUiIntent::RefreshLibrary
+            | RemoteUiIntent::SelectLane { .. }
+            | RemoteUiIntent::ToggleTitle { .. }
+            | RemoteUiIntent::ClearTitles
+            | RemoteUiIntent::TogglePdf { .. }
+            | RemoteUiIntent::AcquireSelected
+            | RemoteUiIntent::CancelAcquisition { .. }
+            | RemoteUiIntent::SearchReleases { .. }
+            | RemoteUiIntent::SelectRelease { .. }
+            | RemoteUiIntent::GrabSelected
+            | RemoteUiIntent::GrabRelease { .. }
+            | RemoteUiIntent::LoadConnection
+            | RemoteUiIntent::EditConnection { .. }
+            | RemoteUiIntent::TestConnection) => self.ui().begin(intent),
         };
         RemoteUiRun {
             runtime: self.clone(),

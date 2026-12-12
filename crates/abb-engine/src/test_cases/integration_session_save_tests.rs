@@ -1,3 +1,5 @@
+use crate::test_cases::support::work_status::finished;
+use crate::work_runtime::FinishedStatus;
 use std::fs;
 use std::path::Path;
 
@@ -5,7 +7,6 @@ use crate::session::{
     FieldAction, MetadataField, MetadataStatus, OutputEdits, SelectionModifiers, SessionIntent,
     SessionOutcome, TitlePlan,
 };
-use crate::work_runtime::WorkOperationStatus;
 use crate::ShutdownOutcome;
 use abb_media_pipeline::metadata::{read_metadata, AudiobookMetadata};
 
@@ -17,8 +18,9 @@ fn id_of(desk: &Desk, name: &str) -> String {
         .session_snapshot()
         .titles
         .expect("titles")
-        .files
+        .titles
         .into_iter()
+        .map(|title| title.anchor)
         .find(|file| file.path.file_name().is_some_and(|found| found == name))
         .unwrap_or_else(|| panic!("{name} is listed"))
         .input_id
@@ -36,7 +38,12 @@ async fn only(desk: &Desk, name: &str) {
 
 fn listed_cover(desk: &Desk) -> Option<String> {
     let titles = desk.engine.session_snapshot().titles.expect("titles");
-    titles.files.into_iter().next().and_then(|file| file.cover)
+    titles.titles.into_iter().next().and_then(|title| {
+        title
+            .anchor
+            .probed()
+            .and_then(|probed| probed.cover.clone())
+    })
 }
 
 fn tags(path: &Path) -> AudiobookMetadata {
@@ -112,7 +119,7 @@ async fn one_save_blanks_author_on_two_titles_and_writes_each_titles_own_edit() 
 
     let operations = desk.engine.list_work_operations();
     let save = operations.operations.first().expect("the save is listed");
-    assert_eq!(save.status, WorkOperationStatus::Completed);
+    assert_eq!(finished(save), Some(FinishedStatus::Completed));
     assert_eq!(save.children.len(), 2, "the save reports each title");
 }
 
@@ -129,8 +136,9 @@ async fn a_save_changes_the_title_and_author_the_list_shows() {
             .session_snapshot()
             .titles
             .expect("titles")
-            .files
-            .remove(0);
+            .titles
+            .remove(0)
+            .anchor;
         (file.label, file.artist)
     };
     assert_eq!(
@@ -188,7 +196,10 @@ async fn a_save_lists_the_new_file_size_and_keeps_the_resolved_plan() {
     let saved = fs::metadata(&book).expect("source").len();
     assert_ne!(saved, imported);
     let titles = desk.engine.session_snapshot().titles.expect("titles");
-    assert_eq!(titles.files[0].size, Some(saved as f64));
+    assert_eq!(
+        crate::test_cases::support::audio::probed(&titles.titles[0].anchor).size,
+        saved as f64
+    );
     assert_eq!(titles.total_size_bytes, saved as f64);
     assert!(matches!(desk.plan(), TitlePlan::Resolved { .. }));
 }
@@ -201,7 +212,7 @@ async fn a_second_save_on_a_finished_output_keeps_the_first_saves_tag() {
         .await;
     desk.import(&source).await;
     let export = desk.export_and_finish().await;
-    assert_eq!(desk.export_status(&export), WorkOperationStatus::Completed);
+    assert_eq!(desk.export_status(&export), Some(FinishedStatus::Completed));
     let output = desk.output_of(&export);
 
     desk.edit_genre_and_save().await;
@@ -399,7 +410,7 @@ async fn saves_before_and_after_a_reimport_during_an_export_both_reach_the_sourc
         desk.export_finished(&export) && desk.engine.running_work().waiting_writes == 0
     })
     .await;
-    assert_eq!(desk.export_status(&export), WorkOperationStatus::Completed);
+    assert_eq!(desk.export_status(&export), Some(FinishedStatus::Completed));
     let tags = ffprobe_format_tags(&book);
     assert_ffprobe_tag(&tags, "genre", "Mystery");
     assert_ffprobe_tag(&tags, "artist", "New Author");

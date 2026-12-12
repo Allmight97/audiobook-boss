@@ -28,6 +28,64 @@
         { "kind": "import", "paths": ["/fixture/media/alpha.wav"] },
         { "kind": "import", "paths": ["/fixture/media/beta.wav", "/fixture/media/beta.wav"] }
       ]
+    },
+    {
+      "name": "pair",
+      "steps": [
+        { "kind": "import", "paths": ["/fixture/media/alpha.wav", "/fixture/media/beta.wav"] },
+        { "kind": "selectFile", "titleId": "title-1", "modifiers": { "multi": false, "range": false } },
+        { "kind": "selectFile", "titleId": "title-2", "modifiers": { "multi": false, "range": false } },
+        { "kind": "selectAll" }
+      ]
+    },
+    {
+      "name": "scatter",
+      "steps": [
+        { "kind": "import", "paths": ["/fixture/media/alpha.wav", "/fixture/media/beta.wav", "/fixture/media/gamma.wav"] },
+        { "kind": "selectFile", "titleId": "title-2", "modifiers": { "multi": false, "range": false } },
+        { "kind": "selectFile", "titleId": "title-1", "modifiers": { "multi": false, "range": false } },
+        { "kind": "selectFile", "titleId": "title-3", "modifiers": { "multi": true, "range": false } }
+      ]
+    },
+    {
+      "name": "mixed-audio",
+      "steps": [
+        { "kind": "import", "paths": ["/fixture/media/alpha.wav", "/fixture/media/beta.wav", "/fixture/media/gamma.wav"] },
+        { "kind": "setTitleAudio", "titleIds": ["title-1", "title-2"], "edit": { "field": "intent", "value": "encode" } },
+        { "kind": "setTitleAudio", "titleIds": ["title-1", "title-2"], "edit": { "field": "encoder", "value": "faac" } },
+        { "kind": "setTitleAudio", "titleIds": ["title-1"], "edit": { "field": "channels", "value": "mono" } },
+        { "kind": "setTitleAudio", "titleIds": ["title-2"], "edit": { "field": "channels", "value": "stereo" } },
+        { "kind": "setTitleAudio", "titleIds": ["title-1"], "edit": { "field": "faacProfile", "value": "aac_lc" } },
+        { "kind": "setTitleAudio", "titleIds": ["title-2"], "edit": { "field": "faacProfile", "value": "he_aac_v1" } },
+        { "kind": "selectFile", "titleId": "title-1", "modifiers": { "multi": false, "range": false } },
+        { "kind": "selectFile", "titleId": "title-2", "modifiers": { "multi": true, "range": false } },
+        { "kind": "selectFile", "titleId": "title-3", "modifiers": { "multi": false, "range": false } }
+      ]
+    },
+    {
+      "name": "retitle",
+      "steps": [
+        { "kind": "import", "paths": ["/fixture/media/alpha.wav"] },
+        { "kind": "setField", "binding": "current", "field": "title", "value": "Edited" }
+      ]
+    },
+    {
+      "name": "encode",
+      "steps": [
+        { "kind": "import", "paths": ["/fixture/media/alpha.wav"] },
+        { "kind": "setTitleAudio", "titleIds": ["title-1"], "edit": { "field": "intent", "value": "encode" } }
+      ]
+    },
+    {
+      "name": "grouping",
+      "steps": [
+        { "kind": "import", "paths": ["/fixture/media/alpha.wav", "/fixture/media/beta.wav", "/fixture/media/gamma.wav"] },
+        { "kind": "setTitleAudio", "titleIds": ["title-1"], "edit": { "field": "format", "value": "m4aOpus" } },
+        { "kind": "selectFile", "titleId": "title-1", "modifiers": { "multi": false, "range": false } },
+        { "kind": "selectFile", "titleId": "title-2", "modifiers": { "multi": false, "range": true } },
+        { "kind": "groupSelected" },
+        { "kind": "applyDefaultAudio", "titleIds": ["title-1"] }
+      ]
     }
   ],
   "settings": [

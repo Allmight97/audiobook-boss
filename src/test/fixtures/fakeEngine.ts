@@ -1,14 +1,13 @@
+import sessionScenarios from '../../lib/generated/fixtures/session-scenarios.json';
 import { recordedFresh } from './recordedFresh';
 import type { EngineCapability } from '../../lib/tauri/capabilities/engine';
 import type {
 	AppSettings,
 	AudioFile,
+	ProbedAudio,
 	AudioSnapshot,
-	CoverNotice,
 	LookupSnapshot,
-	MetadataField,
 	MetadataSnapshot,
-	MetadataStatus,
 	OperationId,
 	OperationSnapshot,
 	OutputSnapshot,
@@ -22,26 +21,9 @@ import type {
 	SettingsIntent,
 	SettingsOutcome,
 	SettingsSnapshot,
-	SizeEstimate,
-	TitleAudio,
-	TitleAudioRequest,
-	TitlePlan,
 	TitlesSnapshot,
 	WorkOperationsUpdate,
 } from '../../lib/generated/tauri';
-
-const FORM_FIELDS: readonly MetadataField[] = [
-	'title',
-	'date',
-	'author',
-	'narrator',
-	'series',
-	'seriesPart',
-	'subseries',
-	'subseriesPart',
-	'genre',
-	'description',
-];
 
 type SessionParts = {
 	titles: TitlesSnapshot;
@@ -54,6 +36,13 @@ type SessionParts = {
 	remoteLibrary: RemoteLibrarySnapshot;
 	remoteAcquisition: RemoteAcquisitionSnapshot;
 };
+
+type RecordedStep = { readonly outcome: SessionOutcome; readonly update: SessionUpdate };
+
+const RECORDED = sessionScenarios as unknown as ReadonlyArray<{
+	readonly name: string;
+	readonly steps: readonly RecordedStep[];
+}>;
 
 function freshSession(): SessionParts {
 	const { revision: _revision, ...parts } = structuredClone(recordedFresh.session);
@@ -81,14 +70,26 @@ export function sessionUpdate(
 	};
 }
 
-export function audioFile(
-	path: string,
-	overrides: Partial<AudioFile> & Pick<AudioFile, 'status'>,
-): AudioFile {
+type FileIdentity = Partial<Pick<AudioFile, 'inputId' | 'label' | 'artist'>>;
+
+function identity(path: string, overrides: FileIdentity) {
 	return {
 		inputId: path,
 		path,
 		label: path.split('/').findLast(Boolean) ?? path,
+		artist: null,
+		...overrides,
+	};
+}
+
+export function readyFile(
+	path: string,
+	overrides: FileIdentity & Partial<ProbedAudio> = {},
+): AudioFile {
+	const { inputId, label, artist, ...probed } = overrides;
+	return {
+		...identity(path, { inputId, label, artist }),
+		status: 'ready',
 		size: 1000,
 		duration: 1,
 		format: 'mp3',
@@ -96,15 +97,21 @@ export function audioFile(
 		sampleRate: null,
 		channels: null,
 		codecLabel: null,
-		selectedDecoder: null,
-		artist: null,
-		chapterPlan: null,
-		cueSource: null,
-		error: null,
+		selectedDecoder: 'Native',
 		chapters: [],
+		chapterPlan: { chapters: [], fromCue: false, sourceFingerprint: '' },
+		cueSource: null,
 		cover: null,
-		...overrides,
+		...probed,
 	};
+}
+
+export function failedFile(path: string, error: string, overrides: FileIdentity = {}): AudioFile {
+	return { ...identity(path, overrides), status: 'failed', error };
+}
+
+export function removedFile(path: string, overrides: FileIdentity = {}): AudioFile {
+	return { ...identity(path, overrides), status: 'removedFinished' };
 }
 
 export type FakeEngine = EngineCapability & {
@@ -117,7 +124,6 @@ export type FakeEngine = EngineCapability & {
 	pressQuitOnce(windowMs: number): void;
 	publishOperation(operation: OperationSnapshot): void;
 	publishConcurrencyLock(locked: boolean): void;
-	analyze: (paths: readonly string[]) => AudioFile[];
 	respond?: (
 		intent: SessionIntent,
 	) => SessionOutcome | Promise<SessionOutcome | undefined> | undefined;
@@ -127,25 +133,7 @@ export type FakeEngine = EngineCapability & {
 	) => SettingsOutcome | Promise<SettingsOutcome | undefined> | undefined;
 	seedSettings(patch: Partial<SettingsSnapshot>): void;
 	seedAppSettings(patch: Partial<AppSettings>, saveError?: SettingsSnapshot['saveError']): void;
-	seedGroup(sources: AudioFile[], options?: { readonly choiceRequired?: boolean }): void;
-	seedForm(
-		values: Partial<Record<MetadataField, string>>,
-		options?: {
-			readonly mode?: 'single' | 'multi';
-			readonly selectionCount?: number;
-		},
-	): void;
-	seedCover(notice?: CoverNotice): void;
-	seedTitleAudio(
-		titleId: string,
-		request: TitleAudioRequest,
-		resolved?: {
-			readonly plan?: TitlePlan;
-			readonly estimate?: SizeEstimate | null;
-		},
-	): void;
-	loadTitles(files: AudioFile[], selected?: number[]): void;
-	status(status: MetadataStatus | null): void;
+	restore(scenario: string, through: number): SessionOutcome;
 	settings(): SettingsSnapshot;
 	change(mutate: (state: SessionParts) => void): void;
 };
@@ -164,20 +152,9 @@ export function createFakeEngine(initialSettings: AppSettings = defaultAppSettin
 		...structuredClone(recordedFresh.settings),
 		settings: structuredClone(initialSettings),
 	};
-	let coverRevision = 0;
 	let nextSessionSequence = 0;
 	let nextSettingsSequence = 0;
 	const baseline = new Map<string, string>();
-
-	function titleFromDefaults(): TitleAudio {
-		return {
-			...structuredClone(state.audio.defaults),
-			plan: { kind: 'pending' },
-			estimate: null,
-			autoSampleRate: { outcome: { kind: 'unresolved' }, problem: null },
-			autoChannels: { outcome: { kind: 'unresolved' }, problem: null },
-		};
-	}
 
 	function stampChangedParts(): Set<string> {
 		revision += 1;
@@ -215,21 +192,6 @@ export function createFakeEngine(initialSettings: AppSettings = defaultAppSettin
 		for (const listener of listeners) listener(update);
 	}
 
-	function select(indices: number[]): void {
-		state.selection = {
-			...state.selection,
-			selectedIndices: [...indices].toSorted((a, b) => a - b),
-			selectedAnchor: indices.length ? indices[indices.length - 1] : null,
-		};
-	}
-
-	function appendFiles(files: AudioFile[]): void {
-		state.titles.files = [...state.titles.files, ...files];
-		for (const file of files) {
-			if (file.inputId) state.audio.titles[file.inputId] = titleFromDefaults();
-		}
-	}
-
 	function takeSessionTurn(sequence: number): void {
 		if (sequence !== nextSessionSequence)
 			throw new Error(`session intent ${sequence} arrived out of order`);
@@ -242,7 +204,6 @@ export function createFakeEngine(initialSettings: AppSettings = defaultAppSettin
 		claimedPreviews: [],
 		openedPreviews: [],
 		cancelledWork: [],
-		analyze: (paths) => paths.map((path) => audioFile(path, { status: 'ready' })),
 		async attach() {
 			nextSessionSequence = 0;
 			nextSettingsSequence = 0;
@@ -262,7 +223,8 @@ export function createFakeEngine(initialSettings: AppSettings = defaultAppSettin
 			takeSessionTurn(sequence);
 			engine.sessionIntents.push(structuredClone(intent));
 			const answered = await engine.respond?.(intent);
-			if (!answered && intent.kind === 'import') appendFiles(engine.analyze(intent.paths));
+			if (!answered && intent.kind === 'import')
+				throw new Error('seed the import answer: respond with engine.restore(<scenario>, <step>)');
 			return { outcome: answered ?? { kind: 'applied' }, update: settle() };
 		},
 		async openPreviewOutput(_client, sequence, runId) {
@@ -341,78 +303,25 @@ export function createFakeEngine(initialSettings: AppSettings = defaultAppSettin
 				saveError,
 			});
 		},
-		seedGroup(sources, options = {}) {
-			const [anchor] = sources;
-			const id = anchor?.inputId;
-			if (!id) throw new Error('a group needs an anchor with an input id');
-			const members = new Set(sources.map((file) => file.path));
-			const titles = state.titles;
-			titles.files = titles.files.filter(
-				(file) => file.path === anchor.path || !members.has(file.path),
-			);
-			titles.titleSourcesByIdentity = {
-				...titles.titleSourcesByIdentity,
-				[id]: sources,
-			};
-			if (options.choiceRequired)
-				state.audio.titles = {
-					...state.audio.titles,
-					[id]: {
-						...(state.audio.titles[id] ?? titleFromDefaults()),
-						plan: { kind: 'choiceRequired' },
-					},
-				};
-			select([titles.files.findIndex((file) => file.path === anchor.path)]);
+		restore(scenario, through) {
+			const recorded = RECORDED.find((candidate) => candidate.name === scenario);
+			if (!recorded) throw new Error(`no recorded scenario named ${scenario}`);
+			if (!Number.isInteger(through) || through < 1 || through > recorded.steps.length) {
+				throw new Error(
+					`${scenario} has no step ${String(through)} (valid: 1..${recorded.steps.length})`,
+				);
+			}
+			const steps = recorded.steps.slice(0, through);
+			const last = steps.at(-1)!;
+			Object.assign(state, freshSession());
+			for (const { update } of steps) {
+				for (const [name, part] of Object.entries(update)) {
+					if (name !== 'revision' && part !== null)
+						Object.assign(state, { [name]: structuredClone(part) });
+				}
+			}
 			publish();
-		},
-		seedForm(values, options = {}) {
-			state.metadata.form = {
-				...state.metadata.form,
-				mode: options.mode ?? 'single',
-				selectionCount: options.selectionCount ?? 0,
-				fields: FORM_FIELDS.map((field) => ({
-					field,
-					value: values[field] ?? '',
-					action: 'keep',
-					dirty: false,
-					mixed: false,
-				})),
-			};
-			publish();
-		},
-		seedCover(notice) {
-			const cover = state.metadata.cover;
-			coverRevision += 1;
-			state.metadata.cover = {
-				...cover,
-				image: `session/${coverRevision}/`,
-				custom: true,
-				notice: notice ?? cover.notice,
-				noticeSerial: notice ? cover.noticeSerial + 1 : cover.noticeSerial,
-			};
-			publish();
-		},
-		loadTitles(files, selected = []) {
-			appendFiles(files);
-			if (selected.length) select(selected);
-			publish();
-		},
-		status(status) {
-			state.metadata.status = status;
-			publish();
-		},
-		seedTitleAudio(titleId, request, resolved = {}) {
-			const view = structuredClone(state.audio.titles[titleId] ?? titleFromDefaults());
-			view.request = structuredClone(request);
-			view.choice = {
-				...view.choice,
-				format: request.format,
-				intent: request.intent,
-			};
-			if (resolved.plan) view.plan = resolved.plan;
-			if (resolved.estimate !== undefined) view.estimate = resolved.estimate;
-			state.audio.titles = { ...state.audio.titles, [titleId]: view };
-			publish();
+			return structuredClone(last.outcome);
 		},
 		settings: () => structuredClone(settingsSnapshot),
 		change(mutate) {

@@ -1,31 +1,33 @@
 use super::tally::tally;
 use super::types::{
-    ChildCounts, ChildJobSnapshot, OperationId, OperationPhase, OperationSnapshot,
-    ProgressSnapshot, WorkOperationStatus,
+    ChildCounts, ChildJobSnapshot, ChildJobStatus, OperationId, OperationSnapshot, OperationState,
+    ProgressSnapshot, TitleCancel,
 };
-use abb_media_pipeline::processing::OperationKind;
+use abb_media_pipeline::processing::{OperationKind, PayloadTitle};
 use std::path::Path;
 
 pub(crate) fn new_processing_snapshot(
     operation_id: OperationId,
     sequence: u64,
     title: String,
-    input_files: &[String],
-    input_ids: Option<&[Option<String>]>,
+    titles: &[PayloadTitle],
 ) -> OperationSnapshot {
-    let children = input_files
+    let children = titles
         .iter()
         .enumerate()
-        .map(|(index, path)| {
-            new_child(
+        .map(|(index, title)| ChildJobSnapshot {
+            input_id: Some(title.input_id.clone()),
+            source_input_ids: title
+                .sources
+                .iter()
+                .map(|source| source.input_id.clone())
+                .collect(),
+            ..new_child(
                 &operation_id,
                 format!("input-{index}"),
-                basename(path),
-                Some(path.clone()),
+                basename(&title.anchor),
+                Some(title.anchor.clone()),
                 Some(index),
-                input_ids
-                    .and_then(|ids| ids.get(index))
-                    .and_then(|value| value.clone()),
             )
         })
         .collect();
@@ -35,13 +37,9 @@ pub(crate) fn new_processing_snapshot(
         sequence,
         revision: 0,
         kind: OperationKind::ProcessingBatch,
-        status: WorkOperationStatus::Accepted,
-        phase: OperationPhase::Accepted,
+        state: OperationState::Accepted,
         title,
-        started_at_ms: None,
-        finished_at_ms: None,
         cancellable: true,
-        cancel_requested: false,
         progress: ProgressSnapshot::pending("Accepted for background processing."),
         children,
         counts: ChildCounts::default(),
@@ -67,7 +65,6 @@ pub(crate) fn new_metadata_save_snapshot(
                 basename(path),
                 Some(path.clone()),
                 Some(index),
-                None,
             )
         })
         .collect();
@@ -77,13 +74,9 @@ pub(crate) fn new_metadata_save_snapshot(
         sequence,
         revision: 0,
         kind: OperationKind::MetadataSave,
-        status: WorkOperationStatus::Accepted,
-        phase: OperationPhase::Accepted,
+        state: OperationState::Accepted,
         title,
-        started_at_ms: None,
-        finished_at_ms: None,
         cancellable: true,
-        cancel_requested: false,
         progress: ProgressSnapshot::pending("Queued for metadata save."),
         children,
         counts: ChildCounts::default(),
@@ -99,25 +92,23 @@ fn new_child(
     label: String,
     source_path: Option<String>,
     input_index: Option<usize>,
-    input_id: Option<String>,
 ) -> ChildJobSnapshot {
     ChildJobSnapshot {
         child_job_id,
         operation_id: operation_id.clone(),
         label,
-        status: super::ChildJobStatus::Queued { position: 0, of: 0 },
-        started_at_ms: None,
-        finished_at_ms: None,
+        status: ChildJobStatus::Queued {
+            position: 0,
+            of: 0,
+            cancel: TitleCancel::Unavailable,
+        },
         progress: ProgressSnapshot::pending("Queued."),
         source_path,
         input_index,
-        source_input_ids: input_id.iter().cloned().collect(),
-        input_id,
+        source_input_ids: Vec::new(),
+        input_id: None,
         job_id: None,
-        cancellable: false,
-        cancel_requested: false,
         message: None,
-        output_path: None,
         supplemental_warning: None,
         warnings: Vec::new(),
         output_update: None,

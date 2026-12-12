@@ -1,5 +1,6 @@
 use super::media_fixtures::MediaLane;
 use crate::audio::{get_file_list_info, supported_audio_import_extensions, AacDecoder};
+use crate::test_cases::support::audio::probed;
 use abb_test_fixtures::media::{decode_pcm_f32, ffmpeg};
 use std::path::{Path, PathBuf};
 
@@ -240,7 +241,7 @@ async fn every_supported_format_and_codec_imports_decodes_and_encodes() {
 
     for (name, source) in fixtures {
         let info = get_file_list_info(&[&source], AacDecoder::Auto).expect("probe the fixture");
-        let duration = info.files[0].duration.expect("a duration");
+        let duration = probed(&info.files[0]).duration;
         assert!(
             (duration - FIXTURE_SECONDS).abs() < 0.1,
             "{name} duration {duration}"
@@ -249,7 +250,7 @@ async fn every_supported_format_and_codec_imports_decodes_and_encodes() {
         let lane = MediaLane::for_inputs(vec![source]);
         let output = lane.process(None).await;
         let book = get_file_list_info(&[&output], AacDecoder::Auto).expect("probe the book");
-        let book = &book.files[0];
+        let book = probed(&book.files[0]);
         let values_per_second = f64::from(
             book.sample_rate.expect("the book's rate") * book.channels.expect("channels"),
         );

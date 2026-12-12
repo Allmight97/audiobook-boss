@@ -169,7 +169,10 @@ impl AudioChoice {
                     self.faac_rate_control = FaacRateControl::Vbr;
                     self.faac_quality = quality;
                 }
-                _ => self.faac_rate_control = FaacRateControl::Abr,
+                BitrateMode::Cbr
+                | BitrateMode::Cvbr
+                | BitrateMode::Abr
+                | BitrateMode::VbrTarget => self.faac_rate_control = FaacRateControl::Abr,
             }
         }
         self.native_speed = settings.native_aac_speed;
@@ -486,7 +489,7 @@ fn encoder_available(encoder: EncoderType, caps: Option<&EncoderSettingsCapabili
     caps.is_none_or(|caps| match encoder {
         EncoderType::AacAt => caps.availability.aac_at_available,
         EncoderType::NativeAac => caps.availability.native_aac_available,
-        _ => true,
+        EncoderType::Auto | EncoderType::Faac | EncoderType::Opus => true,
     })
 }
 

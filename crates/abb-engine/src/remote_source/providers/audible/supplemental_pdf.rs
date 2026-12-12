@@ -492,7 +492,7 @@ pub(super) fn supplemental_pdf_failure_message(failure: SupplementalPdfFailure) 
         PdfFailure::MissingCookieAuth | PdfFailure::InvalidCookieAuth => {
             "Audible Supplemental PDF authentication material was unavailable. Provider-private details were withheld from UI and logs.".to_string()
         }
-        _ => "Audible Supplemental PDF could not be downloaded through the authenticated companion-file route. Provider-private details were withheld from UI and logs.".to_string(),
+        PdfFailure::InvalidLocation | PdfFailure::MissingLocation | PdfFailure::RedirectNonHttps | PdfFailure::Request | PdfFailure::Cancelled | PdfFailure::File | PdfFailure::Empty | PdfFailure::PdfMagic | PdfFailure::RedirectLimit | PdfFailure::Status | PdfFailure::SizeLimit | PdfFailure::Read => "Audible Supplemental PDF could not be downloaded through the authenticated companion-file route. Provider-private details were withheld from UI and logs.".to_string(),
     }
 }
 
