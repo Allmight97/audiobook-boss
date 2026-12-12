@@ -3,10 +3,6 @@
 	gap: 0.5rem;
 }
 
-#remote-source-modal .abb-dialog {
-	width: min(62rem, calc(100vw - 2rem));
-}
-
 .remote-source-toolbar {
 	display: flex;
 	flex-wrap: wrap;

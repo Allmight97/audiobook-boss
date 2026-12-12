@@ -85,7 +85,7 @@ describe('plan --explain', () => {
 			),
 		).toEqual(['core', 'engine', 'media', 'host', 'apple', 'tooling']);
 		expect(explainPath(yaml, laneNames, 'docs/DECISIONS.md')).toEqual([
-			{ lane: 'tooling', pattern: 'docs/**' },
+			{ lane: 'tooling', pattern: '**/*.md' },
 		]);
 		expect(formatExplanation('CHANGELOG.md', explainPath(yaml, laneNames, 'CHANGELOG.md'))).toBe(
 			'CHANGELOG.md\n  no-lane  CHANGELOG.md  release history, written by hand',

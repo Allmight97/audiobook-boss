@@ -254,18 +254,43 @@ describe('check-known-mistakes', () => {
 			devDependencies: { typescript: 'npm:typescript@7.0.2', vitest: '^4.0.0' },
 			overrides: { undici: '^7.30.1' },
 		});
-		const rows = [
-			'| `package.json` | `solid-js` | pin: a; unpin when b |',
-			'| `package.json` | `typescript` | pin: a; unpin when b |',
-			'| `package.json` | `undici (override)` | pin: a; unpin when b |',
-		];
-		expect(packagePinFindings(manifest, rows.join('\n'))).toEqual([]);
-		expect(packagePinFindings(manifest, rows.slice(1).join('\n'))).toEqual([
+		const reasons = {
+			'solid-js': 'a; unpin when b',
+			typescript: 'a; unpin when b',
+			'undici (override)': 'a; unpin when b',
+		} as const;
+		expect(packagePinFindings(manifest, reasons)).toEqual([]);
+		expect(
+			packagePinFindings(manifest, {
+				typescript: reasons.typescript,
+				'undici (override)': reasons['undici (override)'],
+			}),
+		).toEqual([
 			expect.objectContaining({ message: expect.stringContaining('`solid-js` is an exact pin') }),
 		]);
-		expect(packagePinFindings(manifest, rows.slice(0, 2).join('\n'))).toEqual([
-			expect.objectContaining({ message: expect.stringContaining('`undici (override)`') }),
+		expect(
+			packagePinFindings(manifest, {
+				...reasons,
+				'unused-pin': 'stale; unpin when gone',
+			}),
+		).toEqual([
+			expect.objectContaining({
+				message: expect.stringContaining('`unused-pin` is recorded in PACKAGE_EXACT_PIN_REASONS'),
+			}),
 		]);
+	});
+
+	it('rejects raw <select> and private .abb-* classes outside src/ui/foundation', () => {
+		expect(found('src/ui/encoderPanel/EncoderView.tsx', '<select id="x"></select>')).toHaveLength(
+			1,
+		);
+		expect(found('src/ui/foundation/Select.tsx', '<select id="x"></select>')).toEqual([]);
+		expect(
+			found('src/ui/remoteSource/remoteSourceAcquire.css', '#m .abb-dialog { width: 10px; }'),
+		).toHaveLength(1);
+		expect(found('src/ui/foundation/internal/dialogs.css', '.abb-dialog { width: 10px; }')).toEqual(
+			[],
+		);
 	});
 
 	it('keeps pure cores free of I/O and provider names', () => {

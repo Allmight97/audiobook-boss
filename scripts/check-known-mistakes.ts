@@ -116,6 +116,10 @@ const CARGO_EXACT_PIN_REASONS: Readonly<Record<string, PinReason>> = {
 	'tauri-specta': 'same specta prerelease family as specta; unpin when specta 2.0.0 is stable',
 };
 
+const PACKAGE_EXACT_PIN_REASONS: Readonly<Record<string, PinReason>> = {
+	'@solidjs/testing-library': 'prerelease that must match Solid 2; unpin when its 1.0 is stable',
+};
+
 const SHELL_ALLOWANCES: readonly (LineRecord & { kind: 'gnu' | 'silence' })[] = [
 	{
 		file: 'scripts/setup.sh',
@@ -253,6 +257,28 @@ const RULES: Rule[] = [
 		findIn: (line) => line.match(/<img\b/)?.[0] ?? null,
 		message:
 			'renders a cover outside CoverImage, which owns lazy loading, the fade-in, and the broken-image state. Fix: render `<CoverImage>` from src/ui/foundation.',
+	},
+	{
+		appliesTo: (file) => SOLID_SOURCE(file) && file !== 'src/ui/foundation/Select.tsx',
+		comment: /^\s*(\/\/|\*|\/\*)/,
+		findIn: (line) => line.match(/<select\b/)?.[0] ?? null,
+		message:
+			'renders a raw `<select>` outside Select, which snaps back to the engine value on refusal. Fix: render `<Select>` from src/ui/foundation.',
+	},
+	{
+		appliesTo: (file) =>
+			/^src\/.*\.(?:css|tsx?)$/.test(file) &&
+			!/\.test\.tsx?$/.test(file) &&
+			!file.startsWith('src/ui/foundation/') &&
+			!file.startsWith('src/lib/generated/') &&
+			!file.startsWith('src/test/'),
+		comment: /^\s*(\/\/|\*|\/\*)/,
+		findIn: (line) =>
+			line.match(
+				/\.abb-[a-z][a-z0-9-]*|\bclass(?:Name)?=\s*["'][^"']*\babb-[a-z][a-z0-9-]*/,
+			)?.[0] ?? null,
+		message:
+			'targets a private `.abb-*` foundation class outside src/ui/foundation. Fix: pass a prop on the foundation primitive instead.',
 	},
 	{
 		appliesTo: (file) =>
@@ -645,7 +671,10 @@ export function filePinFindings(file: string, text: string): Finding[] {
 	);
 }
 
-export function packagePinFindings(packageJson: string, scriptsGuidance: string): Finding[] {
+export function packagePinFindings(
+	packageJson: string,
+	reasons: Readonly<Record<string, PinReason>> = PACKAGE_EXACT_PIN_REASONS,
+): Finding[] {
 	const manifest = JSON.parse(packageJson) as {
 		dependencies?: Record<string, string>;
 		devDependencies?: Record<string, string>;
@@ -655,13 +684,22 @@ export function packagePinFindings(packageJson: string, scriptsGuidance: string)
 		.filter(([, version]) => /^(?:npm:[^@]+@)?\d/.test(version))
 		.map(([name]) => name);
 	const overrides = Object.keys(manifest.overrides ?? {}).map((name) => `${name} (override)`);
-	return [...exact, ...overrides]
-		.filter((pin) => !scriptsGuidance.includes(`| \`package.json\` | \`${pin}\` |`))
+	const active = new Set([...exact, ...overrides]);
+	const missing = [...active]
+		.filter((pin) => !reasons[pin])
 		.map((pin) => ({
 			file: 'package.json',
 			line: 1,
-			message: `\`${pin}\` is an exact pin without a row in the pin table. Fix: add \`| \`package.json\` | \`${pin}\` | pin: <why>; unpin when <trigger> |\` to scripts/AGENTS.md, Dependencies.`,
+			message: `\`${pin}\` is an exact pin without a recorded reason. Fix: add \`'${pin}': '<why>; unpin when <trigger>'\` to PACKAGE_EXACT_PIN_REASONS in scripts/check-known-mistakes.ts.`,
 		}));
+	const stale = Object.entries(reasons)
+		.filter(([pin]) => !active.has(pin))
+		.map(([pin, reason]) => ({
+			file: 'scripts/check-known-mistakes.ts',
+			line: 1,
+			message: `\`${pin}\` is recorded in PACKAGE_EXACT_PIN_REASONS but is not an exact pin or override in package.json. Fix: delete that record (${reason}).`,
+		}));
+	return [...missing, ...stale];
 }
 
 export function checkFile(file: string, text: string): Finding[] {
@@ -787,10 +825,7 @@ function main(): number {
 		...tracked
 			.filter(isPolicyFile)
 			.flatMap((file) => commentFindings(file, readFileSync(path.join(repoRoot, file), 'utf8'))),
-		...packagePinFindings(
-			readFileSync(path.join(repoRoot, 'package.json'), 'utf8'),
-			readFileSync(path.join(repoRoot, 'scripts/AGENTS.md'), 'utf8'),
-		),
+		...packagePinFindings(readFileSync(path.join(repoRoot, 'package.json'), 'utf8')),
 		...FILE_PIN_REASONS.flatMap((pin) =>
 			filePinFindings(pin.file, readFileSync(path.join(repoRoot, pin.file), 'utf8')),
 		),

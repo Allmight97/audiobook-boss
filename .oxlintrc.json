@@ -21,11 +21,11 @@
 						"name": "@tauri-apps/api/core",
 						"importNames": ["invoke"],
 						"allowTypeImports": true,
-						"message": "Raw invoke stays in src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
+						"message": "Raw invoke stays in src/lib/tauri; call tauriClient (src-tauri/AGENTS.md)."
 					},
 					{
 						"name": "typescript",
-						"message": "TypeScript 7 has no stable compiler API; parse without importing typescript (scripts/AGENTS.md)."
+						"message": "TypeScript 7 has no stable compiler API; parse without importing typescript."
 					}
 				],
 				"patterns": [
@@ -33,7 +33,7 @@
 						"group": ["**/generated/tauri", "**/generated/tauri.ts", "**/generated/tauri.js"],
 						"importNames": ["commands", "events"],
 						"allowTypeImports": true,
-						"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
+						"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src-tauri/AGENTS.md)."
 					},
 					{
 						"group": ["tailwindcss", "tailwindcss/**", "@tailwindcss/**"],
@@ -49,11 +49,11 @@
 					},
 					{
 						"group": ["**/tauri/commands", "**/tauri/commands.ts", "**/tauri/commands.js"],
-						"message": "commands.ts is private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
+						"message": "commands.ts is private to src/lib/tauri; call tauriClient (src-tauri/AGENTS.md)."
 					},
 					{
 						"group": ["@tauri-apps/plugin-*", "@tauri-apps/api/event"],
-						"message": "Tauri plugin and event APIs stay in src/lib/tauri; call them through tauriClient (src/lib/tauri/AGENTS.md)."
+						"message": "Tauri plugin and event APIs stay in src/lib/tauri; call them through tauriClient (src-tauri/AGENTS.md)."
 					}
 				]
 			}
@@ -125,11 +125,11 @@
 								"name": "@tauri-apps/api/core",
 								"importNames": ["invoke"],
 								"allowTypeImports": true,
-								"message": "Raw invoke stays in src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
+								"message": "Raw invoke stays in src/lib/tauri; call tauriClient (src-tauri/AGENTS.md)."
 							},
 							{
 								"name": "typescript",
-								"message": "TypeScript 7 has no stable compiler API; parse without importing typescript (scripts/AGENTS.md)."
+								"message": "TypeScript 7 has no stable compiler API; parse without importing typescript."
 							}
 						],
 						"patterns": [
@@ -137,7 +137,7 @@
 								"group": ["**/generated/tauri", "**/generated/tauri.ts", "**/generated/tauri.js"],
 								"importNames": ["commands", "events"],
 								"allowTypeImports": true,
-								"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
+								"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src-tauri/AGENTS.md)."
 							},
 							{
 								"group": ["tailwindcss", "tailwindcss/**", "@tailwindcss/**"],
@@ -157,11 +157,11 @@
 							},
 							{
 								"group": ["@tauri-apps/plugin-*", "@tauri-apps/api/event"],
-								"message": "Tauri plugin and event APIs stay in src/lib/tauri; call them through tauriClient (src/lib/tauri/AGENTS.md)."
+								"message": "Tauri plugin and event APIs stay in src/lib/tauri; call them through tauriClient (src-tauri/AGENTS.md)."
 							},
 							{
 								"group": ["**/tauri/commands", "**/tauri/commands.ts", "**/tauri/commands.js"],
-								"message": "commands.ts is private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
+								"message": "commands.ts is private to src/lib/tauri; call tauriClient (src-tauri/AGENTS.md)."
 							}
 						]
 					}
@@ -180,11 +180,11 @@
 								"name": "@tauri-apps/api/core",
 								"importNames": ["invoke"],
 								"allowTypeImports": true,
-								"message": "Raw invoke stays in src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
+								"message": "Raw invoke stays in src/lib/tauri; call tauriClient (src-tauri/AGENTS.md)."
 							},
 							{
 								"name": "typescript",
-								"message": "TypeScript 7 has no stable compiler API; parse without importing typescript (scripts/AGENTS.md)."
+								"message": "TypeScript 7 has no stable compiler API; parse without importing typescript."
 							}
 						],
 						"patterns": [
@@ -192,7 +192,7 @@
 								"group": ["**/generated/tauri", "**/generated/tauri.ts", "**/generated/tauri.js"],
 								"importNames": ["commands", "events"],
 								"allowTypeImports": true,
-								"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
+								"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src-tauri/AGENTS.md)."
 							},
 							{
 								"group": ["tailwindcss", "tailwindcss/**", "@tailwindcss/**"],
@@ -212,11 +212,11 @@
 							},
 							{
 								"group": ["@tauri-apps/plugin-*", "@tauri-apps/api/event"],
-								"message": "Tauri plugin and event APIs stay in src/lib/tauri; call them through tauriClient (src/lib/tauri/AGENTS.md)."
+								"message": "Tauri plugin and event APIs stay in src/lib/tauri; call them through tauriClient (src-tauri/AGENTS.md)."
 							},
 							{
 								"group": ["**/tauri/commands", "**/tauri/commands.ts", "**/tauri/commands.js"],
-								"message": "commands.ts is private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
+								"message": "commands.ts is private to src/lib/tauri; call tauriClient (src-tauri/AGENTS.md)."
 							}
 						]
 					}
@@ -231,8 +231,13 @@
 					{
 						"paths": [
 							{
+								"name": "@tauri-apps/plugin-dialog",
+								"importNames": ["ask", "confirm", "message"],
+								"message": "Native dialogs select files and folders only; render session questions from snapshots (src-tauri/AGENTS.md)."
+							},
+							{
 								"name": "typescript",
-								"message": "TypeScript 7 has no stable compiler API; parse without importing typescript (scripts/AGENTS.md)."
+								"message": "TypeScript 7 has no stable compiler API; parse without importing typescript."
 							}
 						],
 						"patterns": [
@@ -240,7 +245,7 @@
 								"group": ["**/generated/tauri", "**/generated/tauri.ts", "**/generated/tauri.js"],
 								"importNames": ["commands", "events"],
 								"allowTypeImports": true,
-								"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
+								"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src-tauri/AGENTS.md)."
 							},
 							{
 								"group": ["tailwindcss", "tailwindcss/**", "@tailwindcss/**"],
@@ -256,7 +261,7 @@
 							},
 							{
 								"group": ["**/tauri/commands", "**/tauri/commands.ts", "**/tauri/commands.js"],
-								"message": "commands.ts is private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
+								"message": "commands.ts is private to src/lib/tauri; call tauriClient (src-tauri/AGENTS.md)."
 							}
 						]
 					}
@@ -271,8 +276,13 @@
 					{
 						"paths": [
 							{
+								"name": "@tauri-apps/plugin-dialog",
+								"importNames": ["ask", "confirm", "message"],
+								"message": "Native dialogs select files and folders only; render session questions from snapshots (src-tauri/AGENTS.md)."
+							},
+							{
 								"name": "typescript",
-								"message": "TypeScript 7 has no stable compiler API; parse without importing typescript (scripts/AGENTS.md)."
+								"message": "TypeScript 7 has no stable compiler API; parse without importing typescript."
 							}
 						],
 						"patterns": [
@@ -280,7 +290,7 @@
 								"group": ["**/generated/tauri", "**/generated/tauri.ts", "**/generated/tauri.js"],
 								"importNames": ["events"],
 								"allowTypeImports": true,
-								"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
+								"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src-tauri/AGENTS.md)."
 							},
 							{
 								"group": ["tailwindcss", "tailwindcss/**", "@tailwindcss/**"],
@@ -296,7 +306,7 @@
 							},
 							{
 								"group": ["**/tauri/commands", "**/tauri/commands.ts", "**/tauri/commands.js"],
-								"message": "commands.ts is private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
+								"message": "commands.ts is private to src/lib/tauri; call tauriClient (src-tauri/AGENTS.md)."
 							}
 						]
 					}
@@ -311,8 +321,13 @@
 					{
 						"paths": [
 							{
+								"name": "@tauri-apps/plugin-dialog",
+								"importNames": ["ask", "confirm", "message"],
+								"message": "Native dialogs select files and folders only; render session questions from snapshots (src-tauri/AGENTS.md)."
+							},
+							{
 								"name": "typescript",
-								"message": "TypeScript 7 has no stable compiler API; parse without importing typescript (scripts/AGENTS.md)."
+								"message": "TypeScript 7 has no stable compiler API; parse without importing typescript."
 							}
 						],
 						"patterns": [
@@ -320,7 +335,7 @@
 								"group": ["**/generated/tauri", "**/generated/tauri.ts", "**/generated/tauri.js"],
 								"importNames": ["commands"],
 								"allowTypeImports": true,
-								"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
+								"message": "Generated Tauri commands and events are values private to src/lib/tauri; call tauriClient (src-tauri/AGENTS.md)."
 							},
 							{
 								"group": ["tailwindcss", "tailwindcss/**", "@tailwindcss/**"],
@@ -336,7 +351,7 @@
 							},
 							{
 								"group": ["**/tauri/commands", "**/tauri/commands.ts", "**/tauri/commands.js"],
-								"message": "commands.ts is private to src/lib/tauri; call tauriClient (src/lib/tauri/AGENTS.md)."
+								"message": "commands.ts is private to src/lib/tauri; call tauriClient (src-tauri/AGENTS.md)."
 							}
 						]
 					}

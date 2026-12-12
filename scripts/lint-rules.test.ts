@@ -62,7 +62,7 @@ function namedImport(
 	};
 }
 
-const OWNER = 'src/lib/tauri/AGENTS.md';
+const OWNER = 'src-tauri/AGENTS.md';
 const NOT_RESTRICTED = { rule: null } as const;
 const RESTRICTED = { rule: 'eslint(no-restricted-imports)', message: OWNER } as const;
 
@@ -94,12 +94,12 @@ const OXLINT_CASES: Case[] = [
 		source: branches(19),
 		rule: null,
 	},
-	restricted('src/lib/probe/ts.ts', 'typescript', 'scripts/AGENTS.md'),
+	restricted('src/lib/probe/ts.ts', 'typescript', 'TypeScript 7 has no stable compiler API'),
 	restricted('src/lib/probe/tailwind.ts', 'tailwindcss', 'Native CSS is the only styling language'),
 	restricted('src/lib/probe/internal.ts', '../../ui/foundation/internal', 'internals are private'),
 	restricted('src/lib/probe/owner.ts', '../../app/encoding/project', 'Import the owner root'),
-	restricted('src/lib/probe/commands.ts', '../tauri/commands', 'src/lib/tauri/AGENTS.md'),
-	restricted('src/lib/probe/plugin.ts', '@tauri-apps/plugin-dialog', 'src/lib/tauri/AGENTS.md'),
+	restricted('src/lib/probe/commands.ts', '../tauri/commands', 'src-tauri/AGENTS.md'),
+	restricted('src/lib/probe/plugin.ts', '@tauri-apps/plugin-dialog', 'src-tauri/AGENTS.md'),
 	namedImport('src/lib/probe/generatedCommands.ts', 'commands', '../generated/tauri', RESTRICTED),
 	namedImport('src/lib/probe/generatedEvents.ts', 'events', '../generated/tauri', RESTRICTED),
 	namedImport('src/lib/probe/generatedOther.ts', 'Foo', '../generated/tauri', NOT_RESTRICTED),
@@ -184,8 +184,18 @@ const OXLINT_CASES: Case[] = [
 	),
 	allowed('src/ui/probeView/NestedRoot.tsx', '../fileList'),
 	allowed('src/ui/foundation/probeSibling.ts', '../fileList/FileListView'),
-	restricted('src/ui/foundation/probeEvent.ts', '@tauri-apps/api/event', 'src/lib/tauri/AGENTS.md'),
+	restricted('src/ui/foundation/probeEvent.ts', '@tauri-apps/api/event', 'src-tauri/AGENTS.md'),
 	allowed('src/lib/tauri/probePlugin.ts', '@tauri-apps/plugin-dialog'),
+	namedImport(
+		'src/lib/tauri/probeDialogOpen.ts',
+		'open',
+		'@tauri-apps/plugin-dialog',
+		NOT_RESTRICTED,
+	),
+	namedImport('src/lib/tauri/probeDialogAsk.ts', 'ask', '@tauri-apps/plugin-dialog', {
+		rule: 'eslint(no-restricted-imports)',
+		message: 'Native dialogs select files and folders only',
+	}),
 	restricted(
 		'src/lib/tauri/probeTailwind.ts',
 		'tailwindcss',

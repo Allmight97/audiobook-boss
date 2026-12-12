@@ -76,6 +76,7 @@ export function RemoteSourceAcquireView(): JSX.Element {
 			onClose={() => close()}
 			labelledBy="remote-source-title"
 			testId="remote-source-modal"
+			size="wide"
 			unmountWhenClosed
 		>
 			<Dialog.Header>
