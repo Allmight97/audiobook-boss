@@ -15,26 +15,24 @@ claude setup-token
 gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo Allmight97/audiobook-boss
 ```
 
-Paste only the token, without quotes or the surrounding instructions. Keep it
-out of comments, logs, and committed files. A `401 Invalid bearer token` error
+Paste only the token, without quotes or surrounding instructions. Keep it out
+of comments, logs, and committed files. A `401 Invalid bearer token` error
 means Anthropic rejected the stored credential; rerunning with the same secret
 does not repair it.
 
-In GitHub Actions, select **Claude mentions → Run workflow** to check
-authentication without posting comments or changing files. The run must pass
-before testing `@claude` on a real request. From the CLI:
+To check authentication without posting comments or changing files (must pass
+before testing `@claude` on a real request):
 
 ```sh
 gh workflow run claude.yml --repo Allmight97/audiobook-boss --ref main
 ```
 
-The `Claude review` workflow (`claude-review.yml`, `docs/DECISIONS.md`) runs
-only on pull requests, so a push to `main` gets no automatic review. For a
-pull request it reviews once, when the request opens ready, never on a push.
-It skips drafts, pull requests from forks, bot actors, and pull requests that
-change fewer than 300 lines. The `claude-review` label requests a review
-regardless of size; remove and re-add it for each further review. A review
-that posts nothing fails its job.
+The `Claude review` workflow (`claude-review.yml`) runs only on pull requests,
+never on pushes to `main`. It triggers when a pull request opens ready, leaves
+draft, or gets the `claude-review` label—never per push. It skips drafts,
+forks, bot actors, and (unless labeled) pull requests under 300 changed lines.
+Remove and re-add `claude-review` to request another review. A review that
+posts nothing fails its job.
 
 Turn automatic review off or on with:
 

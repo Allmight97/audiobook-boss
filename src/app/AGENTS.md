@@ -1,56 +1,36 @@
 # Frontend Application Owners
 
-- Input, metadata, lookup, settings, encoding, output, preview, remote
-  choices, and Work Center progress are engine facts. An owner words typed
-  statuses and sends intents.
-- An owner keeps only frontend lifetime and presentation resources: dialog
-  disclosure, local text drafts flushed on pause/blur/action, visible filter
-  and sort, opening the authorization browser. None of them decides accepted
-  file work or terminal truth.
-- `attachEngineLink` listens before it attaches and applies what arrived in
-  between on top of the reply, so no update is missed; part revisions make
-  applying one twice harmless.
-- `send` sets the link's `refusal` for an outcome that changes nothing and
-  shows nothing else (`draftRejected` with no message, `editLost`).
-  `superseded` stays silent, because a newer request replacing it is the
-  design.
-- Expose a small `view()` or accessor surface plus semantic intents. A fact
-  that changes often gets its own narrow accessor, so a row re-runs only when
-  its own fact changes.
-- Cross-owner integration tests use public owner intents. Owner-internal tests
-  may import private modules to prove behavior at the cheapest stable
-  boundary; test-only needs stay out of the owner's `index.ts`.
-- Add an App Runtime two-instance test when isolation changes.
-- Done means the owner has one source of truth, one `index.ts` surface, and
-  one disposal path.
+- Engine snapshots own all product truth; frontend owners hold only UI
+  lifetime and presentation resources (disclosure, local text drafts flushed
+  on pause/blur/action, visible filter/sort, opening the auth browser).
+- `attachEngineLink` listens before attaching and applies in-flight events on
+  top of the reply; part revisions make double-application harmless.
+- `send` sets `refusal` for a no-op outcome with no other signal
+  (`draftRejected` without message, `editLost`); `superseded` stays silent.
+- Give fast-changing facts narrow accessors so rows re-run only for their own
+  data. Add an App Runtime two-instance test when isolation changes.
+- Cross-owner tests use public owner intents; owner-internal tests may import
+  private modules rather than widening `index.ts`.
 
 ## Owners
 
-One bullet per owner with a reason the code does not show; an owner without a
-bullet has none.
-
-- `appSettings`: `quittingAvailable` reads `src/lib/platform`, because the
-  Quit shortcut is macOS-only while bindings and fixtures must match on every
-  OS.
-- `encoding`: what Auto resolves to comes from the engine's `autoSampleRate`
-  and `autoChannels`, never from source facts or a plan; the owner combines no
-  titles.
-- `inputSession`: a source row shows `acceptedChapterCount`, the plan the file
-  converts with, because a CUE plan replaces the embedded chapters.
-- `processing`: `preview()` sends no length, because the engine owns preview
-  length and content. A submission's error line shows over a preview's step
-  line, because a failed preview also leaves a blocked submission.
-- `remoteSource`: the import menu, Settings radios, and Acquire dialog read
-  `lanes()` and `lane()` and never test account state themselves. An applied
-  settings Reset clears the URL echo, an unaccepted key, and a kept refusal,
-  because Reset replaces the draft and neither local fact has a snapshot
-  transition that drops it.
+- `appSettings`: `quittingAvailable` reads `src/lib/platform` because the Quit
+  shortcut is macOS-only while bindings and fixtures must match on every OS.
+- `encoding`: Auto values come from `autoSampleRate` and `autoChannels`, never
+  from source facts or a plan; the owner combines no titles.
+- `inputSession`: a row shows the accepted chapter plan's count
+  (`acceptedChapterCount` for single files, `totals.chapterCount` for groups),
+  because a CUE plan replaces embedded chapters.
+- `processing`: `preview()` sends no length (the engine owns preview length
+  and content). A submission error shows over a preview step line because a
+  failed preview also leaves a blocked submission.
+- `remoteSource`: import menu, Settings radios, and Acquire dialog read
+  `lanes()` and `lane()` instead of testing account state. Applied Reset
+  clears the URL echo, unaccepted key, and kept refusal because no snapshot
+  transition drops those local facts.
 
 ## Tests
 
-- The fake engine (`src/test/fixtures/fakeEngine.ts`) holds no product rule:
-  seed the engine's answer on the intent that asks for it. A new engine
-  behavior a view depends on becomes a scenario in
+- `src/test/fixtures/fakeEngine.ts` holds no product rules: seed the engine's
+  answer on the intent that asks for it. Record new engine behaviors in
   `src-tauri/src/bin/export_bindings/scenarios.json`.
-- `eslint/no-console` is an error under `src/` (`.oxlintrc.json`), because
-  production code reports through the log bridge or a visible state.
