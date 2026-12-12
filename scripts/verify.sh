@@ -184,6 +184,8 @@ lane_host() {
 	cargo test --locked -p audiobook-boss --features binding-export
 	bash scripts/check-generated-bindings.sh
 	cargo clippy --locked -p audiobook-boss --features binding-export --all-targets -- -D warnings
+	cargo test --locked -p abb-app
+	cargo clippy --locked -p abb-app --all-targets -- -D warnings
 }
 
 lane_apple() {

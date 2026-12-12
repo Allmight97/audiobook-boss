@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-ui_toolkit='^(tauri|tauri-.*|wry|tao)$'
+ui_toolkit='^(tauri|tauri-.*|wry|tao|gpui|gpui_.*|gpui-.*)$'
 test_fixtures='^abb-test-fixtures$'
 core_forbidden="$ui_toolkit|$test_fixtures|^(abb-ffmpeg|ffmpeg-next|ffmpeg-sys-next|keyring|keyring-core|.*-keyring-store|abb-engine|abb-media-pipeline)$"
 cores=()
@@ -34,14 +34,17 @@ check_direct() {
 call_ffmpeg='call abb_ffmpeg.'
 check abb-engine "$ui_toolkit|$test_fixtures"
 check abb-media-pipeline '^(abb-engine|abb-audible-core|abb-remote-source-core|tauri|tauri-.*|wry|tao|keyring|keyring-core|.*-keyring-store|reqwest|secrecy|aws-lc-rs|abb-test-fixtures)$'
+check abb-app "$test_fixtures"
 check audiobook-boss "$test_fixtures"
-check abb-test-fixtures '^(abb-engine|abb-media-pipeline|abb-ffmpeg|abb-.*-core|audiobook-boss)$'
+check abb-test-fixtures '^(abb-engine|abb-media-pipeline|abb-ffmpeg|abb-.*-core|audiobook-boss|abb-app)$'
 check_direct abb-engine '^ffmpeg-(sys-)?next$' "$call_ffmpeg"
 check_direct abb-engine '^abb-ffmpeg$' 'reach media operations through abb_media_pipeline.'
 check_direct abb-media-pipeline '^ffmpeg-(sys-)?next$' "$call_ffmpeg"
+check_direct abb-app '^ffmpeg-(sys-)?next$' "$call_ffmpeg"
+check_direct abb-app '^abb-media-pipeline$' 'reach media through abb_engine.'
 check_direct audiobook-boss '^ffmpeg-(sys-)?next$' "$call_ffmpeg"
 check_direct audiobook-boss '^abb-media-pipeline$' 'reach media through abb_engine.'
-check abb-ffmpeg '^(abb-engine|abb-media-pipeline|abb-.*-core|abb-test-fixtures|audiobook-boss|faac-sys)$'
+check abb-ffmpeg '^(abb-engine|abb-media-pipeline|abb-.*-core|abb-test-fixtures|audiobook-boss|abb-app|faac-sys)$'
 for core in "${cores[@]}"; do
 	check "$core" "$core_forbidden"
 done

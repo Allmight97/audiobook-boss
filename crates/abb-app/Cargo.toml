@@ -1,0 +1,40 @@
+[package]
+name = "abb-app"
+version = "1.21.0"
+description = "AudioBook Boss — GPUI desktop application"
+authors = ["JStar"]
+edition = "2021"
+license.workspace = true
+default-run = "abb-app"
+
+[[bin]]
+name = "abb-app"
+path = "src/main.rs"
+
+[lib]
+doctest = false
+
+[dependencies]
+abb-engine = { path = "../abb-engine" }
+dirs = "7"
+env_logger = "0.11.10"
+gpui = { workspace = true }
+gpui_platform = { workspace = true }
+gpui-base = { workspace = true }
+log = "0.4.29"
+sha2 = "0.11"
+tokio = { version = "1.53.3", features = ["rt-multi-thread", "sync", "time"] }
+url = "2"
+
+[dev-dependencies]
+abb-test-fixtures = { path = "../abb-test-fixtures" }
+gpui = { workspace = true, features = ["test-support"] }
+tempfile = "3"
+tokio = { version = "1.53.3", features = ["macros", "rt", "test-util"] }
+
+[features]
+default = ["bundled-ffmpeg"]
+bundled-ffmpeg = ["abb-engine/bundled-ffmpeg"]
+
+[lints]
+workspace = true

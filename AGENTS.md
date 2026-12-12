@@ -46,8 +46,10 @@ the simpler design.
   go in `abb-engine` and `abb-media-pipeline`. The Tauri host and frontend
   send intents and render snapshots. Provider protocol rules live in that
   provider's core, never in `abb-remote-source-core`.
-- ABB ships one Tauri host and this UI for macOS and Linux. Windows has no
-  native build (the plan is WSL, #557). No native UI is planned.
+- ABB is migrating its desktop shell from Tauri + Solid (`src-tauri/`, `src/`)
+  to a native GPUI crate (`crates/abb-app`). Releases ship the macOS `.dmg`;
+  Linux is built and tested in CI (Windows stays WSL, #557). Until parity cut-over,
+  both hosts coexist on `main` and engine changes stay additive.
 - `src/`: for version-sensitive Solid 2 behavior use `library-research`
   (`/personal-skills:library-research`; Codex `$library-research`). UI
   behavior also needs visual review where tests cannot prove UX.

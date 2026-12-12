@@ -7,6 +7,7 @@ unsound = "all"
 unused-ignored-advisory = "deny"
 ignore = [
   { id = "RUSTSEC-2024-0436", reason = "paste: unmaintained; compile-time only, via specta and tauri-specta" },
+  { id = "RUSTSEC-2026-0192", reason = "ttf-parser: unmaintained only; via gpui 0.3.0 font loading; drop when gpui moves to read-fonts/skrifa" },
   { id = "RUSTSEC-2026-0370", reason = "zvariant: unmaintained only; zbus 5 via keepawake, secret-service, zbus-secret-service-keyring-store, and tauri-plugin-opener on Linux; stays until all four move to zbus 6, since dropping the keyring store loses saved Audible sign-ins on restart" },
   { id = "RUSTSEC-2026-0371", reason = "zbus_names: unmaintained only; zbus 5 via keepawake, secret-service, zbus-secret-service-keyring-store, and tauri-plugin-opener on Linux; stays until all four move to zbus 6, since dropping the keyring store loses saved Audible sign-ins on restart" },
   { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: unmaintained only; zbus 5 via keepawake, secret-service, zbus-secret-service-keyring-store, and tauri-plugin-opener on Linux; stays until all four move to zbus 6, since dropping the keyring store loses saved Audible sign-ins on restart" },
@@ -23,6 +24,7 @@ exceptions = [{ allow = ["LGPL-2.1-or-later"], crate = "faac-sys" }]
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+allow-git = ["https://github.com/longbridge/gpui-kit"]
 
 [bans]
 multiple-versions = "allow"

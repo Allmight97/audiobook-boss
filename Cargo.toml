@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/abb-app",
     "crates/abb-audible-core",
     "crates/abb-engine",
     "crates/abb-ffmpeg",
@@ -18,6 +19,9 @@ resolver = "2"
 license = "Apache-2.0"
 
 [workspace.dependencies]
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
+gpui-base = { git = "https://github.com/longbridge/gpui-kit", rev = "243d1a42e1aadb7af1addfb6c149e9af45ad81c2" }
 specta = "=2.0.0-rc.28"
 specta-typescript = "=0.0.15"
 tauri-specta = "=2.0.0-rc.29"

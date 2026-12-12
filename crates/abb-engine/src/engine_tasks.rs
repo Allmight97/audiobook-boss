@@ -1,7 +1,9 @@
 use std::future::Future;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::{AppError, Result};
+use tokio::sync::Notify;
 use tokio_util::task::TaskTracker;
 
 #[derive(Clone, Default)]
@@ -9,9 +11,32 @@ pub(crate) struct EngineTasks {
     tracker: TaskTracker,
     admission: Arc<Mutex<()>>,
     closing: tokio_util::sync::CancellationToken,
+    in_flight: Arc<AtomicUsize>,
+    idle: Arc<Notify>,
+}
+
+struct InFlightGuard {
+    in_flight: Arc<AtomicUsize>,
+    idle: Arc<Notify>,
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if self.in_flight.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.idle.notify_waiters();
+        }
+    }
 }
 
 impl EngineTasks {
+    fn track_in_flight(&self) -> InFlightGuard {
+        self.in_flight.fetch_add(1, Ordering::AcqRel);
+        InFlightGuard {
+            in_flight: Arc::clone(&self.in_flight),
+            idle: Arc::clone(&self.idle),
+        }
+    }
+
     pub(crate) fn admit<T>(&self, register: impl FnOnce() -> T) -> Result<T> {
         let _turn = self
             .admission
@@ -64,7 +89,11 @@ impl EngineTasks {
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        self.tracker.spawn(work)
+        let guard = self.track_in_flight();
+        self.tracker.spawn(async move {
+            let _guard = guard;
+            work.await
+        })
     }
 
     pub(crate) fn spawn_blocking<F, R>(&self, work: F) -> tokio::task::JoinHandle<R>
@@ -72,10 +101,26 @@ impl EngineTasks {
         F: FnOnce() -> R + Send + 'static,
         R: Send + 'static,
     {
-        self.tracker.spawn_blocking(work)
+        let guard = self.track_in_flight();
+        self.tracker.spawn_blocking(move || {
+            let _guard = guard;
+            work()
+        })
     }
 
     pub(crate) async fn wait(&self) {
         self.tracker.wait().await;
+    }
+
+    pub(crate) async fn wait_until_idle(&self) {
+        loop {
+            let notified = self.idle.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.in_flight.load(Ordering::Acquire) == 0 {
+                return;
+            }
+            notified.await;
+        }
     }
 }

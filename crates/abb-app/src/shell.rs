@@ -1,0 +1,195 @@
+use std::future::Future;
+use std::rc::Rc;
+
+use abb_engine::{QuitPress, RunningWork};
+use gpui::{
+    actions, App, Global, KeyBinding, Menu, MenuItem, OsAction, PromptLevel, SystemMenuType,
+};
+
+use crate::link::SessionLink;
+use crate::quit::{quit_prompt, quit_when_saved, Quit, QuitAction, QuitInput};
+
+actions!(
+    abb,
+    [QuitApp, Hide, HideOthers, ShowAll, Minimize, Zoom, Undo, Redo, Cut, Copy, Paste, SelectAll]
+);
+
+#[derive(Clone)]
+pub struct Shell {
+    pub link: SessionLink,
+    pub quit: Rc<Quit>,
+}
+
+impl Global for Shell {}
+
+fn menus(product_name: &str) -> Vec<Menu> {
+    vec![
+        Menu::new(product_name.to_string()).items([
+            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::separator(),
+            MenuItem::action(format!("Hide {product_name}"), Hide),
+            MenuItem::action("Hide Others", HideOthers),
+            MenuItem::action("Show All", ShowAll),
+            MenuItem::separator(),
+            MenuItem::action(format!("Quit {product_name}"), QuitApp),
+        ]),
+        Menu::new("Edit").items([
+            MenuItem::os_action("Undo", Undo, OsAction::Undo),
+            MenuItem::os_action("Redo", Redo, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", Paste, OsAction::Paste),
+            MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+        ]),
+        Menu::new("Window").items([
+            MenuItem::action("Minimize", Minimize),
+            MenuItem::action("Zoom", Zoom),
+        ]),
+    ]
+}
+
+fn with_active_window(cx: &mut App, act: impl FnOnce(&mut gpui::Window)) {
+    let Some(window) = cx.active_window() else {
+        return;
+    };
+    if window.update(cx, |_, window, _| act(window)).is_err() {
+        log::debug!("The active window closed before its menu action ran");
+    }
+}
+
+pub fn install(shell: Shell, product_name: &str, cx: &mut App) {
+    cx.set_global(shell);
+    cx.bind_keys([
+        KeyBinding::new("secondary-q", QuitApp, None),
+        KeyBinding::new("cmd-h", Hide, None),
+        KeyBinding::new("alt-cmd-h", HideOthers, None),
+        KeyBinding::new("cmd-m", Minimize, None),
+        KeyBinding::new("secondary-z", Undo, None),
+        KeyBinding::new("secondary-shift-z", Redo, None),
+        KeyBinding::new("secondary-x", Cut, None),
+        KeyBinding::new("secondary-c", Copy, None),
+        KeyBinding::new("secondary-v", Paste, None),
+        KeyBinding::new("secondary-a", SelectAll, None),
+    ]);
+    cx.on_action(|_: &QuitApp, cx| quit_pressed(cx));
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &Minimize, cx| with_active_window(cx, |window| window.minimize_window()));
+    cx.on_action(|_: &Zoom, cx| with_active_window(cx, |window| window.zoom_window()));
+    cx.set_menus(menus(product_name));
+    cx.on_app_quit(|cx| {
+        let shell = cx.global::<Shell>().clone();
+        shell.link.settle_unheld_exit(&shell.quit);
+        async {}
+    })
+    .detach();
+}
+
+fn quit_pressed(cx: &mut App) {
+    let press = cx.global::<Shell>().link.quit_pressed();
+    log::info!("Quit pressed: {press:?}");
+    if press == QuitPress::Proceed {
+        hold_quit(cx);
+    }
+}
+
+pub fn hold_quit(cx: &mut App) -> bool {
+    advance_quit(QuitInput::Request, cx)
+}
+
+fn advance_quit(input: QuitInput, cx: &mut App) -> bool {
+    let shell = cx.global::<Shell>().clone();
+    match shell
+        .quit
+        .advance(input, |consent| shell.link.close_for_quit(consent))
+    {
+        QuitAction::Ask(running) => ask_to_quit(&shell, &running, cx),
+        QuitAction::ShutDown => shut_down_then_exit(shell, cx),
+        QuitAction::Nothing => {}
+        QuitAction::Release => return false,
+    }
+    true
+}
+
+pub fn ask(
+    title: &str,
+    message: &str,
+    yes: &'static str,
+    no: &'static str,
+    cx: &mut App,
+) -> impl Future<Output = bool> + use<> {
+    let window = cx.active_window().or_else(|| cx.windows().first().copied());
+    let answer = window.and_then(|window| {
+        window
+            .update(cx, |_, window, cx| {
+                window.prompt(PromptLevel::Warning, title, Some(message), &[yes, no], cx)
+            })
+            .ok()
+    });
+    if answer.is_none() {
+        log::warn!("ABB had no window to ask \"{title}\", so it took \"{no}\"");
+    }
+    async move {
+        match answer {
+            Some(answer) => answer.await.is_ok_and(|choice| choice == 0),
+            None => false,
+        }
+    }
+}
+
+fn ask_to_quit(shell: &Shell, running: &RunningWork, cx: &mut App) {
+    let prompt = quit_prompt(running);
+    let consent = running.consent.clone();
+    let answer = ask(
+        prompt.title,
+        &prompt.message,
+        "Quit Anyway",
+        "Keep Open",
+        cx,
+    );
+    let quit = Rc::clone(&shell.quit);
+    cx.spawn(async move |cx| {
+        if answer.await {
+            cx.update(|cx| advance_quit(QuitInput::QuitAnyway(consent), cx));
+        } else {
+            quit.keep_open();
+        }
+    })
+    .detach();
+}
+
+fn shut_down_then_exit(shell: Shell, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let (waiting, saving) = (cx.clone(), cx.clone());
+        quit_when_saved(
+            || shell.link.shutdown(),
+            || {
+                waiting.update(|cx| {
+                    ask(
+                        "Still finishing",
+                        "ABB is still finishing: metadata changes are being written and running \
+                         work is stopping. Quitting now can leave those changes unsaved.",
+                        "Keep Waiting",
+                        "Quit Now",
+                        cx,
+                    )
+                })
+            },
+            |reason| {
+                saving.update(|cx| {
+                    let message = format!(
+                        "ABB could not save your settings: {reason} Quitting now loses the \
+                         changes made since they were last saved."
+                    );
+                    ask("Settings not saved", &message, "Retry", "Quit Anyway", cx)
+                })
+            },
+        )
+        .await;
+        shell.quit.commit_exit();
+        cx.update(|cx| cx.quit());
+    })
+    .detach();
+}

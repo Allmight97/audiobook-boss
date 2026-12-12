@@ -110,6 +110,8 @@ const UNENFORCED_CLAIM = /^\s*\/\/.*\b(never panics?|cannot panic|will not panic
 type PinReason = `${string}; unpin when ${string}`;
 
 const CARGO_EXACT_PIN_REASONS: Readonly<Record<string, PinReason>> = {
+	gpui: 'pre-1.0 GUI runtime that breaks across minor releases and must match gpui-base; unpin when gpui 1.0 is stable',
+	gpui_platform: 'same synchronized GPUI release family as gpui; unpin when gpui 1.0 is stable',
 	specta:
 		'prerelease family whose generated TS contract changes between RCs; unpin when specta 2.0.0 is stable',
 	'specta-typescript': 'same specta prerelease family as specta; unpin when specta 2.0.0 is stable',
