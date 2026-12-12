@@ -81,7 +81,8 @@ impl StagedSources {
         let published = children
             .iter()
             .filter(|child| {
-                child.status == ChildJobStatus::Completed && child.supplemental_warning.is_none()
+                matches!(child.status, ChildJobStatus::Completed { .. })
+                    && child.supplemental_warning.is_none()
             })
             .flat_map(|child| child.source_input_ids.iter().map(String::as_str));
         self.finish(published)
@@ -209,7 +210,6 @@ impl SessionState {
             };
         }
         self.working_set.sources_removed(&paths);
-        self.companions.remove_paths(&paths);
         self.staged.removed(job_id);
         FinishedRemoval {
             reads: self.rebind(),

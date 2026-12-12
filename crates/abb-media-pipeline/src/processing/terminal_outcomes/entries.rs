@@ -31,7 +31,7 @@ pub(in crate::processing) fn no_write_skip_message(output: &ResolvedOutputPlan) 
             "Skipped '{}' because the selected collision policy does not allow overwriting this output.",
             sanitize_path_for_display(&output.requested_path)
         )),
-        _ => None,
+        PlannedOutputAction::Write | PlannedOutputAction::ReplaceExisting | PlannedOutputAction::RenameNew => None,
     }
 }
 

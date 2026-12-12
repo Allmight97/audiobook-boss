@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_cases::support::session::{companions_of, has_companions};
 
 impl Rig {
     async fn removed_jobs(&self) -> Vec<String> {
@@ -47,19 +48,15 @@ async fn an_acquired_title_is_listed_with_its_companions_and_its_download_goes_w
     );
     assert!(handoff.diagnostics.is_empty());
     let titles = rig.session.snapshot().titles.expect("titles");
-    let input_id = titles.files[0].input_id.clone();
-    assert_eq!(titles.companions[&input_id], ["Guide.pdf"]);
+    let input_id = titles.titles[0].anchor.input_id.clone();
+    assert_eq!(companions_of(&titles, &input_id), ["Guide.pdf"]);
     assert!(rig.removed.lock().expect("removed").is_empty());
 
     rig.send(SessionIntent::ClearAll).await;
     assert_eq!(rig.removed_jobs().await, ["job-1"]);
-    assert!(rig
-        .session
-        .snapshot()
-        .titles
-        .expect("titles")
-        .companions
-        .is_empty());
+    assert!(!has_companions(
+        &rig.session.snapshot().titles.expect("titles")
+    ));
 }
 
 #[tokio::test]
@@ -189,7 +186,7 @@ async fn a_download_goes_once_its_title_is_exported() {
     );
     assert_eq!(rig.removed_jobs().await, ["job-1"]);
     assert_eq!(
-        rig.session.snapshot().titles.expect("titles").files.len(),
+        rig.session.snapshot().titles.expect("titles").titles.len(),
         1
     );
 }
@@ -280,13 +277,13 @@ async fn a_partial_acquisition_admits_only_complete_valid_titles_with_their_comp
         outcome.diagnostics[0]
     );
     let titles = rig.session.snapshot().titles.expect("titles");
-    assert_eq!(titles.files.len(), 1);
+    assert_eq!(titles.titles.len(), 1);
     assert_eq!(
-        titles.files[0].path,
+        titles.titles[0].anchor.path,
         good_audio.canonicalize().expect("canonical good audio")
     );
-    let input_id = titles.files[0].input_id.clone();
-    assert_eq!(titles.companions[&input_id], ["Guide.pdf"]);
+    let input_id = titles.titles[0].anchor.input_id.clone();
+    assert_eq!(companions_of(&titles, &input_id), ["Guide.pdf"]);
     let staged_paths = rig.session.lock().staged.paths("job-partial");
     assert!(
         staged_paths.contains(&corrupt_audio),

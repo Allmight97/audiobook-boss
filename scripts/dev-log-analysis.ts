@@ -407,13 +407,15 @@ function isExpectedCancellationWarning(line: string, hasCancelledJob: boolean): 
 	return hasCancelledJob && /Processing was cancelled/i.test(line);
 }
 
-const FAILURE_EXPLANATIONS: Record<string, string> = {
+export const FAILURE_EXPLANATIONS: Record<string, string> = {
 	file_validation_failed: 'A file or output-path validation check failed.',
 	invalid_input: 'The processing request contained invalid input.',
+	stale_intent: 'The action targeted stale session state and was rejected.',
 	io_error: 'A filesystem I/O operation failed.',
 	ffmpeg_error: 'The native FFmpeg pipeline reported an error.',
 	temp_directory_creation_failed: 'The processing workspace could not be created.',
 	resource_cleanup_failed: 'Temporary resource cleanup failed.',
+	secure_storage_failed: 'The OS credential store could not be read or updated.',
 	internal_error: 'The processing pipeline failed internally.',
 	image_processing_error: 'Cover-art processing failed.',
 	processing_cancelled: 'Processing was cancelled.',

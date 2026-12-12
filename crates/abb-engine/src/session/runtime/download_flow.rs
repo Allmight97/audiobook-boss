@@ -53,7 +53,7 @@ impl Session {
                         .map(|file| file.path.clone())
                         .chain(assets.iter().map(|asset| asset.path.clone()))
                         .collect(),
-                    _ => Vec::new(),
+                    AcquisitionHandoff::Titles(_) | AcquisitionHandoff::Pdf(_) => Vec::new(),
                 };
                 (outcome, leftovers)
             }
@@ -314,8 +314,7 @@ fn analyze_acquired_title(
     }
     if let Some(invalid) = analyzed.files.iter().find(|file| !file.is_ready()) {
         let reason = invalid
-            .error
-            .as_deref()
+            .error()
             .unwrap_or("audio analysis marked the part invalid");
         return Err(AppError::FileValidation(format!(
             "Title '{title_id}' could not be imported: {reason}"
@@ -336,11 +335,15 @@ fn list_acquired(
     let default_audio = state.audio.request();
     state.working_set.append_analyzed(analyzed, &default_audio);
     let mut count = 0;
-    for file in state.working_set.files().to_vec() {
-        if before.contains(&file.path) {
-            continue;
-        }
-        let Some(acquired) = files.iter().find(|acquired| acquired.path == file.path) else {
+    let listed: Vec<(String, PathBuf)> = state
+        .working_set
+        .titles()
+        .iter()
+        .map(|title| (title.id().to_string(), title.anchor().path.clone()))
+        .filter(|(_, path)| !before.contains(path))
+        .collect();
+    for (input_id, path) in listed {
+        let Some(acquired) = files.iter().find(|acquired| acquired.path == path) else {
             continue;
         };
         let assets: Vec<_> = assets
@@ -354,10 +357,8 @@ fn list_acquired(
             })
             .collect();
         let asset_paths = assets.iter().map(|asset| asset.path.clone()).collect();
-        state
-            .staged
-            .register(job_id, &file.input_id, file.path.clone(), asset_paths);
-        state.companions.attach(&file.input_id, assets);
+        state.staged.register(job_id, &input_id, path, asset_paths);
+        state.working_set.attach_companions(&input_id, assets);
         count += 1;
     }
     if count == 0 {

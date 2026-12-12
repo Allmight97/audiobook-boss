@@ -48,7 +48,7 @@ if has '\.(ts|tsx|js|json|jsonc|css)$'; then
 	require bun
 	bunx oxfmt --check --no-error-on-unmatched-pattern "${staged[@]}"
 fi
-if has '(^|/)(AGENTS|CLAUDE|REVIEW|README)\.md$|^\.agents/|^docs/'; then
+if has '\.md$|^\.agents/'; then
 	require bun
 	bun scripts/check-guidance.ts
 fi

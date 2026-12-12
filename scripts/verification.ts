@@ -445,8 +445,11 @@ function remaining(root: string, plan: Config, files: string[]): string[] {
 	if (
 		process.platform === 'darwin' &&
 		selected.some((lane) => nativeLaneNames(plan.table).includes(lane))
-	)
-		selected.push(...darwinOnlyLaneNames(plan.table));
+	) {
+		for (const lane of darwinOnlyLaneNames(plan.table)) {
+			if (!selected.includes(lane)) selected.push(lane);
+		}
+	}
 	return selected.filter(
 		(lane) =>
 			!receiptMatches(readReceipt(receiptPath(root, lane)), inputs(root, lane, plan).fingerprint),
@@ -546,14 +549,6 @@ function summarize(run: string): void {
 		);
 }
 
-function resolveForHarness(root: string, plan: Config): void {
-	const input = JSON.parse(readFileSync(0, 'utf8')) as { changed?: unknown };
-	if (!Array.isArray(input.changed) || !input.changed.every((file) => typeof file === 'string'))
-		throw new Error('resolve requires changed paths');
-	const needed = remaining(root, plan, input.changed);
-	if (needed.length > 0) console.log(`bash scripts/verify.sh ${needed.join(' ')}`);
-}
-
 function planCommand(
 	root: string,
 	plan: Config,
@@ -581,9 +576,6 @@ function main(): void {
 		case 'needed':
 			if (!first) throw new Error('needed requires a base revision');
 			console.log(remaining(root, plan, changedFiles(root, first)).join('\n'));
-			return;
-		case 'resolve':
-			resolveForHarness(root, plan);
 			return;
 		case 'prepare':
 			if (!first || !lanes.includes(second))

@@ -5,9 +5,14 @@ import { formatEtaRemaining } from '../../lib/format/eta';
 import { useAppRuntime } from '../../app/runtime';
 import {
 	childCancelling,
+	childOutputPath,
 	childStatusLabel,
+	childTiming,
 	operationKindLabel,
+	operationStatus,
 	operationStatusLabel,
+	operationTiming,
+	titleCancelOffered,
 } from '../../app/workOperations';
 import { fileManagerLabel } from '../../lib/platform';
 import { JobRow, Progress, type JobRowAction } from '../foundation';
@@ -16,9 +21,9 @@ import './workCenterView.css';
 
 function withDuration(
 	label: string,
-	timing: { startedAtMs: number | null; finishedAtMs: number | null },
+	timing: { readonly startedAtMs: number | null; readonly finishedAtMs: number | null } | null,
 ): string {
-	if (timing.startedAtMs == null || timing.finishedAtMs == null) return label;
+	if (timing?.startedAtMs == null || timing.finishedAtMs == null) return label;
 	const totalSeconds = Math.max(0, Math.round((timing.finishedAtMs - timing.startedAtMs) / 1000));
 	const minutes = Math.floor(totalSeconds / 60);
 	const seconds = String(totalSeconds % 60).padStart(2, '0');
@@ -26,16 +31,17 @@ function withDuration(
 }
 
 function operationStatusText(operation: OperationSnapshot): string {
-	const label = operationStatusLabel(operation.status);
-	return operation.status === 'completed' ? withDuration(label, operation) : label;
+	const status = operationStatus(operation);
+	const label = operationStatusLabel(status);
+	return status === 'completed' ? withDuration(label, operationTiming(operation)) : label;
 }
 
 function childStatusText(child: ChildJobSnapshot): string {
 	const { status } = child;
-	const label = childCancelling(child)
+	const label = childCancelling(status)
 		? operationStatusLabel('cancelling')
 		: status.kind === 'completed'
-			? withDuration(childStatusLabel(status), child)
+			? withDuration(childStatusLabel(status), childTiming(status))
 			: childStatusLabel(status);
 	return status.kind === 'running' && child.progress.etaSeconds != null
 		? `${label} · ${formatEtaRemaining(child.progress.etaSeconds)}`
@@ -43,7 +49,7 @@ function childStatusText(child: ChildJobSnapshot): string {
 }
 
 function canCancelSeparateTitle(operation: OperationSnapshot, child: ChildJobSnapshot): boolean {
-	return operation.children.length > 1 && child.cancellable;
+	return operation.children.length > 1 && titleCancelOffered(child.status);
 }
 
 function childReason(child: ChildJobSnapshot): string | null {
@@ -68,7 +74,8 @@ function outputUpdateText(child: ChildJobSnapshot): string | null {
 			return 'Tags updated.';
 		case 'failed':
 			return `Tags not updated: ${status.message}`;
-		default:
+		case 'notApplied':
+		case undefined:
 			return null;
 	}
 }
@@ -108,12 +115,13 @@ export function WorkCenterView(): JSX.Element {
 					onAction: () => void runtime.processing.keepLocation(offer),
 				},
 			);
-		if (child.outputPath)
+		const outputPath = childOutputPath(child.status);
+		if (outputPath)
 			actions.push({
 				id: 'reveal',
 				label: fileManagerLabel(),
-				title: child.outputPath,
-				onAction: () => void workOperations.revealOutput(child),
+				title: outputPath,
+				onAction: () => void workOperations.revealOutput(outputPath),
 			});
 		return actions;
 	};
@@ -140,7 +148,7 @@ export function WorkCenterView(): JSX.Element {
 				<div class="work-operation-list">
 					<For each={view().operations} keyed={(operation) => operation.operationId}>
 						{(operation) => (
-							<section class={`work-operation is-${operation().status}`}>
+							<section class={`work-operation is-${operationStatus(operation())}`}>
 								<div class="work-operation-topline">
 									<div class="work-operation-title-group">
 										<span class="work-kind">{operationKindLabel(operation().kind)}</span>
@@ -150,8 +158,8 @@ export function WorkCenterView(): JSX.Element {
 									</div>
 									<div class="work-operation-actions">
 										<span
-											class={`work-status is-${operation().status}`}
-											data-status={operation().status}
+											class={`work-status is-${operationStatus(operation())}`}
+											data-status={operationStatus(operation())}
 										>
 											{operationStatusText(operation())}
 										</span>
@@ -179,7 +187,8 @@ export function WorkCenterView(): JSX.Element {
 										{operation().progress.percentage.toFixed(0)}%
 										<Show
 											when={
-												operation().status === 'running' && operation().progress.etaSeconds != null
+												operationStatus(operation()) === 'running' &&
+												operation().progress.etaSeconds != null
 											}
 										>
 											· {formatEtaRemaining(operation().progress.etaSeconds ?? 0)}

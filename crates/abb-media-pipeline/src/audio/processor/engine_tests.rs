@@ -1,5 +1,5 @@
 use super::*;
-use crate::audio::{BitrateMode, ChannelConfig, EncoderSettings, EncoderType};
+use crate::audio::{AudioStatus, BitrateMode, ChannelConfig, EncoderSettings, EncoderType};
 use crate::execution::OutputConfig;
 use crate::test_cases::support::session::idle_session;
 use abb_test_fixtures::wav::SAMPLE_RATE;
@@ -15,13 +15,11 @@ fn in_process_run_record_sanitizes_paths_and_names_the_encoder() {
         channels: ChannelConfig::Stereo,
         ..EncoderSettings::default()
     };
-    let plan = MediaProcessingPlan::new(
-        PathBuf::from("/private/tmp/worker-output.m4b"),
-        settings.clone(),
-        44_100,
-        vec![PathBuf::from("/private/input/Book One.m4b")],
-        12.5,
-    );
+    let temp_output = PathBuf::from("/private/tmp/worker-output.m4b");
+    let files = [AudioFile::new(
+        PathBuf::from("/private/input/Book One.m4b"),
+        AudioStatus::RemovedFinished,
+    )];
     let workspace = tempfile::tempdir().expect("workspace root");
     let context = ProcessingContext::new_headless_with_workspace_root(
         Arc::new(idle_session()),
@@ -38,7 +36,15 @@ fn in_process_run_record_sanitizes_paths_and_names_the_encoder() {
         encoder_details: None,
     };
 
-    let formatted = format_in_process_run(&plan, &context, &diagnostics, &Ok(()));
+    let formatted = format_in_process_run(
+        &context,
+        &settings,
+        12.5,
+        &temp_output,
+        &files,
+        &diagnostics,
+        &Ok(()),
+    );
     assert!(formatted.starts_with("--- in-process-encoder run "));
     assert!(formatted.contains("status=success"));
     assert!(formatted.contains("elapsed_monotonic_ms="));
@@ -52,8 +58,11 @@ fn in_process_run_record_sanitizes_paths_and_names_the_encoder() {
 
     diagnostics.opened_encoder = None;
     let formatted = format_in_process_run(
-        &plan,
         &context,
+        &settings,
+        12.5,
+        &temp_output,
+        &files,
         &diagnostics,
         &Err(MediaError::General("boom".into())),
     );

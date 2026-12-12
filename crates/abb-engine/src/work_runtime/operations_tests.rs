@@ -1,6 +1,9 @@
 use super::operations::{CancelTokens, Live, Operations};
+use crate::test_cases::support::work_status::{active, finished};
 use crate::work_runtime::snapshot::new_processing_snapshot;
-use crate::work_runtime::{OperationId, WorkOperationStatus};
+use crate::work_runtime::state_tests::payload_titles;
+use crate::work_runtime::OperationId;
+use crate::work_runtime::{ActiveStatus, FinishedStatus, OperationState};
 use crate::AppError;
 use abb_media_pipeline::processing::{
     EventStage, ProcessCommandResult, ProcessResultEntry, ProcessResultStatus, ProgressEvent,
@@ -23,11 +26,10 @@ fn accepted() -> (Operations, OperationId) {
         id.clone(),
         1,
         "Two books".to_string(),
-        &[
+        &payload_titles(&[
             first().display().to_string(),
             second().display().to_string(),
-        ],
-        None,
+        ]),
     );
     operations.accept(
         snapshot,
@@ -83,8 +85,8 @@ fn every_source_is_in_use_from_acceptance_before_any_progress_event() {
         HashSet::from([first(), second()])
     );
     assert_eq!(
-        operations.state.operation(id.as_str()).map(|o| o.status),
-        Some(WorkOperationStatus::Accepted)
+        operations.state.operation(id.as_str()).map(|o| o.state),
+        Some(OperationState::Accepted)
     );
 }
 
@@ -109,7 +111,7 @@ fn a_finished_title_stops_being_read_but_stays_held_until_the_operation_finishes
         })
         .expect("finish");
 
-    assert!(finished.is_finished());
+    assert!(finished.state.is_finished());
     assert!(operations.sources_in_use().is_empty());
     assert!(operations.sources_held().is_empty());
     assert!(!operations.is_live(&id));
@@ -133,15 +135,15 @@ fn cancelling_one_title_cancels_only_its_token_and_whole_cancel_cancels_all() {
 
     let (snapshot, cancelled) = operations.cancel_title(&id, "input-1").expect("cancel");
     assert!(cancelled);
-    assert!(snapshot.children[1].cancel_requested);
+    assert!(snapshot.children[1].status.cancel_requested());
     let state: Vec<_> = tokens.iter().map(|t| t.is_cancelled()).collect();
     assert_eq!(state, [false, true]);
 
     let (_, again) = operations.cancel_title(&id, "input-1").expect("repeat");
     assert!(!again, "a repeated title cancel changes nothing");
 
-    let snapshot = operations.cancel_all(&id, 5).expect("cancel all");
-    assert_eq!(snapshot.status, WorkOperationStatus::Cancelling);
+    let snapshot = operations.cancel_all(&id).expect("cancel all");
+    assert_eq!(active(&snapshot), Some(ActiveStatus::Cancelling));
     assert!(tokens.iter().all(|t| t.is_cancelled()));
 }
 
@@ -156,8 +158,8 @@ fn cancelling_a_finished_operation_cancels_no_token_and_returns_its_snapshot() {
         })
         .expect("finish");
 
-    let snapshot = operations.cancel_all(&id, 30).expect("cancel finished");
+    let snapshot = operations.cancel_all(&id).expect("cancel finished");
 
-    assert_eq!(snapshot.status, WorkOperationStatus::Completed);
+    assert_eq!(finished(&snapshot), Some(FinishedStatus::Completed));
     assert!(tokens.iter().all(|t| !t.is_cancelled()));
 }

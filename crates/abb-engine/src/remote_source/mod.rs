@@ -15,8 +15,9 @@ mod ui;
 
 const AUTH_REGISTRATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 pub use ui::{
-    IndexerCategoryOption, IndexerDraftSnapshot, IndexerWorkSnapshot, ReleaseGrabSnapshot,
-    ReleaseGrabStatus, RemoteDraftStatus, RemoteLibrarySnapshot, RemoteUiIntent, RemoteUiSnapshot,
+    ConnectionTest, IndexerCategoryOption, IndexerDraftSnapshot, IndexerWorkSnapshot,
+    ReleaseGrabSnapshot, ReleaseGrabStatus, RemoteDraftStatus, RemoteLibrarySnapshot,
+    RemoteUiIntent, RemoteUiSnapshot,
 };
 pub(crate) use ui::{RemoteUiResult, RemoteUiRun};
 mod vault;
@@ -166,13 +167,7 @@ impl RemoteSourceRuntime {
         &self,
     ) -> Result<(RemoteAuthStart, PendingAudibleAuth)> {
         let (authorization_url, pending) = AudibleProvider::start_auth()?;
-        Ok((
-            RemoteAuthStart {
-                provider_id: RemoteProviderId::Audible,
-                authorization_url,
-            },
-            pending,
-        ))
+        Ok((RemoteAuthStart { authorization_url }, pending))
     }
 
     pub(in crate::remote_source) async fn complete_auth(
@@ -216,8 +211,8 @@ impl RemoteSourceRuntime {
         }
         self.inner
             .lifecycle
-            .cleanup_logout_sessions_without_handoff(RemoteProviderId::Audible)?;
-        self.inner.lifecycle.clear_jobs(RemoteProviderId::Audible)?;
+            .cleanup_logout_sessions_without_handoff()?;
+        self.inner.lifecycle.clear_jobs();
         account
     }
 
@@ -246,9 +241,7 @@ impl RemoteSourceRuntime {
         let key = request.release.key.clone();
         if !self.sent_releases().insert(key.clone()) {
             return Ok(types::RemoteReleaseGrabResponse {
-                provider_id: RemoteProviderId::Indexer,
-                accepted: true,
-                unconfirmed: false,
+                delivery: types::GrabDelivery::Sent,
                 message: "Already sent to downloader.".to_string(),
                 diagnostics: Vec::new(),
             });
@@ -266,7 +259,10 @@ impl RemoteSourceRuntime {
                 .await
         }
         .await;
-        if !response.as_ref().is_ok_and(|response| response.accepted) {
+        if !response
+            .as_ref()
+            .is_ok_and(|response| response.delivery == types::GrabDelivery::Sent)
+        {
             self.sent_releases().remove(&key);
         }
         response
@@ -365,22 +361,19 @@ impl RemoteSourceRuntime {
 }
 
 fn read_audible_response_url(path: Option<String>) -> Result<String> {
-    let response_url = read_handoff_url(path.map(PathBuf::from))?;
+    let path = path
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            AppError::InvalidInput("Paste the address Amazon opened after sign-in.".to_string())
+        })?;
+    let response_url = read_handoff_url(PathBuf::from(path))?;
     AudibleProvider::check_response_url(&response_url)?;
     Ok(response_url)
 }
 
-fn read_handoff_url(path: Option<PathBuf>) -> Result<String> {
-    let path = match path {
-        Some(path) => path,
-        None => std::env::var("ABB_AUDIBLE_AUTH_RESPONSE_URL_PATH")
-            .map(PathBuf::from)
-            .map_err(|_| {
-                AppError::InvalidInput(
-                    "Provide a handoff path or set ABB_AUDIBLE_AUTH_RESPONSE_URL_PATH.".to_string(),
-                )
-            })?,
-    };
+fn read_handoff_url(path: PathBuf) -> Result<String> {
     if let Some(response_url) = direct_response_url_from_input(&path) {
         return Ok(response_url);
     }

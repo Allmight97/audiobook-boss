@@ -28,7 +28,7 @@ describe('workflows recorded from the real engine', () => {
 
 	async function importTitles(runtime: AppRuntime, paths: string[]): Promise<void> {
 		await runtime.input.importIntent({ type: 'importPaths', paths });
-		await vi.waitFor(() => expect(runtime.input.view().files.length).toBeGreaterThanOrEqual(1));
+		await vi.waitFor(() => expect(runtime.input.view().titles.length).toBeGreaterThanOrEqual(1));
 	}
 
 	function form(runtime: AppRuntime) {
@@ -68,7 +68,7 @@ describe('workflows recorded from the real engine', () => {
 
 		runtime.metadata.setFieldValue({ field: 'genre', value: '' });
 		await vi.waitFor(() => expect(form(runtime).fields['meta-genre'].action).toBe('blank'));
-		runtime.metadata.setFieldAction({ field: 'author', action: 'blank' });
+		void runtime.metadata.setFieldAction({ field: 'author', action: 'blank' });
 		await vi.waitFor(() => expect(form(runtime).fields['meta-author'].action).toBe('blank'));
 		replay.finish();
 	});
@@ -85,7 +85,7 @@ describe('workflows recorded from the real engine', () => {
 		runtime.metadata.setFieldValue({ field: 'genre', value: '' });
 		expect(form(runtime).fields['meta-genre'].dirty).toBe(true);
 		void runtime.metadata.commitField('genre');
-		runtime.metadata.setFieldAction({ field: 'author', action: 'blank' });
+		void runtime.metadata.setFieldAction({ field: 'author', action: 'blank' });
 		runtime.input.clearSelection();
 
 		await vi.waitFor(() => expect(form(runtime).mode).toBe('single'));
@@ -107,7 +107,10 @@ describe('workflows recorded from the real engine', () => {
 
 		const view = runtime.input.view();
 		expect(view.selectedAnchor).toBe(0);
-		const next = interpretFileListKeyDown(new KeyboardEvent('keydown', { key: 'ArrowDown' }), view);
+		const next = interpretFileListKeyDown(new KeyboardEvent('keydown', { key: 'ArrowDown' }), {
+			fileCount: view.titles.length,
+			selectedAnchor: view.selectedAnchor,
+		});
 		expect(next).toEqual({ type: 'navigate', index: 1 });
 		replay.finish();
 	});
@@ -117,18 +120,18 @@ describe('workflows recorded from the real engine', () => {
 		const runtime = await open();
 		await importTitles(runtime, [ALPHA, BETA, GAMMA]);
 		await runtime.input.selectFile({ index: 2, modifiers: SINGLE });
-		const [first] = runtime.input.view().files;
+		const [first] = runtime.input.view().titles.map((title) => title.anchor);
 
 		runtime.input.removeFile(first);
-		await vi.waitFor(() => expect(runtime.input.view().files).toHaveLength(2));
+		await vi.waitFor(() => expect(runtime.input.view().titles).toHaveLength(2));
 
 		const view = runtime.input.view();
-		expect(view.files.map((file) => file.path)).toEqual([BETA, GAMMA]);
+		expect(view.titles.map((title) => title.anchor.path)).toEqual([BETA, GAMMA]);
 		expect(view.selectedIndices).toEqual([1]);
 		expect(form(runtime).selectionCount).toBe(0);
 
 		runtime.input.clearAllFiles();
-		await vi.waitFor(() => expect(runtime.input.view().files).toHaveLength(0));
+		await vi.waitFor(() => expect(runtime.input.view().titles).toHaveLength(0));
 		expect(runtime.input.view().selectedIndices).toEqual([]);
 		replay.finish();
 	});
@@ -144,11 +147,11 @@ describe('workflows recorded from the real engine', () => {
 				'No new files added. All analyzed files were already in the list.',
 			),
 		);
-		expect(runtime.input.view().files).toHaveLength(1);
+		expect(runtime.input.view().titles).toHaveLength(1);
 
 		await runtime.input.importIntent({ type: 'importPaths', paths: [BETA, BETA] });
 		await vi.waitFor(() => expect(runtime.input.view().errorMessage).toBe(''));
-		expect(runtime.input.view().files.map((file) => file.path)).toEqual([ALPHA, BETA]);
+		expect(runtime.input.view().titles.map((title) => title.anchor.path)).toEqual([ALPHA, BETA]);
 		replay.finish();
 	});
 
@@ -209,11 +212,17 @@ describe('workflows recorded from the real engine', () => {
 		const replay = replayInvoke('settings', 'concurrency');
 		const runtime = await open();
 
-		await runtime.settings.setConcurrencySelection('2');
-		expect(runtime.settings.concurrency()).toMatchObject({ selection: '2', effective: 2 });
+		await runtime.settings.setConcurrency({ mode: 'fixed', value: 2 });
+		expect(runtime.settings.concurrency()).toMatchObject({
+			preference: { mode: 'fixed', value: 2 },
+			effective: 2,
+		});
 
-		await runtime.settings.setConcurrencySelection('99');
-		expect(runtime.settings.concurrency()).toMatchObject({ selection: '2', effective: 2 });
+		await runtime.settings.setConcurrency({ mode: 'fixed', value: 99 });
+		expect(runtime.settings.concurrency()).toMatchObject({
+			preference: { mode: 'fixed', value: 2 },
+			effective: 2,
+		});
 		expect(runtime.settings.concurrency().errorMessage).toContain('from 1 to 8');
 		replay.finish();
 	});

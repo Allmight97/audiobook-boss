@@ -43,7 +43,7 @@ pub(crate) fn create_audio_encoder(
     let format = match resolved_encoder {
         EncoderType::Opus => SampleFormat::F32,
         EncoderType::AacAt => SampleFormat::S16,
-        _ => SampleFormat::F32_PLANAR,
+        EncoderType::Auto | EncoderType::NativeAac | EncoderType::Faac => SampleFormat::F32_PLANAR,
     };
 
     let options = match resolved_encoder {
@@ -105,19 +105,19 @@ pub(crate) fn create_audio_encoder(
     clippy::too_many_lines,
     reason = "Sequential codec/container/cover/chapter setup with fallible handoffs"
 )]
-pub(crate) fn setup_encoder(
-    plan: &crate::audio::processor::plan::MediaProcessingPlan,
+pub(in crate::audio::processor) fn setup_encoder(
+    output_path: &std::path::Path,
+    encoder_settings: &EncoderSettings,
+    target_sample_rate: u32,
+    target_channels: i32,
     metadata: Option<&crate::metadata::AudiobookMetadata>,
     passthrough: Option<&crate::metadata::PassthroughMetadata>,
 ) -> Result<EncoderSession> {
-    let (target_sample_rate, target_channels) =
-        crate::audio::processor::engine::resolve_target_audio_params(plan)?;
+    let resolved_encoder_type = encoder_settings.encoder_type;
+    settings_encoder::validate_encoder_settings(encoder_settings)?;
 
-    let resolved_encoder_type = plan.encoder_settings.encoder_type;
-    settings_encoder::validate_encoder_settings(&plan.encoder_settings)?;
-
-    let muxer = crate::audio::muxer_for_path(&plan.output_path)?;
-    let mut octx = abb_ffmpeg::Output::create(&plan.output_path, muxer.ffmpeg_name())
+    let muxer = crate::audio::muxer_for_path(output_path)?;
+    let mut octx = abb_ffmpeg::Output::create(output_path, muxer.ffmpeg_name())
         .map_err(|e| MediaError::General(format!("Create output failed: {e}")))?;
 
     if let Some(metadata) = metadata {
@@ -129,11 +129,11 @@ pub(crate) fn setup_encoder(
         Backend::Faac(FaacEncoder::open(
             target_sample_rate,
             target_channels,
-            &plan.encoder_settings,
+            encoder_settings,
         )?)
     } else {
         Backend::Ffmpeg(create_audio_encoder(
-            &plan.encoder_settings,
+            encoder_settings,
             target_sample_rate,
             target_channels,
             octx.wants_global_header(),
@@ -142,7 +142,7 @@ pub(crate) fn setup_encoder(
     let layout = enc_ctx.channel_layout()?;
 
     encoder_log(&format!("encoder_effective artifact={} encoder={:?} rate={} channels={} format={:?} frame_samples={} time_base={:?}",
-        crate::diagnostics::artifact_id(&plan.output_path), resolved_encoder_type,
+        crate::diagnostics::artifact_id(output_path), resolved_encoder_type,
         enc_ctx.rate(), layout.channels(), enc_ctx.format(), enc_ctx.frame_size(), enc_ctx.time_base()));
 
     let ost_index = enc_ctx.add_stream_to(&mut octx)?;
@@ -212,8 +212,8 @@ pub(crate) fn setup_encoder(
         target_channels,
         enc_ctx.format(),
         enc_ctx.frame_size(),
-        plan.encoder_settings.bitrate_kbps,
-        plan.encoder_settings
+        encoder_settings.bitrate_kbps,
+        encoder_settings
     );
     let frame_samples = samples_per_frame(enc_ctx.frame_size() as usize, resolved_encoder_type)?;
 

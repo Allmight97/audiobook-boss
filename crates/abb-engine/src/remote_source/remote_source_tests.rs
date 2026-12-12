@@ -1,4 +1,3 @@
-use super::job_state::Registered;
 use super::test_support::MemoryVault;
 use super::*;
 use abb_remote_source_core::{acquisition_progress, AcquisitionStage};
@@ -59,7 +58,6 @@ fn offer_title(
     acquirable: bool,
 ) {
     runtime.ui().library_loaded(vec![RemoteTitle {
-        provider_id: RemoteProviderId::Audible,
         title_id: title_id.into(),
         title: title_id.into(),
         authors: Vec::new(),
@@ -120,7 +118,7 @@ fn register(runtime: &RemoteSourceRuntime, job_id: &str) {
         .expect("jobs lock")
         .insert(
             job_id.to_string(),
-            super::job_state::tests::titles_job(job_id),
+            super::job_state::tests::titles_job(job_id).into(),
         );
 }
 
@@ -148,6 +146,7 @@ fn handoff_job(runtime: &RemoteSourceRuntime, job_id: &str) -> Option<types::Acq
         .lock()
         .expect("jobs lock")
         .get(job_id)?
+        .state
         .job_for_handoff()
 }
 
@@ -167,16 +166,16 @@ fn read_handoff_url_reads_trimmed_non_symlink_file() {
     let path = root.path().join("handoff.txt");
     std::fs::write(&path, " https://example.test/callback?code=abc \n").expect("write handoff");
 
-    let url = read_handoff_url(Some(path)).expect("read handoff");
+    let url = read_handoff_url(path).expect("read handoff");
 
     assert_eq!(url, "https://example.test/callback?code=abc");
 }
 
 #[test]
 fn read_handoff_url_accepts_direct_final_url_input() {
-    let url = read_handoff_url(Some(PathBuf::from(
+    let url = read_handoff_url(PathBuf::from(
         " https://example.test/callback?code=abc&state=xyz ",
-    )))
+    ))
     .expect("read direct handoff URL");
 
     assert_eq!(url, "https://example.test/callback?code=abc&state=xyz");
@@ -188,7 +187,7 @@ fn read_handoff_url_rejects_empty_file() {
     let path = root.path().join("handoff.txt");
     std::fs::write(&path, " \n").expect("write handoff");
 
-    let error = read_handoff_url(Some(path)).expect_err("empty handoff should fail");
+    let error = read_handoff_url(path).expect_err("empty handoff should fail");
 
     assert!(error.to_string().contains("handoff file was empty"));
 }
@@ -202,7 +201,7 @@ fn read_handoff_url_rejects_symlink() {
     std::fs::write(&target, "https://example.test/callback?code=abc").expect("write target");
     std::os::unix::fs::symlink(&target, &link).expect("create symlink");
 
-    let error = read_handoff_url(Some(link)).expect_err("symlink should fail");
+    let error = read_handoff_url(link).expect_err("symlink should fail");
 
     assert!(error.to_string().contains("must not be a symlink"));
 }
@@ -220,7 +219,7 @@ async fn a_download_counts_as_running_until_its_job_ends() {
         .expect("jobs lock")
         .insert(
             job_id.to_string(),
-            super::job_state::tests::titles_job(job_id),
+            super::job_state::tests::titles_job(job_id).into(),
         );
     assert_eq!(runtime.running_acquisitions().len(), 1);
 
@@ -232,6 +231,30 @@ async fn a_download_counts_as_running_until_its_job_ends() {
         ),
     );
     assert!(runtime.running_acquisitions().is_empty());
+}
+
+#[tokio::test]
+async fn a_panic_while_the_jobs_are_locked_still_reports_the_running_download() {
+    let root = TempDir::new().expect("temp root");
+    let runtime = test_runtime(&root);
+    let job_id = "remote-job-1";
+    runtime
+        .inner
+        .lifecycle
+        .jobs
+        .lock()
+        .expect("jobs lock")
+        .insert(
+            job_id.to_string(),
+            super::job_state::tests::titles_job(job_id).into(),
+        );
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _held = runtime.inner.lifecycle.jobs.lock();
+        panic!("a panic while the jobs are locked");
+    }));
+    assert!(poisoned.is_err());
+
+    assert_eq!(runtime.running_acquisitions(), vec![job_id.to_string()]);
 }
 
 #[tokio::test]
@@ -254,7 +277,7 @@ async fn cancelled_job_keeps_terminal_state_when_background_result_arrives() {
         .expect("jobs lock")
         .insert(
             job_id.to_string(),
-            super::job_state::tests::titles_job(job_id),
+            super::job_state::tests::titles_job(job_id).into(),
         );
 
     runtime
@@ -378,7 +401,7 @@ async fn a_finished_job_records_its_handoff() {
             .lock()
             .expect("jobs lock")
             .get(job_id)
-            .is_some_and(Registered::holds_staged_files);
+            .is_some_and(|job| job.state.holds_staged_files());
         assert_eq!(held, kept);
     }
 }
@@ -433,7 +456,6 @@ async fn a_sweep_that_finishes_before_the_handoff_returns_still_lets_the_job_set
 fn release(guid: &str) -> types::RemoteReleaseGrabRequest {
     types::RemoteReleaseGrabRequest {
         release: types::RemoteRelease {
-            provider_id: RemoteProviderId::Indexer,
             key: types::release_key(7, guid),
             guid: guid.to_string(),
             indexer_id: abb_remote_source_core::JsSafeI64::try_from(7).expect("JS-safe test value"),
@@ -460,7 +482,7 @@ async fn a_release_sent_in_this_search_is_not_sent_again() {
         .grab_release(release("release-1"))
         .await
         .expect("answered without sending");
-    assert!(again.accepted);
+    assert_eq!(again.delivery, types::GrabDelivery::Sent);
     assert!(runtime.grab_release(release("release-2")).await.is_err());
     assert!(runtime.grab_release(release("release-2")).await.is_err());
 
@@ -472,7 +494,6 @@ async fn a_release_sent_in_this_search_is_not_sent_again() {
         .search_releases(types::RemoteReleaseSearchRequest {
             author: None,
             title: Some("Example".to_string()),
-            query: None,
         })
         .await;
     assert!(runtime.grab_release(release("release-1")).await.is_err());
@@ -520,7 +541,6 @@ async fn no_credential_read_starts_once_the_engine_is_closing() {
         .search_releases(types::RemoteReleaseSearchRequest {
             author: None,
             title: Some("Example".to_string()),
-            query: None,
         })
         .await;
 
@@ -547,7 +567,7 @@ fn releasing_a_download_forgets_its_job() {
         .expect("jobs lock")
         .insert(
             job_id.to_string(),
-            job_state::tests::imported(job_id, 1, Vec::new()),
+            job_state::tests::imported(job_id, 1, Vec::new()).into(),
         );
 
     runtime.purge_session(job_id).expect("download removed");
@@ -592,10 +612,10 @@ async fn logout_keeps_materialized_handoff_sessions_but_purges_unmaterialized_se
     }));
     {
         let mut jobs = runtime.inner.lifecycle.jobs.lock().expect("jobs lock");
-        jobs.insert(materialized_job_id.to_string(), materialized_job);
+        jobs.insert(materialized_job_id.to_string(), materialized_job.into());
         jobs.insert(
             unmaterialized_job_id.to_string(),
-            job_state::tests::failed(unmaterialized_job_id, Vec::new()),
+            job_state::tests::failed(unmaterialized_job_id, Vec::new()).into(),
         );
     }
 
@@ -649,18 +669,18 @@ fn logout_cleanup_attempts_remaining_sessions_after_purge_failure() {
     let mut jobs = runtime.inner.lifecycle.jobs.lock().expect("jobs lock");
     jobs.insert(
         bad_job_id.to_string(),
-        super::job_state::tests::titles_job(bad_job_id),
+        super::job_state::tests::titles_job(bad_job_id).into(),
     );
     jobs.insert(
         good_job_id.to_string(),
-        super::job_state::tests::titles_job(good_job_id),
+        super::job_state::tests::titles_job(good_job_id).into(),
     );
     drop(jobs);
 
     let error = runtime
         .inner
         .lifecycle
-        .cleanup_logout_sessions_without_handoff(RemoteProviderId::Audible)
+        .cleanup_logout_sessions_without_handoff()
         .expect_err("bad session should report cleanup error");
 
     assert!(error

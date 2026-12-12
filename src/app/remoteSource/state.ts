@@ -17,7 +17,6 @@ export type RemoteSourceStateStore = {
 	patch: (patch: RemoteSourcePatch) => void;
 	setAcquisitionError: (cause: unknown, fallback: string, providerId: ProviderId) => void;
 	clearError: (providerId: ProviderId) => void;
-	reset: () => void;
 };
 
 function laneMessage(remote: RemoteUiSnapshot, job: RemoteAcquisitionSnapshot['job']): string {
@@ -43,7 +42,7 @@ export function createRemoteSourceStateStore(
 	acquisition: () => RemoteAcquisitionSnapshot,
 ): RemoteSourceStateStore {
 	let state = createInitialRemoteSourceState();
-	let errors: Partial<Record<ProviderId, string>> = {};
+	const errors: Partial<Record<ProviderId, string>> = {};
 	const selectedTitleIds = setOf();
 	const selectedReleaseKeys = setOf();
 	let localVersion = 0;
@@ -108,11 +107,6 @@ export function createRemoteSourceStateStore(
 		},
 		clearError(providerId) {
 			delete errors[providerId];
-			changed();
-		},
-		reset() {
-			errors = {};
-			state = createInitialRemoteSourceState();
 			changed();
 		},
 	};

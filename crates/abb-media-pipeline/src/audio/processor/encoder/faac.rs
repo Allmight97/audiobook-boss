@@ -107,7 +107,9 @@ impl FaacEncoder {
                 params.quality = u32::from(quality);
                 params.rate_control = faac::FAAC_RC_VBR;
             }
-            _ => return Err(MediaError::InvalidInput("FAAC supports ABR or VBR.".into())),
+            BitrateMode::Cbr | BitrateMode::Cvbr | BitrateMode::VbrTarget => {
+                return Err(MediaError::InvalidInput("FAAC supports ABR or VBR.".into()))
+            }
         }
         params.input_format = faac::FAAC_INPUT_FLOAT;
         params.stream_format = faac::FAAC_STREAM_RAW;

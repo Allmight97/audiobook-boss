@@ -164,4 +164,42 @@ describe('Tauri contract between the frontend and src-tauri', () => {
 			'Make bundle.fileAssociations in src-tauri/tauri.conf.json list the same extensions as SUPPORTED_AUDIO_IMPORT_EXTENSIONS',
 		).toEqual(supported);
 	});
+
+	it('keeps wire commands and exported types free of version or _cmd suffixes', () => {
+		const contract = read('src-tauri/src/ipc_contract.rs');
+		const commandsBlock = /collect_commands!\[([\s\S]*?)\]/.exec(contract)?.[1] ?? '';
+		const rustCommands = [...commandsBlock.matchAll(/crate::commands::(\w+)/g)].map(
+			([, name]) => name,
+		);
+		expect(rustCommands.length, 'collect_commands! yielded no commands').toBeGreaterThan(0);
+		const badCommands = rustCommands.filter((name) => /(?:_v\d+|_cmd)$/i.test(name));
+		expect(badCommands, 'Rename commands instead of versioning or suffixing them').toEqual([]);
+
+		const generated = read('src/lib/generated/tauri.ts');
+		const exportedTypes = [...generated.matchAll(/^export type (\w+)\b/gm)].map(([, name]) => name);
+		expect(exportedTypes.length, 'generated bindings yielded no exported types').toBeGreaterThan(0);
+		const badTypes = exportedTypes.filter((name) => /(?:V\d+|_v\d+|Cmd|_cmd)$/.test(name));
+		expect(badTypes, 'Rename wire types instead of adding version or Cmd suffixes').toEqual([]);
+	});
+
+	it('keeps secret credential fields out of wire snapshots and replies', () => {
+		const generated = read('src/lib/generated/tauri.ts');
+		const blocks = generated.split(/\n(?=export type )/);
+		const forbidden =
+			/\b(adpToken|devicePrivateKey|accessToken|refreshToken|activationBytes|audibleKey|audibleIv|apiKey)\b:/g;
+		const leaks: string[] = [];
+		for (const block of blocks) {
+			const typeName = /^export type (\w+)\b/.exec(block)?.[1];
+			if (!typeName) continue;
+			for (const match of block.matchAll(forbidden)) {
+				const field = match[1];
+				if (typeName === 'RemoteUiIntent' && field === 'apiKey') continue;
+				leaks.push(`${typeName}.${field}`);
+			}
+		}
+		expect(
+			leaks,
+			'Keep credentials inside engine secure storage; expose only presence booleans on wire types',
+		).toEqual([]);
+	});
 });

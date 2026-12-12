@@ -150,7 +150,7 @@ fn attaching_during_an_accepted_acquisition_retains_library_without_resending_it
     let since = runtime.ui_revisions();
     (runtime.inner.lifecycle.jobs.lock().expect("jobs")).insert(
         "progress-job".into(),
-        crate::remote_source::job_state::tests::titles_job("progress-job"),
+        crate::remote_source::job_state::tests::titles_job("progress-job").into(),
     );
     runtime.inner.lifecycle.apply_outcome(
         "progress-job",
@@ -243,7 +243,7 @@ fn download_update_bytes(count: usize) -> Vec<(bool, bool, bool, usize)> {
     let job_id = "job-1".to_string();
     (runtime.inner.lifecycle.jobs.lock().expect("jobs")).insert(
         job_id.clone(),
-        crate::remote_source::job_state::tests::titles_job(&job_id),
+        crate::remote_source::job_state::tests::titles_job(&job_id).into(),
     );
     runtime
         .ui()

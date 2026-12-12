@@ -1,4 +1,9 @@
-import type { AudioFile, SortDirection } from '../../lib/generated/tauri';
+import type {
+	AudioFile,
+	SortDirection,
+	SourceSnapshot,
+	TitleSnapshot,
+} from '../../lib/generated/tauri';
 
 export type SelectionModifiers = {
 	readonly multi: boolean;
@@ -6,14 +11,12 @@ export type SelectionModifiers = {
 };
 
 export type InputView = {
-	readonly files: ReadonlyArray<AudioFile>;
-	readonly sourceFiles: ReadonlyArray<AudioFile>;
-	readonly selectedSourceFiles: ReadonlyArray<AudioFile>;
-	readonly selectedTitles: ReadonlyArray<AudioFile>;
+	readonly titles: ReadonlyArray<TitleSnapshot>;
+	readonly sources: ReadonlyArray<SourceSnapshot>;
+	readonly selectedSourceIndices: ReadonlyArray<number>;
+	readonly selectedTitles: ReadonlyArray<TitleSnapshot>;
 	readonly selectedIndices: ReadonlyArray<number>;
-	readonly selectedAnchor: number;
-	readonly fileCount: number;
-	readonly hasFiles: boolean;
+	readonly selectedAnchor: number | null;
 	readonly orderLocked: boolean;
 	readonly errorMessage: string;
 	readonly isDragOver: boolean;
@@ -21,8 +24,6 @@ export type InputView = {
 	readonly sortDirection: SortDirection;
 	readonly sortLabel: string;
 	readonly orderDiffersFromImport: boolean;
-	readonly showSortButton: boolean;
-	readonly showClearButton: boolean;
 	readonly showRestoreImportOrder: boolean;
 	readonly totalSizeBytes: number;
 	readonly canGroup: boolean;

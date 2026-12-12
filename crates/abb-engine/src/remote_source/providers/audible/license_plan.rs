@@ -178,7 +178,7 @@ fn log_license_facts(
 ) {
     let material_source = match plan {
         LicensePlan::Decrypt { source, .. } => source.label(),
-        _ => "none",
+        LicensePlan::ImportReady { .. } | LicensePlan::Refused { .. } => "none",
     };
     log::info!(
         "remote_source audible stage=license_classification job_id={} title_ref={} content_url_present={} container={:?} protection={:?} drm={} supplemental_pdf_present={} strategy={:?} material_source={}",

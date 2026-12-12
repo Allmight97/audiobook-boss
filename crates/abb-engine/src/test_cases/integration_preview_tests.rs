@@ -1,9 +1,10 @@
+use crate::test_cases::support::work_status::finished;
+use crate::work_runtime::FinishedStatus;
 use abb_test_fixtures::wav::SAMPLE_RATE;
 use std::fs;
 use std::path::PathBuf;
 
 use crate::session::{AudioEdit, MetadataField, SessionIntent, SessionOutcome};
-use crate::work_runtime::WorkOperationStatus;
 use abb_media_pipeline::audio::AudiobookFormat;
 
 use super::integration_session_desk::Desk;
@@ -45,7 +46,10 @@ async fn a_preview_plays_ninety_seconds_with_the_edited_metadata_and_no_chapters
         .expect("output")
         .preview_run
         .expect("preview snapshot");
-    assert_eq!(preview.operation.status, WorkOperationStatus::Completed);
+    assert_eq!(
+        finished(&preview.operation),
+        Some(FinishedStatus::Completed)
+    );
     let SessionOutcome::PreviewOutput { path: Some(path) } = desk
         .send(SessionIntent::TakePreviewOutput {
             run_id: preview.operation.operation_id.to_string(),
@@ -111,8 +115,8 @@ async fn a_preview_is_named_and_wrapped_like_the_final_file_in_every_format() {
             .preview_run
             .expect("preview snapshot");
         assert_eq!(
-            preview.operation.status,
-            WorkOperationStatus::Completed,
+            finished(&preview.operation),
+            Some(FinishedStatus::Completed),
             "{format:?}"
         );
         let SessionOutcome::PreviewOutput { path: Some(path) } = desk

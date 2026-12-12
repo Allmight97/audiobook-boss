@@ -319,7 +319,7 @@ impl Session {
                         )]
                         let _ = sender.send(outcome);
                     }
-                    rest => {
+                    rest @ (Rest::Remote(_) | Rest::Reads(_) | Rest::Import { .. } | Rest::Remember(_) | Rest::Submit { .. } | Rest::Reviewed { .. } | Rest::Restart { .. } | Rest::Save { .. } | Rest::KeepLocation { .. } | Rest::CoverLoad { .. } | Rest::LookupSearch { .. } | Rest::LookupApply { .. } | Rest::LookupAdvance { .. }) => {
                         started_remote = matches!(rest, Rest::Remote(_));
                         let session = self.clone();
                         self.inner.deps.tasks.spawn(async move {

@@ -7,7 +7,8 @@ use crate::session::{
     AudioEdit, MetadataField, MetadataSnapshot, SessionIntent, SessionOutcome, SubmissionStatus,
     TitlePlan,
 };
-use crate::work_runtime::WorkOperationStatus;
+use crate::test_cases::support::work_status::finished;
+use crate::work_runtime::FinishedStatus;
 use crate::{Engine, EngineConfig};
 use abb_media_pipeline::audio::{AudioIntent, EncoderType};
 use abb_media_pipeline::metadata::{read_metadata, MetadataIntentPatch, PatchOp};
@@ -137,8 +138,9 @@ impl Desk {
             .session_snapshot()
             .titles
             .expect("titles")
-            .files
+            .titles
             .into_iter()
+            .map(|title| title.anchor)
             .map(|file| file.input_id)
             .collect()
     }
@@ -194,14 +196,16 @@ impl Desk {
     pub(super) fn export_status(
         &self,
         operation: &crate::work_runtime::OperationId,
-    ) -> WorkOperationStatus {
-        self.engine
-            .list_work_operations()
-            .operations
-            .into_iter()
-            .find(|snapshot| &snapshot.operation_id == operation)
-            .expect("export is listed")
-            .status
+    ) -> Option<FinishedStatus> {
+        finished(
+            &self
+                .engine
+                .list_work_operations()
+                .operations
+                .into_iter()
+                .find(|snapshot| &snapshot.operation_id == operation)
+                .expect("export is listed"),
+        )
     }
 
     pub(super) fn export_finished(&self, operation: &crate::work_runtime::OperationId) -> bool {
@@ -211,8 +215,8 @@ impl Desk {
             .into_iter()
             .find(|snapshot| &snapshot.operation_id == operation)
             .expect("export is listed")
-            .phase
-            == crate::work_runtime::OperationPhase::Finished
+            .state
+            .is_finished()
     }
 
     pub(super) fn output_of(&self, operation: &crate::work_runtime::OperationId) -> PathBuf {
@@ -224,8 +228,8 @@ impl Desk {
             .expect("export is listed");
         PathBuf::from(
             export.children[0]
-                .output_path
-                .clone()
+                .status
+                .output_path()
                 .expect("the title published"),
         )
     }

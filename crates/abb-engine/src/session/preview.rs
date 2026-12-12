@@ -96,8 +96,7 @@ impl Preview {
             id.clone(),
             0,
             draft.title.clone(),
-            &draft.payload.input_files,
-            draft.payload.input_ids.as_deref(),
+            &draft.payload.titles,
         ));
     }
 
@@ -105,7 +104,7 @@ impl Preview {
         let finished = self.id.as_ref().is_some_and(|id| {
             self.state
                 .operation(id.as_str())
-                .is_some_and(OperationSnapshot::is_finished)
+                .is_some_and(|operation| operation.state.is_finished())
         });
         if finished {
             *self = Self::default();
@@ -136,7 +135,7 @@ impl Preview {
             && self
                 .state
                 .operation(id.as_str())
-                .is_some_and(|op| op.cancel_requested)
+                .is_some_and(|op| op.state.cancel_requested())
     }
 
     pub(crate) fn start(&mut self, id: &OperationId) -> Vec<CancellationToken> {
@@ -156,13 +155,13 @@ impl Preview {
             .iter()
             .map(|_| cancel.child_token())
             .collect();
-        if operation.cancel_requested {
+        if operation.state.cancel_requested() {
             cancel.cancel();
         }
         for child in operation
             .children
             .iter()
-            .filter(|child| child.cancel_requested)
+            .filter(|child| child.status.cancel_requested())
         {
             if let Some(token) = child.input_index.and_then(|index| titles.get(index)) {
                 token.cancel();
@@ -194,7 +193,7 @@ impl Preview {
         let title = match child {
             Some(child) => self.state.request_child_cancel(id, child)?.1,
             None => {
-                self.state.request_cancel(id, now_ms())?;
+                self.state.request_cancel(id)?;
                 None
             }
         };
@@ -223,11 +222,11 @@ impl Preview {
                     .state
                     .complete_from_process_result(id, result, now_ms())
                     .expect("registered preview");
-                let cancelled = operation.cancel_requested
+                let cancelled = operation.state.cancel_requested()
                     || operation
                         .children
                         .iter()
-                        .any(|child| child.cancel_requested);
+                        .any(|child| child.status.cancel_requested());
                 self.end_run(output_to_open(result, cancelled));
             }
             SubmissionStatus::Cancelled => {
@@ -254,7 +253,11 @@ impl Preview {
                     .expect("registered preview");
                 self.end_run(None);
             }
-            _ => {}
+            SubmissionStatus::Preparing { .. }
+            | SubmissionStatus::ReviewRequired
+            | SubmissionStatus::Submitted { .. }
+            | SubmissionStatus::Previewing
+            | SubmissionStatus::FinishedBeforeRestart { .. } => {}
         }
     }
 

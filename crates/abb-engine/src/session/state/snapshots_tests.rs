@@ -82,7 +82,11 @@ fn the_tag_preview_and_output_path_follow_every_value_on_screen() {
         .preview
     {
         crate::session::output::OutputPreview::Path { path } => path,
-        other => panic!("expected a preview path, got {other:?}"),
+        other @ (crate::session::output::OutputPreview::NoDirectory
+        | crate::session::output::OutputPreview::NoTitle
+        | crate::session::output::OutputPreview::Unavailable { .. }) => {
+            panic!("expected a preview path, got {other:?}")
+        }
     };
     assert!(
         path.contains("An Author") && path.contains("The Book"),

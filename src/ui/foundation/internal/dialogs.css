@@ -50,6 +50,10 @@
 	box-shadow: 0 12px 30px rgba(15, 23, 42, 0.2);
 }
 
+.abb-dialog.is-wide {
+	width: min(62rem, calc(100vw - 2rem));
+}
+
 .abb-dialog-header {
 	display: flex;
 	align-items: center;

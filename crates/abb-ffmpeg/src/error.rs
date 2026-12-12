@@ -91,7 +91,19 @@ impl Error {
     pub fn os_error(&self) -> Option<c_int> {
         match self {
             Self::Ffmpeg { code, .. } if (-4095..0).contains(code) => Some(-code),
-            _ => None,
+            Self::Ffmpeg { .. }
+            | Self::OutOfMemory { .. }
+            | Self::NulInText { .. }
+            | Self::MissingStream { .. }
+            | Self::EmptyPacket
+            | Self::ChapterEndsBeforeStart
+            | Self::CodecNotFound { .. }
+            | Self::NotAudio { .. }
+            | Self::UnsupportedSampleFormat { .. }
+            | Self::UnsupportedChannelOrder { .. }
+            | Self::OutOfRange { .. }
+            | Self::WrongFrameShape
+            | Self::OptionsNotTaken { .. } => None,
         }
     }
 

@@ -9,7 +9,6 @@ use crate::metadata::{AudiobookMetadata, CoverArtPassthroughPolicy};
 pub struct PassthroughSource {
     pub path: PathBuf,
     pub duration: Option<f64>,
-    pub is_valid: bool,
     pub chapters: Option<Vec<ChapterSpec>>,
 }
 
@@ -99,10 +98,9 @@ pub fn extract_passthrough_metadata(files: &[PassthroughSource]) -> PassthroughM
     let mut passthrough = PassthroughMetadata::default();
     let mut cumulative_offset_ms: i64 = 0;
 
-    let valid: Vec<&PassthroughSource> = files.iter().filter(|f| f.is_valid).collect();
-    let mut chapter_counts = Vec::with_capacity(valid.len());
+    let mut chapter_counts = Vec::with_capacity(files.len());
     let mut unmeasured = Vec::new();
-    for (position, file) in valid.iter().enumerate() {
+    for (position, file) in files.iter().enumerate() {
         let chapters_before = passthrough.chapters.len();
         match crate::metadata::open_input(&file.path) {
             Ok(ictx) => {
@@ -155,7 +153,7 @@ pub fn extract_passthrough_metadata(files: &[PassthroughSource]) -> PassthroughM
         }
     }
 
-    let joined_sources: Vec<_> = valid
+    let joined_sources: Vec<_> = files
         .iter()
         .zip(&chapter_counts)
         .map(|(file, &chapters)| JoinedSource {

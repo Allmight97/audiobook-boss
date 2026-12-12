@@ -232,7 +232,7 @@ fn an_invalid_edit_keeps_the_selection_and_the_titles_where_they_are() {
         Err(GateBlock::Invalid(_))
     ));
 
-    assert_eq!(desk.state.working_set.files().len(), 2);
+    assert_eq!(desk.state.working_set.titles().len(), 2);
     assert_eq!(desk.state.working_set.selection(0).selected_indices, [0]);
     assert_eq!(desk.field(MetadataField::Date).value, "soon");
     assert!(matches!(

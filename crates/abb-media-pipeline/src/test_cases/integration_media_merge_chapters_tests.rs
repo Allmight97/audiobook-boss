@@ -1,4 +1,4 @@
-use super::media_fixtures::run_planned_title;
+use super::media_fixtures::{payload_of, payload_title, run_planned_title};
 use super::support::encoders::native_encoder_settings;
 use super::tag_interop_seed::seed_mergeable_m4a;
 use crate::audio::{AudioIntent, OutputAudio, SampleRateConfig, TitleAudioRequest};
@@ -22,13 +22,7 @@ async fn a_preserved_merge_of_chapterless_sources_gets_one_chapter_per_source() 
         sample_rate: SampleRateConfig::Auto,
     };
     let anchor = &sources[0];
-    let payload = serde_json::from_value(serde_json::json!({
-        "inputFiles": [anchor],
-        "titleSources": {anchor.to_str().expect("utf8 path"): sources.iter().map(|path| serde_json::json!({"path": path})).collect::<Vec<_>>()},
-        "audioRequests": [request],
-        "outputDir": out_dir, "aacDecoder": "auto"
-    }))
-    .expect("grouped title request");
+    let payload = payload_of(vec![payload_title(anchor, &sources, request)], &out_dir);
 
     let (output, _) = run_planned_title(payload, None, &dir.path().join("work"))
         .await

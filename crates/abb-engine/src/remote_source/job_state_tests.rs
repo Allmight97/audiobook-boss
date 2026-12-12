@@ -30,8 +30,7 @@ fn assert_shows_ending(progress: &AcquisitionProgress, message: &str) {
     assert_eq!(progress.bytes_downloaded, None);
     assert_eq!(progress.bytes_total, None);
     assert_eq!(progress.current_title_id, None);
-    assert_eq!(progress.current_item_index, None);
-    assert_eq!(progress.total_items, None);
+    assert_eq!(progress.position, None);
 }
 
 pub(crate) fn titles_job(job_id: &str) -> Registered {

@@ -1,32 +1,23 @@
 # WorkRuntime
 
-- A child's `cancellable` is the only authority for offering title cancel; the
-  Work Center adds only that the operation has more than one title.
-- Missing child timestamps mean unknown; never derive them from logs or batch
-  duration.
-- One lock guards each operation's snapshot and its live record. Acceptance
-  inserts both together, so a file is never reported free between acceptance
-  and the first read; finishing removes the record in the critical section
-  that writes the terminal snapshot.
-- Terminalizing runs under that lock, but `TitleOutput::end`, event emission,
-  and `on_finished` run outside it, because `TitleOutput::end` calls a
-  listener that takes the lock.
-- Stamp an operation's `revision` under the state lock before mutable access.
-- Emission happens after the lock, so updates can arrive out of order; a host
-  keeps the newest snapshot per operation and the order with the highest
-  revision.
-- `follow_concurrency_lock` publishes an update with no changed operation
-  whenever `concurrency_locked` changes, so the lock can clear after an
-  operation's last update.
-- Metadata-save children match progress by `input_index` and carry no
-  `job_id`, because a shared one would cross-match in `apply_progress_event`.
-- Terminal operations are pruned by terminalization order, so a long run that
-  just finished survives its own prune.
-- A progress event never changes an operation's status; only `terminalize`
-  does. Why: the UI, `unfinished_exports`, and `abb-dev` read a terminal status
-  as finished, and a title's cleanup ends after its last progress event.
-- Hosts, `abb-dev`, session previews, and the UI read `OperationSnapshot.phase`
-  and keep no status list of their own.
-- `title_cancel_requested` is not a `work_operation` record, because
-  `scripts/dev-log-analysis.ts` validates those records as lifecycle events;
-  the job's own terminal record carries the outcome.
+- A live child's `TitleCancel::Offered` is the sole authority for title cancel
+  (Work Center adds only `titles > 1`).
+- Missing `ChildEnd::started_at_ms` means unknown; never derive it from logs
+  or batch duration.
+- One lock guards each operation's snapshot and live record: insert both
+  together on acceptance and remove the live record while writing the terminal
+  snapshot. Stamp `revision` under the lock before mutating.
+- Run `TitleOutput::end`, event emission, and `on_finished` outside the lock
+  (`TitleOutput::end` calls a listener that takes the lock). Because emission
+  is unlocked, hosts keep the newest snapshot per operation and highest
+  revision order.
+- `follow_concurrency_lock` publishes an update whenever `concurrency_locked`
+  changes so the lock can clear after an operation's last update.
+- Metadata-save children match progress by `input_index` with no `job_id` so
+  they do not cross-match in `apply_progress_event`.
+- Prune terminal operations by terminalization order so a just-finished long
+  run survives.
+- Only `terminalize` transitions an operation to terminal status, never a
+  progress event (cleanup ends after the last progress event).
+- `title_cancel_requested` is not a `work_operation` record because
+  `scripts/dev-log-analysis.ts` validates `work_operation` as lifecycle truth.

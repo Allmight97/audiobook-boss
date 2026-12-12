@@ -1,9 +1,9 @@
+use crate::work_runtime::FinishedStatus;
 use abb_test_fixtures::wav::SAMPLE_RATE;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::session::{AudioEdit, CueChoice, MetadataField, SessionIntent, TitlePlan};
-use crate::work_runtime::WorkOperationStatus;
 use crate::ShutdownOutcome;
 use abb_media_pipeline::audio::{AudioIntent, AudiobookFormat, EncoderType};
 use abb_media_pipeline::metadata::{AudiobookMetadata, MetadataIntentPatch, PatchOp};
@@ -61,13 +61,15 @@ async fn export_to(desk: &Desk, folder: &str, edits: &[AudioEdit]) -> PathBuf {
     let wants_preserve = edits.contains(&AudioEdit::Intent(AudioIntent::Preserve));
     match plan_settled(desk).await {
         TitlePlan::Resolved { plan } => assert_eq!(plan.handling.preserves(), wants_preserve),
-        other => panic!("the chosen audio settings do not plan: {other:?}"),
+        other @ (TitlePlan::Pending | TitlePlan::Failed { .. } | TitlePlan::ChoiceRequired) => {
+            panic!("the chosen audio settings do not plan: {other:?}")
+        }
     }
     desk.send(SessionIntent::Submit).await;
     let operation_id = desk.finish_submitted_export().await;
     assert_eq!(
         desk.export_status(&operation_id),
-        WorkOperationStatus::Completed
+        Some(FinishedStatus::Completed)
     );
     desk.output_of(&operation_id)
 }
@@ -294,7 +296,8 @@ async fn ignoring_a_cue_sheet_keeps_its_chapters_out_of_the_export() {
         .session_snapshot()
         .titles
         .expect("titles")
-        .files[0]
+        .titles[0]
+        .anchor
         .input_id
         .clone();
     ignored

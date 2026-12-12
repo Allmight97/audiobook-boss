@@ -63,7 +63,7 @@ fn container_section(path: &Path, out: &mut String) {
             Medium::Audio => "audio",
             Medium::Video => "video",
             Medium::Attachment => "attachment",
-            _ => "other",
+            Medium::Data | Medium::Other => "other",
         };
         writeln!(
             out,
@@ -205,7 +205,7 @@ fn first_difference(path: &Path, actual: &str, expected: &str) -> String {
         .last()
         .unwrap_or("# (top)");
     format!(
-        "tag output changed from the snapshot {}; a refactor must leave it identical.\nfirst difference at line {} in section `{section}`:\n  snapshot: {:?}\n  actual:   {:?}",
+        "tag output changed from the snapshot {}; a refactor must leave it identical (for an intended output change, re-bless with ABB_BLESS_TAG_SNAPSHOTS=1 and name the change in the commit).\nfirst difference at line {} in section `{section}`:\n  snapshot: {:?}\n  actual:   {:?}",
         path.display(),
         line + 1,
         expected.lines().nth(line),

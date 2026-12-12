@@ -3,15 +3,16 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use super::plans::chapter_plans_for;
+use super::plans::review_cues;
+use super::title::Title;
 use crate::work_runtime::OperationId;
 use crate::AppErrorEnvelope;
-use abb_media_pipeline::audio::{AudioFile, TitleStatus};
+use abb_media_pipeline::audio::{AudioFile, AudioStatus};
 use abb_media_pipeline::metadata::MetadataIntentPatch;
 use abb_media_pipeline::output_artifact::{
-    CollisionPolicy, OutputNamingConfig, OutputVerdict, PlannedOutput, SupplementalProcessingAsset,
+    CollisionPolicy, OutputNamingConfig, OutputVerdict, PlannedOutput,
 };
-use abb_media_pipeline::processing::{ProcessCommandResult, ProcessPayload, TitleSource};
+use abb_media_pipeline::processing::{PayloadTitle, ProcessCommandResult, ProcessPayload};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -121,29 +122,14 @@ impl Draft {
 }
 
 pub(crate) struct SubmittedTitle<'a> {
-    pub(crate) anchor: &'a AudioFile,
-    pub(crate) sources: &'a [AudioFile],
+    pub(crate) title: &'a Title,
     pub(crate) request: abb_media_pipeline::audio::TitleAudioRequest,
-    pub(crate) choice_required: bool,
     pub(crate) has_title: bool,
-}
-
-impl SubmittedTitle<'_> {
-    fn is_finished(&self) -> bool {
-        self.sources
-            .iter()
-            .any(|source| source.status == TitleStatus::RemovedFinished)
-    }
-
-    pub(crate) fn is_submittable(&self) -> bool {
-        !self.is_finished() && self.anchor.is_ready()
-    }
 }
 
 pub(crate) struct DraftInputs {
     pub(crate) output_directory: Option<String>,
     pub(crate) naming: OutputNamingConfig,
-    pub(crate) supplemental_assets: Option<HashMap<String, Vec<SupplementalProcessingAsset>>>,
     pub(crate) preview: bool,
 }
 
@@ -156,23 +142,26 @@ pub(crate) fn build_draft(
     if titles.is_empty() {
         return Err(SubmitRefusal::NoTitles);
     }
-    if titles.iter().any(|title| {
-        title.sources.len() > 1
-            && title
-                .sources
-                .iter()
-                .any(|source| source.status == TitleStatus::Failed)
+    if titles.iter().any(|submitted| {
+        submitted.title.is_grouped()
+            && submitted
+                .title
+                .files()
+                .any(|source| matches!(source.status, AudioStatus::Failed { .. }))
     }) {
         return Err(SubmitRefusal::InvalidSource);
     }
     let valid: Vec<&SubmittedTitle<'_>> = titles
         .iter()
-        .filter(|title| title.is_submittable())
+        .filter(|submitted| submitted.title.is_submittable())
         .collect();
     if valid.is_empty() {
         return Err(SubmitRefusal::NoValidTitles);
     }
-    if valid.iter().any(|title| title.choice_required) {
+    if valid
+        .iter()
+        .any(|submitted| submitted.title.choice_required())
+    {
         return Err(SubmitRefusal::AudioChoiceRequired);
     }
     let export_needs_title = !inputs.preview;
@@ -181,64 +170,43 @@ pub(crate) fn build_draft(
         .flatten();
     if let Some(untitled) = untitled {
         return Err(SubmitRefusal::MissingTitle {
-            title_id: untitled.anchor.input_id.clone(),
-            label: label(untitled.anchor),
+            title_id: untitled.title.id().to_string(),
+            label: label(untitled.title.anchor()),
         });
     }
     let Some(output_dir) = inputs.output_directory else {
         return Err(SubmitRefusal::NoOutputDirectory);
     };
 
-    let mut chapter_plans = HashMap::new();
-    for title in &valid {
-        let plans = chapter_plans_for(title.sources)
+    for submitted in &valid {
+        review_cues(&submitted.title.source_files())
             .map_err(|message| SubmitRefusal::ChapterReview { message })?;
-        chapter_plans.extend(plans);
     }
-    let path = |file: &AudioFile| file.path.to_string_lossy().into_owned();
-    let input_files: Vec<String> = valid.iter().map(|title| path(title.anchor)).collect();
-    let title_sources: HashMap<String, Vec<TitleSource>> = valid
+    let payload_titles: Vec<PayloadTitle> = valid
         .iter()
-        .filter(|title| title.sources.len() > 1)
-        .map(|title| {
-            let sources = title
-                .sources
-                .iter()
-                .map(|source| TitleSource {
-                    path: path(source),
-                    input_id: Some(source.input_id.clone()),
-                })
-                .collect();
-            (path(title.anchor), sources)
-        })
+        .map(|submitted| submitted.title.payload(submitted.request.clone()))
         .collect();
-    let metadata = pending(&input_files);
-    let first = label_with_edit(valid[0].anchor, &metadata, &label);
+    let anchors: Vec<String> = payload_titles
+        .iter()
+        .map(|title| title.anchor.clone())
+        .collect();
+    let metadata = pending(&anchors);
+    let first = label_with_edit(valid[0].title.anchor(), &metadata, &label);
     let title = match valid.len() {
         1 => first,
         count => format!("{first} + {} more", count - 1),
     };
     let sources = valid
         .iter()
-        .flat_map(|title| title.sources.iter().map(|source| source.path.clone()))
+        .flat_map(|submitted| submitted.title.source_paths().cloned())
         .collect();
     Ok(Draft {
         payload: ProcessPayload {
-            input_files,
-            title_sources: Some(title_sources),
-            chapter_plans: Some(chapter_plans),
-            input_ids: Some(
-                valid
-                    .iter()
-                    .map(|title| Some(title.anchor.input_id.clone()))
-                    .collect(),
-            ),
+            titles: payload_titles,
             output_dir,
-            audio_requests: valid.iter().map(|title| title.request.clone()).collect(),
-            output_naming: Some(inputs.naming),
+            naming: inputs.naming,
             collision_policy: None,
             preflight_signature: None,
-            supplemental_assets_by_input_id: inputs.supplemental_assets,
             aac_decoder: None,
         },
         metadata: (!metadata.is_empty()).then_some(metadata),

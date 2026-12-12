@@ -55,7 +55,13 @@ fn read_metadata_with_ffmpeg_input(ictx: &Input) -> Result<AudiobookMetadata> {
                 (metadata.series_part, metadata.subseries_part) =
                     split_series_list(value.as_deref());
             }
-            _ => *metadata.text_mut(field) = value,
+            TextField::Title
+            | TextField::Artist
+            | TextField::Album
+            | TextField::Composer
+            | TextField::Genre
+            | TextField::Comment
+            | TextField::Description => *metadata.text_mut(field) = value,
         }
     }
     metadata.album_sort = first_tag_keys(&dict, &ALBUM_SORT_KEYS);

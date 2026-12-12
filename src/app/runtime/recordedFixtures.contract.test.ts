@@ -30,7 +30,9 @@ describe('fake engine updates', () => {
 
 		const published: SessionUpdate[] = [];
 		await engine.listenSessionUpdates((next) => published.push(next));
-		engine.status({ kind: 'preparingSave' });
+		engine.change((state) => {
+			state.metadata.status = { kind: 'preparingSave' };
+		});
 		const [update] = published;
 		const sent = partNames.filter((name) => update[name as keyof typeof session] !== null);
 		expect(sent).toEqual(['metadata']);

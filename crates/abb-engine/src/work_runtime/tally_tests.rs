@@ -1,6 +1,9 @@
 use super::snapshot::new_processing_snapshot;
 use super::state::WorkRuntimeState;
-use super::{ChildCounts, ChildJobStatus, OperationId, OperationSnapshot, WorkOperationStatus};
+use super::state_tests::payload_titles;
+use super::{ChildCounts, ChildJobStatus, OperationId, OperationSnapshot};
+use crate::test_cases::support::work_status::finished;
+use crate::work_runtime::FinishedStatus;
 use abb_media_pipeline::processing::{
     EventStage, ProcessCommandResult, ProcessResultEntry, ProcessResultStatus, ProgressEvent,
 };
@@ -12,12 +15,11 @@ fn three_title_batch() -> (WorkRuntimeState, OperationId) {
         operation_id.clone(),
         1,
         "Batch".to_string(),
-        &[
+        &payload_titles(&[
             "/a.m4b".to_string(),
             "/b.m4b".to_string(),
             "/c.m4b".to_string(),
-        ],
-        None,
+        ]),
     ));
     (state, operation_id)
 }
@@ -39,8 +41,12 @@ fn places(snapshot: &OperationSnapshot) -> Vec<Option<(u32, u32)>> {
         .children
         .iter()
         .map(|child| match child.status {
-            ChildJobStatus::Queued { position, of } => Some((position, of)),
-            _ => None,
+            ChildJobStatus::Queued { position, of, .. } => Some((position, of)),
+            ChildJobStatus::Running { .. }
+            | ChildJobStatus::Completed { .. }
+            | ChildJobStatus::Skipped(_)
+            | ChildJobStatus::Cancelled(_)
+            | ChildJobStatus::Failed(_) => None,
         })
         .collect()
 }
@@ -135,9 +141,9 @@ fn the_counts_follow_a_run_with_one_success_one_failure_and_one_cancel() {
         })
         .to_vec(),
     );
-    let finished = state
+    let ended = state
         .complete_from_process_result(&id, &result, 70)
         .expect("run ends");
-    assert_eq!(finished.counts, counts(0, 0, 1, 1, 1));
-    assert_eq!(finished.status, WorkOperationStatus::Mixed);
+    assert_eq!(ended.counts, counts(0, 0, 1, 1, 1));
+    assert_eq!(finished(&ended), Some(FinishedStatus::Mixed));
 }

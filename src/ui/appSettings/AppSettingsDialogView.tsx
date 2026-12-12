@@ -8,6 +8,7 @@ import type {
 } from '../../lib/generated/tauri';
 import { bitrateModeLabel, encoderLabel, formatLabel, intentLabel } from '../../app/encoding';
 import { useAppRuntime } from '../../app/runtime';
+import type { SettingStatus } from '../../app/appSettings';
 import { QUIT_SHORTCUT } from '../../lib/platform';
 import { Button, Dialog } from '../foundation';
 import { EncoderView } from '../encoderPanel';
@@ -277,7 +278,7 @@ export function AppSettingsDialogView(): JSX.Element {
 							type="checkbox"
 							data-testid="app-settings-keep-awake-checkbox"
 							checked={state().settings.keepAwakeWhileWorking}
-							disabled={state().status.keepAwake.state === 'saving'}
+							disabled={state().status.keepAwake.kind === 'saving'}
 							onChange={(event) =>
 								void settings.setKeepAwakeWhileWorking(event.currentTarget.checked)
 							}
@@ -288,15 +289,7 @@ export function AppSettingsDialogView(): JSX.Element {
 						During encoding, Audible acquisition, Indexer handoff, and metadata saves. The display
 						can sleep normally; ABB being open and idle does not keep the computer awake.
 					</p>
-					<Show when={state().status.keepAwake.state === 'error'}>
-						<p
-							class="app-settings-status app-settings-status-error"
-							data-testid="app-settings-power-error"
-							role="alert"
-						>
-							{state().status.keepAwake.error}
-						</p>
-					</Show>
+					<SettingError status={state().status.keepAwake} testId="app-settings-power-error" />
 				</section>
 				<Show when={state().quittingAvailable}>
 					<section class="app-settings-section">
@@ -306,7 +299,7 @@ export function AppSettingsDialogView(): JSX.Element {
 								type="checkbox"
 								data-testid="app-settings-press-quit-twice-checkbox"
 								checked={state().settings.pressQuitTwice}
-								disabled={state().status.pressQuitTwice.state === 'saving'}
+								disabled={state().status.pressQuitTwice.kind === 'saving'}
 								onChange={(event) => void settings.setPressQuitTwice(event.currentTarget.checked)}
 							/>
 							<span class="option-label">Press {QUIT_SHORTCUT} twice to quit</span>
@@ -315,15 +308,7 @@ export function AppSettingsDialogView(): JSX.Element {
 							The first press shows a reminder, so a stray {QUIT_SHORTCUT} does not close ABB. If
 							work is running, ABB asks before it quits.
 						</p>
-						<Show when={state().status.pressQuitTwice.state === 'error'}>
-							<p
-								class="app-settings-status app-settings-status-error"
-								data-testid="app-settings-quit-error"
-								role="alert"
-							>
-								{state().status.pressQuitTwice.error}
-							</p>
-						</Show>
+						<SettingError status={state().status.pressQuitTwice} testId="app-settings-quit-error" />
 					</section>
 				</Show>
 				<section class="app-settings-section">
@@ -343,7 +328,7 @@ export function AppSettingsDialogView(): JSX.Element {
 								value="auto"
 								data-testid="app-settings-aac-decoder-auto"
 								checked={state().settings.aacDecoder === 'auto'}
-								disabled={state().status.aacDecoder.state === 'saving'}
+								disabled={state().status.aacDecoder.kind === 'saving'}
 								onChange={() => void settings.setAacDecoder('auto')}
 							/>
 							Auto (FFmpeg)
@@ -355,21 +340,13 @@ export function AppSettingsDialogView(): JSX.Element {
 								value="faad"
 								data-testid="app-settings-aac-decoder-faad"
 								checked={state().settings.aacDecoder === 'faad'}
-								disabled={state().status.aacDecoder.state === 'saving'}
+								disabled={state().status.aacDecoder.kind === 'saving'}
 								onChange={() => void settings.setAacDecoder('faad')}
 							/>
 							FAAD3 (bundled)
 						</label>
 					</div>
-					<Show when={state().status.aacDecoder.state === 'error'}>
-						<p
-							class="app-settings-status app-settings-status-error"
-							data-testid="app-settings-decoder-error"
-							role="alert"
-						>
-							{state().status.aacDecoder.error}
-						</p>
-					</Show>
+					<SettingError status={state().status.aacDecoder} testId="app-settings-decoder-error" />
 				</section>
 				<section class="app-settings-section">
 					<h4 class="app-settings-section-title">Import</h4>
@@ -391,7 +368,7 @@ export function AppSettingsDialogView(): JSX.Element {
 										value={lane().id}
 										data-testid={`app-settings-default-lane-${lane().id}`}
 										checked={defaultAcquisitionLane() === lane().id}
-										disabled={state().status.lane.state === 'saving'}
+										disabled={state().status.lane.kind === 'saving'}
 										onChange={() => void settings.setDefaultAcquisitionLane(lane().id)}
 									/>
 									{lane().label}
@@ -399,15 +376,7 @@ export function AppSettingsDialogView(): JSX.Element {
 							)}
 						</For>
 					</div>
-					<Show when={state().status.lane.state === 'error'}>
-						<p
-							class="app-settings-status app-settings-status-error"
-							data-testid="app-settings-lane-error"
-							role="alert"
-						>
-							{state().status.lane.error}
-						</p>
-					</Show>
+					<SettingError status={state().status.lane} testId="app-settings-lane-error" />
 				</section>
 				<section class="app-settings-section">
 					<div class="app-settings-connection-heading">
@@ -558,20 +527,13 @@ export function AppSettingsDialogView(): JSX.Element {
 					<div class="app-settings-path-row">
 						<Button
 							data-testid="app-settings-pin-defaults"
-							disabled={state().status.startup.state === 'saving'}
+							disabled={state().status.startup.kind === 'saving'}
 							onClick={() => void settings.saveCurrentSettingsAsPinnedDefaults()}
 						>
 							Use current settings as defaults
 						</Button>
 					</div>
-					<Show when={state().status.startup.state === 'error'}>
-						<p
-							class="app-settings-status app-settings-status-error"
-							data-testid="app-settings-startup-error"
-						>
-							{state().status.startup.error}
-						</p>
-					</Show>
+					<SettingError status={state().status.startup} testId="app-settings-startup-error" />
 					<dl class="app-settings-summary" data-testid="app-settings-summary">
 						<Show
 							when={pinnedDefaults()}
@@ -603,7 +565,7 @@ export function AppSettingsDialogView(): JSX.Element {
 							fallback={
 								<Button
 									data-testid="app-settings-reset"
-									disabled={state().status.reset.state === 'saving'}
+									disabled={state().status.reset.kind === 'saving'}
 									onClick={requestResetConfirm}
 								>
 									Reset all settings to defaults
@@ -615,7 +577,7 @@ export function AppSettingsDialogView(): JSX.Element {
 							</span>
 							<Button
 								data-testid="app-settings-reset-confirm"
-								disabled={state().status.reset.state === 'saving'}
+								disabled={state().status.reset.kind === 'saving'}
 								onClick={confirmReset}
 							>
 								Reset
@@ -625,16 +587,25 @@ export function AppSettingsDialogView(): JSX.Element {
 							</Button>
 						</Show>
 					</div>
-					<Show when={state().status.reset.state === 'error'}>
-						<p
-							class="app-settings-status app-settings-status-error"
-							data-testid="app-settings-error"
-						>
-							{state().status.reset.error}
-						</p>
-					</Show>
+					<SettingError status={state().status.reset} testId="app-settings-error" />
 				</section>
 			</Dialog.Body>
 		</Dialog>
+	);
+}
+
+function SettingError(props: { readonly status: SettingStatus; readonly testId: string }) {
+	return (
+		<Show when={props.status.kind === 'failed' && props.status}>
+			{(failed) => (
+				<p
+					class="app-settings-status app-settings-status-error"
+					data-testid={props.testId}
+					role="alert"
+				>
+					{failed().message}
+				</p>
+			)}
+		</Show>
 	);
 }

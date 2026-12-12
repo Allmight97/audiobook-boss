@@ -271,14 +271,13 @@ fn import_file_list_recovers_journal_before_capturing_fingerprint() {
     let info = get_file_list_info(&[&book], AacDecoder::Auto).expect("import info");
     assert!(!journal_path_for(&book).expect("jpath").exists());
     let file = &info.files[0];
-    assert!(file.is_ready(), "{:?}", file.error);
+    let ready = crate::test_cases::support::audio::probed(file);
     assert_eq!(file.tag_title.as_deref(), Some("Clean Title Before Crash"));
 
-    let plan = file.chapter_plan.as_ref().expect("chapter plan");
     validate_chapter_plan(
         &book,
-        (file.duration.unwrap_or(0.0) * 1000.0).round() as i64,
-        plan,
+        (ready.duration * 1000.0).round() as i64,
+        &ready.chapter_plan,
     )
     .expect("captured fingerprint must stay valid after import recovery");
 

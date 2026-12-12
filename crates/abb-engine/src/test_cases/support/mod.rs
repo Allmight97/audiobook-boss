@@ -8,3 +8,5 @@ pub(crate) mod encoders;
 pub(crate) mod form;
 #[path = "session.rs"]
 pub(crate) mod session;
+#[path = "work_status.rs"]
+pub(crate) mod work_status;

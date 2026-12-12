@@ -1,5 +1,6 @@
 use super::{
-    indexer_lane, IndexerWorkSnapshot, RemoteDraftStatus, RemoteUiResult, UiAction, UiState,
+    indexer_lane, ConnectionTest, IndexerWorkSnapshot, RemoteDraftStatus, RemoteUiResult, UiAction,
+    UiState,
 };
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -59,8 +60,7 @@ impl UiState {
         self.indexer.edit_revision += 1;
         self.snapshot.indexer = IndexerWorkSnapshot::default();
         self.indexer.test_request += 1;
-        self.snapshot.connection.test = RemoteDraftStatus::Idle;
-        self.snapshot.connection.test_result = None;
+        self.snapshot.connection.test = ConnectionTest::Idle;
         self.snapshot.connection.save = RemoteDraftStatus::Running;
         Ok(AcceptedSave {
             revision: self.indexer.edit_revision,
@@ -200,8 +200,7 @@ impl RemoteSourceRuntime {
             let connection = &mut state.snapshot.connection;
             connection.empty_categories_refused = false;
             connection.save = RemoteDraftStatus::Idle;
-            connection.test = RemoteDraftStatus::Idle;
-            connection.test_result = None;
+            connection.test = ConnectionTest::Idle;
             state.snapshot.indexer = IndexerWorkSnapshot::default();
             state.changed();
             (state.snapshot.lane == ProviderId::Indexer).then(|| state.begin_account_read())

@@ -1,30 +1,16 @@
-use super::types::{OperationPhase, WorkOperationStatus};
+use super::types::FinishedStatus;
 use abb_media_pipeline::processing::{
     classify_run_terminal, OperationResultSummary, RunTerminalClass,
 };
 
-pub(crate) fn work_status_from_summary(summary: &OperationResultSummary) -> WorkOperationStatus {
-    work_status_from_terminal_class(classify_run_terminal(summary))
-}
-
-fn work_status_from_terminal_class(class: RunTerminalClass) -> WorkOperationStatus {
-    match class {
+pub(crate) fn work_status_from_summary(summary: &OperationResultSummary) -> FinishedStatus {
+    match classify_run_terminal(summary) {
         RunTerminalClass::Empty | RunTerminalClass::Success | RunTerminalClass::Skipped => {
-            WorkOperationStatus::Completed
+            FinishedStatus::Completed
         }
-        RunTerminalClass::Cancelled => WorkOperationStatus::Cancelled,
-        RunTerminalClass::Failed => WorkOperationStatus::Failed,
-        RunTerminalClass::Mixed => WorkOperationStatus::Mixed,
-    }
-}
-
-pub(super) fn phase_of(status: WorkOperationStatus) -> OperationPhase {
-    if super::stage_table::for_finished_operation(status).is_some() {
-        OperationPhase::Finished
-    } else if status == WorkOperationStatus::Accepted {
-        OperationPhase::Accepted
-    } else {
-        OperationPhase::Active
+        RunTerminalClass::Cancelled => FinishedStatus::Cancelled,
+        RunTerminalClass::Failed => FinishedStatus::Failed,
+        RunTerminalClass::Mixed => FinishedStatus::Mixed,
     }
 }
 

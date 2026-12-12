@@ -1,14 +1,17 @@
+use crate::test_cases::support::work_status::kind;
+use crate::work_runtime::FinishedStatus;
 use abb_test_fixtures::wav::write_wav;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::session::{InputNotice, MetadataField, SessionIntent, SubmissionStatus};
-use crate::work_runtime::{ChildJobStatus, OperationId, WorkOperationStatus};
+use crate::work_runtime::OperationId;
 use crate::ShutdownOutcome;
 use abb_media_pipeline::output_artifact::CollisionPolicy;
 
 use super::integration_session_desk::{collision_review, submission, Desk};
 use super::media_fixtures::{chapters_of, duration_ms};
+use super::support::session::{companions_of, has_companions};
 use abb_test_fixtures::fs_listing::files_under;
 use abb_test_fixtures::media::{mux_chapters, write_sine_mp3};
 
@@ -17,7 +20,10 @@ fn imported(desk: &Desk) -> Vec<abb_media_pipeline::audio::AudioFile> {
         .session_snapshot()
         .titles
         .expect("titles part")
-        .files
+        .titles
+        .into_iter()
+        .map(|title| title.anchor)
+        .collect()
 }
 
 fn name_of(path: &Path) -> String {
@@ -51,8 +57,9 @@ fn output_seconds(outputs: &[PathBuf]) -> Vec<u32> {
             )
             .expect("read an output")
             .files[0]
+                .probed()
+                .expect("a ready output")
                 .duration
-                .expect("duration")
                 .round() as u32
         })
         .collect();
@@ -81,15 +88,16 @@ async fn a_nested_folder_imports_in_natural_order_and_says_what_it_skipped() {
 
     let titles = desk.engine.session_snapshot().titles.expect("titles part");
     let order: Vec<_> = titles
-        .files
+        .titles
         .iter()
+        .map(|title| &title.anchor)
         .map(|file| {
             let folder = file.path.parent().expect("folder");
             format!("{}/{}", name_of(folder), name_of(&file.path))
         })
         .collect();
     assert_eq!(order, ["Part 2/a.wav", "Part 10/b.wav"]);
-    assert!(titles.files.iter().all(|file| file.is_ready()));
+    assert!(titles.titles.iter().all(|title| title.anchor.is_ready()));
     let Some(InputNotice::SkippedPaths { skipped }) = titles.notice else {
         panic!("the import says what it skipped: {:?}", titles.notice);
     };
@@ -272,7 +280,7 @@ async fn two_titles_differing_only_by_case_never_overwrite_each_other() {
 
     assert_eq!(
         desk.export_status(&operation),
-        WorkOperationStatus::Completed
+        Some(FinishedStatus::Completed)
     );
     let outputs = files_under(&desk.root.path().join("exports"));
     assert_eq!(output_seconds(&outputs), [1, 2], "{outputs:?}");
@@ -303,11 +311,11 @@ async fn two_titles_differing_only_by_unicode_form_never_overwrite_each_other() 
         .children;
     let written = children
         .iter()
-        .filter(|child| child.status == ChildJobStatus::Completed)
+        .filter(|child| kind(child) == "completed")
         .count();
     let refused: Vec<_> = children
         .iter()
-        .filter(|child| child.status == ChildJobStatus::Failed)
+        .filter(|child| kind(child) == "failed")
         .collect();
     assert_eq!(written + refused.len(), 2, "{children:?}");
     for child in &refused {
@@ -347,19 +355,27 @@ async fn import_marks_a_file_with_unrepairable_chapters_and_keeps_the_rest() {
             .to_vec(),
     })
     .await;
-    let files = desk.engine.session_snapshot().titles.expect("titles").files;
+    let files = desk
+        .engine
+        .session_snapshot()
+        .titles
+        .expect("titles")
+        .titles
+        .into_iter()
+        .map(|title| title.anchor)
+        .collect::<Vec<_>>();
     assert_eq!(files.len(), 2, "{files:?}");
     let good = files
         .iter()
         .find(|file| file.path.ends_with("good.mp3"))
         .expect("good file listed");
-    assert!(good.is_ready(), "{:?}", good.error);
+    assert!(good.is_ready(), "{:?}", good.error());
     let bad = files
         .iter()
         .find(|file| file.path.ends_with("bad.mp3"))
         .expect("bad file listed");
     assert!(!bad.is_ready());
-    let reason = bad.error.as_deref().expect("refusal reason");
+    let reason = bad.error().expect("refusal reason");
     assert!(
         reason.contains("Chapter 2") && reason.contains("Epilogue") && !reason.contains("CUE"),
         "{reason}"
@@ -381,9 +397,9 @@ async fn folder_import_passes_companion_pdf_through_to_destination_and_keeps_sou
     desk.import(&source_dir).await;
 
     let titles = desk.engine.session_snapshot().titles.expect("titles");
-    assert_eq!(titles.files.len(), 1);
-    let input_id = titles.files[0].input_id.clone();
-    assert_eq!(titles.companions[&input_id], ["BK_HACH_004771.pdf"]);
+    assert_eq!(titles.titles.len(), 1);
+    let input_id = titles.titles[0].anchor.input_id.clone();
+    assert_eq!(companions_of(&titles, &input_id), ["BK_HACH_004771.pdf"]);
 
     desk.send(SessionIntent::SetTitleAudio {
         title_ids: vec![input_id],
@@ -400,13 +416,9 @@ async fn folder_import_passes_companion_pdf_through_to_destination_and_keeps_sou
     );
 
     desk.send(SessionIntent::ClearAll).await;
-    assert!(desk
-        .engine
-        .session_snapshot()
-        .titles
-        .expect("titles")
-        .companions
-        .is_empty());
+    assert!(!has_companions(
+        &desk.engine.session_snapshot().titles.expect("titles")
+    ));
     assert!(source_audio.exists(), "local source audio must remain");
     assert_eq!(
         fs::read(&source_pdf).expect("local source pdf must remain"),
@@ -439,8 +451,8 @@ async fn grouped_folder_import_publishes_shared_companion_pdf_once() {
     desk.send(SessionIntent::GroupSelected).await;
 
     let titles = desk.engine.session_snapshot().titles.expect("titles");
-    let group_id = titles.files[0].input_id.clone();
-    assert_eq!(titles.companions[&group_id], ["Booklet.pdf"]);
+    let group_id = titles.titles[0].anchor.input_id.clone();
+    assert_eq!(companions_of(&titles, &group_id), ["Booklet.pdf"]);
 
     let export = desk.export_and_finish().await;
     let output_audio = desk.output_of(&export);

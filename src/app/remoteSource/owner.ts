@@ -68,7 +68,10 @@ function actionIntent(
 			return { kind: 'savePdf', titleId: action.titleId };
 		case 'cancelActiveAcquisition':
 			return job ? { kind: 'cancelAcquisition', jobId: job.jobId } : null;
-		default:
+		case 'startAuth':
+		case 'completeAuth':
+		case 'logout':
+		case 'loadLibrary':
 			return accountIntent(action.type, view.handoffPath);
 	}
 }
@@ -88,7 +91,7 @@ export type RemoteSourceOwner = {
 	readonly acquisitionTitle: Accessor<RemoteTitle | undefined>;
 	readonly lanes: Accessor<readonly RemoteLane[]>;
 	readonly lane: Accessor<RemoteLane>;
-	readonly indexerConnection: Omit<IndexerConnectionSettings, 'reset'>;
+	readonly indexerConnection: IndexerConnectionSettings;
 	open: (options: { readonly lane: AcquisitionLane }) => Promise<void>;
 	selectLane: (lane: AcquisitionLane) => Promise<void>;
 	close: () => void;
@@ -112,7 +115,6 @@ export type RemoteSourceOwner = {
 	toggleSupplementalPdf: (titleId: string) => void;
 	selectRelease: (key: string, options?: { multi: boolean }) => void;
 	runAction: (action: RemoteSourceAction) => Promise<void>;
-	reset: () => void;
 };
 
 export type RemoteSourceOwnerDeps = {
@@ -131,11 +133,9 @@ export function createRemoteSourceOwner(deps: RemoteSourceOwnerDeps): RemoteSour
 	const indexerConnection = createIndexerConnectionSettings(deps.link, deps.appliedReset);
 
 	const openAuthorizationUrl = deps.openAuthorizationUrl ?? tauriClient.openUrl;
-	let generation = 0;
 	let disposed = false;
 	onCleanup(() => {
 		disposed = true;
-		generation += 1;
 	});
 
 	const view = () => {
@@ -176,12 +176,11 @@ export function createRemoteSourceOwner(deps: RemoteSourceOwnerDeps): RemoteSour
 
 	async function moveToLane(lane: AcquisitionLane, failure: string): Promise<void> {
 		if (disposed) return;
-		const started = generation;
 		state.clearError(lane);
 		try {
 			await deps.link.send({ kind: 'remote', intent: { kind: 'selectLane', lane } });
 		} catch (error) {
-			if (!disposed && started === generation) state.setAcquisitionError(error, failure, lane);
+			if (!disposed) state.setAcquisitionError(error, failure, lane);
 		}
 	}
 
@@ -239,30 +238,19 @@ export function createRemoteSourceOwner(deps: RemoteSourceOwnerDeps): RemoteSour
 		},
 		async runAction(action) {
 			const providerId = state.current().providerId;
-			const started = generation;
 			if (disposed) return;
 			state.clearError(providerId);
 			try {
 				const intent = actionIntent(action, state.current(), deps.link.remoteAcquisition().job);
 				if (!intent) return;
 				const outcome = await deps.link.send({ kind: 'remote', intent });
-				if (
-					action.type === 'startAuth' &&
-					!disposed &&
-					started === generation &&
-					outcome.kind === 'remoteAuthStarted'
-				) {
+				if (action.type === 'startAuth' && !disposed && outcome.kind === 'remoteAuthStarted') {
 					await openAuthorizationUrl(outcome.authorization.authorizationUrl);
 				}
 			} catch (error) {
-				if (!disposed && started === generation)
+				if (!disposed)
 					state.setAcquisitionError(error, 'Remote source request failed.', providerId);
 			}
-		},
-		reset() {
-			generation += 1;
-			indexerConnection.reset();
-			state.reset();
 		},
 	};
 }

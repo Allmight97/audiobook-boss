@@ -85,22 +85,19 @@ async fn system_status_requires_valid_service_response() {
 
 #[test]
 fn search_params_accept_optional_fields_and_reject_empty_input() {
-    for (author, title, query, expected) in [
+    for (author, title, expected) in [
         (
             Some(" Brandon Sanderson "),
             Some(" The Way of Kings "),
-            None,
             "Brandon Sanderson The Way of Kings",
         ),
-        (Some("David Crouse"), None, None, "David Crouse"),
-        (None, Some("Way of Kings"), None, "Way of Kings"),
-        (None, None, Some(" way of kings "), "way of kings"),
+        (Some("David Crouse"), None, "David Crouse"),
+        (None, Some("Way of Kings"), "Way of Kings"),
     ] {
         let params = build_search_params(
             &RemoteReleaseSearchRequest {
                 author: author.map(str::to_string),
                 title: title.map(str::to_string),
-                query: query.map(str::to_string),
             },
             &[3000, 3030],
         )
@@ -112,7 +109,6 @@ fn search_params_accept_optional_fields_and_reject_empty_input() {
         &RemoteReleaseSearchRequest {
             author: Some(" ".to_string()),
             title: None,
-            query: None,
         },
         &[]
     )
@@ -335,7 +331,6 @@ async fn grab_posts_guid_and_indexer_id() {
 
 pub(super) fn release(indexer: &str, protocol: RemoteReleaseProtocol) -> RemoteRelease {
     RemoteRelease {
-        provider_id: ProviderId::Indexer,
         key: release_key(42, "release-guid"),
         guid: "release-guid".to_string(),
         indexer_id: JsSafeI64::try_from(42).expect("JS-safe test value"),

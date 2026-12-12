@@ -4,49 +4,53 @@ import type {
 	AudioIntent,
 	AudiobookFormat,
 	AutoReading,
+	BitrateModeKind,
+	ChannelConfig,
 	CodecFamily,
 	EncoderSettingsCapabilities,
 	EncoderType,
 	FaacProfile,
+	FaacRateControl,
+	SampleRateConfig,
 } from '../../lib/generated/tauri';
 import { encoderLabel, formatOptionLabel, intentLabel, profileLabel } from './labels';
 
-type EncodingOption = {
-	readonly value: string;
+type EncodingOption<T> = {
+	readonly value: T;
 	readonly label: string;
 	readonly disabled?: boolean;
 };
 
 export type EncodingView = {
 	readonly format: AudiobookFormat;
-	readonly formatOptions: ReadonlyArray<EncodingOption>;
+	readonly formatOptions: ReadonlyArray<EncodingOption<AudiobookFormat>>;
 	readonly intent: AudioIntent;
-	readonly intentOptions: ReadonlyArray<EncodingOption>;
+	readonly intentOptions: ReadonlyArray<EncodingOption<AudioIntent>>;
 	readonly codecFamily: CodecFamily;
 	readonly effectiveFlavor: EncoderType;
-	readonly flavorOptions: ReadonlyArray<EncodingOption>;
+	readonly flavorOptions: ReadonlyArray<EncodingOption<EncoderType>>;
 	readonly flavorDisabled: boolean;
 	readonly profileDisplay: string;
 	readonly faac: boolean;
 	readonly faacProfile: FaacProfile;
-	readonly faacProfileOptions: ReadonlyArray<EncodingOption>;
-	readonly rateControl: string;
-	readonly rateControlOptions: ReadonlyArray<EncodingOption>;
+	readonly faacProfileOptions: ReadonlyArray<EncodingOption<FaacProfile>>;
+	readonly rateControl: FaacRateControl;
+	readonly rateControlOptions: ReadonlyArray<EncodingOption<FaacRateControl>>;
 	readonly qualityBitrateLabel: 'Quality' | 'Bitrate (kbps)';
 	readonly native: boolean;
 	readonly bitrateKbpsMax: number;
 	readonly nativeSpeed: number;
-	readonly nativeSpeedOptions: ReadonlyArray<EncodingOption>;
+	readonly nativeSpeedOptions: ReadonlyArray<EncodingOption<number>>;
 	readonly showQuality: boolean;
 	readonly quality: number;
-	readonly qualityOptions: ReadonlyArray<EncodingOption>;
+	readonly qualityOptions: ReadonlyArray<EncodingOption<number>>;
 	readonly bitrate: number;
 	readonly bitrateKbpsMin: number;
-	readonly sampleRate: string;
-	readonly sampleRateOptions: ReadonlyArray<EncodingOption>;
+	readonly sampleRate: SampleRateConfig;
+	readonly sampleRateOptions: ReadonlyArray<EncodingOption<SampleRateConfig>>;
 	readonly sampleRateHint: string | null;
-	readonly channels: string;
-	readonly channelOptions: ReadonlyArray<EncodingOption>;
+	readonly channels: ChannelConfig;
+	readonly channelOptions: ReadonlyArray<EncodingOption<ChannelConfig>>;
 	readonly channelsHint: string | null;
 };
 
@@ -68,17 +72,25 @@ const FAAC_PROFILES: Record<FaacProfile, string> = {
 	he_aac_v1: 'HE-AAC v1',
 };
 
+function rateControlOption(mode: BitrateModeKind): EncodingOption<FaacRateControl>[] {
+	switch (mode) {
+		case 'abr':
+			return [{ value: mode, label: 'Average bitrate (ABR)' }];
+		case 'vbr':
+			return [{ value: mode, label: 'Quality (VBR)' }];
+		case 'cbr':
+		case 'cvbr':
+			return [];
+	}
+}
+
 function qualityLabel(capabilities: EncoderSettingsCapabilities, value: number): string {
 	const standard = capabilities.faacQualityDefault;
 	const label = value === standard ? 'Standard' : value < standard ? 'Smaller' : 'Higher';
 	return `${label} (${value})`;
 }
 
-function sampleRateLabel(value: string): string {
-	return `${value} Hz`;
-}
-
-function channelLabel(value: string): string {
+function channelLabel(value: ChannelConfig): string {
 	return value === 'mono' ? 'Mono' : 'Stereo';
 }
 
@@ -117,21 +129,22 @@ function channelsHint(source: EncodingSource): string | null {
 
 export function projectView(source: EncodingSource): EncodingView {
 	const { choice, facts, capabilities } = source;
-	const sampleRate = choice.sampleRate === 'auto' ? 'auto' : String(choice.sampleRate.explicit);
-	const flavorOptions: EncodingOption[] = facts.encoderOptions.map((option) => ({
+	const flavorOptions = facts.encoderOptions.map((option) => ({
 		value: option.encoder,
 		label: encoderLabel(option.encoder),
 		disabled: !option.available,
 	}));
-	const sampleRateOptions = capabilities
+	const sampleRateOptions: EncodingOption<SampleRateConfig>[] = capabilities
 		? [
-				...(capabilities.sampleRateAuto ? ['auto'] : []),
-				...capabilities.explicitSampleRates.map(String),
-			].map((value) => ({
-				value,
-				label: value === 'auto' ? autoLabel(source.auto?.sampleRate, kHz) : sampleRateLabel(value),
-				disabled: value !== 'auto' && !facts.allowedSampleRates.includes(Number(value)),
-			}))
+				...(capabilities.sampleRateAuto
+					? [{ value: 'auto' as const, label: autoLabel(source.auto?.sampleRate, kHz) }]
+					: []),
+				...capabilities.explicitSampleRates.map((rate) => ({
+					value: { explicit: rate },
+					label: `${rate} Hz`,
+					disabled: !facts.allowedSampleRates.includes(rate),
+				})),
+			]
 		: [];
 	const channelOptions = facts.channelOptions.map((value) => ({
 		value,
@@ -161,14 +174,11 @@ export function projectView(source: EncodingSource): EncodingView {
 			label: FAAC_PROFILES[profile],
 		})),
 		rateControl: choice.faacRateControl,
-		rateControlOptions: facts.allowedModes.map((mode) => ({
-			value: mode,
-			label: mode === 'abr' ? 'Average bitrate (ABR)' : 'Quality (VBR)',
-		})),
+		rateControlOptions: facts.allowedModes.flatMap(rateControlOption),
 		bitrateKbpsMax: facts.bitrateKbpsMax,
 		nativeSpeed: choice.nativeSpeed,
 		nativeSpeedOptions: facts.nativeSpeedOptions.map((value) => ({
-			value: String(value),
+			value,
 			label:
 				value === 0
 					? '0 · Full search (default)'
@@ -180,13 +190,13 @@ export function projectView(source: EncodingSource): EncodingView {
 		quality: choice.faacQuality,
 		qualityOptions: capabilities
 			? capabilities.faacQualityPresets.map((value) => ({
-					value: String(value),
+					value,
 					label: qualityLabel(capabilities, value),
 				}))
 			: [],
 		bitrate: facts.bitrateKbps,
 		bitrateKbpsMin: facts.bitrateKbpsMin,
-		sampleRate,
+		sampleRate: choice.sampleRate,
 		sampleRateOptions,
 		sampleRateHint: sampleRateHint(source),
 		channels: choice.channels,

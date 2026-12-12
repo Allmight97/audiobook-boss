@@ -1,9 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use crate::work_runtime::{
-    ChildJobStatus, OperationId, SubmitProcessingOperationRequest, WorkRuntime,
-};
+use crate::test_cases::support::work_status::kind;
+use crate::work_runtime::{OperationId, SubmitProcessingOperationRequest, WorkRuntime};
 use abb_media_pipeline::output_artifact::{lock_output_file, OutputFileLock};
 
 pub(crate) struct BlockedExport {
@@ -31,14 +30,13 @@ impl BlockedExport {
             intent: abb_media_pipeline::audio::AudioIntent::Encode,
             sample_rate: abb_media_pipeline::audio::SampleRateConfig::Auto,
         };
-        let payload: abb_media_pipeline::processing::ProcessPayload =
-            serde_json::from_value(serde_json::json!({
-                "inputFiles": sources,
-                "audioRequests": vec![request; titles],
-                "outputDir": output_dir,
-                "aacDecoder": "auto",
-            }))
-            .expect("export request");
+        let payload = super::super::media_fixtures::payload_of(
+            sources
+                .iter()
+                .map(|source| super::super::media_fixtures::payload_title(source, request.clone()))
+                .collect(),
+            &output_dir,
+        );
         let run =
             abb_media_pipeline::processing::run::inspect_processing_plan(&payload, None, false)
                 .expect("inspect the export");
@@ -89,7 +87,7 @@ impl BlockedExport {
             runtime.list_operations().operations[0]
                 .children
                 .iter()
-                .all(|child| child.status == ChildJobStatus::Running)
+                .all(|child| kind(child) == "running")
         })
         .await;
         Self {

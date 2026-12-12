@@ -29,34 +29,176 @@ impl std::fmt::Display for OperationId {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub enum WorkOperationStatus {
+#[serde(tag = "phase", rename_all = "camelCase")]
+pub enum OperationState {
     Accepted,
+    #[serde(rename_all = "camelCase")]
+    Active {
+        status: ActiveStatus,
+        #[specta(type = Option<specta_typescript::Number>)]
+        started_at_ms: Option<i64>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Finished {
+        status: FinishedStatus,
+        #[specta(type = Option<specta_typescript::Number>)]
+        started_at_ms: Option<i64>,
+        #[specta(type = specta_typescript::Number)]
+        finished_at_ms: i64,
+        cancel_requested: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ActiveStatus {
     Running,
     Cancelling,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum FinishedStatus {
     Completed,
     Cancelled,
     Failed,
     Mixed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub enum OperationPhase {
-    Accepted,
-    Active,
-    Finished,
+impl OperationState {
+    pub fn is_finished(&self) -> bool {
+        matches!(self, Self::Finished { .. })
+    }
+
+    pub fn cancel_requested(&self) -> bool {
+        match self {
+            Self::Accepted
+            | Self::Active {
+                status: ActiveStatus::Running,
+                ..
+            } => false,
+            Self::Active {
+                status: ActiveStatus::Cancelling,
+                ..
+            } => true,
+            Self::Finished {
+                cancel_requested, ..
+            } => *cancel_requested,
+        }
+    }
+
+    pub fn started_at_ms(&self) -> Option<i64> {
+        match self {
+            Self::Accepted => None,
+            Self::Active { started_at_ms, .. } | Self::Finished { started_at_ms, .. } => {
+                *started_at_ms
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TitleCancel {
+    Unavailable,
+    Offered,
+    Requested,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChildEnd {
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub started_at_ms: Option<i64>,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub finished_at_ms: Option<i64>,
+    pub cancel_requested: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ChildJobStatus {
-    Queued { position: u32, of: u32 },
-    Running,
-    Completed,
-    Skipped,
-    Cancelled,
-    Failed,
+    Queued {
+        position: u32,
+        of: u32,
+        cancel: TitleCancel,
+    },
+    #[serde(rename_all = "camelCase")]
+    Running {
+        #[specta(type = specta_typescript::Number)]
+        started_at_ms: i64,
+        cancel: TitleCancel,
+    },
+    #[serde(rename_all = "camelCase")]
+    Completed {
+        #[serde(flatten)]
+        end: ChildEnd,
+        output_path: Option<String>,
+    },
+    Skipped(ChildEnd),
+    Cancelled(ChildEnd),
+    Failed(ChildEnd),
+}
+
+impl ChildJobStatus {
+    pub fn end(&self) -> Option<&ChildEnd> {
+        match self {
+            Self::Queued { .. } | Self::Running { .. } => None,
+            Self::Completed { end, .. }
+            | Self::Skipped(end)
+            | Self::Cancelled(end)
+            | Self::Failed(end) => Some(end),
+        }
+    }
+
+    pub fn cancel_requested(&self) -> bool {
+        match self {
+            Self::Queued { cancel, .. } | Self::Running { cancel, .. } => {
+                *cancel == TitleCancel::Requested
+            }
+            Self::Completed { end, .. }
+            | Self::Skipped(end)
+            | Self::Cancelled(end)
+            | Self::Failed(end) => end.cancel_requested,
+        }
+    }
+
+    pub fn output_path(&self) -> Option<&str> {
+        match self {
+            Self::Completed { output_path, .. } => output_path.as_deref(),
+            Self::Queued { .. }
+            | Self::Running { .. }
+            | Self::Skipped(_)
+            | Self::Cancelled(_)
+            | Self::Failed(_) => None,
+        }
+    }
+
+    pub(super) fn ending(
+        &self,
+        finished_now: Option<i64>,
+        cancel_requested: Option<bool>,
+    ) -> ChildEnd {
+        ChildEnd {
+            started_at_ms: self.started_at_ms(),
+            finished_at_ms: self
+                .end()
+                .and_then(|end| end.finished_at_ms)
+                .or(finished_now),
+            cancel_requested: cancel_requested.unwrap_or_else(|| self.cancel_requested()),
+        }
+    }
+
+    pub fn started_at_ms(&self) -> Option<i64> {
+        match self {
+            Self::Queued { .. } => None,
+            Self::Running { started_at_ms, .. } => Some(*started_at_ms),
+            Self::Completed { end, .. }
+            | Self::Skipped(end)
+            | Self::Cancelled(end)
+            | Self::Failed(end) => end.started_at_ms,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -100,10 +242,6 @@ pub struct ChildJobSnapshot {
     pub operation_id: OperationId,
     pub label: String,
     pub status: ChildJobStatus,
-    #[specta(type = Option<specta_typescript::Number>)]
-    pub started_at_ms: Option<i64>,
-    #[specta(type = Option<specta_typescript::Number>)]
-    pub finished_at_ms: Option<i64>,
     pub progress: ProgressSnapshot,
     pub source_path: Option<String>,
     #[specta(type = Option<specta_typescript::Number>)]
@@ -112,10 +250,7 @@ pub struct ChildJobSnapshot {
     #[serde(skip)]
     pub source_input_ids: Vec<String>,
     pub job_id: Option<String>,
-    pub cancellable: bool,
-    pub cancel_requested: bool,
     pub message: Option<String>,
-    pub output_path: Option<String>,
     pub supplemental_warning: Option<String>,
     pub warnings: Vec<String>,
     pub output_update: Option<abb_media_pipeline::processing::OutputUpdate>,
@@ -151,30 +286,14 @@ pub struct OperationSnapshot {
     #[specta(type = specta_typescript::Number)]
     pub revision: u64,
     pub kind: OperationKind,
-    pub status: WorkOperationStatus,
-    pub phase: OperationPhase,
+    #[serde(flatten)]
+    pub state: OperationState,
     pub title: String,
-    #[specta(type = Option<specta_typescript::Number>)]
-    pub started_at_ms: Option<i64>,
-    #[specta(type = Option<specta_typescript::Number>)]
-    pub finished_at_ms: Option<i64>,
     pub cancellable: bool,
-    pub cancel_requested: bool,
     pub progress: ProgressSnapshot,
     pub children: Vec<ChildJobSnapshot>,
     pub counts: ChildCounts,
     pub log_tail: Vec<OperationLogEntry>,
-}
-
-impl OperationSnapshot {
-    pub(crate) fn set_status(&mut self, status: WorkOperationStatus) {
-        self.status = status;
-        self.phase = super::terminal::phase_of(status);
-    }
-
-    pub(crate) fn is_finished(&self) -> bool {
-        self.phase == OperationPhase::Finished
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]

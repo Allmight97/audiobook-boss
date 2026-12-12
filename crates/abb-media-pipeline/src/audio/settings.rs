@@ -31,7 +31,9 @@ pub(crate) fn encoder_sample_rates(encoder: EncoderType, profile: FaacProfile) -
     match encoder {
         EncoderType::Opus => &[8000, 12000, 16000, 24000, 48000],
         EncoderType::Faac if profile == FaacProfile::HeAacV1 => FAAC_SAMPLE_RATES,
-        _ => SUPPORTED_SAMPLE_RATES,
+        EncoderType::Auto | EncoderType::AacAt | EncoderType::NativeAac | EncoderType::Faac => {
+            SUPPORTED_SAMPLE_RATES
+        }
     }
 }
 

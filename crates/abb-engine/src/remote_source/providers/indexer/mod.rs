@@ -118,9 +118,9 @@ impl IndexerProvider {
             .await;
         let outcome = match &result {
             Ok(outcome) => match outcome.delivery {
-                prowlarr::GrabDelivery::Sent => "handoff_confirmed",
-                prowlarr::GrabDelivery::Unconfirmed => "unconfirmed",
-                prowlarr::GrabDelivery::Failed => "rejected",
+                crate::remote_source::types::GrabDelivery::Sent => "handoff_confirmed",
+                crate::remote_source::types::GrabDelivery::Unconfirmed => "unconfirmed",
+                crate::remote_source::types::GrabDelivery::Failed => "rejected",
             },
             Err(_) => "failed",
         };
@@ -150,7 +150,6 @@ impl IndexerProvider {
 
 fn map_search_outcome(outcome: ProwlarrSearchOutcome) -> RemoteReleaseSearchResponse {
     RemoteReleaseSearchResponse {
-        provider_id: ProviderId::Indexer,
         releases: outcome.releases,
         diagnostics: outcome.diagnostics,
     }
@@ -158,20 +157,13 @@ fn map_search_outcome(outcome: ProwlarrSearchOutcome) -> RemoteReleaseSearchResp
 
 fn map_grab_outcome(outcome: prowlarr::ProwlarrGrabOutcome) -> RemoteReleaseGrabResponse {
     RemoteReleaseGrabResponse {
-        provider_id: ProviderId::Indexer,
-        accepted: outcome.delivery == prowlarr::GrabDelivery::Sent,
-        unconfirmed: outcome.delivery == prowlarr::GrabDelivery::Unconfirmed,
+        delivery: outcome.delivery,
         message: outcome.message,
         diagnostics: outcome.diagnostics,
     }
 }
 
 fn validate_grab_release(release: &RemoteRelease) -> Result<()> {
-    if release.provider_id != ProviderId::Indexer {
-        return Err(AppError::InvalidInput(
-            "Grab requests must target Indexer releases.".to_string(),
-        ));
-    }
     if release.guid.trim().is_empty() {
         return Err(AppError::InvalidInput(
             "Select a release before grabbing.".to_string(),

@@ -1,28 +1,9 @@
-import { tauriClient } from '../client';
-
-interface MetadataOpenFileOptions {
-	readonly title?: string;
-	readonly filters?: ReadonlyArray<{
-		readonly name: string;
-		readonly extensions: ReadonlyArray<string>;
-	}>;
-}
+import { tauriClient, type DialogOptions } from '../client';
 
 export interface MetadataCapability {
-	openFile: (options?: MetadataOpenFileOptions) => Promise<string | null>;
+	openFile: (options?: DialogOptions) => Promise<string | null>;
 }
 
 export const liveMetadataCapability: MetadataCapability = {
-	openFile: (options) =>
-		tauriClient.openFile(
-			options
-				? {
-						title: options.title,
-						filters: options.filters?.map((filter) => ({
-							name: filter.name,
-							extensions: [...filter.extensions],
-						})),
-					}
-				: undefined,
-		),
+	openFile: (options) => tauriClient.openFile(options),
 };

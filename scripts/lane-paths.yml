@@ -57,7 +57,6 @@ apple:
   - crates/abb-media-core/**
   - crates/abb-metadata-core/**
   - crates/abb-output-artifact-core/**
-  - crates/abb-processing-core/**
   - crates/abb-test-fixtures/**
 host:
   - *shared
@@ -78,6 +77,8 @@ supply-chain:
   - .github/workflows/ci.yml
 tooling:
   - crates/**
+  - Cargo.toml
+  - rust-toolchain.toml
   - index.html
   - package.json
   - Cargo.lock
@@ -105,13 +106,10 @@ tooling:
   - .githooks/**
   - .claude/**
   - .cursor/**
-  - docs/**
-  - "**/AGENTS.md"
-  - CLAUDE.md
-  - README.md
-  - REVIEW.md
+  - "**/*.md"
+  - "!CHANGELOG.md"
+  - "!site/**"
   - vendor/ffmpeg-sys-next-*/build.rs
-  - vendor/ffmpeg-sys-next-*/ABB-PROVENANCE.md
 no-lane:
   CHANGELOG.md: release history, written by hand
   LICENSE: legal text

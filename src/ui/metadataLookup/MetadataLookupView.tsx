@@ -2,10 +2,16 @@ import { createSignal, For } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
 import { useAppRuntime } from '../../app/runtime';
-import { Button, CoverImage, CoverThumb, Dialog } from '../foundation';
+import { Button, CoverImage, CoverThumb, Dialog, Select } from '../foundation';
 import { coverSrc } from '../../lib/tauri/coverSrc';
 import type { OnlineMetadataResult } from '../../lib/generated/tauri';
 import './metadataLookup.css';
+
+const LOOKUP_SOURCES = [
+	{ value: 'auto', label: 'Auto (All Sources)' },
+	{ value: 'audnexus', label: 'Audnexus' },
+	{ value: 'openlibrary', label: 'OpenLibrary' },
+] as const;
 
 function formatPublicationDate(value: string | null): string {
 	return value || '—';
@@ -131,37 +137,31 @@ export function MetadataLookupView(): JSX.Element {
 					</div>
 					<div class="app-modal-field">
 						<label for="metadata-lookup-source">Source</label>
-						<select
+						<Select
 							id="metadata-lookup-source"
 							data-testid="metadata-lookup-source"
 							value={view().source}
-							onChange={(event) => {
-								const next = event.currentTarget.value;
-								if (next === 'auto' || next === 'audnexus' || next === 'openlibrary') {
-									setSource(next);
-								}
-							}}
-						>
-							<option value="auto">Auto (All Sources)</option>
-							<option value="audnexus">Audnexus</option>
-							<option value="openlibrary">OpenLibrary</option>
-						</select>
+							options={LOOKUP_SOURCES}
+							onChoose={setSource}
+						/>
 					</div>
 					<div class="app-modal-field">
 						<label for="metadata-lookup-apply-mode">Apply</label>
-						<select
+						<Select
 							id="metadata-lookup-apply-mode"
 							data-testid="metadata-lookup-apply-mode"
 							value={view().applyMode}
-							onChange={(event) =>
-								setApplyMode(event.currentTarget.value === 'queue' ? 'queue' : 'current')
-							}
-						>
-							<option value="current">
-								{view().isQueueMode ? 'Apply to current file' : 'Apply to file'}
-							</option>
-							{view().isQueueMode && <option value="queue">Apply & next in queue</option>}
-						</select>
+							options={[
+								{
+									value: 'current' as const,
+									label: view().isQueueMode ? 'Apply to current file' : 'Apply to file',
+								},
+								...(view().isQueueMode
+									? [{ value: 'queue' as const, label: 'Apply & next in queue' }]
+									: []),
+							]}
+							onChoose={setApplyMode}
+						/>
 					</div>
 					<div class="app-modal-field app-modal-field-toggle">
 						<label class="checkbox-label tight">

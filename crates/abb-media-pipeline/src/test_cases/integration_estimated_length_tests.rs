@@ -167,14 +167,13 @@ fn a_joined_mp3_imports_with_its_chapters_and_saves_its_tags() {
     bytes.extend(fs::read(&second).expect("read second part"));
     fs::write(&joined, bytes).expect("join parts");
     let imported = get_file_list_info(&[&joined], AacDecoder::Auto).expect("probe joined MP3");
-    let file = &imported.files[0];
-    assert!(file.is_ready(), "{:?}", file.error);
+    let file = crate::test_cases::support::audio::probed(&imported.files[0]);
     let joined_input = crate::metadata::open_input(&joined).expect("open joined MP3");
     assert!(
         joined_input.duration_is_estimated(),
         "fixture premise: FFmpeg can only estimate the joined length"
     );
-    let measured = file.duration.expect("joined length");
+    let measured = file.duration;
     let decoded = decoded_ms(&joined) as f64 / 1000.0;
     assert!(
         (measured - decoded).abs() <= 0.002,
@@ -182,8 +181,6 @@ fn a_joined_mp3_imports_with_its_chapters_and_saves_its_tags() {
     );
     let accepted: Vec<_> = file
         .chapter_plan
-        .as_ref()
-        .expect("accepted chapter plan")
         .chapters
         .iter()
         .map(|chapter| (chapter.title.clone(), chapter.start_ms, chapter.end_ms))

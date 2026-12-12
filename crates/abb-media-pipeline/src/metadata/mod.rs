@@ -158,7 +158,6 @@ pub(crate) fn remux_preserved_audio_container(
     let source = extract_passthrough_metadata(&[PassthroughSource {
         path: path.into(),
         duration: None,
-        is_valid: true,
         chapters: None,
     }]);
     let same_container = container::classify(path)? == target;

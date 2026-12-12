@@ -2,7 +2,13 @@ import type { JSX } from '@solidjs/web';
 
 import { CUSTOM_TEMPLATE_PLACEHOLDER } from '../../app/outputPlan';
 import { useAppRuntime } from '../../app/runtime';
+import { Select } from '../foundation';
 import './outputView.css';
+
+const NAMING_PRESETS = [
+	{ value: 'absDefault', label: 'ABS Default' },
+	{ value: 'customTemplate', label: 'Custom Template' },
+] as const;
 
 export function OutputView(): JSX.Element {
 	const output = useAppRuntime().output;
@@ -40,18 +46,13 @@ export function OutputView(): JSX.Element {
 						<label for="output-naming-preset" class="output-option-label">
 							Naming preset
 						</label>
-						<select
+						<Select
 							id="output-naming-preset"
 							class="output-preset-select"
 							value={view().namingPreset}
-							onChange={(event) => {
-								const value = event.currentTarget.value;
-								if (value === 'absDefault' || value === 'customTemplate') selectPreset(value);
-							}}
-						>
-							<option value="absDefault">ABS Default</option>
-							<option value="customTemplate">Custom Template</option>
-						</select>
+							options={NAMING_PRESETS}
+							onChoose={selectPreset}
+						/>
 						<div class="group">
 							<div class="info-icon">i</div>
 							<div class="info-popover">

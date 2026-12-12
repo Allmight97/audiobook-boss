@@ -3,8 +3,13 @@ import type { JSX } from '@solidjs/web';
 
 import { METADATA_FIELD_DEFINITIONS } from '../../app/metadataSession';
 import { useAppRuntime } from '../../app/runtime';
-import { Button } from '../foundation';
+import { Button, Select } from '../foundation';
 import './metadataForm.css';
+
+const FIELD_ACTIONS = [
+	{ value: 'keep', label: 'Keep' },
+	{ value: 'blank', label: 'Blank' },
+] as const;
 
 const FIELD_SPAN_CLASS = {
 	1: 'metadata-span-1',
@@ -34,21 +39,14 @@ export function MetadataFormView(): JSX.Element {
 								<div class="meta-field-header">
 									<label for={field.inputId}>{field.label}</label>
 									{form().mode === 'multi' && (
-										<select
+										<Select
 											id={field.actionId}
 											class="meta-apply-select"
 											data-testid={field.actionId}
 											value={fieldState().action}
-											onChange={(event) =>
-												setFieldAction({
-													field: field.field,
-													action: event.currentTarget.value === 'blank' ? 'blank' : 'keep',
-												})
-											}
-										>
-											<option value="keep">Keep</option>
-											<option value="blank">Blank</option>
-										</select>
+											options={FIELD_ACTIONS}
+											onChoose={(action) => setFieldAction({ field: field.field, action })}
+										/>
 									)}
 								</div>
 								{field.kind === 'textarea' ? (

@@ -13,7 +13,7 @@ use abb_engine::session::{
     SessionUpdate, SubmissionStatus,
 };
 use abb_engine::work_runtime::{
-    ChildJobStatus, OperationId, OperationPhase, OperationSnapshot, WorkOperationsUpdate,
+    ChildJobStatus, OperationId, OperationSnapshot, OperationState, WorkOperationsUpdate,
 };
 use abb_engine::{Engine, EngineConfig, EngineEvent, EventSink};
 
@@ -262,7 +262,7 @@ impl EventSink for PrintProgress {
             return;
         };
         for child in &operation.children {
-            let line = format!("{:?} {:?}", child.status, child.progress.stage);
+            let line = format!("{} {:?}", child_word(&child.status), child.progress.stage);
             if seen.get(&child.child_job_id) != Some(&line) {
                 eprintln!("  {}: {line}", child.label);
                 seen.insert(child.child_job_id.clone(), line);
@@ -279,6 +279,10 @@ async fn shut_down(engine: &Engine) {
 
 async fn send(engine: &Engine, intent: SessionIntent) -> Result<(), String> {
     let description = format!("{intent:?}");
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "the dev tool reports any other outcome as unexpected"
+    )]
     match engine.session_dispatch(intent).await.outcome {
         SessionOutcome::Applied => Ok(()),
         outcome => Err(format!("{description} was not applied: {outcome:?}")),
@@ -289,10 +293,14 @@ fn print_session(session: &SessionUpdate) {
     let Some(titles) = &session.titles else {
         return;
     };
-    println!("Titles: {}", titles.files.len());
-    for file in &titles.files {
-        let state = if file.is_ready() { "" } else { "  [invalid]" };
-        println!("  {}{state}", file.path.display());
+    println!("Titles: {}", titles.titles.len());
+    for title in &titles.titles {
+        let state = if title.anchor.is_ready() {
+            ""
+        } else {
+            "  [invalid]"
+        };
+        println!("  {}{state}", title.anchor.path.display());
     }
     if let Some(notice) = &titles.notice {
         println!("Import notice: {notice:?}");
@@ -337,7 +345,13 @@ async fn plan(engine: &Engine, options: &Options) -> Result<(), String> {
     let title_ids: Vec<String> = engine
         .session_snapshot()
         .titles
-        .map(|titles| titles.files.into_iter().map(|file| file.input_id).collect())
+        .map(|titles| {
+            titles
+                .titles
+                .into_iter()
+                .map(|title| title.anchor.input_id)
+                .collect()
+        })
         .unwrap_or_default();
     for edit in &options.audio {
         send(
@@ -423,7 +437,7 @@ async fn await_finished(
         let known = feed.borrow_and_update().get(operation_id).cloned();
         if let Some(operation) = known {
             each(&operation)?;
-            if operation.phase == OperationPhase::Finished {
+            if operation.state.is_finished() {
                 return Ok(operation);
             }
         }
@@ -451,7 +465,7 @@ async fn follow(
             .ok_or_else(|| format!("there is no title {}", index + 1))?;
         if matches!(
             child.status,
-            ChildJobStatus::Queued { .. } | ChildJobStatus::Running
+            ChildJobStatus::Queued { .. } | ChildJobStatus::Running { .. }
         ) {
             engine
                 .cancel_work_operation(operation_id.clone(), Some(child.child_job_id.clone()))
@@ -465,17 +479,17 @@ async fn follow(
 }
 
 async fn print_export(engine: &Engine, operation: &OperationSnapshot) {
-    println!("Export: {:?}", operation.status);
+    println!("Export: {}", state_word(operation.state));
     for child in &operation.children {
-        println!("  {}: {:?}", child.label, child.status);
+        println!("  {}: {}", child.label, child_word(&child.status));
         for warning in child.supplemental_warning.iter().chain(&child.warnings) {
             println!("    warning: {warning}");
         }
-        let Some(path) = &child.output_path else {
+        let Some(path) = child.status.output_path() else {
             continue;
         };
         println!("    {path}");
-        match engine.read_audio_metadata(path.clone()).await {
+        match engine.read_audio_metadata(path.to_string()).await {
             Ok(tags) => {
                 for (name, value) in [
                     ("title", tags.title),
@@ -499,16 +513,33 @@ fn export_verdict(
     cancel_title: Option<usize>,
 ) -> Result<(), String> {
     if operation.children.iter().enumerate().all(|(index, child)| {
-        let expected = if cancel_title == Some(index + 1) {
-            ChildJobStatus::Cancelled
-        } else {
-            ChildJobStatus::Completed
-        };
-        child.status == expected
+        matches!(
+            (cancel_title == Some(index + 1), &child.status),
+            (true, ChildJobStatus::Cancelled(_)) | (false, ChildJobStatus::Completed { .. })
+        )
     }) {
         Ok(())
     } else {
-        Err(format!("the export ended {:?}", operation.status))
+        Err(format!("the export ended {}", state_word(operation.state)))
+    }
+}
+
+fn state_word(state: OperationState) -> String {
+    match state {
+        OperationState::Accepted => "Accepted".to_string(),
+        OperationState::Active { status, .. } => format!("{status:?}"),
+        OperationState::Finished { status, .. } => format!("{status:?}"),
+    }
+}
+
+fn child_word(status: &ChildJobStatus) -> String {
+    match status {
+        ChildJobStatus::Queued { position, of, .. } => format!("Queued {position}/{of}"),
+        ChildJobStatus::Running { .. } => "Running".to_string(),
+        ChildJobStatus::Completed { .. } => "Completed".to_string(),
+        ChildJobStatus::Skipped(_) => "Skipped".to_string(),
+        ChildJobStatus::Cancelled(_) => "Cancelled".to_string(),
+        ChildJobStatus::Failed(_) => "Failed".to_string(),
     }
 }
 
@@ -517,6 +548,10 @@ async fn produce(
     feed: &mut OperationFeed,
     options: &Options,
 ) -> Result<(), AbbDevStatus> {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "the dev tool reports any other outcome as unexpected"
+    )]
     match submit(engine, options).await? {
         SubmissionStatus::Submitted {
             operation_id,
@@ -542,6 +577,10 @@ async fn produce(
                 let output = entry.output_path.clone().unwrap_or_default();
                 println!("Preview {}: {:?} {output}", entry.input_index, entry.status);
             }
+            #[expect(
+                clippy::wildcard_enum_match_arm,
+                reason = "the dev tool reports any other terminal class as unexpected"
+            )]
             match result.terminal_class {
                 abb_engine::processing::RunTerminalClass::Success => Ok(()),
                 other => Err(format!("the preview ended {other:?}").into()),
@@ -675,7 +714,7 @@ fn nothing_imported(session: &SessionUpdate) -> bool {
     session
         .titles
         .as_ref()
-        .is_none_or(|titles| titles.files.is_empty())
+        .is_none_or(|titles| titles.titles.is_empty())
 }
 
 enum AbbDevStatus {

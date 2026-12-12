@@ -6,10 +6,43 @@ import {
 	ALLOWLIST,
 	commentFindings,
 	DOCTESTED_CRATES,
+	decisions,
+	type Decision,
 	isPolicyFile,
-	keptComments,
-	stripComments,
 } from './comment-policy';
+
+function keptComments(file: string, source: string): Array<{ line: number; id: string }> {
+	return decisions(file, source)
+		.filter((decision) => decision.keep && decision.id)
+		.map((decision) => ({ line: decision.line, id: decision.id as string }));
+}
+
+function lineIsOnlyComment(source: string, decision: Decision): boolean {
+	const lineStart = source.lastIndexOf('\n', decision.start - 1) + 1;
+	const lineEnd = source.indexOf('\n', decision.end);
+	const end = lineEnd < 0 ? source.length : lineEnd;
+	const rest = (source.slice(lineStart, decision.start) + source.slice(decision.end, end)).trim();
+	return rest === '';
+}
+
+function stripComments(file: string, source: string): string {
+	const drops = decisions(file, source)
+		.filter((decision) => !decision.keep)
+		.toSorted((left, right) => right.start - left.start);
+	let next = source;
+	for (const decision of drops) {
+		let start = decision.start;
+		let end = decision.end;
+		if (lineIsOnlyComment(next, decision)) {
+			start = next.lastIndexOf('\n', decision.start - 1) + 1;
+			if (next[end] === '\n') end += 1;
+		} else if (next[start - 1] === ' ') {
+			start -= 1;
+		}
+		next = next.slice(0, start) + next.slice(end);
+	}
+	return next;
+}
 
 function messages(file: string, source: string): string[] {
 	return commentFindings(file, source).map((finding) => finding.message);

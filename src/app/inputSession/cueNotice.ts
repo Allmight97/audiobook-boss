@@ -1,4 +1,4 @@
-import type { AudioFile, CueChoice } from '../../lib/generated/tauri';
+import type { AudioFile, CueChoice, CueSource } from '../../lib/generated/tauri';
 import { acceptedChapterCount } from './display';
 
 export type CueNotice = {
@@ -14,6 +14,7 @@ const ACTION_LABELS: Record<CueChoice, string> = {
 };
 
 export function cueNotice(file: AudioFile): CueNotice | null {
+	if (file.status !== 'ready') return null;
 	const cue = file.cueSource;
 	if (!cue) return null;
 	const chapters = acceptedChapterCount(file);
@@ -27,7 +28,7 @@ export function cueNotice(file: AudioFile): CueNotice | null {
 	};
 }
 
-function cueNote(status: NonNullable<AudioFile['cueSource']>['status']): string | null {
+function cueNote(status: CueSource['status']): string | null {
 	switch (status) {
 		case 'needsConfirmation':
 			return 'This CUE uses nonstandard timestamps. Interpret the final field as hundredths of a second?';

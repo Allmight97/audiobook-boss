@@ -1,6 +1,6 @@
 use super::*;
 use crate::session::audio_choice::AudioChoice;
-use abb_media_pipeline::audio::{AudioPlanField, ChannelConfig, SampleRateConfig};
+use abb_media_pipeline::audio::{AudioPlanField, AudiobookFormat, ChannelConfig, SampleRateConfig};
 use abb_media_pipeline::processing::AudioHandling;
 
 fn title(choice: AudioChoice, plan: TitlePlan) -> TitleAudio {

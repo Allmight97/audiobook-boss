@@ -10,17 +10,14 @@ use crate::metadata::{
 };
 
 mod decoder;
-mod encode;
 mod encoder;
 mod engine;
-mod engine_orchestrator;
 mod eta;
 mod faad_decoder;
 mod finalize;
 mod frame_pipeline;
 mod he_timing;
 mod measured_length;
-mod plan;
 mod prepare;
 mod preserve;
 mod preserve_merge;
@@ -126,11 +123,16 @@ fn validate_output_target(
         crate::audio::EncoderType::Faac => {
             encoder::validate_faac_configuration(settings, rate, u32::from(channels))
         }
-        _ => crate::audio::settings_encoder::validate_native_target_bitrate(
-            settings.bitrate_kbps,
-            rate,
-            u32::from(channels),
-        ),
+        crate::audio::EncoderType::Auto
+        | crate::audio::EncoderType::AacAt
+        | crate::audio::EncoderType::NativeAac
+        | crate::audio::EncoderType::Opus => {
+            crate::audio::settings_encoder::validate_native_target_bitrate(
+                settings.bitrate_kbps,
+                rate,
+                u32::from(channels),
+            )
+        }
     }
 }
 
@@ -146,15 +148,12 @@ pub(crate) fn cleanup_abandoned_processing_workspaces(cache_dir: &std::path::Pat
 pub(crate) fn passthrough_sources_from_audio_files(files: &[AudioFile]) -> Vec<PassthroughSource> {
     files
         .iter()
-        .map(|file| PassthroughSource {
-            path: file.path.clone(),
-            duration: file.duration,
-            is_valid: file.is_ready(),
-            chapters: Some(
-                file.chapter_plan
-                    .as_ref()
-                    .map_or_else(|| file.chapters.clone(), |plan| plan.chapters.clone()),
-            ),
+        .filter_map(|file| {
+            file.probed().map(|probed| PassthroughSource {
+                path: file.path.clone(),
+                duration: Some(probed.duration),
+                chapters: Some(probed.chapter_plan.chapters.clone()),
+            })
         })
         .collect()
 }
@@ -180,6 +179,11 @@ async fn execute_preserved(request: AudioExecutionRequest) -> Result<AudioRunOut
     })?
 }
 
+pub(super) struct ResolvedEncode {
+    pub(super) settings: EncoderSettings,
+    pub(super) channels: i32,
+}
+
 #[expect(clippy::disallowed_methods, reason = "joined by execute_audio_engine")]
 pub async fn execute_audio_engine(request: AudioExecutionRequest) -> Result<AudioRunOutcome> {
     let mut settings = match request.handling {
@@ -189,6 +193,11 @@ pub async fn execute_audio_engine(request: AudioExecutionRequest) -> Result<Audi
     let requested_channels = settings.channels;
     let resolved_channels =
         resolution::resolve_output_channels(requested_channels, &request.file_info.files)?;
+    let target_channels = i32::from(resolved_channels.forced_channels().ok_or_else(|| {
+        crate::errors::MediaError::InvalidInput(
+            "Output channels must be resolved before encoding.".into(),
+        )
+    })?);
     settings.channels = resolved_channels;
     log::info!(
         "audio output channels: requested={:?} resolved={:?}",
@@ -208,8 +217,12 @@ pub async fn execute_audio_engine(request: AudioExecutionRequest) -> Result<Audi
     settings.resolve_encoder(encoder_type);
     let metadata = request.metadata;
     let cover_art_passthrough = request.cover_art_passthrough;
+    let target = ResolvedEncode {
+        settings,
+        channels: target_channels,
+    };
     tokio::task::spawn_blocking(move || {
-        process_audiobook_with_context(context, settings, files, metadata, cover_art_passthrough)
+        process_audiobook_with_context(context, target, files, metadata, cover_art_passthrough)
     })
     .await
     .map_err(|join_error| {
@@ -217,19 +230,14 @@ pub async fn execute_audio_engine(request: AudioExecutionRequest) -> Result<Audi
     })?
 }
 
-struct ProcessingWorkflow {
-    workspace: workspace::Workspace,
-    total_duration: f64,
-}
-
 fn process_audiobook_with_context(
     context: ProcessingContext,
-    settings: EncoderSettings,
+    target: ResolvedEncode,
     files: Vec<AudioFile>,
     metadata: Option<AudiobookMetadata>,
     cover_art_passthrough: CoverArtPassthroughPolicy,
 ) -> Result<AudioRunOutcome> {
-    let mut workflow = prepare::prepare(&context, &files)?;
+    let (mut workspace, total_duration) = prepare::prepare(&context, &files)?;
 
     let passthrough_sources = passthrough_sources_from_audio_files(&files);
     let mut extracted = extract_passthrough_metadata(&passthrough_sources);
@@ -245,18 +253,19 @@ fn process_audiobook_with_context(
         passthrough.chapters.clear();
     }
 
-    let merged_output = encode::encode(
+    let merged_output = engine::encode(
         &context,
-        &settings,
-        &workflow,
+        &target,
+        &workspace,
         &files,
+        total_duration,
         effective_metadata.as_ref(),
         passthrough_metadata.as_ref(),
     )?;
 
     let message = finalize::finalize(
         &context,
-        &mut workflow,
+        &mut workspace,
         merged_output,
         effective_metadata,
         passthrough_metadata.as_ref(),

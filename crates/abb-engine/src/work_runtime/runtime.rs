@@ -2,8 +2,8 @@ use super::operations::{CancelTokens, Live, Operations};
 use super::snapshot::{new_metadata_save_snapshot, new_processing_snapshot};
 use super::state::WorkRuntimeState;
 use super::types::{
-    OperationId, OperationSnapshot, SubmitProcessingOperationRequest, WorkOperationStatus,
-    WorkSubmissionAccepted,
+    ActiveStatus, FinishedStatus, OperationId, OperationSnapshot, OperationState,
+    SubmitProcessingOperationRequest, WorkSubmissionAccepted,
 };
 use crate::host::{EngineEvent, Host};
 use crate::{AppError, Result};
@@ -121,7 +121,7 @@ impl WorkRuntime {
         let operation_id = request.operation_id.clone();
         let sequence = self.inner.sequence.fetch_add(1, Ordering::SeqCst);
         let snapshot = build_processing_snapshot(&request, sequence);
-        let cancel_tokens = CancelTokens::per_title(request.payload.input_files.len());
+        let cancel_tokens = CancelTokens::per_title(request.payload.titles.len());
         let export_titles: Vec<ExportTitle> = cancel_tokens
             .titles()
             .into_iter()
@@ -389,11 +389,15 @@ impl WorkRuntime {
     ) -> Result<(OperationSnapshot, super::WorkOperationsUpdate)> {
         let (snapshot, update) = {
             let mut ops = self.operations();
-            let snapshot = ops.cancel_all(operation_id, now_ms())?;
+            let snapshot = ops.cancel_all(operation_id)?;
             let update = ops.state.publish(snapshot.clone());
             (snapshot, update)
         };
-        if snapshot.status == WorkOperationStatus::Cancelling {
+        if let OperationState::Active {
+            status: ActiveStatus::Cancelling,
+            ..
+        } = snapshot.state
+        {
             log_work_operation(WorkOperationLogEvent::CancelRequested, &snapshot);
         }
         Ok((snapshot, update))
@@ -430,7 +434,11 @@ impl WorkRuntime {
         };
         match marked {
             Ok((snapshot, update)) => {
-                if snapshot.status == WorkOperationStatus::Running {
+                if let OperationState::Active {
+                    status: ActiveStatus::Running,
+                    ..
+                } = snapshot.state
+                {
                     log_work_operation(WorkOperationLogEvent::Running, &snapshot);
                 }
                 self.emit_update(host, update);
@@ -506,13 +514,15 @@ struct ExportEnd {
 fn title_source_paths(
     payload: &abb_media_pipeline::processing::ProcessPayload,
 ) -> Vec<Vec<PathBuf>> {
-    (0..payload.input_files.len())
-        .map(|index| {
-            payload
-                .sources_for(index)
-                .into_iter()
+    payload
+        .titles
+        .iter()
+        .map(|title| {
+            title
+                .sources
+                .iter()
                 .map(|source| {
-                    let path = PathBuf::from(source.path);
+                    let path = PathBuf::from(&source.path);
                     std::fs::canonicalize(&path).unwrap_or(path)
                 })
                 .collect()
@@ -542,7 +552,7 @@ fn format_work_operation_record(
         work_operation_event_label(event),
         snapshot.operation_id,
         snapshot.kind.log_label(),
-        work_operation_status_label(snapshot.status),
+        work_operation_status_label(snapshot.state),
         snapshot.children.len(),
         counts.completed,
         counts.skipped,
@@ -560,15 +570,19 @@ fn work_operation_event_label(event: WorkOperationLogEvent) -> &'static str {
     }
 }
 
-fn work_operation_status_label(status: WorkOperationStatus) -> &'static str {
-    match status {
-        WorkOperationStatus::Accepted => "accepted",
-        WorkOperationStatus::Running => "running",
-        WorkOperationStatus::Cancelling => "cancelling",
-        WorkOperationStatus::Completed => "completed",
-        WorkOperationStatus::Cancelled => "cancelled",
-        WorkOperationStatus::Failed => "failed",
-        WorkOperationStatus::Mixed => "mixed",
+fn work_operation_status_label(state: OperationState) -> &'static str {
+    match state {
+        OperationState::Accepted => "accepted",
+        OperationState::Active { status, .. } => match status {
+            ActiveStatus::Running => "running",
+            ActiveStatus::Cancelling => "cancelling",
+        },
+        OperationState::Finished { status, .. } => match status {
+            FinishedStatus::Completed => "completed",
+            FinishedStatus::Cancelled => "cancelled",
+            FinishedStatus::Failed => "failed",
+            FinishedStatus::Mixed => "mixed",
+        },
     }
 }
 
@@ -589,26 +603,12 @@ fn build_processing_snapshot(
     request: &SubmitProcessingOperationRequest,
     sequence: u64,
 ) -> OperationSnapshot {
-    let title = request.title.trim().to_string();
-    let input_ids = request.payload.input_ids.as_deref();
-    let mut snapshot = new_processing_snapshot(
+    new_processing_snapshot(
         request.operation_id.clone(),
         sequence,
-        title,
-        &request.payload.input_files,
-        input_ids,
-    );
-    for child in &mut snapshot.children {
-        if let Some(index) = child.input_index {
-            child.source_input_ids = request
-                .payload
-                .sources_for(index)
-                .into_iter()
-                .filter_map(|source| source.input_id)
-                .collect();
-        }
-    }
-    snapshot
+        request.title.trim().to_string(),
+        &request.payload.titles,
+    )
 }
 
 fn terminalize_aborted_run(
@@ -618,7 +618,15 @@ fn terminalize_aborted_run(
 ) -> Result<OperationSnapshot> {
     match error {
         AppError::Cancellation(message) => state.cancel(operation_id, message.clone(), now_ms()),
-        error => state.fail(operation_id, error.to_string(), now_ms()),
+        error @ (AppError::Media(_)
+        | AppError::FileValidation(_)
+        | AppError::InvalidInput(_)
+        | AppError::StaleIntent(_)
+        | AppError::Io(_)
+        | AppError::SecureStorage(_)
+        | AppError::General(_)
+        | AppError::Closing
+        | AppError::AlreadyRunning(_)) => state.fail(operation_id, error.to_string(), now_ms()),
     }
 }
 

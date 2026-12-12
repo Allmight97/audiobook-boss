@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::errors::{sanitize_path_for_display, MediaError, Result};
+use crate::errors::{MediaError, Result};
 use crate::execution::{ProcessingContext, PublishedOutput};
 use crate::metadata::AudiobookMetadata;
 use crate::output_artifact::{
@@ -8,7 +8,6 @@ use crate::output_artifact::{
 };
 
 use super::workspace::Workspace;
-use super::ProcessingWorkflow;
 
 fn ensure_not_cancelled_before_commit(context: &ProcessingContext) -> Result<()> {
     if context.is_cancelled() {
@@ -69,10 +68,6 @@ pub(super) fn complete_staged_output(
         crate::diagnostics::artifact_id(&outcome.path),
         crate::diagnostics::file_state(&outcome.path)
     );
-    log::info!(
-        "✓ File moved successfully to: {}",
-        sanitize_path_for_display(&outcome.path)
-    );
     let success = finalized_output_success(
         context.output.output_kind(),
         &outcome.path,
@@ -80,13 +75,12 @@ pub(super) fn complete_staged_output(
         outcome.cleanup_warning.as_deref(),
     );
     context.new_emitter().emit_complete(success.ui_message);
-    log::info!("🎉 {}", success.result_message);
     Ok(success.result_message)
 }
 
 pub(super) fn finalize(
     context: &ProcessingContext,
-    workflow: &mut ProcessingWorkflow,
+    workspace: &mut Workspace,
     merged_output: PathBuf,
     metadata: Option<AudiobookMetadata>,
     passthrough: Option<&crate::metadata::PassthroughMetadata>,
@@ -100,7 +94,7 @@ pub(super) fn finalize(
     if rewrote {
         ui.emit_finalizing("Finalizing...");
     }
-    complete_staged_output(context, merged_output, &mut workflow.workspace)
+    complete_staged_output(context, merged_output, workspace)
 }
 
 #[cfg(test)]

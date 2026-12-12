@@ -1,31 +1,22 @@
 import { screen, waitFor } from '@solidjs/testing-library';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { MetadataField } from '../../lib/generated/tauri';
-import { audioFile, createFakeEngine, type FakeEngine } from '../../test/fixtures/fakeEngine';
+import type { MetadataStatus } from '../../lib/generated/tauri';
+import { createFakeEngine, type FakeEngine } from '../../test/fixtures/fakeEngine';
 import { renderApp } from '../../test/fixtures/renderApp';
 
-const pickAlpha = { openFiles: vi.fn(async () => ['/books/alpha.m4b']) };
+const pickAlpha = { openFiles: vi.fn(async () => ['/fixture/media/alpha.wav']) };
 
 function engineWithTaggedBooks({ cover = true } = {}): FakeEngine {
 	const engine = createFakeEngine();
-	const form: Partial<Record<MetadataField, string>> = {};
-	engine.analyze = (paths) =>
-		paths.map((path) => audioFile(path, { status: 'ready', label: 'Alpha' }));
 	engine.respond = (intent) => {
-		if (intent.kind === 'setField') {
-			form[intent.field] = intent.value;
-			engine.seedForm(form);
-		}
 		if (intent.kind !== 'import') return undefined;
-		engine.loadTitles(engine.analyze(intent.paths), [0]);
-		form.title = 'Alpha';
-		engine.seedForm(form);
+		const outcome = engine.restore('duplicates', 1);
 		if (cover)
 			engine.change((state) => {
 				state.metadata.cover.image = 'session/1/';
 			});
-		return { kind: 'applied' };
+		return outcome;
 	};
 	return engine;
 }
@@ -55,10 +46,11 @@ describe('metadata workbench shell', () => {
 		title.focus();
 		await userEvent.clear(title);
 		await userEvent.type(title, 'Edited');
-		const baseRespond = engine.respond;
 		engine.respond = (intent) => {
-			if (intent.kind !== 'save') return baseRespond?.(intent);
-			engine.status({
+			if (intent.kind === 'setField' && intent.value === 'Edited')
+				return engine.restore('retitle', 2);
+			if (intent.kind !== 'save') return undefined;
+			const saved: MetadataStatus = {
 				kind: 'saveComplete',
 				succeeded: 1,
 				failed: 0,
@@ -66,6 +58,9 @@ describe('metadata workbench shell', () => {
 				waiting: 0,
 				held: 0,
 				outputs: { updated: 0, elsewhere: 0, restartOffered: 0, failed: 0 },
+			};
+			engine.change((state) => {
+				state.metadata.status = saved;
 			});
 			return { kind: 'applied' };
 		};
@@ -73,7 +68,7 @@ describe('metadata workbench shell', () => {
 		await waitFor(() => expect(lastIntents(engine, 2)[1]).toEqual({ kind: 'save' }));
 		expect(lastIntents(engine, 2)[0]).toEqual({
 			kind: 'setField',
-			binding: 0,
+			binding: 1,
 			field: 'title',
 			value: 'Edited',
 		});
@@ -99,9 +94,9 @@ describe('metadata workbench shell', () => {
 
 		await waitFor(() =>
 			expect(lastIntents(engine, 3)).toEqual([
-				{ kind: 'setField', binding: 0, field: 'date', value: '2' },
-				{ kind: 'setField', binding: 0, field: 'description', value: 'D' },
-				{ kind: 'setFieldAction', binding: 0, field: 'seriesPart', action: 'blank' },
+				{ kind: 'setField', binding: 1, field: 'date', value: '20012' },
+				{ kind: 'setField', binding: 1, field: 'description', value: 'D' },
+				{ kind: 'setFieldAction', binding: 1, field: 'seriesPart', action: 'blank' },
 			]),
 		);
 	});
@@ -116,7 +111,7 @@ describe('metadata workbench shell', () => {
 		window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true }));
 		await waitFor(() =>
 			expect(lastIntents(engine, 2)).toEqual([
-				{ kind: 'setField', binding: 0, field: 'title', value: 'Alpha Two' },
+				{ kind: 'setField', binding: 1, field: 'title', value: 'Alpha Two' },
 				{ kind: 'save' },
 			]),
 		);

@@ -20,7 +20,6 @@ fn parse_library_titles_extracts_pdf_availability_without_raw_payload_leak() {
 
     assert_eq!(titles.len(), 1);
     let title = &titles[0];
-    assert_eq!(title.provider_id, ProviderId::Audible);
     assert_eq!(title.title_id, "B000000001");
     assert_eq!(title.authors, vec!["Author One"]);
     assert_eq!(title.narrators, vec!["Narrator One"]);

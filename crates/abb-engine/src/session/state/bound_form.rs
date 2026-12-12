@@ -83,7 +83,7 @@ impl SessionState {
     }
 
     pub(crate) fn rebind(&mut self) -> Vec<ReadTicket> {
-        if self.working_set.files().is_empty() {
+        if self.working_set.titles().is_empty() {
             self.reset_metadata();
             return Vec::new();
         }
@@ -141,8 +141,9 @@ impl SessionState {
 
     fn label_of(&self, path: &std::path::Path) -> String {
         self.working_set
-            .files()
+            .titles()
             .iter()
+            .map(crate::session::title::Title::anchor)
             .find(|file| file.path == path)
             .map_or_else(|| path.display().to_string(), |file| file.label.clone())
     }

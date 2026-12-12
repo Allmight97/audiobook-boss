@@ -24,8 +24,13 @@ pub struct AcquisitionProgress {
     pub bytes_downloaded: Option<JsSafeU64>,
     pub bytes_total: Option<JsSafeU64>,
     pub current_title_id: Option<String>,
-    pub current_item_index: Option<u32>,
-    pub total_items: Option<u32>,
+    pub position: Option<ItemPosition>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct ItemPosition {
+    pub index: u32,
+    pub total: u32,
 }
 
 pub fn acquisition_progress(
@@ -53,8 +58,7 @@ pub fn acquisition_progress(
         bytes_downloaded,
         bytes_total,
         current_title_id: None,
-        current_item_index: None,
-        total_items: None,
+        position: None,
     }
 }
 
@@ -70,8 +74,10 @@ pub fn acquisition_progress_for_current_title(
             (completed_titles as f32 * 100.0 + progress.percentage) / total_items as f32;
     }
     progress.current_title_id = Some(title_id.into());
-    progress.current_item_index = Some(item_index);
-    progress.total_items = Some(total_items);
+    progress.position = Some(ItemPosition {
+        index: item_index,
+        total: total_items,
+    });
     progress
 }
 

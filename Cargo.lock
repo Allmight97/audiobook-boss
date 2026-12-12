@@ -31,7 +31,6 @@ dependencies = [
  "abb-media-pipeline",
  "abb-metadata-core",
  "abb-output-artifact-core",
- "abb-processing-core",
  "abb-remote-source-core",
  "abb-test-fixtures",
  "aes",
@@ -92,7 +91,6 @@ dependencies = [
  "abb-media-core",
  "abb-metadata-core",
  "abb-output-artifact-core",
- "abb-processing-core",
  "abb-test-fixtures",
  "base64 0.23.1",
  "faac-sys",
@@ -131,15 +129,6 @@ dependencies = [
  "specta",
  "specta-typescript",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "abb-processing-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "specta",
- "specta-typescript",
 ]
 
 [[package]]

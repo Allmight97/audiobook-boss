@@ -33,19 +33,33 @@ pub enum SizeEstimate {
     VariesWithAudio,
 }
 
+pub(crate) fn review_cues(sources: &[AudioFile]) -> Result<(), String> {
+    FileListInfo::check_cue_chapters(sources).map_err(|error| match error {
+        abb_media_pipeline::errors::MediaError::InvalidInput(message) => message,
+        other @ (abb_media_pipeline::errors::MediaError::FileValidation(_)
+        | abb_media_pipeline::errors::MediaError::Io(_)
+        | abb_media_pipeline::errors::MediaError::Ffmpeg(_)
+        | abb_media_pipeline::errors::MediaError::TempDirectoryCreation(_)
+        | abb_media_pipeline::errors::MediaError::ResourceCleanup(_)
+        | abb_media_pipeline::errors::MediaError::General(_)
+        | abb_media_pipeline::errors::MediaError::ImageProcessing(_)
+        | abb_media_pipeline::errors::MediaError::Cancellation(_)) => other.to_string(),
+    })
+}
+
 pub(crate) fn chapter_plans_for(
     sources: &[AudioFile],
 ) -> Result<HashMap<String, ChapterPlan>, String> {
-    FileListInfo::check_cue_chapters(sources).map_err(|error| match error {
-        abb_media_pipeline::errors::MediaError::InvalidInput(message) => message,
-        other => other.to_string(),
-    })?;
+    review_cues(sources)?;
     Ok(sources
         .iter()
-        .filter(|file| file.is_ready())
         .filter_map(|file| {
-            let plan = file.chapter_plan.clone()?;
-            Some((file.path.to_string_lossy().into_owned(), plan))
+            file.probed().map(|probed| {
+                (
+                    file.path.to_string_lossy().into_owned(),
+                    probed.chapter_plan.clone(),
+                )
+            })
         })
         .collect())
 }
@@ -112,9 +126,8 @@ impl PlanStamp {
                 .iter()
                 .map(|source| {
                     source
-                        .chapter_plan
-                        .as_ref()
-                        .map(|plan| plan.source_fingerprint.clone())
+                        .probed()
+                        .map(|probed| probed.chapter_plan.source_fingerprint.clone())
                 })
                 .collect(),
         }
@@ -129,9 +142,9 @@ fn plan_read(source: &AudioFile) -> AudioFile {
     let mut read = source.clone();
     read.label.clear();
     read.artist = None;
-    read.size = None;
-    if let Some(plan) = read.chapter_plan.as_mut() {
-        plan.source_fingerprint.clear();
+    if let Some(probed) = read.probed_mut() {
+        probed.size = 0.0;
+        probed.chapter_plan.source_fingerprint.clear();
     }
     read
 }
@@ -193,22 +206,19 @@ impl Plans {
     }
 }
 
-fn sum_known(values: impl Iterator<Item = Option<f64>>) -> Option<f64> {
-    values.sum()
-}
-
-pub(crate) fn estimate_size(
+pub(crate) fn estimate_size<'a>(
     request: &TitleAudioRequest,
     plan: &TitlePlan,
-    sources: &[AudioFile],
+    sources: impl Iterator<Item = &'a AudioFile>,
     request_kbps: Option<u16>,
 ) -> Option<SizeEstimate> {
-    if sources.is_empty() || sources.iter().any(|source| !source.is_ready()) {
-        return None;
-    }
+    let sources = sources
+        .map(AudioFile::probed)
+        .collect::<Option<Vec<_>>>()
+        .filter(|sources| !sources.is_empty())?;
     let resolved = match plan {
         TitlePlan::Resolved { plan } => Some(plan),
-        _ => None,
+        TitlePlan::Pending | TitlePlan::Failed { .. } | TitlePlan::ChoiceRequired => None,
     };
     let preserve = match request.intent {
         AudioIntent::Preserve => true,
@@ -216,12 +226,12 @@ pub(crate) fn estimate_size(
         AudioIntent::Auto => resolved?.handling.preserves(),
     };
     if preserve {
-        let bytes = sum_known(sources.iter().map(|source| source.size))?;
+        let bytes: f64 = sources.iter().map(|source| source.size).sum();
         return Some(SizeEstimate::Bytes {
             bytes: bytes.round() as u64,
         });
     }
-    let duration = sum_known(sources.iter().map(|source| source.duration))?;
+    let duration: f64 = sources.iter().map(|source| source.duration).sum();
     let kbps = match resolved.map(|plan| &plan.handling) {
         Some(AudioHandling::Encode { settings }) => {
             settings.bitrate_mode.fixed_kbps(settings.bitrate_kbps)

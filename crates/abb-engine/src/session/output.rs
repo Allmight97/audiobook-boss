@@ -8,9 +8,8 @@ use crate::remote_source::PdfTitle;
 use crate::{AppError, Result};
 use abb_media_pipeline::audio::AudiobookFormat;
 use abb_media_pipeline::metadata::{AudiobookMetadata, NamingMetadata};
-use abb_media_pipeline::output_artifact::{
-    build_output_path_preview, NamingPreset, OutputNamingConfig,
-};
+use abb_media_pipeline::output_artifact::{NamingPreset, OutputNamingConfig};
+use abb_output_artifact_core::{build_output_path_preview, OutputArtifactCoreError};
 
 const NO_PDF_FOLDER: &str =
     "Choose an output folder, then save the Supplemental PDF again. Nothing was saved.";
@@ -183,12 +182,9 @@ impl OutputPlan {
                 path: path.to_string_lossy().into_owned(),
             },
             Err(
-                abb_media_pipeline::errors::MediaError::InvalidInput(message)
-                | abb_media_pipeline::errors::MediaError::FileValidation(message),
+                OutputArtifactCoreError::InvalidInput(message)
+                | OutputArtifactCoreError::FileValidation(message),
             ) => OutputPreview::Unavailable { message },
-            Err(error) => OutputPreview::Unavailable {
-                message: error.to_string(),
-            },
         }
     }
 

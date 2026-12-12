@@ -110,7 +110,6 @@ fn a_library_load_after_a_settled_job_replaces_its_line() {
     let request = refresh(&mut ui);
     assert_eq!(message(&ui), "Loading Audible library.");
     let response = Ok(RemoteLibraryResponse {
-        provider_id: ProviderId::Audible,
         titles: Vec::new(),
         diagnostics: Vec::new(),
     });
@@ -180,7 +179,6 @@ fn a_sign_in_or_account_failure_outranks_a_settled_job() {
 
 fn empty_library() -> Result<RemoteLibraryResponse, AudibleRequestError> {
     Ok(RemoteLibraryResponse {
-        provider_id: ProviderId::Audible,
         titles: Vec::new(),
         diagnostics: Vec::new(),
     })

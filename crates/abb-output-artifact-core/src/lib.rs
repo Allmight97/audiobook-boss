@@ -138,7 +138,7 @@ impl ChoiceAvailability {
     fn merge(self, other: Self) -> Self {
         match self {
             Self::Available => other,
-            refused => refused,
+            refused @ Self::Refused { .. } => refused,
         }
     }
 }

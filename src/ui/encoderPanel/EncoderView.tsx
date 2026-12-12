@@ -1,10 +1,21 @@
-import { For, Show, createMemo, createUniqueId, type Accessor } from 'solid-js';
+import { Show, createMemo, createUniqueId, type Accessor } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
-import type { EncodingField, EncodingForm, EncodingScope, PanelView } from '../../app/encoding';
+import {
+	bitrateEdit,
+	type EncodingField,
+	type EncodingForm,
+	type EncodingScope,
+	type PanelView,
+} from '../../app/encoding';
 import { useAppRuntime } from '../../app/runtime';
+import type { SampleRateConfig } from '../../lib/generated/tauri';
 import { Select } from '../foundation';
 import './encoderView.css';
+
+function sampleRateKey(rate: SampleRateConfig): string {
+	return rate === 'auto' ? 'auto' : String(rate.explicit);
+}
 
 export function EncoderView(props: { scope: EncodingScope }): JSX.Element {
 	const runtime = useAppRuntime();
@@ -27,11 +38,9 @@ function EncoderPanel(props: {
 	const view = props.view;
 	const form = () => props.form;
 	const mixed = (field: EncodingField) => view().mixedFields.includes(field);
-	const value = (field: EncodingField, current: string | number) => (mixed(field) ? '' : current);
-	const displayedFlavor = () => view().effectiveFlavor;
+	const shown = <T,>(field: EncodingField, current: T): T | null => (mixed(field) ? null : current);
 	const instanceId = createUniqueId();
 	const id = (name: string) => `${name}-${instanceId}`;
-	const choose = (field: EncodingField) => (selected: string) => form().choose(field, selected);
 
 	return (
 		<div
@@ -50,36 +59,22 @@ function EncoderPanel(props: {
 					<Select
 						id={id('audio-format')}
 						data-testid="audio-format-select"
-						value={value('format', view().format)}
-						onChoose={choose('format')}
-					>
-						<Show when={mixed('format')}>
-							<option value="" disabled>
-								Mixed
-							</option>
-						</Show>
-						<For each={view().formatOptions} keyed={(option) => option.value}>
-							{(option) => <option value={option().value}>{option().label}</option>}
-						</For>
-					</Select>
+						value={shown('format', view().format)}
+						placeholder="Mixed"
+						options={view().formatOptions}
+						onChoose={(value) => form().choose({ field: 'format', value })}
+					/>
 				</div>
 				<div class="encoder-field-row">
 					<label for={id('audio-intent')}>Audio handling</label>
 					<Select
 						id={id('audio-intent')}
 						data-testid="audio-intent-select"
-						value={value('intent', view().intent)}
-						onChoose={choose('intent')}
-					>
-						<Show when={mixed('intent')}>
-							<option value="" disabled>
-								Mixed
-							</option>
-						</Show>
-						<For each={view().intentOptions} keyed={(option) => option.value}>
-							{(option) => <option value={option().value}>{option().label}</option>}
-						</For>
-					</Select>
+						value={shown('intent', view().intent)}
+						placeholder="Mixed"
+						options={view().intentOptions}
+						onChoose={(value) => form().choose({ field: 'intent', value })}
+					/>
 				</div>
 				<Show when={mixed('format')}>
 					<p class="field-hint">Choose one output format to edit encoding settings together.</p>
@@ -94,23 +89,12 @@ function EncoderPanel(props: {
 									<Select
 										id={id('adv-encoder')}
 										data-testid="encoder-select"
-										value={value('encoder', displayedFlavor())}
+										value={shown('encoder', view().effectiveFlavor)}
+										placeholder="Mixed"
 										disabled={view().flavorDisabled}
-										onChoose={choose('encoder')}
-									>
-										<Show when={mixed('encoder')}>
-											<option value="" disabled>
-												Mixed
-											</option>
-										</Show>
-										<For each={view().flavorOptions} keyed={(option) => option.value}>
-											{(option) => (
-												<option value={option().value} disabled={option().disabled}>
-													{option().label}
-												</option>
-											)}
-										</For>
-									</Select>
+										options={view().flavorOptions}
+										onChoose={(value) => form().choose({ field: 'encoder', value })}
+									/>
 								</div>
 							</div>
 							<Show when={mixed('encoder')}>
@@ -123,19 +107,12 @@ function EncoderPanel(props: {
 										<Select
 											id={id('native-speed')}
 											data-testid="native-speed-select"
-											value={value('nativeSpeed', view().nativeSpeed)}
-											onChoose={choose('nativeSpeed')}
+											value={shown('nativeSpeed', view().nativeSpeed)}
+											placeholder="Mixed"
+											options={view().nativeSpeedOptions}
+											onChoose={(value) => form().choose({ field: 'nativeSpeed', value })}
 											aria-describedby={id('native-speed-hint')}
-										>
-											<Show when={mixed('nativeSpeed')}>
-												<option value="" disabled>
-													Mixed
-												</option>
-											</Show>
-											<For each={view().nativeSpeedOptions} keyed={(option) => option.value}>
-												{(option) => <option value={option().value}>{option().label}</option>}
-											</For>
-										</Select>
+										/>
 										<p id={id('native-speed-hint')} class="field-hint">
 											Higher values trade some quality for faster encoding.
 										</p>
@@ -164,18 +141,11 @@ function EncoderPanel(props: {
 											<Select
 												id={id('faac-profile')}
 												data-testid="faac-profile-select"
-												value={value('faacProfile', view().faacProfile)}
-												onChoose={choose('faacProfile')}
-											>
-												<Show when={mixed('faacProfile')}>
-													<option value="" disabled>
-														Mixed
-													</option>
-												</Show>
-												<For each={view().faacProfileOptions} keyed={(option) => option.value}>
-													{(option) => <option value={option().value}>{option().label}</option>}
-												</For>
-											</Select>
+												value={shown('faacProfile', view().faacProfile)}
+												placeholder="Mixed"
+												options={view().faacProfileOptions}
+												onChoose={(value) => form().choose({ field: 'faacProfile', value })}
+											/>
 										</div>
 									</div>
 									<div class="encoder-field-row">
@@ -183,18 +153,11 @@ function EncoderPanel(props: {
 										<Select
 											id={id('faac-rate-control')}
 											data-testid="faac-rate-control-select"
-											value={value('rateControl', view().rateControl)}
-											onChoose={choose('rateControl')}
-										>
-											<Show when={mixed('rateControl')}>
-												<option value="" disabled>
-													Mixed
-												</option>
-											</Show>
-											<For each={view().rateControlOptions} keyed={(option) => option.value}>
-												{(option) => <option value={option().value}>{option().label}</option>}
-											</For>
-										</Select>
+											value={shown('rateControl', view().rateControl)}
+											placeholder="Mixed"
+											options={view().rateControlOptions}
+											onChoose={(value) => form().choose({ field: 'rateControl', value })}
+										/>
 									</div>
 								</Show>
 								<Show when={!mixed('rateControl') && !mixed('faacProfile')}>
@@ -210,18 +173,11 @@ function EncoderPanel(props: {
 												id={id('output-quality')}
 												hidden={!view().showQuality}
 												data-testid="quality-select"
-												value={value('quality', view().quality)}
-												onChoose={choose('quality')}
-											>
-												<Show when={mixed('quality')}>
-													<option value="" disabled>
-														Mixed
-													</option>
-												</Show>
-												<For each={view().qualityOptions} keyed={(option) => option.value}>
-													{(option) => <option value={option().value}>{option().label}</option>}
-												</For>
-											</Select>
+												value={shown('quality', view().quality)}
+												placeholder="Mixed"
+												options={view().qualityOptions}
+												onChoose={(value) => form().choose({ field: 'quality', value })}
+											/>
 											<input
 												id={id('output-bitrate')}
 												data-testid="bitrate-input"
@@ -231,11 +187,12 @@ function EncoderPanel(props: {
 												min={view().bitrateKbpsMin}
 												max={view().bitrateKbpsMax}
 												step="1"
-												value={value('bitrate', view().bitrate)}
+												value={shown('bitrate', view().bitrate) ?? ''}
 												onChange={async (event) => {
 													const input = event.currentTarget;
-													await form().choose('bitrate', input.value);
-													input.value = String(value('bitrate', view().bitrate));
+													const edit = bitrateEdit(input.value);
+													if (edit) await form().choose(edit);
+													input.value = String(shown('bitrate', view().bitrate) ?? '');
 												}}
 											/>
 										</div>
@@ -247,22 +204,12 @@ function EncoderPanel(props: {
 										<Select
 											id={id('output-samplerate')}
 											data-testid="samplerate-select"
-											value={value('sampleRate', view().sampleRate)}
-											onChoose={choose('sampleRate')}
-										>
-											<Show when={mixed('sampleRate')}>
-												<option value="" disabled>
-													Mixed
-												</option>
-											</Show>
-											<For each={view().sampleRateOptions} keyed={(option) => option.value}>
-												{(option) => (
-													<option value={option().value} disabled={option().disabled}>
-														{option().label}
-													</option>
-												)}
-											</For>
-										</Select>
+											value={shown('sampleRate', view().sampleRate)}
+											placeholder="Mixed"
+											options={view().sampleRateOptions}
+											keyOf={sampleRateKey}
+											onChoose={(value) => form().choose({ field: 'sampleRate', value })}
+										/>
 										<Show when={view().sampleRateHint}>
 											<p
 												id={id('output-samplerate-effective')}
@@ -281,18 +228,11 @@ function EncoderPanel(props: {
 										<Select
 											id={id('output-channels')}
 											data-testid="channels-select"
-											value={value('channels', view().channels)}
-											onChoose={choose('channels')}
-										>
-											<Show when={mixed('channels')}>
-												<option value="" disabled>
-													Mixed
-												</option>
-											</Show>
-											<For each={view().channelOptions} keyed={(option) => option.value}>
-												{(option) => <option value={option().value}>{option().label}</option>}
-											</For>
-										</Select>
+											value={shown('channels', view().channels)}
+											placeholder="Mixed"
+											options={view().channelOptions}
+											onChoose={(value) => form().choose({ field: 'channels', value })}
+										/>
 										<Show when={view().channelsHint}>
 											<p
 												id={id('output-channels-effective')}

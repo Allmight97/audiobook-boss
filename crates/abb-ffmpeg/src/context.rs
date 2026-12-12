@@ -232,6 +232,10 @@ impl FormatContext {
     }
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "FFmpeg media types without an ABB medium are reported as other"
+)]
 fn medium(kind: sys::AVMediaType) -> Medium {
     match kind {
         sys::AVMediaType::AVMEDIA_TYPE_AUDIO => Medium::Audio,

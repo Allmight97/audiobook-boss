@@ -349,7 +349,15 @@ fn a_swept_grouped_title_does_not_block_the_next_start_or_preview() {
             .state
             .begin_submission(preview)
             .expect("the finished title is history");
-        assert_eq!(draft.payload.input_files, ["/books/gamma.m4b"]);
+        assert_eq!(
+            draft
+                .payload
+                .titles
+                .iter()
+                .map(|title| title.anchor.clone())
+                .collect::<Vec<_>>(),
+            ["/books/gamma.m4b"]
+        );
         assert_eq!(draft.left_out, 1);
         desk.state
             .finish_submission(&draft, SubmissionStatus::Cancelled);
@@ -385,8 +393,8 @@ fn a_cancel_after_the_preview_returned_ends_it_cancelled_and_opens_nothing() {
         .finish_submission(&draft, SubmissionStatus::PreviewFinished { result });
 
     let preview = desk.state.output_snapshot(0).preview_run.expect("preview");
-    assert!(preview.operation.cancel_requested);
-    assert!(preview.operation.is_finished());
+    assert!(preview.operation.state.cancel_requested());
+    assert!(preview.operation.state.is_finished());
     assert!(!preview.open_ready);
     assert_eq!(desk.state.preview.take_output(id.as_str()), None);
 }
@@ -401,7 +409,7 @@ struct Gate {
 fn gate(desk: &Desk) -> Gate {
     let output = desk.state.output_snapshot(0);
     Gate {
-        locked: desk.state.working_set.titles(0).order_locked,
+        locked: desk.state.working_set.snapshot(0).order_locked,
         in_progress: output.submission_in_progress,
         review_shown: output.collision_review.is_some(),
         import_waits: desk.state.list_locked(),

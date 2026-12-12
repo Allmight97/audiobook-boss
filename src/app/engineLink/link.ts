@@ -42,6 +42,7 @@ export type EngineLink = {
 	send: (intent: SessionIntent) => Promise<SessionOutcome>;
 	openPreview: (runId: string) => Promise<SessionOutcome>;
 	post: (intent: SessionIntent) => void;
+	postAndWait: (intent: SessionIntent) => Promise<void>;
 	refuse: (scope: string, error: unknown) => void;
 	readonly refusal: Accessor<string | null>;
 	dismissRefusal: () => void;
@@ -191,6 +192,13 @@ function createLink(
 		showRefusal(toUserMessage(error, { fallback: "That change couldn't be applied." }));
 	}
 
+	function postAndWait(intent: SessionIntent): Promise<void> {
+		return send(intent).then(
+			() => undefined,
+			(error: unknown) => refuse(intent.kind, error),
+		);
+	}
+
 	const link: EngineLink = {
 		titles: titles.read,
 		selection: selection.read,
@@ -212,8 +220,9 @@ function createLink(
 		openPreview: (runId) =>
 			dispatch((id, sequence) => capability.openPreviewOutput(id, sequence, runId)),
 		post(intent) {
-			send(intent).catch((error: unknown) => refuse(intent.kind, error));
+			void postAndWait(intent);
 		},
+		postAndWait,
 		refuse,
 		refusal: () => {
 			refusalRev();

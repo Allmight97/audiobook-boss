@@ -133,7 +133,14 @@ fn only_series_fields_name_mp4_freeform_atoms_in_write_order() {
         let expected: &[&str] = match field {
             TextField::Series => &["series", "SERIES"],
             TextField::SeriesPart => &["series-part", "SERIES-PART"],
-            _ => &[],
+            TextField::Title
+            | TextField::Artist
+            | TextField::Album
+            | TextField::Composer
+            | TextField::Genre
+            | TextField::Date
+            | TextField::Comment
+            | TextField::Description => &[],
         };
         assert_eq!(text_keys(field).mp4_freeform, expected, "{field:?}");
     }

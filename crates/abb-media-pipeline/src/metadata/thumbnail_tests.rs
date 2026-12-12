@@ -136,7 +136,6 @@ fn an_export_keeps_the_cover_the_app_shows() {
         let exported = extract_passthrough_metadata(&[PassthroughSource {
             path: path.clone(),
             duration: Some(0.5),
-            is_valid: true,
             chapters: None,
         }])
         .cover_art;

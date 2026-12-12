@@ -9,6 +9,7 @@ export type DialogProps = {
 	readonly labelledBy: string;
 	readonly id?: string;
 	readonly testId?: string;
+	readonly size?: 'default' | 'wide';
 	readonly restoreFocus?: boolean;
 	readonly unmountWhenClosed?: boolean;
 	readonly children: JSX.Element;
@@ -108,7 +109,7 @@ function DialogRoot(props: DialogProps): JSX.Element {
 				onClick={() => props.onClose()}
 			/>
 			<div
-				class="abb-dialog"
+				class={['abb-dialog', { 'is-wide': props.size === 'wide' }]}
 				data-state={props.open ? 'open' : 'closed'}
 				role="dialog"
 				aria-modal="true"

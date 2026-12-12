@@ -1,6 +1,13 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { analyzeDevLog, renderDevLogAnalysis, stripAnsi } from './dev-log-analysis';
+import {
+	FAILURE_EXPLANATIONS,
+	analyzeDevLog,
+	renderDevLogAnalysis,
+	stripAnsi,
+} from './dev-log-analysis';
 
 const APP_START = '[2026-07-10T15:15:21Z INFO  audiobook_boss] Starting AudioBook Boss application';
 
@@ -508,4 +515,18 @@ it('keeps title decisions and output observations visible despite stage noise', 
 	);
 	expect(analysis.audioDecisions).toEqual([decision, source, intent, output]);
 	expect(renderDevLogAnalysis(analysis)).toContain(source);
+});
+
+it('explains every AppErrorCode log_label emitted by the pipeline', () => {
+	const errorsRs = readFileSync(
+		path.resolve(import.meta.dirname, '../crates/abb-media-pipeline/src/errors.rs'),
+		'utf8',
+	);
+	const block = /impl AppErrorCode \{[\s\S]*?\n\}/.exec(errorsRs)?.[0] ?? '';
+	const labels = [...block.matchAll(/=>\s*"([a-z_]+)"/g)].map(([, label]) => label).toSorted();
+	expect(labels.length, 'AppErrorCode::log_label yielded no labels').toBeGreaterThan(0);
+	expect(
+		Object.keys(FAILURE_EXPLANATIONS).toSorted(),
+		'Keep FAILURE_EXPLANATIONS in scripts/dev-log-analysis.ts aligned with AppErrorCode::log_label',
+	).toEqual(labels);
 });

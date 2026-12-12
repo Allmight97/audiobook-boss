@@ -7,6 +7,10 @@ abb_dev() {
 	bash "${repo_root}/scripts/abb-dev.sh" --state-dir "${state}" "$@"
 }
 
+abb_dev_parity() {
+	bash "${repo_root}/scripts/abb-dev.sh" parity "$@"
+}
+
 format_tag() {
 	ffprobe -hide_banner -loglevel error -show_entries "format_tags=$2" -of default=nw=1:nk=1 "$1"
 }

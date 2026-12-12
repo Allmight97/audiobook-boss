@@ -14,10 +14,10 @@ them.
 - When the commit message or PR body names local proof instead of CI, check
   that the named proof covers the changed surface.
 - Skip generated and resolved files (`src/lib/generated/`, `bun.lock`,
-  `Cargo.lock`) and vendored upstream bytes (`vendor/faac-sys/upstream/`, the
-  FFmpeg and Opus sources). Judge `build.rs`, patches, and provenance files
-  beside them by `vendor/faac-sys/AGENTS.md`. Read `CHANGELOG.md` only for
-  factual errors.
+  `Cargo.lock`) and vendored upstream bytes (`vendor/faac-sys/upstream/`,
+  `vendor/ffmpeg-sys-next-9.0.1/`). Judge `build.rs`, patches, and provenance
+  files beside them by `vendor/faac-sys/AGENTS.md`. Read `CHANGELOG.md` only
+  for factual errors.
 
 ## Severity
 

@@ -1,4 +1,4 @@
-use super::run_job::{run_processing_job, supplemental_assets_for_input, ProcessingJobRequest};
+use super::run_job::{run_processing_job, ProcessingJobRequest};
 use super::run_options::RunTitles;
 use crate::audio;
 use crate::errors::{MediaError, Result};
@@ -90,12 +90,13 @@ async fn dispatch_batch_plan(
             continue;
         }
 
+        let title = &payload.titles[input_index];
         let request = ProcessingJobRequest {
             power: power.clone(),
             registry: registry.clone(),
             workspace_root: workspace_root.clone(),
             audio_handling: planned_job.audio_plan.handling.clone(),
-            audio_request: payload.audio_requests[input_index].clone(),
+            audio_request: title.audio_request.clone(),
             audio_reason: planned_job.audio_plan.reason.clone(),
             metadata_intent: planned_job.metadata_intent.clone(),
             sample_rate: planned_job.audio_plan.sample_rate,
@@ -109,7 +110,7 @@ async fn dispatch_batch_plan(
             )?,
             metadata: planned_job.metadata.clone(),
             cover_art_passthrough: planned_job.cover_art_passthrough,
-            supplemental_assets: supplemental_assets_for_input(payload, input_index),
+            supplemental_assets: title.companions(),
             progress_listener: run.listener.clone(),
             title_output,
         };

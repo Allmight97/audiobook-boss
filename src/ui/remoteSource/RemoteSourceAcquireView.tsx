@@ -5,7 +5,7 @@ import { toUserMessage } from '../../lib/tauri/appError';
 import { multiSelectClickLabel } from '../../lib/platform';
 import { coverSrc } from '../../lib/tauri/coverSrc';
 
-import type { AcquisitionLane, RemoteRelease, RemoteTitle } from '../../lib/generated/tauri';
+import type { RemoteRelease, RemoteTitle } from '../../lib/generated/tauri';
 import {
 	bytesLabel,
 	formatReleaseSizeBytes,
@@ -14,8 +14,13 @@ import {
 	type RemoteSourceView,
 } from '../../app/remoteSource';
 import { useAppRuntime } from '../../app/runtime';
-import { Button, CoverImage, CoverThumb, Dialog, Progress } from '../foundation';
+import { Button, CoverImage, CoverThumb, Dialog, Progress, Select } from '../foundation';
 import './remoteSourceAcquire.css';
+
+const RELEASE_SORTS = [
+	{ value: 'seeders', label: 'Most seeders' },
+	{ value: 'size', label: 'Largest first' },
+] as const;
 
 function RemoteTitleCover(props: { readonly title: RemoteTitle }): JSX.Element {
 	return (
@@ -57,10 +62,6 @@ export function RemoteSourceAcquireView(): JSX.Element {
 	const isAudibleLane = () => lane().id === 'audible';
 	const isIndexerLane = () => lane().id === 'indexer';
 
-	function handleLaneChange(chosen: AcquisitionLane): void {
-		void remoteSource.selectLane(chosen);
-	}
-
 	function submitIndexerSearchOnEnter(event: KeyboardEvent): void {
 		if (event.key !== 'Enter') return;
 		event.preventDefault();
@@ -75,6 +76,7 @@ export function RemoteSourceAcquireView(): JSX.Element {
 			onClose={() => close()}
 			labelledBy="remote-source-title"
 			testId="remote-source-modal"
+			size="wide"
 			unmountWhenClosed
 		>
 			<Dialog.Header>
@@ -99,21 +101,16 @@ export function RemoteSourceAcquireView(): JSX.Element {
 				<div class="remote-source-toolbar">
 					<div class="remote-source-toolbar-field remote-source-provider">
 						<label for="remote-source-provider">Source</label>
-						<select
+						<Select
 							id="remote-source-provider"
 							data-testid="remote-source-provider"
 							disabled={view().isBusy}
 							value={lane().id}
-							onChange={(event) => {
-								const value = event.currentTarget.value;
-								const chosen = remoteSource.lanes().find((candidate) => candidate.id === value);
-								if (chosen) handleLaneChange(chosen.id);
-							}}
-						>
-							<For each={remoteSource.lanes()} keyed={(candidate) => candidate.id}>
-								{(candidate) => <option value={candidate().id}>{candidate().label}</option>}
-							</For>
-						</select>
+							options={remoteSource
+								.lanes()
+								.map((candidate) => ({ value: candidate.id, label: candidate.label }))}
+							onChoose={remoteSource.selectLane}
+						/>
 					</div>
 
 					<Show when={isAudibleLane()}>
@@ -251,18 +248,12 @@ export function RemoteSourceAcquireView(): JSX.Element {
 						</div>
 						<div class="remote-source-toolbar-field remote-source-sort">
 							<label for="remote-source-release-sort">Sort by</label>
-							<select
+							<Select
 								id="remote-source-release-sort"
 								value={view().releaseSort}
-								onChange={(event) =>
-									editSearch({
-										releaseSort: event.currentTarget.value === 'size' ? 'size' : 'seeders',
-									})
-								}
-							>
-								<option value="seeders">Most seeders</option>
-								<option value="size">Largest first</option>
-							</select>
+								options={RELEASE_SORTS}
+								onChoose={(releaseSort) => editSearch({ releaseSort })}
+							/>
 						</div>
 						<div class="remote-source-toolbar-field remote-source-toolbar-button">
 							<Button

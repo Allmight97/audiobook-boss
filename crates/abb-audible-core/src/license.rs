@@ -121,7 +121,10 @@ pub fn audible_decryption_material_from_license(
                 )
             })
         }
-        _ => None,
+        AcquisitionStrategy::DownloadImportReady
+        | AcquisitionStrategy::DownloadThenDecryptDash
+        | AcquisitionStrategy::ProtectedUnsupported
+        | AcquisitionStrategy::ProviderProtocolFailed => None,
     }
 }
 
@@ -134,7 +137,10 @@ fn decrypt_license_response_material(
     match strategy {
         AcquisitionStrategy::DownloadThenDecryptAax
         | AcquisitionStrategy::DownloadThenDecryptAaxc => {}
-        _ => return None,
+        AcquisitionStrategy::DownloadImportReady
+        | AcquisitionStrategy::DownloadThenDecryptDash
+        | AcquisitionStrategy::ProtectedUnsupported
+        | AcquisitionStrategy::ProviderProtocolFailed => return None,
     }
 
     let context = decrypt_context?;
@@ -254,6 +260,10 @@ fn find_bytes_for_keys_in_object(
         .find_map(|value| decode_secret_bytes(value, expected_lens))
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "serde_json::Value: any other JSON shape is not a key or IV byte string"
+)]
 fn decode_secret_bytes(value: &Value, expected_lens: &[usize]) -> Option<Vec<u8>> {
     match value {
         Value::String(raw) => decode_secret_string(raw, expected_lens),

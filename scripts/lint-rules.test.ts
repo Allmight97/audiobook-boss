@@ -62,7 +62,7 @@ function namedImport(
 	};
 }
 
-const OWNER = 'src/lib/tauri/AGENTS.md';
+const OWNER = 'src-tauri/AGENTS.md';
 const NOT_RESTRICTED = { rule: null } as const;
 const RESTRICTED = { rule: 'eslint(no-restricted-imports)', message: OWNER } as const;
 
@@ -94,12 +94,12 @@ const OXLINT_CASES: Case[] = [
 		source: branches(19),
 		rule: null,
 	},
-	restricted('src/lib/probe/ts.ts', 'typescript', 'scripts/AGENTS.md'),
+	restricted('src/lib/probe/ts.ts', 'typescript', 'TypeScript 7 has no stable compiler API'),
 	restricted('src/lib/probe/tailwind.ts', 'tailwindcss', 'Native CSS is the only styling language'),
 	restricted('src/lib/probe/internal.ts', '../../ui/foundation/internal', 'internals are private'),
 	restricted('src/lib/probe/owner.ts', '../../app/encoding/project', 'Import the owner root'),
-	restricted('src/lib/probe/commands.ts', '../tauri/commands', 'src/lib/tauri/AGENTS.md'),
-	restricted('src/lib/probe/plugin.ts', '@tauri-apps/plugin-dialog', 'src/lib/tauri/AGENTS.md'),
+	restricted('src/lib/probe/commands.ts', '../tauri/commands', 'src-tauri/AGENTS.md'),
+	restricted('src/lib/probe/plugin.ts', '@tauri-apps/plugin-dialog', 'src-tauri/AGENTS.md'),
 	namedImport('src/lib/probe/generatedCommands.ts', 'commands', '../generated/tauri', RESTRICTED),
 	namedImport('src/lib/probe/generatedEvents.ts', 'events', '../generated/tauri', RESTRICTED),
 	namedImport('src/lib/probe/generatedOther.ts', 'Foo', '../generated/tauri', NOT_RESTRICTED),
@@ -114,6 +114,36 @@ const OXLINT_CASES: Case[] = [
 		name: 'a named re-export of the generated commands fails',
 		file: 'src/lib/probe/generatedReexport.ts',
 		source: "export { commands } from '../generated/tauri';\n",
+		...RESTRICTED,
+	},
+	{
+		name: 'a namespace import of the generated bindings fails',
+		file: 'src/lib/probe/generatedNamespace.ts',
+		source: "import * as tauri from '../generated/tauri';\n\nexport const all = tauri;\n",
+		...RESTRICTED,
+	},
+	{
+		name: 'a star re-export of the generated bindings fails',
+		file: 'src/lib/probe/generatedStar.ts',
+		source: "export * from '../generated/tauri';\n",
+		...RESTRICTED,
+	},
+	{
+		name: 'a .ts-extension namespace import of the generated bindings fails',
+		file: 'src/lib/probe/generatedNamespaceTs.ts',
+		source: "import * as tauri from '../generated/tauri.ts';\n\nexport const all = tauri;\n",
+		...RESTRICTED,
+	},
+	{
+		name: 'a .ts-extension star re-export of the generated bindings fails',
+		file: 'src/lib/probe/generatedStarTs.ts',
+		source: "export * from '../generated/tauri.ts';\n",
+		...RESTRICTED,
+	},
+	{
+		name: 'a namespace import of the Tauri core API fails',
+		file: 'src/lib/probe/coreNamespace.ts',
+		source: "import * as core from '@tauri-apps/api/core';\n\nexport const api = core;\n",
 		...RESTRICTED,
 	},
 	namedImport('src/lib/probe/rawInvoke.ts', 'invoke', '@tauri-apps/api/core', RESTRICTED),
@@ -154,8 +184,18 @@ const OXLINT_CASES: Case[] = [
 	),
 	allowed('src/ui/probeView/NestedRoot.tsx', '../fileList'),
 	allowed('src/ui/foundation/probeSibling.ts', '../fileList/FileListView'),
-	restricted('src/ui/foundation/probeEvent.ts', '@tauri-apps/api/event', 'src/lib/tauri/AGENTS.md'),
+	restricted('src/ui/foundation/probeEvent.ts', '@tauri-apps/api/event', 'src-tauri/AGENTS.md'),
 	allowed('src/lib/tauri/probePlugin.ts', '@tauri-apps/plugin-dialog'),
+	namedImport(
+		'src/lib/tauri/probeDialogOpen.ts',
+		'open',
+		'@tauri-apps/plugin-dialog',
+		NOT_RESTRICTED,
+	),
+	namedImport('src/lib/tauri/probeDialogAsk.ts', 'ask', '@tauri-apps/plugin-dialog', {
+		rule: 'eslint(no-restricted-imports)',
+		message: 'Native dialogs select files and folders only',
+	}),
 	restricted(
 		'src/lib/tauri/probeTailwind.ts',
 		'tailwindcss',
@@ -260,10 +300,10 @@ const OXLINT_CASES: Case[] = [
 		rule: null,
 	},
 	{
-		name: 'a default case passes',
+		name: 'a default case in place of a union member fails',
 		file: 'src/lib/probe/switchDefault.ts',
 		source: `${kinds}export function label(kind: Kind): string {\n\tswitch (kind) {\n\t\tcase 'a':\n\t\t\treturn 'A';\n\t\tdefault:\n\t\t\treturn '';\n\t}\n}\n`,
-		rule: null,
+		rule: 'typescript(switch-exhaustiveness-check)',
 	},
 	{
 		name: 'a non-null assertion fails in src',
@@ -512,7 +552,6 @@ const TUNED_RULE_REASONS: Readonly<Record<string, string>> = {
 		"Each owner's import surface; overrides below repeat the whole list, since an override replaces it.",
 	'eslint/no-empty': 'A failure is handled, reported, or returned; an empty block drops it.',
 	'typescript/no-misused-promises': "Solid ignores an event handler's return value.",
-	'typescript/switch-exhaustiveness-check': 'A default branch counts as exhaustive.',
 	'jsx-a11y/label-has-associated-control':
 		"Solid JSX labels use `for`; the rule reads only React's `htmlFor`.",
 	'jsx-a11y/prefer-tag-over-role':
@@ -543,9 +582,8 @@ const OVERRIDE_REASONS: Readonly<Record<string, string>> = {
 		'Scripts parse JSON and YAML the repo writes and check it in the same run; a wrong shape fails the script loudly.',
 	'**/*.test.ts|**/*.test.tsx|src/test/**/*.ts':
 		'A test double stands in for part of a platform or engine object, so the cast is the point.',
-	'scripts/check-tauri-runtime-boundary.ts|scripts/dev-log-analysis.ts|scripts/verification.ts|src/app/encoding/project.ts|src/ui/remoteSource/RemoteSourceAcquireView.tsx':
-		'Hotspot exemptions from the complexity limit; each gets a disposition when next changed (AGENTS.md, Refactor Discipline).',
-	'src/app/**|src/ui/foundation/**': 'App owners and foundation import the base list only.',
+	'scripts/dev-log-analysis.ts|scripts/verification.ts':
+		'Hotspot exemptions from the complexity limit: verification.ts:main is flat CLI subcommand dispatch (Preserve; next trigger: adding a subcommand); dev-log-analysis.ts gets a disposition when next changed (AGENTS.md, Refactor Discipline).',
 	'src/ui/*.tsx|src/ui/*.ts': 'Top-level views import another view through its folder.',
 	'src/ui/*/**': 'A view imports a sibling view through its folder; foundation is exempt.',
 	'src/lib/tauri/**': 'src/lib/tauri owns the plugin and event APIs it wraps.',

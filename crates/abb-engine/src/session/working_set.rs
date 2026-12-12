@@ -1,16 +1,18 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::metadata_save::Rewrite;
 use crate::AppErrorEnvelope;
-use abb_media_pipeline::audio::{AudioFile, TitleAudioRequest, TitleStatus};
+use abb_media_pipeline::audio::{AudioFile, AudioStatus, TitleAudioRequest};
 use abb_media_pipeline::metadata::{CueChoice, CueStatus, MetadataIntentPatch, PatchOp};
 use abb_media_pipeline::natural_order::natural_cmp;
+use abb_media_pipeline::output_artifact::SupplementalProcessingAsset;
 
+use super::title::{moved_index, Source, SourceSnapshot, Title, TitleSnapshot};
 use super::title_status;
-use super::title_totals::{title_totals, PreviewLength, TitleTotals};
+use super::title_totals::{list_totals, PreviewLength};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -57,16 +59,13 @@ pub enum InputNotice {
 pub struct TitlesSnapshot {
     #[specta(type = specta_typescript::Number)]
     pub revision: u64,
-    pub files: Vec<AudioFile>,
-    pub title_sources_by_identity: BTreeMap<String, Vec<AudioFile>>,
-    pub title_totals: BTreeMap<String, TitleTotals>,
+    pub titles: Vec<TitleSnapshot>,
     pub total_size_bytes: f64,
     pub preview_length: PreviewLength,
     pub sort_direction: SortDirection,
     pub order_locked: bool,
     pub notice: Option<InputNotice>,
     pub order_differs_from_import: bool,
-    pub companions: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
@@ -83,9 +82,7 @@ pub struct SelectionSnapshot {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct WorkingSet {
-    files: Vec<AudioFile>,
-    title_sources: BTreeMap<String, Vec<AudioFile>>,
-    audio_choice_required: Vec<String>,
+    titles: Vec<Title>,
     selected_indices: Vec<usize>,
     selected_anchor: Option<usize>,
     sort_direction: SortDirection,
@@ -93,33 +90,43 @@ pub(crate) struct WorkingSet {
     notice: Option<InputNotice>,
     import_ordinal_by_path: HashMap<PathBuf, u64>,
     next_import_ordinal: u64,
-    audio_requests: BTreeMap<String, TitleAudioRequest>,
     titles_changes: u64,
     audio_changes: u64,
 }
 
-fn identity(file: &AudioFile) -> &str {
-    &file.input_id
-}
-
 impl WorkingSet {
-    pub(crate) fn titles(&self, revision: u64) -> TitlesSnapshot {
-        let totals = title_totals(&self.files, &self.title_sources);
-        let mut files = self.files.clone();
-        let title_sources = self.title_sources.clone();
-        title_status::publish(&mut files, &title_sources);
+    pub(crate) fn snapshot(&self, revision: u64) -> TitlesSnapshot {
+        let totals = list_totals(self.titles.iter().map(|title| title.files().collect()));
+        let titles = self
+            .titles
+            .iter()
+            .zip(totals.by_title)
+            .map(|(title, totals)| TitleSnapshot {
+                anchor: title_status::displayed(title.anchor(), title.files()),
+                sources: title
+                    .sources()
+                    .iter()
+                    .map(|source| SourceSnapshot {
+                        file: source.file.clone(),
+                        companions: source
+                            .companions
+                            .iter()
+                            .map(|asset| asset.file_name.clone())
+                            .collect(),
+                    })
+                    .collect(),
+                totals,
+            })
+            .collect();
         TitlesSnapshot {
             revision,
-            files,
-            title_sources_by_identity: title_sources,
-            title_totals: totals.by_title,
+            titles,
             total_size_bytes: totals.total_size_bytes,
             preview_length: totals.preview_length,
             sort_direction: self.sort_direction,
             order_locked: self.order_locked,
             notice: self.notice.clone(),
             order_differs_from_import: self.order_differs_from_import(),
-            companions: BTreeMap::new(),
         }
     }
 
@@ -152,74 +159,89 @@ impl WorkingSet {
         &self.selected_indices
     }
 
-    pub(crate) fn audio_choice_required(&self) -> &[String] {
-        &self.audio_choice_required
+    pub(crate) fn titles(&self) -> &[Title] {
+        &self.titles
     }
 
-    pub(crate) fn files(&self) -> &[AudioFile] {
-        &self.files
+    pub(crate) fn title(&self, title_id: &str) -> Option<&Title> {
+        self.titles.iter().find(|title| title.id() == title_id)
+    }
+
+    fn source_files_mut(&mut self) -> impl Iterator<Item = &mut Source> {
+        self.titles.iter_mut().flat_map(Title::sources_mut)
     }
 
     pub(crate) fn sources_removed(&mut self, paths: &[PathBuf]) {
-        for file in self
-            .files
-            .iter_mut()
-            .chain(self.title_sources.values_mut().flatten())
-        {
-            if paths.contains(&file.path) {
-                file.status = TitleStatus::RemovedFinished;
-                file.error = Some(
-                    "Exported. Its download was removed to save space; acquire it again to export it again."
-                        .into(),
-                );
+        for source in self.source_files_mut() {
+            if paths.contains(&source.file.path) {
+                source.file.status = AudioStatus::RemovedFinished;
             }
+            source
+                .companions
+                .retain(|asset| !paths.contains(&asset.path));
         }
         self.touch();
     }
 
-    pub(crate) fn selected_files(&self) -> Vec<&AudioFile> {
+    pub(crate) fn attach_companions(
+        &mut self,
+        input_id: &str,
+        assets: Vec<SupplementalProcessingAsset>,
+    ) {
+        if assets.is_empty() {
+            return;
+        }
+        let Some(source) = self
+            .source_files_mut()
+            .find(|source| source.file.input_id == input_id)
+        else {
+            return;
+        };
+        source.companions = assets;
+        self.touch();
+    }
+
+    pub(crate) fn selected_titles(&self) -> Vec<&Title> {
         self.selected_indices
             .iter()
-            .filter_map(|index| self.files.get(*index))
+            .filter_map(|index| self.titles.get(*index))
             .collect()
     }
 
-    pub(crate) fn sources_for<'a>(&'a self, file: &'a AudioFile) -> &'a [AudioFile] {
-        self.title_sources
-            .get(identity(file))
-            .map(Vec::as_slice)
-            .unwrap_or(std::slice::from_ref(file))
+    pub(crate) fn selected_files(&self) -> Vec<&AudioFile> {
+        self.selected_titles()
+            .into_iter()
+            .map(Title::anchor)
+            .collect()
     }
 
     pub(crate) fn source_paths(&self) -> HashSet<PathBuf> {
-        self.files
+        self.titles
             .iter()
-            .flat_map(|file| self.sources_for(file))
-            .map(|source| source.path.clone())
+            .flat_map(Title::source_paths)
+            .cloned()
             .collect()
     }
 
     pub(crate) fn source_ids(&self) -> HashSet<&str> {
-        self.files
+        self.titles
             .iter()
-            .flat_map(|file| self.sources_for(file))
-            .map(identity)
+            .flat_map(Title::files)
+            .map(|file| file.input_id.as_str())
             .collect()
     }
 
     pub(crate) fn index_of(&self, title_id: &str) -> Option<usize> {
-        self.files
-            .iter()
-            .position(|file| identity(file) == title_id)
+        self.titles.iter().position(|title| title.id() == title_id)
     }
 
     fn order_differs_from_import(&self) -> bool {
-        if self.files.len() <= 1 {
+        if self.titles.len() <= 1 {
             return false;
         }
         let mut previous = None;
-        for file in &self.files {
-            let Some(ordinal) = self.import_ordinal_by_path.get(&file.path) else {
+        for title in &self.titles {
+            let Some(ordinal) = self.import_ordinal_by_path.get(&title.anchor().path) else {
                 return false;
             };
             if previous.is_some_and(|previous| ordinal < previous) {
@@ -242,7 +264,7 @@ impl WorkingSet {
     ) {
         self.touch();
         let mut seen = self.source_paths();
-        let replace = self.files.is_empty();
+        let replace = self.titles.is_empty();
         let mut appended = Vec::new();
         for file in analyzed {
             if seen.insert(file.path.clone()) {
@@ -259,19 +281,16 @@ impl WorkingSet {
             self.next_import_ordinal = 0;
             self.sort_direction = SortDirection::None;
         }
-        for file in &appended {
+        for file in appended {
             if !self.import_ordinal_by_path.contains_key(&file.path) {
                 self.import_ordinal_by_path
                     .insert(file.path.clone(), self.next_import_ordinal);
                 self.next_import_ordinal += 1;
             }
-            self.audio_requests
-                .entry(identity(file).to_string())
-                .or_insert_with(|| default_audio.clone());
+            self.titles.push(Title::new(file, default_audio.clone()));
         }
-        self.files.extend(appended);
         if replace {
-            let single_valid = self.files.len() == 1 && self.files[0].is_ready();
+            let single_valid = self.titles.len() == 1 && self.titles[0].anchor().is_ready();
             self.selected_indices = if single_valid { vec![0] } else { Vec::new() };
             self.selected_anchor = single_valid.then_some(0);
         }
@@ -291,13 +310,13 @@ impl WorkingSet {
     fn anchor_index(&self) -> Option<usize> {
         let id = self
             .selected_anchor
-            .and_then(|index| self.files.get(index))
-            .map(identity)?;
+            .and_then(|index| self.titles.get(index))
+            .map(Title::id)?;
         self.index_of(id)
     }
 
     pub(crate) fn select_file(&mut self, index: usize, modifiers: SelectionModifiers) {
-        if index >= self.files.len() {
+        if index >= self.titles.len() {
             return;
         }
         if modifiers.range {
@@ -324,10 +343,10 @@ impl WorkingSet {
     }
 
     pub(crate) fn select_all(&mut self) {
-        if self.files.is_empty() {
+        if self.titles.is_empty() {
             return;
         }
-        self.selected_indices = (0..self.files.len()).collect();
+        self.selected_indices = (0..self.titles.len()).collect();
         self.selected_anchor = Some(0);
     }
 
@@ -348,23 +367,23 @@ impl WorkingSet {
 
     fn selected_ids(&self) -> (HashSet<String>, Option<String>) {
         let ids = self
-            .selected_files()
+            .selected_titles()
             .into_iter()
-            .map(|file| identity(file).to_string())
+            .map(|title| title.id().to_string())
             .collect();
         let anchor = self
             .selected_anchor
-            .and_then(|index| self.files.get(index))
-            .map(|file| identity(file).to_string());
+            .and_then(|index| self.titles.get(index))
+            .map(|title| title.id().to_string());
         (ids, anchor)
     }
 
     fn restore_selection(&mut self, ids: &HashSet<String>, anchor: Option<String>) {
         self.selected_indices = self
-            .files
+            .titles
             .iter()
             .enumerate()
-            .filter(|(_, file)| ids.contains(identity(file)))
+            .filter(|(_, title)| ids.contains(title.id()))
             .map(|(index, _)| index)
             .collect();
         self.selected_anchor = match anchor {
@@ -376,22 +395,14 @@ impl WorkingSet {
     }
 
     pub(crate) fn remove_file(&mut self, index: usize) -> Vec<AudioFile> {
-        if self.order_locked || index >= self.files.len() {
+        if self.order_locked || index >= self.titles.len() {
             return Vec::new();
         }
         self.touch();
-        let removed = self.files.remove(index);
-        let removed_id = identity(&removed).to_string();
-        let sources = self
-            .title_sources
-            .remove(&removed_id)
-            .unwrap_or_else(|| vec![removed]);
-        for source in &sources {
+        let removed = self.titles.remove(index).source_files();
+        for source in &removed {
             self.import_ordinal_by_path.remove(&source.path);
-            self.title_sources.remove(identity(source));
-            self.audio_requests.remove(identity(source));
         }
-        self.audio_choice_required.retain(|id| id != &removed_id);
         self.selected_indices = self
             .selected_indices
             .iter()
@@ -410,11 +421,11 @@ impl WorkingSet {
             other => other,
         };
         self.reanchor();
-        sources
+        removed
     }
 
     pub(crate) fn clear_all(&mut self) -> bool {
-        if self.order_locked || self.files.is_empty() {
+        if self.order_locked || self.titles.is_empty() {
             return false;
         }
         self.reset();
@@ -429,16 +440,16 @@ impl WorkingSet {
     }
 
     pub(crate) fn move_file(&mut self, index: usize, direction: MoveDirection) {
-        if self.order_locked || index >= self.files.len() {
+        if self.order_locked || index >= self.titles.len() {
             return;
         }
         let target = match direction {
             MoveDirection::Up if index > 0 => index - 1,
-            MoveDirection::Down if index + 1 < self.files.len() => index + 1,
-            _ => return,
+            MoveDirection::Down if index + 1 < self.titles.len() => index + 1,
+            MoveDirection::Up | MoveDirection::Down => return,
         };
         self.touch();
-        self.files.swap(index, target);
+        self.titles.swap(index, target);
         let swap = |value: usize| {
             if value == index {
                 target
@@ -455,24 +466,14 @@ impl WorkingSet {
     }
 
     pub(crate) fn reorder_files(&mut self, from: usize, to: usize) {
-        let count = self.files.len();
+        let count = self.titles.len();
         if self.order_locked || from == to || from >= count || to >= count {
             return;
         }
         self.touch();
-        let moved = self.files.remove(from);
-        self.files.insert(to, moved);
-        let remap = |index: usize| {
-            if index == from {
-                to
-            } else if from < to && index > from && index <= to {
-                index - 1
-            } else if from > to && index >= to && index < from {
-                index + 1
-            } else {
-                index
-            }
-        };
+        let moved = self.titles.remove(from);
+        self.titles.insert(to, moved);
+        let remap = |index: usize| moved_index(index, from, to);
         self.selected_indices = self.selected_indices.iter().map(|i| remap(*i)).collect();
         self.selected_indices.sort_unstable();
         self.selected_anchor = self.selected_anchor.map(remap);
@@ -480,7 +481,7 @@ impl WorkingSet {
     }
 
     pub(crate) fn toggle_sort(&mut self) {
-        if self.order_locked || self.files.len() <= 1 {
+        if self.order_locked || self.titles.len() <= 1 {
             return;
         }
         self.touch();
@@ -490,8 +491,11 @@ impl WorkingSet {
         } else {
             SortDirection::Ascending
         };
-        self.files.sort_by(|left, right| {
-            let ordering = natural_cmp(&basename(&left.path), &basename(&right.path));
+        self.titles.sort_by(|left, right| {
+            let ordering = natural_cmp(
+                &basename(&left.anchor().path),
+                &basename(&right.anchor().path),
+            );
             if direction == SortDirection::Ascending {
                 ordering
             } else {
@@ -503,21 +507,21 @@ impl WorkingSet {
     }
 
     pub(crate) fn restore_import_order(&mut self) {
-        if self.order_locked || self.files.len() <= 1 {
+        if self.order_locked || self.titles.len() <= 1 {
             return;
         }
-        if self
-            .files
-            .iter()
-            .any(|file| !self.import_ordinal_by_path.contains_key(&file.path))
-        {
+        if self.titles.iter().any(|title| {
+            !self
+                .import_ordinal_by_path
+                .contains_key(&title.anchor().path)
+        }) {
             return;
         }
         self.touch();
         let (ids, anchor) = self.selected_ids();
         let ordinals = &self.import_ordinal_by_path;
-        self.files
-            .sort_by_key(|file| ordinals.get(&file.path).copied().unwrap_or(0));
+        self.titles
+            .sort_by_key(|title| ordinals.get(&title.anchor().path).copied().unwrap_or(0));
         self.sort_direction = SortDirection::None;
         self.restore_selection(&ids, anchor);
     }
@@ -535,47 +539,23 @@ impl WorkingSet {
         }
         let mut indices = self.selected_indices.clone();
         indices.sort_unstable();
-        let selected: Vec<AudioFile> = indices
-            .iter()
-            .filter_map(|index| self.files.get(*index).cloned())
-            .collect();
-        let Some(anchor) = selected.first() else {
+        indices.retain(|index| *index < self.titles.len());
+        let Some(&first) = indices.first() else {
             return false;
         };
-        let key = identity(anchor).to_string();
-        let selected_ids: HashSet<String> = selected
+        let mut selected: Vec<Title> = indices
             .iter()
-            .map(|file| identity(file).to_string())
+            .rev()
+            .map(|index| self.titles.remove(*index))
             .collect();
-        let sources: Vec<AudioFile> = selected
-            .iter()
-            .flat_map(|file| self.sources_for(file).to_vec())
-            .collect();
-        let first_choice = self.audio_requests.get(&key);
-        let choices_differ = selected
-            .iter()
-            .any(|file| self.audio_requests.get(identity(file)) != first_choice);
-        let choice_was_required = selected.iter().any(|file| {
-            self.audio_choice_required
-                .iter()
-                .any(|id| id == identity(file))
-        });
-
+        selected.reverse();
+        let Some(joined) = Title::joined(selected) else {
+            return false;
+        };
         self.touch();
-        self.files
-            .retain(|file| identity(file) == key || !selected_ids.contains(identity(file)));
-        self.audio_choice_required
-            .retain(|id| !selected_ids.contains(id));
-        if choices_differ || choice_was_required {
-            self.audio_choice_required.push(key.clone());
-        }
-        for id in &selected_ids {
-            self.title_sources.remove(id);
-        }
-        let index = self.index_of(&key);
-        self.title_sources.insert(key, sources);
-        self.selected_indices = index.into_iter().collect();
-        self.selected_anchor = index;
+        self.titles.insert(first, joined);
+        self.selected_indices = vec![first];
+        self.selected_anchor = Some(first);
         self.sort_direction = SortDirection::None;
         true
     }
@@ -587,46 +567,45 @@ impl WorkingSet {
         let Some(index) = self.index_of(title_id) else {
             return false;
         };
-        let Some(sources) = self.title_sources.get(title_id).cloned() else {
-            return false;
-        };
-        if sources.len() < 2 {
+        if !self.titles[index].is_grouped() {
             return false;
         }
         self.touch();
-        for source in &sources {
-            self.title_sources.remove(identity(source));
-        }
-        self.title_sources.remove(title_id);
-        self.audio_choice_required.retain(|id| id != title_id);
-        let count = sources.len();
-        self.files.splice(index..=index, sources);
+        let pieces = self.titles.remove(index).split();
+        let count = pieces.len();
+        self.titles.splice(index..index, pieces);
         self.selected_indices = (index..index + count).collect();
         self.selected_anchor = Some(index);
         true
     }
 
     pub(crate) fn reorder_sources(&mut self, title_id: &str, from: usize, to: usize) {
-        if self.order_locked || self.index_of(title_id).is_none() {
+        if self.order_locked {
             return;
         }
-        let Some(sources) = self.title_sources.get_mut(title_id) else {
+        let Some(index) = self.index_of(title_id) else {
             return;
         };
-        if from == to || from >= sources.len() || to >= sources.len() {
-            return;
+        if self.titles[index].reorder(from, to) {
+            self.touch();
         }
-        let moved = sources.remove(from);
-        sources.insert(to, moved);
-        self.touch();
+    }
+
+    fn update_files(&mut self, path: &Path, mut apply: impl FnMut(&mut AudioFile)) {
+        let mut changed = false;
+        for source in self.source_files_mut() {
+            if source.file.path == path {
+                apply(&mut source.file);
+                changed = true;
+            }
+        }
+        if changed {
+            self.touch();
+        }
     }
 
     pub(crate) fn note_saved_names(&mut self, path: &Path, saved: &MetadataIntentPatch) {
-        let mut changed = false;
-        let mut apply = |file: &mut AudioFile| {
-            if file.path != path {
-                return;
-            }
+        self.update_files(path, |file| {
             match &saved.title {
                 Some(PatchOp::Set(title)) => file.set_tag_title(Some(title.clone())),
                 Some(PatchOp::Clear) => file.set_tag_title(None),
@@ -637,92 +616,62 @@ impl WorkingSet {
                 Some(PatchOp::Clear) => file.set_artist(None),
                 None => {}
             }
-            changed = true;
-        };
-        self.files.iter_mut().for_each(&mut apply);
-        self.title_sources
-            .values_mut()
-            .flat_map(|sources| sources.iter_mut())
-            .for_each(&mut apply);
-        if changed {
-            self.touch();
-        }
+        });
     }
 
     pub(crate) fn note_tag_write(&mut self, path: &Path, rewrite: &Rewrite) {
-        let mut changed = false;
-        let mut apply = |file: &mut AudioFile| {
-            if file.path != path {
+        self.update_files(path, |file| {
+            let Some(probed) = file.probed_mut() else {
                 return;
+            };
+            probed.size = rewrite.after_bytes as f64;
+            if probed.chapter_plan.source_fingerprint == rewrite.before {
+                probed.chapter_plan.source_fingerprint = rewrite.after.clone();
             }
-            file.size = Some(rewrite.after_bytes as f64);
-            changed = true;
-            if let Some(plan) = file
-                .chapter_plan
-                .as_mut()
-                .filter(|plan| plan.source_fingerprint == rewrite.before)
-            {
-                plan.source_fingerprint = rewrite.after.clone();
-            }
-        };
-        self.files.iter_mut().for_each(&mut apply);
-        self.title_sources
-            .values_mut()
-            .flat_map(|sources| sources.iter_mut())
-            .for_each(&mut apply);
-        if changed {
-            self.touch();
-        }
+        });
     }
 
     pub(crate) fn choose_cue(&mut self, input_id: &str, choice: CueChoice) {
         if self.order_locked {
             return;
         }
-        let apply = |file: &mut AudioFile| {
-            if file.input_id != input_id {
-                return;
+        for source in self.source_files_mut() {
+            if source.file.input_id != input_id {
+                continue;
             }
-            let Some(cue) = file.cue_source.as_mut() else {
-                return;
+            let Some(probed) = source.file.probed_mut() else {
+                continue;
+            };
+            let Some(cue) = probed.cue_source.as_mut() else {
+                continue;
             };
             if !cue.actions.contains(&choice) {
-                return;
+                continue;
             }
             match choice {
                 CueChoice::ConfirmHundredths => cue.set_status(CueStatus::Ready),
                 CueChoice::Ignore => {
                     cue.set_status(CueStatus::Ignored);
-                    if let Some(plan) = file.chapter_plan.as_mut() {
-                        plan.from_cue = false;
-                        plan.chapters = file.chapters.clone();
-                    }
+                    probed.chapter_plan.from_cue = false;
+                    probed.chapter_plan.chapters = probed.chapters.clone();
                 }
             }
-        };
-        self.files.iter_mut().for_each(apply);
-        self.title_sources
-            .values_mut()
-            .flat_map(|sources| sources.iter_mut())
-            .for_each(apply);
+        }
         self.touch();
     }
 
     pub(crate) fn set_audio_request(&mut self, title_id: &str, request: TitleAudioRequest) {
-        if self.order_locked || self.index_of(title_id).is_none() {
+        if self.order_locked {
             return;
         }
-        self.audio_requests.insert(title_id.to_string(), request);
+        let Some(index) = self.index_of(title_id) else {
+            return;
+        };
+        let was_required = self.titles[index].choose(request);
         self.audio_changes += 1;
-        let required = self.audio_choice_required.len();
-        self.audio_choice_required.retain(|id| id != title_id);
-        if self.audio_choice_required.len() != required {
+        if was_required {
             self.touch();
         }
-    }
-
-    pub(crate) fn audio_request(&self, title_id: &str) -> Option<&TitleAudioRequest> {
-        self.audio_requests.get(title_id)
     }
 }
 

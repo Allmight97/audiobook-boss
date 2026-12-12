@@ -459,18 +459,29 @@ function baseCheckoutFindings(file: string, text: string, name: string, job: Job
 function cacheOnFailureFindings(file: string, text: string, name: string, job: Job): Finding[] {
 	return stepsOf(job).flatMap((step) => {
 		const uses = step.uses ?? '';
+		const findings: Finding[] = [];
 		const rustCacheSkipsFailure =
 			uses.startsWith('Swatinem/rust-cache@') && step.with?.['cache-on-failure'] !== true;
 		const saveSkipsFailure =
 			uses.startsWith('actions/cache/save@') && !(step.if ?? '').includes('always()');
-		if (!rustCacheSkipsFailure && !saveSkipsFailure) return [];
-		return [
-			{
+		if (rustCacheSkipsFailure || saveSkipsFailure) {
+			findings.push({
 				file,
 				line: lineAfter(text, `  ${name}:`, uses),
 				message: `job ${name} drops its compiled cache when a check fails, so the rerun compiles again. Fix: set \`cache-on-failure: true\` on rust-cache, and start a cache save's \`if:\` with \`always() &&\`.`,
-			},
-		];
+			});
+		}
+		if (
+			uses.startsWith('Swatinem/rust-cache@') &&
+			step.with?.['cache-workspace-crates'] !== false
+		) {
+			findings.push({
+				file,
+				line: lineAfter(text, `  ${name}:`, uses),
+				message: `job ${name} caches workspace crates in rust-cache, bloating the cache on every commit. Fix: set \`cache-workspace-crates: false\`.`,
+			});
+		}
+		return findings;
 	});
 }
 

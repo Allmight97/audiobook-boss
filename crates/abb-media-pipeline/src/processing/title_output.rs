@@ -172,7 +172,7 @@ impl TitleOutput {
                     to: location,
                 }
             }
-            phase => {
+            phase @ (Phase::Pending | Phase::Published { .. }) => {
                 let published = matches!(phase, Phase::Published { .. });
                 state.moving = None;
                 state.wanted = Some((revision, tags));
@@ -228,7 +228,7 @@ impl TitleOutput {
         let _title = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
         let (path, identity) = match &self.lock().phase {
             Phase::Published { path, identity } => (path.clone(), *identity),
-            _ => return,
+            Phase::Pending | Phase::Ended => return,
         };
         let _file = lock_output_file(&path);
         let Some(identity) = identity else {

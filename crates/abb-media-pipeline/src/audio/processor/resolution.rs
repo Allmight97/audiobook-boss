@@ -14,8 +14,11 @@ pub(in crate::audio) fn resolve_output_channels(
     }
 
     let mut resolved = None;
-    for file in files.iter().filter(|file| file.is_ready()) {
-        match file.channels {
+    for (file, probed) in files
+        .iter()
+        .filter_map(|file| file.probed().map(|probed| (file, probed)))
+    {
+        match probed.channels {
             Some(1) => {
                 resolved.get_or_insert(ChannelConfig::Mono);
             }
@@ -40,7 +43,10 @@ pub(in crate::audio) fn resolve_output_channels(
 pub(in crate::audio) fn resolve_linked_encoder(settings: &EncoderSettings) -> Result<EncoderType> {
     let encoder = match settings.encoder_type {
         EncoderType::Auto => AUTO_ENCODER,
-        explicit => explicit,
+        explicit @ (EncoderType::AacAt
+        | EncoderType::NativeAac
+        | EncoderType::Faac
+        | EncoderType::Opus) => explicit,
     };
     if encoder != EncoderType::Faac {
         validate_encoder_available(encoder, linked_encoder_available(encoder))?;

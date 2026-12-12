@@ -115,10 +115,16 @@ impl Normalizer {
     }
 
     fn register_titles(&mut self, value: &Value) {
-        let Some(Value::Array(files)) = value.pointer("/titles/files") else {
+        let Some(Value::Array(titles)) = value.pointer("/titles/titles") else {
             return;
         };
-        for id in files.iter().filter_map(|file| file["inputId"].as_str()) {
+        let ids = titles.iter().flat_map(|title| {
+            let sources = title["sources"].as_array().into_iter().flatten();
+            std::iter::once(&title["anchor"])
+                .chain(sources.map(|source| &source["file"]))
+                .filter_map(|file| file["inputId"].as_str())
+        });
+        for id in ids {
             if !self.titles.iter().any(|known| known == id) {
                 self.titles.push(id.to_string());
             }
@@ -142,7 +148,7 @@ impl Normalizer {
                     map.insert(key, entry);
                 }
             }
-            _ => {}
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
         }
     }
 

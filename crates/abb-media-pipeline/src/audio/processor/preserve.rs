@@ -66,13 +66,6 @@ pub(super) fn execute(
     })
 }
 
-fn missing_source_identity() -> MediaError {
-    MediaError::InvalidInput(
-        "Preserve audio requires inspected source identity. Remove and import it again."
-            .to_string(),
-    )
-}
-
 fn check_single_source(file_info: &FileListInfo) -> Result<()> {
     let file = file_info.files.first().ok_or_else(|| {
         MediaError::InvalidInput("Preserve audio requires one inspected input.".to_string())
@@ -82,9 +75,6 @@ fn check_single_source(file_info: &FileListInfo) -> Result<()> {
         return Err(MediaError::InvalidInput(
             "Preserve audio cannot merge multiple inputs.".to_string(),
         ));
-    }
-    if file.chapter_plan.is_none() {
-        return Err(missing_source_identity());
     }
     Ok(())
 }
@@ -97,10 +87,8 @@ fn stage_copies(
 ) -> Result<Vec<AudioFile>> {
     let mut copies = Vec::with_capacity(files.len());
     for (index, file) in files.iter().enumerate() {
-        let fingerprint = file
+        let fingerprint = crate::audio::validate_preservation_source(file)?
             .chapter_plan
-            .as_ref()
-            .ok_or_else(missing_source_identity)?
             .source_fingerprint
             .as_str();
         let folder = workspace.dir().join(format!("source-{index}"));
@@ -126,10 +114,7 @@ fn patch_staged_copy(
     copy: &AudioFile,
     patch: Option<&MetadataIntentPatch>,
 ) -> Result<PathBuf> {
-    let accepted = copy
-        .chapter_plan
-        .as_ref()
-        .ok_or_else(missing_source_identity)?;
+    let accepted = &crate::audio::validate_preservation_source(copy)?.chapter_plan;
     if context.is_cancelled() {
         return Err(MediaError::cancelled());
     }

@@ -6,8 +6,7 @@ use super::audio_choice::{AudioChoice, AudioChoiceFacts, AudioEdit, EditResult, 
 use super::plans::{SizeEstimate, TitlePlan};
 use crate::app_settings::EncoderDefaults;
 use abb_media_pipeline::audio::{
-    AudioPlanField, AudiobookFormat, ChannelConfig, EncoderSettingsCapabilities, SampleRateConfig,
-    TitleAudioRequest,
+    AudioPlanField, ChannelConfig, EncoderSettingsCapabilities, SampleRateConfig, TitleAudioRequest,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
@@ -161,7 +160,15 @@ fn auto_reading(
         AudioField::SampleRate => (AudioPlanField::SampleRate, |choice| {
             choice.sample_rate == SampleRateConfig::Auto
         }),
-        _ => (AudioPlanField::Channels, |choice| {
+        AudioField::Format
+        | AudioField::Intent
+        | AudioField::Encoder
+        | AudioField::FaacProfile
+        | AudioField::RateControl
+        | AudioField::Quality
+        | AudioField::NativeSpeed
+        | AudioField::Bitrate
+        | AudioField::Channels => (AudioPlanField::Channels, |choice| {
             choice.channels == ChannelConfig::Auto
         }),
     };
@@ -170,7 +177,10 @@ fn auto_reading(
             message,
             field: Some(failed),
         } if *failed == plan_field => Some(message.clone()),
-        _ => None,
+        TitlePlan::Pending
+        | TitlePlan::Resolved { .. }
+        | TitlePlan::Failed { .. }
+        | TitlePlan::ChoiceRequired => None,
     });
     if mixed.contains(&field) {
         return AutoReading {
@@ -185,7 +195,10 @@ fn auto_reading(
                 AudioPlanField::SampleRate => plan.sample_rate,
                 AudioPlanField::Channels => u32::from(plan.channels),
             }),
-            _ => None,
+            TitlePlan::Pending
+            | TitlePlan::Resolved { .. }
+            | TitlePlan::Failed { .. }
+            | TitlePlan::ChoiceRequired => None,
         })
         .collect();
     let outcome = match values {
@@ -271,10 +284,6 @@ impl AudioDefaults {
 
     pub(crate) fn request(&self) -> TitleAudioRequest {
         self.choice.request(self.caps.as_ref())
-    }
-
-    pub(crate) fn format(&self) -> AudiobookFormat {
-        self.choice.format
     }
 
     pub(crate) fn edit(&mut self, edit: AudioEdit) -> Option<EncoderDefaults> {

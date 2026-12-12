@@ -1,7 +1,7 @@
 use super::{plan_metadata_outcome, plan_metadata_outcome_from, plan_metadata_write_for_path};
 use crate::metadata::{AudiobookMetadata, CoverArtPassthroughPolicy, MetadataIntentPatch, PatchOp};
-use crate::output_artifact::build_output_path_preview;
 use crate::output_artifact::OutputNamingConfig;
+use abb_output_artifact_core::build_output_path_preview;
 use std::path::Path;
 
 #[test]

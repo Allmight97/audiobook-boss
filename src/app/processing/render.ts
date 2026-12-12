@@ -4,14 +4,18 @@ import type { OutputSnapshot } from '../../lib/generated/tauri';
 import {
 	childCancelling,
 	childStatusLabel,
+	operationStatus,
 	operationStatusLabel,
 	stageStatusText,
+	titleCancelOffered,
 } from '../workOperations';
 import type { JobListItem, StatusView } from './view';
 
 type PreviewRun = NonNullable<OutputSnapshot['previewRun']>;
 
-function previewStatusText({ status, progress }: PreviewRun['operation']): string {
+function previewStatusText(operation: PreviewRun['operation']): string {
+	const { progress } = operation;
+	const status = operationStatus(operation);
 	if (status === 'mixed' || status === 'cancelling') return operationStatusLabel(status);
 	const text = stageStatusText(progress.stage);
 	return progress.stage === 'converting' && progress.etaSeconds != null
@@ -24,14 +28,14 @@ function previewJobItems({ children }: PreviewRun['operation']): JobListItem[] {
 		childJobId: child.childJobId,
 		label: child.label,
 		status: child.status.kind,
-		statusText: childCancelling(child)
+		statusText: childCancelling(child.status)
 			? operationStatusLabel('cancelling')
 			: child.status.kind === 'queued'
 				? childStatusLabel(child.status)
 				: (child.message ?? child.progress.message),
 		stage: child.progress.stage,
 		percentage: child.progress.percentage,
-		canCancel: child.cancellable,
+		canCancel: titleCancelOffered(child.status),
 	}));
 }
 

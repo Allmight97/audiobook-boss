@@ -619,9 +619,12 @@ pub(crate) fn assess_preservation(
         || (extension == "mka"
             && crate::audio::is_matroska_format(container_name)
             && codec_id == CodecId::OPUS);
-    AudioPreservation {
-        can_preserve: supported_container_codec,
-        codec_family: crate::audio::CodecFamily::of_codec_id(codec_id),
+    match (
+        supported_container_codec,
+        crate::audio::CodecFamily::of_codec_id(codec_id),
+    ) {
+        (true, Some(family)) => AudioPreservation::Copyable(family),
+        (false, family) | (true, family @ None) => AudioPreservation::NotCopyable(family),
     }
 }
 

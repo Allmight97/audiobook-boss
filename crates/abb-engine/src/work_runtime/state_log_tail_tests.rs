@@ -102,7 +102,7 @@ fn log_tail_keeps_identical_messages_from_distinct_children() {
 fn log_tail_records_the_cancellation_request_transition() {
     let (mut state, operation_id) = accepted_state();
     state.mark_running(&operation_id, 100).expect("running");
-    state.request_cancel(&operation_id, 400).expect("request");
+    state.request_cancel(&operation_id).expect("request");
     state
         .cancel(&operation_id, "Processing was cancelled.".to_string(), 500)
         .expect("cancel");

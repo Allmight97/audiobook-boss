@@ -121,6 +121,37 @@ async fn a_wrong_handoff_url_leaves_the_sign_in_completable_again() {
 }
 
 #[tokio::test]
+async fn an_empty_or_blank_handoff_is_refused_as_invalid_input_and_keeps_the_pending_sign_in() {
+    let root = tempfile::TempDir::new().expect("temp dir");
+    let runtime = super::super::super::tests::test_runtime(&root);
+    runtime
+        .ui_begin(RemoteUiIntent::StartAuth)
+        .finish()
+        .await
+        .expect("auth started");
+
+    for input in [None, Some("   ".to_string())] {
+        let Err(error) = runtime
+            .ui_begin(RemoteUiIntent::CompleteAuth {
+                response_url_handoff_path: input,
+            })
+            .finish()
+            .await
+        else {
+            panic!("empty handoff must be refused");
+        };
+        assert!(
+            matches!(&error, AppError::InvalidInput(message) if message == "Paste the address Amazon opened after sign-in."),
+            "expected InvalidInput prompt, got {error:?}"
+        );
+        assert!(matches!(
+            runtime.ui().audible.sign_in,
+            AudibleSignIn::AwaitingHandoff(_)
+        ));
+    }
+}
+
+#[tokio::test]
 async fn disconnecting_while_awaiting_the_handoff_discards_the_sign_in() {
     let root = tempfile::TempDir::new().expect("temp dir");
     let runtime = super::super::super::tests::test_runtime(&root);

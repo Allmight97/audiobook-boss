@@ -1,17 +1,18 @@
 import type { Accessor } from 'solid-js';
 import type {
 	AudioChoiceView,
+	AudioEdit,
 	AudioFile,
 	AutoReading,
 	TitleAudioRequest,
 	TitlePlan,
 } from '../../lib/generated/tauri';
 import type { EngineLink } from '../engineLink';
-import { editFor, type EncodingField } from './edit';
+import type { EncodingField } from './edit';
 import { projectView, type EncodingAuto, type EncodingView } from './project';
 import { encodingSummary } from './summary';
 
-export type { EncodingField } from './edit';
+export { bitrateEdit, type EncodingField } from './edit';
 export type { EncodingView } from './project';
 
 export type PanelView = EncodingView & { readonly mixedFields: readonly EncodingField[] };
@@ -24,7 +25,7 @@ export type EncodingScope =
 export type EncodingForm = {
 	readonly view: Accessor<PanelView | null>;
 	readonly refusal: Accessor<string | null>;
-	readonly choose: (field: EncodingField, value: string) => Promise<void>;
+	readonly choose: (edit: AudioEdit) => Promise<void>;
 	readonly summary: Accessor<string>;
 };
 
@@ -78,21 +79,6 @@ export function createEncodingOwner(deps: EncodingOwnerDeps): EncodingOwner {
 		});
 	}
 
-	async function sendTitleEdit(
-		files: readonly AudioFile[],
-		field: EncodingField,
-		value: string,
-	): Promise<void> {
-		const edit = editFor(field, value);
-		if (!edit || files.length === 0) return;
-		const intent = { kind: 'setTitleAudio', titleIds: files.map(titleId), edit } as const;
-		try {
-			await link.send(intent);
-		} catch (error) {
-			link.refuse(intent.kind, error);
-		}
-	}
-
 	function selectionView(): PanelView | null {
 		const selection = link.audio().selection;
 		if (!selection) return null;
@@ -143,27 +129,14 @@ export function createEncodingOwner(deps: EncodingOwnerDeps): EncodingOwner {
 		return {
 			view,
 			refusal: () => (scope.kind === 'defaults' ? null : refusal(files())),
-			async choose(field, value) {
-				switch (scope.kind) {
-					case 'defaults': {
-						const edit = editFor(field, value);
-						if (!edit) return;
-						const intent = { kind: 'setDefaultAudio', edit } as const;
-						try {
-							await link.send(intent);
-						} catch (error) {
-							link.refuse(intent.kind, error);
-						}
-						return;
-					}
-					case 'title':
-						await sendTitleEdit([scope.file], field, value);
-						return;
-					case 'selection': {
-						if (scope.files.length === 0) return;
-						await sendTitleEdit(scope.files, field, value);
-					}
+			async choose(edit) {
+				if (scope.kind === 'defaults') {
+					await link.postAndWait({ kind: 'setDefaultAudio', edit });
+					return;
 				}
+				const titles = files();
+				if (titles.length > 0)
+					await link.postAndWait({ kind: 'setTitleAudio', titleIds: titles.map(titleId), edit });
 			},
 			summary() {
 				const shown = view();

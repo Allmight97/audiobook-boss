@@ -28,6 +28,10 @@ pub(crate) fn find_in_tree<'a, T>(
     walk(value, &mut Vec::new(), probe)
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "serde_json::Value: any other JSON shape has no children to probe"
+)]
 fn walk<'a, T>(
     value: &'a Value,
     path: &mut Vec<PathStep<'a>>,

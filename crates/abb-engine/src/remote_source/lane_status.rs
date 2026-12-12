@@ -54,7 +54,9 @@ pub(super) fn audible_message(
 pub(super) fn indexer_message(remote: &RemoteUiSnapshot) -> String {
     let status = match &remote.account_status {
         RemoteDraftStatus::Failed { error } => error.message.clone(),
-        _ => remote.indexer.message.clone(),
+        RemoteDraftStatus::Idle | RemoteDraftStatus::Running | RemoteDraftStatus::Succeeded => {
+            remote.indexer.message.clone()
+        }
     };
     with_connected_note(status, remote)
 }

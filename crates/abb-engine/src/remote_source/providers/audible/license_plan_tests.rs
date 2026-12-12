@@ -16,7 +16,9 @@ fn classify(license: &Value) -> LicenseReply {
 fn refusal(reply: &LicenseReply) -> (RemoteAcquisitionFailureKind, &str) {
     match &reply.plan {
         LicensePlan::Refused { kind, message } => (kind.clone(), message.as_str()),
-        _ => panic!("the license should be refused"),
+        LicensePlan::ImportReady { .. } | LicensePlan::Decrypt { .. } => {
+            panic!("the license should be refused")
+        }
     }
 }
 
@@ -67,7 +69,9 @@ fn the_decrypt_kind_follows_the_key_material_not_the_url_extension() {
             assert_eq!(url, "https://cdn.example.test/book.aax");
             assert_eq!(kind, DecryptKind::Aaxc);
         }
-        _ => panic!("a voucher with a key and IV should decrypt"),
+        LicensePlan::ImportReady { .. } | LicensePlan::Refused { .. } => {
+            panic!("a voucher with a key and IV should decrypt")
+        }
     }
 }
 

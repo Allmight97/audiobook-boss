@@ -6,7 +6,7 @@ import { AppRoot } from './RuntimeProvider';
 
 function Attached() {
 	const runtime = useAppRuntime();
-	return <p data-testid="attached">{runtime.input.view().fileCount} titles</p>;
+	return <p data-testid="attached">{runtime.input.view().titles.length} titles</p>;
 }
 
 function holdAttach(engine: FakeEngine): () => void {

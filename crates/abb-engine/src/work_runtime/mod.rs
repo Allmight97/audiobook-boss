@@ -24,9 +24,9 @@ mod types;
 
 pub(crate) use runtime::{now_ms, InlineRunTerminal, WorkRuntime};
 pub use types::{
-    ChildCounts, ChildJobSnapshot, ChildJobStatus, OperationId, OperationLogEntry, OperationPhase,
-    OperationSnapshot, ProgressSnapshot, WorkOperationStatus, WorkOperationsSnapshot,
-    WorkOperationsUpdate, WorkProgressStage,
+    ActiveStatus, ChildCounts, ChildEnd, ChildJobSnapshot, ChildJobStatus, FinishedStatus,
+    OperationId, OperationLogEntry, OperationSnapshot, OperationState, ProgressSnapshot,
+    TitleCancel, WorkOperationsSnapshot, WorkOperationsUpdate, WorkProgressStage,
 };
 
 pub(crate) use types::SubmitProcessingOperationRequest;

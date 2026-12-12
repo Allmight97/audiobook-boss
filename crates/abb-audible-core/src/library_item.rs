@@ -84,6 +84,10 @@ fn product_image_url(value: &Value) -> Option<String> {
     })
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "serde_json::Value: any other JSON shape is not an image URL"
+)]
 fn preferred_image_url(value: &Value) -> Option<String> {
     match value {
         Value::String(url) => Some(url.clone()),

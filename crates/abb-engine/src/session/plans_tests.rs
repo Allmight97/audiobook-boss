@@ -1,17 +1,20 @@
-use std::path::PathBuf;
-
 use super::*;
+use crate::test_cases::support::audio::{failed, probed_audio, probed_mut, ready};
 use abb_media_pipeline::audio::{
     AudiobookFormat, EncoderSettings, OutputAudio, SampleRateConfig, TitleAudioPlan,
 };
 use abb_media_pipeline::metadata::{CueSource, CueStatus};
 
 fn source(name: &str, seconds: f64, bytes: f64) -> AudioFile {
-    let mut file = AudioFile::new(PathBuf::from(format!("/books/{name}.m4b")));
+    let mut file = ready(
+        format!("/books/{name}.m4b"),
+        abb_media_pipeline::audio::ProbedAudio {
+            duration: seconds,
+            size: bytes,
+            ..probed_audio()
+        },
+    );
     file.input_id = name.to_string();
-    file.status = abb_media_pipeline::audio::TitleStatus::Ready;
-    file.duration = Some(seconds);
-    file.size = Some(bytes);
     file
 }
 
@@ -41,7 +44,7 @@ fn chapter_plan(from_cue: bool) -> ChapterPlan {
 #[test]
 fn a_cue_sheet_waiting_for_confirmation_refuses_the_title() {
     let mut file = source("alpha", 60.0, 1.0);
-    file.cue_source = Some(CueSource::new(
+    probed_mut(&mut file).cue_source = Some(CueSource::new(
         "alpha.cue".to_string(),
         CueStatus::NeedsConfirmation,
         String::new(),
@@ -54,7 +57,7 @@ fn a_cue_sheet_waiting_for_confirmation_refuses_the_title() {
 #[test]
 fn a_merged_title_cannot_carry_cue_chapters() {
     let mut first = source("one", 60.0, 1.0);
-    first.chapter_plan = Some(chapter_plan(true));
+    probed_mut(&mut first).chapter_plan = chapter_plan(true);
     let second = source("two", 60.0, 1.0);
 
     assert!(chapter_plans_for(&[first.clone(), second]).is_err());
@@ -106,18 +109,18 @@ fn kept_audio_is_estimated_from_source_sizes_and_encoded_audio_from_bitrate() {
     let encode = request(AudioIntent::Encode, cbr(64));
 
     assert_eq!(
-        estimate_size(&preserve, &TitlePlan::Pending, &sources, None),
+        estimate_size(&preserve, &TitlePlan::Pending, sources.iter(), None),
         Some(SizeEstimate::Bytes { bytes: 3_000 })
     );
     let expected_bytes = 150 * 64_000 / 8 * 103 / 100;
     assert_eq!(
-        estimate_size(&encode, &TitlePlan::Pending, &sources, Some(64)),
+        estimate_size(&encode, &TitlePlan::Pending, sources.iter(), Some(64)),
         Some(SizeEstimate::Bytes {
             bytes: expected_bytes
         })
     );
     assert_eq!(
-        estimate_size(&encode, &TitlePlan::Pending, &sources, None),
+        estimate_size(&encode, &TitlePlan::Pending, sources.iter(), None),
         Some(SizeEstimate::VariesWithAudio)
     );
 }
@@ -127,7 +130,7 @@ fn auto_waits_for_its_plan_and_a_missing_fact_means_no_estimate() {
     let sources = [source("one", 100.0, 1_000.0)];
     let auto = request(AudioIntent::Auto, cbr(64));
     assert_eq!(
-        estimate_size(&auto, &TitlePlan::Pending, &sources, Some(64)),
+        estimate_size(&auto, &TitlePlan::Pending, sources.iter(), Some(64)),
         None
     );
 
@@ -142,13 +145,9 @@ fn auto_waits_for_its_plan_and_a_missing_fact_means_no_estimate() {
         },
     };
     assert_eq!(
-        estimate_size(&auto, &kept, &sources, Some(64)),
+        estimate_size(&auto, &kept, sources.iter(), Some(64)),
         Some(SizeEstimate::Bytes { bytes: 1_000 })
     );
-
-    let mut unknown = source("one", 100.0, 1_000.0);
-    unknown.size = None;
-    assert_eq!(estimate_size(&auto, &kept, &[unknown], Some(64)), None);
 }
 
 #[test]
@@ -159,22 +158,32 @@ fn a_failure_one_audio_setting_causes_names_that_setting() {
         let ticket = plans.refresh([input(&encode, file)]).remove(0);
         ticket.resolve().expect_err("refused")
     };
-    let mut surround = source("alpha", 60.0, 1.0);
-    surround.sample_rate = Some(44_100);
-    surround.channels = Some(6);
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let on_disk = || {
+        let path = dir.path().join("alpha.m4b");
+        std::fs::write(&path, b"audio").expect("source");
+        let mut file = source("alpha", 60.0, 1.0);
+        probed_mut(&mut file).chapter_plan.source_fingerprint =
+            abb_media_pipeline::metadata::source_fingerprint(&path).expect("fingerprint");
+        file.path = path;
+        file
+    };
+    let mut surround = on_disk();
+    probed_mut(&mut surround).sample_rate = Some(44_100);
+    probed_mut(&mut surround).channels = Some(6);
     let failure = resolve(&surround);
     assert_eq!(failure.field, Some(AudioPlanField::Channels));
     assert!(failure.message.starts_with("'"), "{}", failure.message);
 
-    let mut unknown_rate = source("alpha", 60.0, 1.0);
-    unknown_rate.channels = Some(2);
+    let mut unknown_rate = on_disk();
+    probed_mut(&mut unknown_rate).channels = Some(2);
     assert_eq!(
         resolve(&unknown_rate).field,
         Some(AudioPlanField::SampleRate)
     );
 
     let mut cue = unknown_rate.clone();
-    cue.cue_source = Some(CueSource::new(
+    probed_mut(&mut cue).cue_source = Some(CueSource::new(
         "alpha.cue".to_string(),
         CueStatus::NeedsConfirmation,
         String::new(),
@@ -186,10 +195,8 @@ fn saved(source: &AudioFile) -> AudioFile {
     let mut saved = source.clone();
     saved.label = "Saved Title".to_string();
     saved.artist = Some("Saved Author".to_string());
-    saved.size = Some(9_999.0);
-    if let Some(plan) = saved.chapter_plan.as_mut() {
-        plan.source_fingerprint = "after the write".to_string();
-    }
+    probed_mut(&mut saved).size = 9_999.0;
+    probed_mut(&mut saved).chapter_plan.source_fingerprint = "after the write".to_string();
     saved
 }
 
@@ -208,7 +215,7 @@ fn resolved_plan() -> TitleAudioPlan {
 fn a_saved_tag_leaves_a_resolved_plan_resolved_with_no_new_ticket() {
     let request = request(AudioIntent::Auto, cbr(64));
     let mut source = source("alpha", 60.0, 1_000.0);
-    source.chapter_plan = Some(chapter_plan(false));
+    probed_mut(&mut source).chapter_plan = chapter_plan(false);
     let mut plans = Plans::default();
     let tickets = plans.refresh([input(&request, &source)]);
     plans.finish(&tickets[0], Ok(resolved_plan()));
@@ -217,7 +224,7 @@ fn a_saved_tag_leaves_a_resolved_plan_resolved_with_no_new_ticket() {
     assert!(matches!(plans.plan("alpha"), TitlePlan::Resolved { .. }));
 
     let mut resampled = saved(&source);
-    resampled.sample_rate = Some(22_050);
+    probed_mut(&mut resampled).sample_rate = Some(22_050);
     assert_eq!(plans.refresh([input(&request, &resampled)]).len(), 1);
     assert_eq!(plans.plan("alpha"), TitlePlan::Pending);
 }
@@ -226,7 +233,7 @@ fn a_saved_tag_leaves_a_resolved_plan_resolved_with_no_new_ticket() {
 fn a_plan_read_across_a_tag_write_is_dropped_and_read_again() {
     let request = request(AudioIntent::Auto, cbr(64));
     let mut source = source("alpha", 60.0, 1_000.0);
-    source.chapter_plan = Some(chapter_plan(false));
+    probed_mut(&mut source).chapter_plan = chapter_plan(false);
     let mut plans = Plans::default();
     let across_the_write = plans.refresh([input(&request, &source)]).remove(0);
 
@@ -243,22 +250,20 @@ fn a_plan_read_across_a_tag_write_is_dropped_and_read_again() {
     assert!(plans.refresh([input(&request, &settled)]).is_empty());
 
     let mut rewritten = settled;
-    if let Some(plan) = rewritten.chapter_plan.as_mut() {
-        plan.source_fingerprint = "after a later write".to_string();
-    }
+    probed_mut(&mut rewritten).chapter_plan.source_fingerprint = "after a later write".to_string();
     assert_eq!(plans.refresh([input(&request, &rewritten)]).len(), 1);
 }
 
 #[test]
 fn an_invalid_source_has_no_size_estimate() {
     let mut broken = source("alpha", 60.0, 1_000.0);
-    broken.status = abb_media_pipeline::audio::TitleStatus::Failed;
+    broken.status = failed("unreadable");
 
     for intent in [AudioIntent::Preserve, AudioIntent::Encode] {
         let estimate = estimate_size(
             &request(intent, cbr(64)),
             &TitlePlan::Pending,
-            std::slice::from_ref(&broken),
+            std::iter::once(&broken),
             Some(64),
         );
         assert_eq!(estimate, None, "{intent:?}");

@@ -28,7 +28,6 @@ function acquisitionJob(
 	return {
 		state,
 		jobId: 'remote-job-1',
-		providerId: 'audible',
 		progress: {
 			stage: terminal ? 'importHandoff' : 'download',
 			percentage,
@@ -36,8 +35,7 @@ function acquisitionJob(
 			bytesDownloaded: null,
 			bytesTotal: null,
 			currentTitleId: 'B000000001',
-			currentItemIndex: 1,
-			totalItems: 1,
+			position: { index: 1, total: 1 },
 		},
 		diagnostics: [],
 	};
@@ -58,7 +56,6 @@ function providerCapabilities(): RemoteSourceProviderCapabilities[] {
 
 function remoteTitle(): RemoteTitle {
 	return {
-		providerId: 'audible',
 		titleId: 'B000000001',
 		title: 'Example Book',
 		authors: ['Example Author'],
@@ -406,7 +403,6 @@ describe('RemoteSourceAcquireView', () => {
 
 	it('sends the clicked release key and renders the engine’s selected and failed rows', async () => {
 		const releases: RemoteRelease[] = [7, 8].map((indexerId) => ({
-			providerId: 'indexer',
 			key: `release-${indexerId}`,
 			guid: 'same-guid',
 			indexerId,
@@ -655,7 +651,6 @@ describe('RemoteSourceAcquireView during a download', () => {
 				message: null,
 			};
 			state.remote.indexer.releases = Array.from({ length: 40 }, (_, index) => ({
-				providerId: 'indexer' as const,
 				key: `guid-${index}`,
 				guid: `guid-${index}`,
 				indexerId: 1,

@@ -1,12 +1,5 @@
 import type { UnlistenFn } from '@tauri-apps/api/event';
-import { tauriClient } from '../client';
-
-interface InputOpenFileOptions {
-	readonly filters?: ReadonlyArray<{
-		readonly name: string;
-		readonly extensions: ReadonlyArray<string>;
-	}>;
-}
+import { tauriClient, type DialogOptions } from '../client';
 
 export interface NativeDropPayload {
 	readonly paths: ReadonlyArray<string>;
@@ -32,7 +25,7 @@ export function isFileDropEvent(event: unknown): event is NativeDropPayload {
 }
 
 export interface InputCapability {
-	openFiles: (options?: InputOpenFileOptions) => Promise<string[] | null>;
+	openFiles: (options?: DialogOptions) => Promise<string[] | null>;
 	openDirectory: () => Promise<string | null>;
 	listenDragDrop: (handler: (payload: NativeDropPayload) => void) => Promise<InputUnlisten>;
 	listenDragEnter: (handler: () => void) => Promise<InputUnlisten>;
@@ -40,17 +33,7 @@ export interface InputCapability {
 }
 
 export const liveInputCapability: InputCapability = {
-	openFiles: (options) =>
-		tauriClient.openFiles(
-			options
-				? {
-						filters: options.filters?.map((filter) => ({
-							name: filter.name,
-							extensions: [...filter.extensions],
-						})),
-					}
-				: undefined,
-		),
+	openFiles: (options) => tauriClient.openFiles(options),
 	openDirectory: () => tauriClient.openDirectory(),
 	listenDragDrop: (handler) =>
 		tauriClient.listen<NativeDropPayload>('tauri://drag-drop', (event) => {

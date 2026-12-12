@@ -7,7 +7,6 @@ members = [
     "crates/abb-media-pipeline",
     "crates/abb-metadata-core",
     "crates/abb-output-artifact-core",
-    "crates/abb-processing-core",
     "crates/abb-remote-source-core",
     "crates/abb-test-fixtures",
     "vendor/faac-sys",
@@ -38,6 +37,8 @@ allow_attributes_without_reason = "warn"
 disallowed_methods = "warn"
 let_underscore_must_use = "warn"
 unused_result_ok = "warn"
+wildcard_enum_match_arm = "warn"
+match_wildcard_for_single_variants = "warn"
 
 [patch.crates-io]
 ffmpeg-sys-next = { path = "vendor/ffmpeg-sys-next-9.0.1" }

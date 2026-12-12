@@ -8,6 +8,7 @@ use crate::audio::{
 use crate::audio::{BitrateMode, ChannelConfig, EncoderType};
 use crate::metadata::{read_metadata, AudiobookMetadata, CoverArtPassthroughPolicy};
 use crate::processing::{AudioHandling, JobRegistry, OutputConfig, ProcessingContext};
+use crate::test_cases::support::audio::probed;
 use crate::test_cases::support::session::{idle_session, session_with};
 use crate::MediaError;
 use abb_test_fixtures::media::{
@@ -191,8 +192,7 @@ async fn truncated_audio_fails_without_publishing_a_shortened_book() {
         "declared packets extend past the end of this MP4"
     );
     assert!(info.files[0]
-        .error
-        .as_deref()
+        .error()
         .expect("fixture value")
         .contains("incomplete or truncated"));
     let request = AudioExecutionRequest::new(
@@ -266,7 +266,7 @@ fn assert_merged_book(output: &Path, title: &str, cover: &[u8], generation: &str
     let analysis = get_file_list_info(&[output], AacDecoder::Auto).expect("analyze the M4B");
     assert_eq!(analysis.valid_count, 1, "{generation} output probes valid");
     assert!((analysis.total_duration - MERGED_END_MS as f64 / 1_000.0).abs() < 0.001);
-    let analyzed: Vec<_> = analysis.files[0]
+    let analyzed: Vec<_> = probed(&analysis.files[0])
         .chapters
         .iter()
         .map(|chapter| (chapter.title.clone(), chapter.start_ms, chapter.end_ms))
@@ -432,7 +432,7 @@ async fn rate_converted_merge_keeps_truthful_duration_and_rate() {
         get_file_list_info(&[&output], AacDecoder::Auto).expect("re-probe rate-converted M4B");
     assert_eq!(probe.valid_count, 1, "output M4B probes as valid audio");
     assert_eq!(
-        probe.files[0].sample_rate,
+        probed(&probe.files[0]).sample_rate,
         Some(22_050),
         "output carries the requested explicit sample rate"
     );

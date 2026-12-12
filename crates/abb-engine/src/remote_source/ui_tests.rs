@@ -8,7 +8,6 @@ use abb_remote_source_core::{JsSafeI64, JsSafeU64};
 
 fn title(id: &str, acquirable: bool, pdf: bool) -> RemoteTitle {
     RemoteTitle {
-        provider_id: ProviderId::Audible,
         title_id: id.into(),
         title: id.into(),
         authors: vec![],
@@ -25,7 +24,6 @@ fn title(id: &str, acquirable: bool, pdf: bool) -> RemoteTitle {
 }
 fn library(titles: Vec<RemoteTitle>) -> super::super::RemoteLibraryResponse {
     super::super::RemoteLibraryResponse {
-        provider_id: ProviderId::Audible,
         titles,
         diagnostics: Vec::new(),
     }
@@ -45,7 +43,6 @@ fn configured() -> IndexerConnection {
 }
 fn release(indexer_id: i64) -> RemoteRelease {
     RemoteRelease {
-        provider_id: ProviderId::Indexer,
         key: release_key(indexer_id, "shared-guid"),
         guid: "shared-guid".into(),
         indexer_id: JsSafeI64::try_from(indexer_id).expect("JS-safe test value"),
@@ -115,12 +112,12 @@ fn old_tests_cannot_replace_newer_drafts_or_expose_the_key() {
     ui.tested(
         request,
         revision,
-        &Ok(RemoteIndexerConnectionTestResult {
+        &Ok(super::super::RemoteIndexerConnectionTestResult {
             ok: true,
             message: "Old test".into(),
         }),
     );
-    assert_eq!(ui.snapshot.connection.test, RemoteDraftStatus::Idle);
+    assert_eq!(ui.snapshot.connection.test, ConnectionTest::Idle);
     let json = serde_json::to_string(&ui.snapshot()).expect("snapshot JSON");
     assert!(!json.contains("secret"));
     assert!(!format!("{:?}", edit(Some("secret"))).contains("secret"));
@@ -180,7 +177,7 @@ fn old_test_replies_cannot_replace_a_new_test() {
     ui.tested(
         second,
         second_revision,
-        &Ok(RemoteIndexerConnectionTestResult {
+        &Ok(super::super::RemoteIndexerConnectionTestResult {
             ok: true,
             message: "New".into(),
         }),
@@ -191,13 +188,11 @@ fn old_test_replies_cannot_replace_a_new_test() {
         &Err(AppError::General("Old failure".into())),
     );
     assert_eq!(
-        ui.snapshot
-            .connection
-            .test_result
-            .as_ref()
-            .expect("fixture step succeeded")
-            .message,
-        "New"
+        ui.snapshot.connection.test,
+        ConnectionTest::Answered {
+            ok: true,
+            message: "New".into()
+        }
     );
     ui.begin(RemoteUiIntent::SelectLane {
         lane: ProviderId::Indexer,
@@ -221,7 +216,6 @@ fn old_test_replies_cannot_replace_a_new_test() {
     ui.searched(
         search,
         &Ok(RemoteReleaseSearchResponse {
-            provider_id: ProviderId::Indexer,
             releases: vec![release(1)],
             diagnostics: vec![],
         }),
@@ -267,7 +261,6 @@ async fn grab_batch_sends_in_order_blocks_connection_changes_and_retries_only_fa
         ui.searched(
             request,
             &Ok(RemoteReleaseSearchResponse {
-                provider_id: ProviderId::Indexer,
                 releases: vec![release(1), release(2)],
                 diagnostics: vec![],
             }),

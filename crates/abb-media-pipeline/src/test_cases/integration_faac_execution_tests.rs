@@ -11,6 +11,7 @@ use crate::metadata::{
     MetadataIntentPatch, PatchOp,
 };
 use crate::processing::{AudioHandling, OutputConfig, ProcessingContext};
+use crate::test_cases::support::audio::probed;
 use crate::test_cases::support::session::idle_session;
 use abb_test_fixtures::media::ffmpeg;
 use abb_test_fixtures::media::{
@@ -51,9 +52,9 @@ async fn faac_he_merge_preserves_metadata_chapters_and_resampled_channels() {
         let output = lane.process(Some(metadata)).await;
         let probe = get_file_list_info(&[&output], AacDecoder::Auto).expect("fixture value");
         assert_eq!(probe.valid_count, 1);
-        assert_eq!(probe.files[0].sample_rate, Some(expected_rate));
+        assert_eq!(probed(&probe.files[0]).sample_rate, Some(expected_rate));
         assert_eq!(
-            probe.files[0].channels,
+            probed(&probe.files[0]).channels,
             Some(1),
             "mono HE must not be inferred as PS stereo"
         );
@@ -63,7 +64,7 @@ async fn faac_he_merge_preserves_metadata_chapters_and_resampled_channels() {
         );
         let tags = read_metadata(&output).expect("fixture value");
         assert_eq!(tags.title.as_deref(), Some("FAAC Merge"));
-        assert_eq!(probe.files[0].chapters.len(), 2);
+        assert_eq!(probed(&probe.files[0]).chapters.len(), 2);
         assert!(lane.residual_workspace_dirs().is_empty());
     }
 }
@@ -326,7 +327,7 @@ async fn assert_reimport_matches_source(
         let inspected = get_file_list_info(std::slice::from_ref(&second_output), aac_decoder)
             .expect("fixture value");
         assert_eq!(
-            inspected.files[0].channels,
+            probed(&inspected.files[0]).channels,
             Some(expected_channels),
             "declared output channels"
         );
@@ -387,12 +388,7 @@ async fn faac_he_preserve_with_repaired_chapters_keeps_reimport_timing() {
     let info = get_file_list_info(std::slice::from_ref(&faac_output), AacDecoder::Auto)
         .expect("import FAAC HE book");
     assert_eq!(
-        info.files[0]
-            .chapter_plan
-            .as_ref()
-            .expect("accepted chapter plan")
-            .chapters
-            .len(),
+        probed(&info.files[0]).chapter_plan.chapters.len(),
         2,
         "fixture premise: repair drops the marker"
     );

@@ -1,33 +1,45 @@
-use super::OperationResultSummary;
 use crate::audio;
 use crate::errors::AppErrorEnvelope;
 use crate::output_artifact::{
     CollisionPolicy, OutputNamingConfig, PlannedOutput, SupplementalProcessingAsset,
 };
 use abb_output_artifact_core::CollisionChoices;
-pub use abb_processing_core::ProcessResultStatus;
-use std::collections::HashMap;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct TitleSource {
     pub path: String,
-    pub input_id: Option<String>,
+    pub input_id: String,
+    pub chapter_plan: Option<crate::metadata::ChapterPlan>,
+    pub companions: Vec<SupplementalProcessingAsset>,
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
+pub struct PayloadTitle {
+    pub input_id: String,
+    pub anchor: String,
+    pub sources: Vec<TitleSource>,
+    pub audio_request: audio::TitleAudioRequest,
+}
+
+impl PayloadTitle {
+    pub(crate) fn companions(&self) -> Vec<SupplementalProcessingAsset> {
+        let mut seen_paths = std::collections::HashSet::new();
+        self.sources
+            .iter()
+            .flat_map(|source| &source.companions)
+            .filter(|asset| seen_paths.insert(asset.path.clone()))
+            .cloned()
+            .collect()
+    }
+}
+
+#[derive(Clone)]
 pub struct ProcessPayload {
-    pub input_files: Vec<String>,
-    pub title_sources: Option<HashMap<String, Vec<TitleSource>>>,
-    pub chapter_plans: Option<HashMap<String, crate::metadata::ChapterPlan>>,
-    pub input_ids: Option<Vec<Option<String>>>,
+    pub titles: Vec<PayloadTitle>,
     pub output_dir: String,
-    pub audio_requests: Vec<audio::TitleAudioRequest>,
-    pub output_naming: Option<OutputNamingConfig>,
+    pub naming: OutputNamingConfig,
     pub collision_policy: Option<CollisionPolicy>,
     pub preflight_signature: Option<String>,
-    pub supplemental_assets_by_input_id: Option<HashMap<String, Vec<SupplementalProcessingAsset>>>,
     pub aac_decoder: Option<audio::AacDecoder>,
 }
 
@@ -38,56 +50,6 @@ impl ProcessPayload {
                 "This export did not record its AAC decoder when it was accepted.".into(),
             )
         })
-    }
-
-    pub fn sources_for(&self, index: usize) -> Vec<TitleSource> {
-        let anchor = &self.input_files[index];
-        self.title_sources
-            .as_ref()
-            .and_then(|groups| groups.get(anchor))
-            .cloned()
-            .unwrap_or_else(|| {
-                vec![TitleSource {
-                    path: anchor.clone(),
-                    input_id: self
-                        .input_ids
-                        .as_ref()
-                        .and_then(|ids| ids.get(index))
-                        .cloned()
-                        .flatten(),
-                }]
-            })
-    }
-
-    pub(crate) fn validate_title_sources(&self) -> crate::errors::Result<()> {
-        use crate::errors::MediaError;
-        if self.title_sources.as_ref().is_some_and(|groups| {
-            groups
-                .keys()
-                .any(|anchor| !self.input_files.contains(anchor))
-        }) {
-            return Err(MediaError::InvalidInput(
-                "Title sources must belong to a requested output title.".into(),
-            ));
-        }
-        for (index, anchor) in self.input_files.iter().enumerate() {
-            let sources = self.sources_for(index);
-            if !sources.iter().any(|source| &source.path == anchor) {
-                return Err(MediaError::InvalidInput(
-                    "Every title needs its metadata source among its ordered audio sources.".into(),
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn validate_audio_requests(&self) -> crate::errors::Result<()> {
-        if self.audio_requests.len() != self.input_files.len() {
-            return Err(crate::errors::MediaError::InvalidInput(
-                "Audio requests must align with output titles.".into(),
-            ));
-        }
-        Ok(())
     }
 }
 
@@ -120,16 +82,14 @@ pub struct ProcessResultEntry {
 #[serde(rename_all = "camelCase")]
 pub struct ProcessCommandResult {
     pub summary: OperationResultSummary,
-    pub terminal_class: abb_processing_core::RunTerminalClass,
+    pub terminal_class: RunTerminalClass,
     pub results: Vec<ProcessResultEntry>,
 }
 
 impl ProcessCommandResult {
     pub fn new(results: Vec<ProcessResultEntry>) -> Self {
-        let summary = abb_processing_core::summarize_result_statuses(
-            results.iter().map(|result| result.status),
-        );
-        let terminal_class = abb_processing_core::classify_run_terminal(&summary);
+        let summary = summarize_result_statuses(results.iter().map(|result| result.status));
+        let terminal_class = classify_run_terminal(&summary);
 
         Self {
             summary,
@@ -138,3 +98,104 @@ impl ProcessCommandResult {
         }
     }
 }
+
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum OperationKind {
+    #[default]
+    ProcessingBatch,
+    MetadataSave,
+}
+
+impl OperationKind {
+    pub fn log_label(self) -> &'static str {
+        match self {
+            OperationKind::ProcessingBatch => "processing_batch",
+            OperationKind::MetadataSave => "metadata_save",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OperationResultSummary {
+    #[specta(type = specta_typescript::Number)]
+    pub total: usize,
+    #[specta(type = specta_typescript::Number)]
+    pub succeeded: usize,
+    #[specta(type = specta_typescript::Number)]
+    pub skipped: usize,
+    #[specta(type = specta_typescript::Number)]
+    pub cancelled: usize,
+    #[specta(type = specta_typescript::Number)]
+    pub failed: usize,
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProcessResultStatus {
+    Success,
+    Skipped,
+    Cancelled,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RunTerminalClass {
+    Empty,
+    Success,
+    Skipped,
+    Cancelled,
+    Failed,
+    Mixed,
+}
+
+pub fn summarize_result_statuses(
+    statuses: impl IntoIterator<Item = ProcessResultStatus>,
+) -> OperationResultSummary {
+    let mut summary = OperationResultSummary {
+        total: 0,
+        succeeded: 0,
+        skipped: 0,
+        cancelled: 0,
+        failed: 0,
+    };
+
+    for status in statuses {
+        summary.total += 1;
+        match status {
+            ProcessResultStatus::Success => summary.succeeded += 1,
+            ProcessResultStatus::Skipped => summary.skipped += 1,
+            ProcessResultStatus::Cancelled => summary.cancelled += 1,
+            ProcessResultStatus::Failed => summary.failed += 1,
+        }
+    }
+
+    summary
+}
+
+pub fn classify_run_terminal(summary: &OperationResultSummary) -> RunTerminalClass {
+    let mut classes = [
+        (summary.succeeded, RunTerminalClass::Success),
+        (summary.skipped, RunTerminalClass::Skipped),
+        (summary.cancelled, RunTerminalClass::Cancelled),
+        (summary.failed, RunTerminalClass::Failed),
+    ]
+    .into_iter()
+    .filter_map(|(count, class)| (count > 0).then_some(class));
+    let Some(first) = classes.next() else {
+        return RunTerminalClass::Empty;
+    };
+    if classes.next().is_some() {
+        RunTerminalClass::Mixed
+    } else {
+        first
+    }
+}
+
+#[cfg(test)]
+#[path = "types_tests.rs"]
+mod tests;

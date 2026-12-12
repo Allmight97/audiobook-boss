@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use super::api_key::api_key_header_value;
 use crate::remote_source::types::{
-    release_key, ProviderId, RemoteAcquisitionFailureKind, RemoteRelease, RemoteReleaseCategory,
+    release_key, GrabDelivery, RemoteAcquisitionFailureKind, RemoteRelease, RemoteReleaseCategory,
     RemoteReleaseProtocol, RemoteReleaseSearchRequest, RemoteSourceDiagnostic,
 };
 use crate::{AppError, Result};
@@ -28,13 +28,6 @@ pub(super) struct ProwlarrSearchParams {
 pub(super) struct ProwlarrSearchOutcome {
     pub releases: Vec<RemoteRelease>,
     pub diagnostics: Vec<RemoteSourceDiagnostic>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum GrabDelivery {
-    Sent,
-    Unconfirmed,
-    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -306,15 +299,14 @@ pub(super) fn build_search_params(
 ) -> Result<ProwlarrSearchParams> {
     let author = trim_optional(request.author.as_deref());
     let title = trim_optional(request.title.as_deref());
-    let query = trim_optional(request.query.as_deref());
 
-    if author.is_none() && title.is_none() && query.is_none() {
+    if author.is_none() && title.is_none() {
         return Err(AppError::InvalidInput(
-            "Provide an author, title, or search query.".to_string(),
+            "Provide an author or title.".to_string(),
         ));
     }
 
-    let joined = [author, title, query]
+    let joined = [author, title]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
@@ -476,7 +468,6 @@ fn map_release(
 
     Some(RemoteRelease {
         detail_url: release_detail_url(raw.info_url.as_deref(), raw.comment_url.as_deref()),
-        provider_id: ProviderId::Indexer,
         key: release_key(indexer_id.get(), &raw.guid),
         guid: raw.guid,
         indexer_id,
