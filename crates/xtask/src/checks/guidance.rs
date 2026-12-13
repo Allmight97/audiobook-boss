@@ -1,0 +1,156 @@
+use std::{collections::HashSet, fs, path::Path, sync::LazyLock};
+
+use regex::Regex;
+
+use super::{git, report, Finding};
+use crate::Result;
+
+fn regex(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("guidance regex")
+}
+
+static GUIDANCE_FILE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(^|/)(AGENTS|CLAUDE|REVIEW)\.md$|^README\.md$|^docs/.*\.md$|^vendor/[^/]+/ABB-PROVENANCE\.md$",
+    )
+});
+static MARKDOWN_HOMES: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"^(?:vendor|docs/specs)/|(^|/)(AGENTS|CLAUDE|REVIEW)\.md$|^(README|CHANGELOG)\.md$|^docs/(DECISIONS|claude-on-github)\.md$",
+    )
+});
+static COMMAND_COPY: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"\bcargo (test|clippy|fmt|run|build|check|audit|deny)\b|--features\b"));
+static CI_TRIGGERS: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"\bready_for_review\b|\bauto_merge_enabled\b|\bconverted_to_draft\b|\bmerge_group\b|\bcancel-in-progress\b",
+    )
+});
+static CODE_SPAN: LazyLock<Regex> = LazyLock::new(|| regex(r"`([^`]+)`"));
+static NOT_PATH: LazyLock<Regex> = LazyLock::new(|| regex(r"[\s*<>{}$~]|^[a-z]+://|^@|^-"));
+static EXTENSION: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\.[a-z0-9]+$"));
+static LINE_SUFFIX: LazyLock<Regex> = LazyLock::new(|| regex(r":\d+(-\d+)?$"));
+
+pub struct Context<'a> {
+    pub top_level: HashSet<String>,
+    pub exists: &'a dyn Fn(&str) -> bool,
+}
+
+pub fn markdown_home_findings(tracked: &[String]) -> Vec<Finding> {
+    tracked
+        .iter()
+        .filter(|file| file.ends_with(".md") && !MARKDOWN_HOMES.is_match(file))
+        .map(|file| {
+            Finding::new(file, 1, "is a Markdown file outside the allowlist. Fix: put an owner-requested plan in `docs/specs/<task>.md` and delete it when the work lands, or add the path to MARKDOWN_HOMES in crates/xtask/src/checks/guidance.rs only when a tool reads that file. Root cause: an unrequested document becomes a second copy of a rule a check should own.")
+        })
+        .collect()
+}
+
+fn looks_like_repo_path(span: &str) -> bool {
+    span.contains('/')
+        && !NOT_PATH.is_match(span)
+        && !span.starts_with('/')
+        && (EXTENSION.is_match(span) || span.ends_with('/'))
+}
+
+pub fn normalize(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
+
+fn path_finding(file: &str, span: &str, context: &Context<'_>) -> Option<String> {
+    let target = LINE_SUFFIX.replace(span, "");
+    let target = target.trim_end_matches('/');
+    let dir = Path::new(file)
+        .parent()
+        .and_then(Path::to_str)
+        .unwrap_or_default();
+    let from_file = normalize(&format!("{dir}/{target}"));
+    let exists_at = |path: &str| !path.starts_with("..") && (context.exists)(path);
+    let top = target.split('/').next().unwrap_or_default();
+    if !context.top_level.contains(top) && !exists_at(&from_file) {
+        return None;
+    }
+    if (context.exists)(target) || exists_at(&from_file) {
+        return None;
+    }
+    Some(format!(
+        "`{span}` names a path that does not exist. Fix: point at the real file, or drop the path."
+    ))
+}
+
+fn line_findings(file: &str, line: &str, in_fence: bool, context: &Context<'_>) -> Vec<String> {
+    let spans: Vec<&str> = if in_fence {
+        vec![line]
+    } else {
+        CODE_SPAN
+            .captures_iter(line)
+            .filter_map(|c| c.get(1))
+            .map(|m| m.as_str())
+            .collect()
+    };
+    let mut messages = Vec::new();
+    for span in spans {
+        if COMMAND_COPY.is_match(span) {
+            messages.push(format!(
+                "`{}` copies a command that an owner runs. Fix: name the lane (`cargo xtask verify <lane>`) or the owner (`cargo xtask`, `bash scripts/setup.sh`, `bash scripts/abb-dev.sh`), not its flags.",
+                span.trim()
+            ));
+        }
+        if !in_fence && looks_like_repo_path(span) {
+            messages.extend(path_finding(file, span, context));
+        }
+    }
+    if CI_TRIGGERS.is_match(line) {
+        messages.push(
+            "Restates a fact owned by `.github/workflows/ci.yml`. Fix: point at that file instead."
+                .to_owned(),
+        );
+    }
+    messages
+}
+
+pub fn check_guidance(file: &str, text: &str, context: &Context<'_>) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    let mut in_fence = false;
+    for (index, line) in text.split('\n').enumerate() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        for message in line_findings(file, line, in_fence, context) {
+            findings.push(Finding::new(file, index + 1, message));
+        }
+    }
+    findings
+}
+
+pub fn run(root: &Path) -> Result<()> {
+    let tracked = git::tracked(root)?;
+    let exists = |path: &str| root.join(path).exists();
+    let context = Context {
+        top_level: tracked
+            .iter()
+            .filter_map(|file| file.split('/').next())
+            .map(str::to_owned)
+            .collect(),
+        exists: &exists,
+    };
+    let mut findings = markdown_home_findings(&tracked);
+    for file in tracked.iter().filter(|file| GUIDANCE_FILE.is_match(file)) {
+        let Ok(text) = fs::read_to_string(root.join(file)) else {
+            continue;
+        };
+        findings.extend(check_guidance(file, &text, &context));
+    }
+    report("guidance", &findings)
+}

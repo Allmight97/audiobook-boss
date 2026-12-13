@@ -1,71 +1,35 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo_root="$(git rev-parse --show-toplevel)"
-cd "${repo_root}"
-
-snapshot="$(mktemp -d "${TMPDIR:-/tmp}/abb-staged.XXXXXX")"
-trap 'rm -rf "${snapshot}"' EXIT
-git diff --cached --name-only --diff-filter=ACMR -z >"${snapshot}/paths"
-staged=()
-while IFS= read -r -d '' file; do
-	staged+=("${file}")
-done <"${snapshot}/paths"
+cd "$repo_root"
 git diff --cached --quiet && exit 0
 git diff --cached --check
 
+snapshot="$(mktemp -d "${TMPDIR:-/tmp}/abb-staged.XXXXXX")"
+trap 'rm -rf "$snapshot"' EXIT
+git diff --cached --name-only --diff-filter=ACMR -z >"$snapshot/paths"
+rust=false
+shell_files=()
+while IFS= read -r -d '' file; do
+	case "$file" in
+		*.rs) rust=true ;;
+		*.sh|.githooks/*) shell_files+=("./$file") ;;
+	esac
+done <"$snapshot/paths"
+
 git_dir="$(git rev-parse --absolute-git-dir)"
 index_file="$(git rev-parse --git-path index)"
-[[ "${index_file}" == /* ]] || index_file="${repo_root}/${index_file}"
-mkdir "${snapshot}/tree"
-git checkout-index --all --prefix="${snapshot}/tree/"
-if [[ -d "${repo_root}/node_modules" ]]; then
-	ln -s "${repo_root}/node_modules" "${snapshot}/tree/node_modules"
-fi
-printf 'gitdir: %s\n' "${git_dir}" >"${snapshot}/tree/.git"
-export GIT_DIR="${git_dir}" GIT_INDEX_FILE="${index_file}" GIT_WORK_TREE="${snapshot}/tree"
-cd "${snapshot}/tree"
-eval "$(scripts/setup.sh --print-env)"
-
-has() {
-	local pattern="$1" file
-	for file in ${staged[@]+"${staged[@]}"}; do
-		[[ "${file}" =~ ${pattern} ]] && return 0
-	done
-	return 1
-}
-
-require() {
-	command -v "$1" >/dev/null 2>&1 && return 0
-	printf 'pre-commit: %s is missing; run: bash scripts/setup.sh\n' "$1" >&2
-	exit 1
-}
-
-if has '\.rs$'; then
-	require cargo
+[[ "$index_file" == /* ]] || index_file="$repo_root/$index_file"
+mkdir "$snapshot/tree"
+git checkout-index --all --prefix="$snapshot/tree/"
+printf 'gitdir: %s\n' "$git_dir" >"$snapshot/tree/.git"
+export GIT_DIR="$git_dir" GIT_INDEX_FILE="$index_file" GIT_WORK_TREE="$snapshot/tree"
+export CARGO_TARGET_DIR="$repo_root/target/pre-commit-xtask"
+cd "$snapshot/tree"
+if [[ "$rust" == true ]]; then
 	cargo fmt --all -- --check
 fi
-if has '\.(ts|mts|js|mjs|json|jsonc)$'; then
-	require bun
-	bunx oxfmt --check --no-error-on-unmatched-pattern "${staged[@]}"
-fi
-if has '\.md$|^\.agents/'; then
-	require bun
-	bun scripts/check-guidance.ts
-fi
-if has '^\.github/workflows/'; then
-	require bun
-	bun scripts/check-pr-workflow-policy.ts
-fi
-shell_files=()
-for file in ${staged[@]+"${staged[@]}"}; do
-	if [[ "${file}" == *.sh || "${file}" == .githooks/* ]]; then
-		shell_files+=("${file}")
-	fi
-done
-if [[ ${#shell_files[@]} -gt 0 ]]; then
-	require shellcheck
+if [[ ${#shell_files[@]} -gt 0 ]] && command -v shellcheck >/dev/null; then
 	shellcheck -S warning "${shell_files[@]}"
 fi
-require bun
-bun scripts/check-known-mistakes.ts
-[[ ${#staged[@]} -eq 0 ]] || bun scripts/check-file-size.mjs "${staged[@]}"
+cargo run --locked --quiet -p xtask -- check --staged

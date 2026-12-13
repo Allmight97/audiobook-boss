@@ -39,22 +39,20 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
-      - if: env.BASE != ''
-        run: git fetch --no-tags --depth=1 origin "$BASE"
-      - run: bash scripts/setup.sh tooling
+      - run: rustc --edition 2021 -O scripts/ci-plan.rs -o "$RUNNER_TEMP/abb-plan"
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
           SCHEDULE: ${{ github.event.schedule }}
         run: |
           if [ "$EVENT" = schedule ] && [ "$SCHEDULE" = "0 6 * * *" ]; then
-            bun scripts/verification.ts plan --advisories
+            "$RUNNER_TEMP/abb-plan" --advisories
           elif [ -n "$BASE" ]; then
-            bun scripts/verification.ts plan "$BASE"
+            "$RUNNER_TEMP/abb-plan" "$BASE"
           else
-            bun scripts/verification.ts plan
+            "$RUNNER_TEMP/abb-plan"
           fi
 
   core:
@@ -69,10 +67,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: bash scripts/setup.sh tooling
-      - run: sudo apt-get install -y -q --no-install-recommends mold
+      - run: sudo apt-get install -y -q --no-install-recommends clang mold
       - run: rustup toolchain install
-      - run: bash scripts/verify.sh core
+      - run: cargo xtask verify core
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -109,7 +106,6 @@ jobs:
         with:
           cache-workspace-crates: false
           cache-on-failure: true
-      - run: bash scripts/setup.sh tooling
       - if: matrix.native
         run: bash scripts/setup.sh rust
       - id: toolchain
@@ -135,7 +131,7 @@ jobs:
           LANES: ${{ join(matrix.lanes, ' ') }}
         run: |
           read -r -a lanes <<< "$LANES"
-          bash scripts/verify.sh "${lanes[@]}"
+          cargo xtask verify "${lanes[@]}"
       - id: ffmpeg-trees
         if: always() && matrix.native
         run: |
@@ -186,10 +182,16 @@ jobs:
           fi
           git cat-file -e "$BASE^{commit}" || git fetch --no-tags origin "$BASE"
           git cat-file -e "$BASE^{commit}"
+      - run: sudo apt-get install -y -q --no-install-recommends clang mold
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-workspace-crates: false
+          cache-on-failure: true
       - run: bash scripts/setup.sh tooling
       - env:
           ABB_FILE_SIZE_BASE: ${{ github.event.pull_request.base.sha || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
-        run: bash scripts/verify.sh tooling
+        run: cargo xtask verify tooling
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -210,10 +212,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: bash scripts/setup.sh tooling
-      - run: bash scripts/setup.sh supply-chain
+      - run: sudo apt-get install -y -q --no-install-recommends clang mold
       - run: rustup toolchain install
-      - run: bash scripts/verify.sh supply-chain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-workspace-crates: false
+          cache-on-failure: true
+      - run: bash scripts/setup.sh supply-chain
+      - run: cargo xtask verify supply-chain
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -228,16 +234,35 @@ jobs:
     if: always() && github.event.pull_request.draft != true && github.event.action != 'closed'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      contents: read
+    permissions: {}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - run: bash scripts/setup.sh tooling
       - env:
-          VERIFY_NEEDS: ${{ toJSON(needs) }}
-        run: bun scripts/verification.ts gate
+          CHANGES: ${{ needs.changes.result }}
+          PLAN: ${{ needs.changes.outputs.plan }}
+          MATRIX: ${{ needs.changes.outputs.matrix }}
+          CORE: ${{ needs.changes.outputs.core }}
+          RUST: ${{ needs.changes.outputs.rust_needed }}
+          TOOLING: ${{ needs.changes.outputs.tooling }}
+          SUPPLY: ${{ needs.changes.outputs.supply_chain }}
+          CORE_RESULT: ${{ needs.core.result }}
+          RUST_RESULT: ${{ needs.rust.result }}
+          TOOLING_RESULT: ${{ needs.tooling.result }}
+          SUPPLY_RESULT: ${{ needs.supply-chain.result }}
+        run: |
+          if [[ "$CHANGES" != success || -z "$PLAN" || -z "$MATRIX" ]]; then
+            echo "Missing or failed verification plan" >&2
+            exit 1
+          fi
+          check_job() {
+            case "$2/$3" in
+              true/success|false/success|false/skipped) ;;
+              *) echo "$1 selected=$2 result=$3" >&2; exit 1 ;;
+            esac
+          }
+          check_job core "$CORE" "$CORE_RESULT"
+          check_job rust "$RUST" "$RUST_RESULT"
+          check_job tooling "$TOOLING" "$TOOLING_RESULT"
+          check_job supply-chain "$SUPPLY" "$SUPPLY_RESULT"
 
   cache-cleanup:
     name: Delete closed PR caches
