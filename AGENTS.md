@@ -12,7 +12,7 @@
 - Encode a constraint in the strongest layer that can carry it: API or
   architecture, then type, then lint or CI check, then test. Prose is only for
   judgment or outside facts no check can carry; each meaning lives in one
-  place. No unrequested Markdown, docs, or comments (`scripts/comment-policy.ts`).
+  place. No unrequested Markdown, docs, or comments (`crates/xtask/src/checks/comments/`).
 - Third-party source under MIT, Apache-2.0, BSD, ISC, or Zlib may be ported
   or vendored without asking; the ported file opens with a header naming the
   source, version or commit, license, and copyright line (plus Apache-2.0
@@ -60,10 +60,10 @@ the simpler design.
 The same two commands on macOS, Linux, cloud agents, and CI:
 
     bash scripts/setup.sh
-    bash scripts/verify.sh
+    cargo xtask verify
 
-Run `verify.sh` lanes, `setup.sh --check` and `--print-env`, and
-`bun scripts/verification.ts plan --explain` without asking; they write only
+Run `cargo xtask verify` lanes, `setup.sh --check` and `--print-env`, and
+`cargo xtask plan --explain` without asking; they write only
 `.logs/`, `target/`, and temp dirs. PATH comes from
 `eval "$(scripts/setup.sh --print-env)"`.
 
@@ -76,7 +76,7 @@ Run `verify.sh` lanes, `setup.sh --check` and `--print-env`, and
 
 - Move truth to its owning layer before extracting helpers. A function on a
   complexity allowlist gains no logic except one dispatch arm for a new intent;
-  a touched exemption (`.oxlintrc.json`, `crates/xtask/src/complexity/allowlist.rs`)
+  a touched exemption (`crates/xtask/src/complexity/allowlist.rs`)
   gets a disposition with evidence and its next trigger, and a commit touching
   an over-budget file names the split it needs.
 - When merging code paths, name what each old path relied on and keep it or

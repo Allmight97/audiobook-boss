@@ -3,12 +3,7 @@ use super::{
     revision,
 };
 use crate::{execute, output, release::version, Result};
-use std::{
-    fs,
-    os::unix::fs::{symlink, PermissionsExt},
-    path::Path,
-    process::Command,
-};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 use walkdir::WalkDir;
 
 const LICENSE_RESOURCES: [(&str, &str); 6] = [
@@ -174,16 +169,7 @@ pub(super) fn archive(root: &Path) -> Result<()> {
     for entry in WalkDir::new(root).into_iter().filter_entry(|e| {
         !matches!(
             e.file_name().to_str(),
-            Some(
-                ".git"
-                    | "target"
-                    | "node_modules"
-                    | ".logs"
-                    | ".agents"
-                    | ".claude"
-                    | ".cursor"
-                    | ".vscode"
-            )
+            Some(".git" | "target" | ".logs" | ".agents" | ".claude" | ".cursor" | ".vscode")
         )
     }) {
         let entry = entry?;
@@ -193,9 +179,6 @@ pub(super) fn archive(root: &Path) -> Result<()> {
         } else if entry.file_type().is_file() {
             fs::copy(entry.path(), dest)?;
         }
-    }
-    if root.join("node_modules").is_dir() {
-        symlink(root.join("node_modules"), copy.join("node_modules"))?;
     }
     execute(
         Command::new("bash")

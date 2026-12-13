@@ -8,7 +8,7 @@ the owner named here.
 Work lands as commits pushed straight to `main` after local proof. One person
 owns the repo, so a pull request adds ritual without a second reader. CI is
 the independent check on a clean Linux runner after the push
-(`.github/workflows/ci.yml`, `scripts/check-pr-workflow-policy.ts`).
+(`.github/workflows/ci.yml`, `crates/xtask/src/workflow_contract.rs`).
 
 The `main` ruleset requires `gate`, which the owner's Admin role bypasses on
 direct push. A skipped `gate` counts as a successful required check.

@@ -43,7 +43,7 @@ jobs:
           git cat-file -e "$BASE^{commit}" || git fetch --no-tags --depth=1 origin "$BASE"
           git cat-file -e "$BASE^{commit}"
           changed="$(git diff --name-only "$BASE" HEAD)"
-          if grep -Eq '^(\.github/workflows/release(-publish)?\.yml|scripts/(app-bundle|build-app|check-bundled-licenses|resolve-release-dmg)\.ts|crates/xtask/.*|crates/abb-app/Info\.plist)$' <<<"$changed"; then
+          if grep -Eq '^(\.github/workflows/release(-publish)?\.yml|crates/xtask/.*|crates/abb-app/Info\.plist)$' <<<"$changed"; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "build=false" >> "$GITHUB_OUTPUT"

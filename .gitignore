@@ -1,13 +1,7 @@
 logs
 .logs/
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
 
-node_modules
 *.local
 .mise.local.toml
 
@@ -35,8 +29,6 @@ Icon
 .com.apple.timemachine.donotpresent
 
 *.suo
-*.ntvs*
-*.njsproj
 *.sln
 *.sw?
 docs/model_tests/*
@@ -71,7 +63,5 @@ __pycache__/
 
 /docs/artifacts/
 
-# Claude Code runtime state
-# Personal permissions; Oxlint and Oxfmt do not read global Git ignore files.
 /.claude/settings.local.json
 /.claude/scheduled_tasks.lock

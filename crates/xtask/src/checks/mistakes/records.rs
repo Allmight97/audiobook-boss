@@ -30,11 +30,6 @@ pub const GNU_ALLOWANCES: &[LineRecord] = &[
 pub const SILENCE_ALLOWANCES: &[LineRecord] = &[
     LineRecord {
         file: "scripts/setup.sh",
-        anchor: "version=\"$(\"$@\" --version 2>/dev/null",
-        reason: "no version reads as unsupported Node, which the caller reports",
-    },
-    LineRecord {
-        file: "scripts/setup.sh",
         anchor: "brew --prefix ffmpeg 2>/dev/null)\" || return 1",
         reason: "brew errors when ffmpeg is absent; absent is the answer",
     },

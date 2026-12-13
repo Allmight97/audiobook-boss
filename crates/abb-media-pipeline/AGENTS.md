@@ -2,7 +2,7 @@
 
 - Owns audio, metadata, processing, execution, and output artifacts; knows
   nothing of sessions, settings, providers, HTTP, or credentials
-  (`check-rust-tiers.sh` enforces this). Hosts reach it only via `abb-engine`
+  (`cargo xtask check tiers` enforces this). Hosts reach it only via `abb-engine`
   re-exports.
 - Logging, lock-poisoning, and test-helper rules in
   `crates/abb-engine/AGENTS.md` apply here too.

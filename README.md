@@ -22,10 +22,10 @@ Convert, tag, and organize your audiobook library with metadata that works every
 bash scripts/setup.sh
 
 # Runs a debug build of the GPUI app with bundled FFmpeg, under this checkout's dev identity.
-bun run app:dev
+cargo xtask dev
 ```
 
-Requires: macOS (Apple Silicon) or x86_64 Ubuntu 22.04 or newer (X11 or Wayland with Vulkan), and Rust (rustup). macOS also needs Homebrew. Setup installs the Bun version `bun.lock` names. App, test, and release builds use **bundled FFmpeg** — Homebrew `ffmpeg` is not required to run the app. Install it only for the real-media test lane (fixture/readback).
+Requires: macOS (Apple Silicon) or x86_64 Ubuntu 22.04 or newer (X11 or Wayland with Vulkan), and Rust (rustup). macOS also needs Homebrew. App, test, and release builds use **bundled FFmpeg** — Homebrew `ffmpeg` is not required to run the app. Install it only for the real-media test lane (fixture/readback).
 
 **AAC runtime contract**: output encoder and input decoder are separate. Auto
 selects Native NMR; Apple AAC and bundled FAAC are explicit choices.
@@ -58,8 +58,10 @@ provenance ship with the app; their source and build configuration live in
 including the selected codec source and build scripts. To rebuild with a
 modified FAAC or FAAD library, extract the matching
 release source archive, edit `vendor/faac-sys/upstream/`, run
-`bash scripts/setup.sh`, then `bun run app:build:dmg` on an Apple Silicon Mac
-with the prerequisites above. The app and DMG land in `target/release/bundle/`.
+`bash scripts/setup.sh`, then `cargo xtask bundle --release --dmg` on an Apple
+Silicon Mac with the prerequisites above. `cargo xtask bundle --verify-rebuild` checks that a copy of
+the tree without Git passes `bash scripts/setup.sh --check` and packages the
+license notices. The app and DMG land in `target/release/bundle/`.
 The build compiles and links that local codec source; no proprietary relinking
 tool is required.
 
@@ -75,7 +77,7 @@ closure, and low-battery sleep remain controlled by macOS.
 
 ## Development
 
-After clone, `bash scripts/setup.sh` then `bash scripts/verify.sh`. Setup
+After clone, `bash scripts/setup.sh` then `cargo xtask verify`. Setup
 prints the line that puts its tools on PATH, installs this repo's pre-commit
 hook, and never edits shell profiles. Lanes and owner mapping: root
 `AGENTS.md` Environment and `scripts/AGENTS.md`. Codex cloud: paste
@@ -97,34 +99,38 @@ Build the current branch and replace `/Applications/AudioBook Boss.app` in
 place. macOS (Apple Silicon) only; the replace is silent and unprompted.
 
 ```bash
-bun run app:install-local            # local build, verify, install, prune artifacts
-bun run app:install-local:existing   # install an already-built bundle (--skip-build)
+cargo xtask bundle --install               # release build, verify, install
+cargo xtask bundle --install --skip-build  # install the already-built bundle
 ```
 
 On a supported Apple Silicon Mac, `bundled-ffmpeg` always uses the portable
-Apple Silicon baseline (`ffmpeg-sys-next/build-portable`). `bun run app:build`
-builds the repo-local app; `bun run app:build:dmg` and `bun run app:build:all`
-package a DMG that may run on an unknown recipient Mac. `bun run app:build:test`
-packages a debug app under this checkout's dev identity.
+Apple Silicon baseline (`ffmpeg-sys-next/build-portable`). `cargo xtask bundle`
+builds the release app; `cargo xtask bundle --release --dmg` also packages a DMG
+that may run on an unknown recipient Mac. `cargo xtask bundle --debug` packages
+a debug app under this checkout's dev identity. Both land in
+`target/<profile>/bundle/`.
 
 ## Script Guide
 
-`package.json` holds the shortcuts.
+`cargo xtask --help` lists the commands.
 
-- Run the app: `bun run app:dev` (bundled FFmpeg).
-- Read the app log: `~/Library/Logs/com.audiobook-boss/abb.log` on macOS,
-  `~/.local/share/com.audiobook-boss/logs/abb.log` on Linux. A debug build
-  (`bun run app:dev`) writes the same file name under its own
-  `com.audiobook-boss.dev.<checkout id>` folder. A launch adds to it. When it is
+- Run the app: `cargo xtask dev` (bundled FFmpeg; native stderr also goes to
+  `.logs/app/native.log`).
+- Read the app log: a debug build writes `.logs/app/abb.log` in its checkout.
+  A release build writes `~/Library/Logs/com.audiobook-boss/abb.log` on macOS
+  and `~/.local/share/com.audiobook-boss/logs/abb.log` on Linux. A launch adds to it. When it is
   over 5 MB at launch, it becomes `abb.previous.log` and a new one starts.
-- Run the checks: `bash scripts/verify.sh`; `bash scripts/verify.sh --help` lists the lanes.
+- Run the checks: `cargo xtask verify`; `cargo xtask verify --help` lists the
+  lanes, and `cargo xtask plan --explain <path>` names the lanes a path feeds.
 - Drive the engine without a window: `bash scripts/abb-dev.sh --help`. It keeps
   its own state and never touches the app's settings.
-- Audit dependencies: `bun run audit`.
+- Audit dependencies: `cargo xtask verify supply-chain` (cargo-deny advisories,
+  bans, licenses, and sources).
+- Remove build output: `cargo xtask clean` (`--all` also drops the FFmpeg cache).
 
 ## Docs
 
 - Why the landing, CI, and review policies are what they are: [docs/DECISIONS.md](docs/DECISIONS.md)
 - Claude on GitHub (tokens, workflows, review triggers): [docs/claude-on-github.md](docs/claude-on-github.md)
 - Release history: [CHANGELOG.md](CHANGELOG.md)
-- Architecture: the crate tiers are checked by [scripts/check-rust-tiers.sh](scripts/check-rust-tiers.sh); agent rules start at [AGENTS.md](AGENTS.md)
+- Architecture: the crate tiers are checked by [crates/xtask/src/checks/tiers.rs](crates/xtask/src/checks/tiers.rs); agent rules start at [AGENTS.md](AGENTS.md)

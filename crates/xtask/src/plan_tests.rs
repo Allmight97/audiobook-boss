@@ -59,6 +59,7 @@ fn xtask_isolated_except_for_shared_checks() {
     for (path, expected) in [
         ("crates/xtask/src/lib.rs", vec![Tooling]),
         ("crates/xtask/src/complexity/mod.rs", vec![Core, Tooling]),
+        ("crates/xtask/src/checks/tiers.rs", vec![Core, Tooling]),
         ("crates/xtask/src/ffmpeg/mod.rs", vec![Engine, Tooling]),
         ("crates/abb-media-core/AGENTS.md", vec![Tooling]),
         (
@@ -168,8 +169,8 @@ fn stacked_base_staged_dirty_untracked_deleted_and_unmapped() -> crate::Result<(
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     git(root, &["init", "-q", "-b", "main"])?;
-    fs::create_dir_all(root.join("scripts"))?;
-    fs::write(root.join("scripts/check-rust-tiers.sh"), "old")?;
+    fs::create_dir_all(root.join("crates/xtask/src/checks"))?;
+    fs::write(root.join("crates/xtask/src/checks/tiers.rs"), "old")?;
     fs::write(root.join("unknown.file"), "gone")?;
     git(root, &["add", "."])?;
     let tree = git(root, &["write-tree"])?;
@@ -184,7 +185,7 @@ fn stacked_base_staged_dirty_untracked_deleted_and_unmapped() -> crate::Result<(
     )?;
     git(root, &["rm", "-qf", "Cargo.toml", "unknown.file"])?;
     assert!(required_lanes_for_base(root, &base)?.is_empty());
-    fs::remove_file(root.join("scripts/check-rust-tiers.sh"))?;
+    fs::remove_file(root.join("crates/xtask/src/checks/tiers.rs"))?;
     assert_eq!(required_lanes_for_base(root, &base)?, ["core", "tooling"]);
     fs::write(root.join("deny.toml"), "new")?;
     assert_eq!(

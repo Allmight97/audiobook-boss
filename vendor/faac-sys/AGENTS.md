@@ -1,7 +1,7 @@
 # Bundled FAAC and FAAD3
 
 - `ABB-PROVENANCE.md` ships in the app as the FAAC and FAAD source notice
-  (`LICENSE_RESOURCES` in `scripts/app-bundle.ts`); keep it user-facing: source identity, build
+  (`LICENSE_RESOURCES` in `crates/xtask/src/bundle/metadata.rs`); keep it user-facing: source identity, build
   settings, license, and rebuild route.
 - `upstream/` is one unmodified upstream commit, the latest `master` or a
   tagged release. Fix an upstream defect by moving the pin, never by editing

@@ -166,7 +166,7 @@ fn local_checksum_verified_before_drafting() -> Result<()> {
 }
 
 #[test]
-fn bump_changes_only_app_and_handles_absent_package_json() -> Result<()> {
+fn bump_changes_only_app_manifest_and_lock() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     fs::create_dir_all(root.join("crates/abb-app"))?;
@@ -181,11 +181,8 @@ fn bump_changes_only_app_and_handles_absent_package_json() -> Result<()> {
         fs::read_to_string(root.join("Cargo.lock"))?,
         lock.replacen("1.0.0", "1.2.3", 1)
     );
-    fs::write(root.join("package.json"), r#"{"version":"1.2.3"}"#)?;
-    version::bump(root, "2.0.0")?;
-    assert_eq!(
-        fs::read_to_string(root.join("package.json"))?,
-        r#"{"version":"2.0.0"}"#
+    assert!(
+        fs::read_to_string(root.join("crates/abb-app/Cargo.toml"))?.contains("version = \"1.2.3\"")
     );
     assert!(version::bump(root, "v2.0.0").is_err());
     Ok(())

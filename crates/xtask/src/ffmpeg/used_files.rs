@@ -221,7 +221,7 @@ pub(super) fn run(root: &Path, write: bool) -> Result<String> {
     )?;
     let trees = current_trees(root, &pinned(root)?)?;
     if trees.is_empty() {
-        return Err("No FFmpeg build of the current build.rs at the pin in this target directory. Build the engine first (bash scripts/verify.sh engine).".into());
+        return Err("No FFmpeg build of the current build.rs at the pin in this target directory. Build the engine first (cargo xtask verify engine).".into());
     }
     let file = root.join(USED_FILES);
     let listed = parse_used_files(&fs::read_to_string(&file)?);

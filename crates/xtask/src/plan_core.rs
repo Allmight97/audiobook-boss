@@ -6,7 +6,6 @@ const SHARED: &[&str] = &[
     ".github/workflows/ci.yml",
     "scripts/ci-plan.rs",
     "scripts/setup.sh",
-    "scripts/verify.sh",
     "crates/xtask/src/verify.rs",
     "crates/xtask/src/plan.rs",
     "crates/xtask/src/plan_core.rs",
@@ -65,7 +64,6 @@ impl Lane {
     fn rules(self) -> &'static [&'static str] {
         match self {
             Core => &[
-                "scripts/check-rust-tiers.sh",
                 "crates/*/src/**",
                 "crates/abb-*-core/**",
                 "!crates/xtask/**",
@@ -81,30 +79,13 @@ impl Lane {
                 "crates/abb-test-fixtures/**",
                 "!crates/**/*.md",
             ],
-            SupplyChain => &[
-                "crates/*/Cargo.toml",
-                "package.json",
-                "bun.lock",
-                "bunfig.toml",
-                "deny.toml",
-            ],
+            SupplyChain => &["crates/*/Cargo.toml", "deny.toml"],
             Tooling => &[
                 "crates/**",
                 "clippy.toml",
-                "package.json",
-                "bun.lock",
-                "bunfig.toml",
-                ".node-version",
-                ".oxlintrc.json",
-                ".oxfmtrc.json",
-                "scripts/tsconfig.json",
-                "scripts/**/*.ts",
                 ".github/workflows/**",
                 ".github/zizmor.yml",
                 ".gitattributes",
-                "scripts/*.mjs",
-                "scripts/fixtures/**",
-                "scripts/lane-paths.yml",
                 "scripts/*.sh",
                 ".githooks/**",
                 ".claude/**",
@@ -119,7 +100,11 @@ impl Lane {
 
     pub fn matched(self, file: &str) -> Option<&'static str> {
         let extra: &[&str] = match self {
-            Core => &["crates/xtask/src/complexity/**", "!crates/**/*.md"],
+            Core => &[
+                "crates/xtask/src/complexity/**",
+                "crates/xtask/src/checks/tiers.rs",
+                "!crates/**/*.md",
+            ],
             Engine => &["crates/xtask/src/ffmpeg/**", "!crates/**/*.md"],
             Apple | Media | Host | Tooling | SupplyChain => &[],
         };

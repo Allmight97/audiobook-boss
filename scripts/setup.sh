@@ -3,9 +3,8 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tools_bin="${ABB_TOOLS_BIN:-$HOME/.local/share/audiobook-boss/bin}"
-export BUN_INSTALL="${BUN_INSTALL:-$HOME/.bun}"
 cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
-export PATH="${BUN_INSTALL}/bin:${tools_bin}:${HOME}/.cargo/bin:${cargo_bin}:${PATH}"
+export PATH="${tools_bin}:${HOME}/.cargo/bin:${cargo_bin}:${PATH}"
 
 check_only=0
 print_env_only=0
@@ -17,7 +16,7 @@ Agent and CI setup for ABB. Idempotent. Never edits shell profiles; sets
 this repo's core.hooksPath so commits run .githooks/pre-commit, unless a
 Cursor wrapper already points .cursor-original-hooks-path at those hooks.
   bash scripts/setup.sh                 # tooling, rust, and supply-chain
-  bash scripts/setup.sh tooling         # locked Bun, Node, frozen install, actionlint, shellcheck, zizmor
+  bash scripts/setup.sh tooling         # actionlint, shellcheck, zizmor, git hooks
   bash scripts/setup.sh rust            # bundled FFmpeg build deps and source, pinned FFmpeg readback CLI, cargo fetch
   bash scripts/setup.sh supply-chain    # pinned cargo-deny
   bash scripts/setup.sh --check [mode]  # install nothing; exit nonzero if something is missing
@@ -125,20 +124,6 @@ fetch_verified() {
 	fi
 }
 
-pinned_node_version() {
-	local file="${repo_root}/.node-version" version
-	if [[ ! -f "${file}" ]]; then
-		printf 'error: missing %s\n' "${file}" >&2
-		exit 1
-	fi
-	version="$(tr -d ' \t\r\nvV' <"${file}")"
-	if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-		printf 'error: %s must pin an exact Node version (x.y.z), got %s\n' "${file}" "${version}" >&2
-		exit 1
-	fi
-	printf '%s\n' "${version}"
-}
-
 pinned_rust_channel() {
 	local file="${repo_root}/rust-toolchain.toml" channel
 	if [[ ! -f "${file}" ]]; then
@@ -151,26 +136,6 @@ pinned_rust_channel() {
 		exit 1
 	fi
 	printf '%s\n' "${channel}"
-}
-
-node_major() {
-	local version
-	version="$("$@" --version 2>/dev/null | awk 'NR==1 {print; exit}')"
-	version="${version#v}"
-	printf '%s\n' "${version%%.*}"
-}
-
-pinned_node_major() {
-	local version
-	version="$(pinned_node_version)"
-	printf '%s\n' "${version%%.*}"
-}
-
-node_meets_pinned_major() {
-	local major
-	have node || return 1
-	major="$(node_major node)"
-	[[ "${major}" =~ ^[0-9]+$ && "${major}" -ge "$(pinned_node_major)" ]]
 }
 
 ffmpeg_major() {
@@ -323,31 +288,6 @@ check_tooling() {
 	else
 		need "zizmor ${zizmor_version} (run: bash scripts/setup.sh tooling)"
 	fi
-	local required_bun required_node bun_ver
-	required_bun="$(bash "${repo_root}/scripts/locked-bun-version.sh")"
-	required_node="$(pinned_node_version)"
-	if have bun; then
-		bun_ver="$(bun --version)"
-		if [[ "${bun_ver}" == "${required_bun}" ]]; then
-			ok "bun ${bun_ver}"
-		else
-			need "bun ${required_bun} (found ${bun_ver})"
-		fi
-	else
-		need "bun ${required_bun}"
-	fi
-	if node_meets_pinned_major; then
-		ok "node $(node --version) (pin ${required_node})"
-	elif have node; then
-		need "node ${required_node%%.*} or newer (found $(node --version); pin ${required_node})"
-	else
-		need "node ${required_node}"
-	fi
-	if [[ -d "${repo_root}/node_modules" ]]; then
-		ok "node_modules"
-	else
-		need "node_modules (run: bash scripts/setup.sh tooling)"
-	fi
 	owns_git_hooks || return 0
 	if git_hooks_installed "${repo_root}"; then
 		ok "git hooks"
@@ -440,7 +380,6 @@ print_env() {
 	if ffprobe="$(ffprobe_bin)"; then
 		printf 'export ABB_FFPROBE=%q\n' "${ffprobe}"
 	fi
-	printf 'export BUN_INSTALL=%q\n' "${BUN_INSTALL}"
 	printf 'export PATH=%q\n' "${PATH}"
 }
 
@@ -449,7 +388,7 @@ print_path_line() {
 	printf '\nAdd to PATH (this script never edits shell profiles):\n'
 	printf '  eval "$(scripts/setup.sh --print-env)"\n'
 	if [[ -n "${GITHUB_PATH:-}" ]]; then
-		printf '%s\n' "${BUN_INSTALL}/bin" "${tools_bin}" >>"${GITHUB_PATH}"
+		printf '%s\n' "${tools_bin}" >>"${GITHUB_PATH}"
 		if [[ -x "${rustup_bin}/rustup" || -x "${rustup_bin}/rustc" ]]; then
 			printf '%s\n' "${rustup_bin}" >>"${GITHUB_PATH}"
 		fi
@@ -490,79 +429,6 @@ if [[ "${check_only}" -eq 1 ]]; then
 	exit 0
 fi
 
-ensure_node() {
-	local required asset tmp prefix
-	required="$(pinned_node_version)"
-	if node_meets_pinned_major; then
-		log "Using Node $(node --version)"
-		return
-	fi
-	case "$(uname -s)-$(uname -m)" in
-		Linux-x86_64) asset="node-v${required}-linux-x64.tar.xz" ;;
-		Linux-aarch64 | Linux-arm64) asset="node-v${required}-linux-arm64.tar.xz" ;;
-		Darwin-arm64) asset="node-v${required}-darwin-arm64.tar.xz" ;;
-		*)
-			printf 'error: no Node release for %s %s\n' "$(uname -s)" "$(uname -m)" >&2
-			exit 1
-			;;
-	esac
-	tmp="$(mktemp -d)"
-	log "Installing Node ${required} (${asset})"
-	fetch_verified "https://nodejs.org/dist/v${required}" "${asset}" SHASUMS256.txt "${tmp}"
-	tar -xJf "${tmp}/${asset}" -C "${tmp}"
-	prefix="${tmp}/${asset%.tar.xz}"
-	mkdir -p "${tools_bin}"
-	install -m 755 "${prefix}/bin/node" "${tools_bin}/node"
-	rm -rf "${tmp}"
-	hash -r 2>/dev/null || true
-	if [[ "$(node --version)" != "v${required}" ]]; then
-		printf 'error: need Node %s; found %s\n' "${required}" "$(node --version)" >&2
-		exit 1
-	fi
-}
-
-ensure_bun() {
-	local required_bun_version asset tmp
-	required_bun_version="$(bash "${repo_root}/scripts/locked-bun-version.sh")"
-	if have bun && [[ "$(bun --version)" == "${required_bun_version}" ]]; then
-		log "Using Bun ${required_bun_version}"
-		return
-	fi
-
-	case "$(uname -s)-$(uname -m)" in
-		Linux-x86_64)
-			asset=bun-linux-x64
-			if [[ -r /proc/cpuinfo ]] && ! grep -q avx2 /proc/cpuinfo; then
-				asset=bun-linux-x64-baseline
-			fi
-			;;
-		Linux-aarch64 | Linux-arm64) asset=bun-linux-aarch64 ;;
-		Darwin-arm64) asset=bun-darwin-aarch64 ;;
-		*)
-			printf 'error: no Bun release for %s %s\n' "$(uname -s)" "$(uname -m)" >&2
-			exit 1
-			;;
-	esac
-
-	tmp="$(mktemp -d)"
-	log "Installing Bun ${required_bun_version} (${asset})"
-	fetch_verified "https://github.com/oven-sh/bun/releases/download/bun-v${required_bun_version}" \
-		"${asset}.zip" SHASUMS256.txt "${tmp}"
-	if ! have unzip; then
-		printf 'error: unzip is required to install Bun\n' >&2
-		exit 1
-	fi
-	unzip -oq "${tmp}/${asset}.zip" -d "${tmp}"
-	mkdir -p "${BUN_INSTALL}/bin"
-	install -m 755 "${tmp}/${asset}/bun" "${BUN_INSTALL}/bin/bun"
-	rm -rf "${tmp}"
-	hash -r 2>/dev/null || true
-	if [[ "$(bun --version)" != "${required_bun_version}" ]]; then
-		printf 'error: need Bun %s; found %s\n' "${required_bun_version}" "$(bun --version)" >&2
-		exit 1
-	fi
-}
-
 brew_pkgs() {
 	export HOMEBREW_NO_AUTO_UPDATE=1
 	export HOMEBREW_NO_ANALYTICS=1
@@ -579,12 +445,11 @@ apt_install() {
 
 ensure_download_tools() {
 	is_linux || return 0
-	if have curl && have unzip && have xz && [[ -s /etc/ssl/certs/ca-certificates.crt ]] &&
-		grep -q 'libatomic\.so\.1' < <(/sbin/ldconfig -p); then
+	if have curl && have xz && [[ -s /etc/ssl/certs/ca-certificates.crt ]]; then
 		return
 	fi
 	log "Installing download tools"
-	apt_install ca-certificates curl unzip xz-utils libatomic1
+	apt_install ca-certificates curl xz-utils
 }
 
 install_linux_packages() {
@@ -714,7 +579,7 @@ ensure_shellcheck() {
 	fi
 	if is_linux; then
 		if ! can_run_as_root; then
-			log "Skipping shellcheck: apt needs root or sudo. Only verify.sh tooling uses it."
+			log "Skipping shellcheck: apt needs root or sudo. Only the tooling lane uses it."
 			return
 		fi
 		install_linux_shellcheck
@@ -850,10 +715,6 @@ ensure_download_tools
 install_git_hooks
 
 if want_tooling; then
-	ensure_node
-	ensure_bun
-	log "Installing Bun dependencies"
-	(cd "${repo_root}" && bun install --frozen-lockfile)
 	ensure_actionlint
 	ensure_shellcheck
 	ensure_zizmor
@@ -862,7 +723,6 @@ fi
 if want_rust; then
 	install_rust_packages
 	ensure_readback_cli
-	ensure_bun
 	log "Fetching Cargo crates"
 	(cd "${repo_root}" && cargo fetch --locked)
 	ensure_ffmpeg_source

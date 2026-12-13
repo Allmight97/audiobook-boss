@@ -53,14 +53,6 @@ fn lock_app(doc: &mut DocumentMut) -> Result<&mut Table> {
     Ok(app)
 }
 
-fn json_version(text: &str) -> Result<String> {
-    let json: serde_json::Value = serde_json::from_str(text)?;
-    Ok(json["version"]
-        .as_str()
-        .ok_or("Missing package.json version")?
-        .into())
-}
-
 fn surfaces(root: &Path, change: Option<&str>) -> Result<String> {
     let current = manifest(root)?;
     let mut lock = fs::read_to_string(root.join("Cargo.lock"))?.parse::<DocumentMut>()?;
@@ -72,22 +64,12 @@ fn surfaces(root: &Path, change: Option<&str>) -> Result<String> {
     if change.is_none() && current != locked {
         return Err(format!("Cargo.lock has {locked}, expected {current}").into());
     }
-    let mut edits = Vec::new();
-    let package = root.join("package.json");
-    if package.try_exists()? {
-        if let Some(updated) = package_json(&package, &current, change)? {
-            edits.push((package, updated));
-        }
-    }
     if let Some(next) = change {
         let mut doc = fs::read_to_string(root.join(MANIFEST))?.parse::<DocumentMut>()?;
         doc["package"]["version"] = toml_edit::value(next);
         app["version"] = toml_edit::value(next);
-        edits.push((root.join(MANIFEST), doc.to_string()));
-        edits.push((root.join("Cargo.lock"), lock.to_string()));
-        for (file, text) in edits {
-            fs::write(file, text)?;
-        }
+        fs::write(root.join(MANIFEST), doc.to_string())?;
+        fs::write(root.join("Cargo.lock"), lock.to_string())?;
         return Ok(next.into());
     }
     validate(&current)?;
@@ -153,25 +135,4 @@ pub(super) fn check(root: &Path) -> Result<String> {
         notes(root, &current)?;
     }
     Ok(current)
-}
-
-fn package_json(package: &Path, current: &str, change: Option<&str>) -> Result<Option<String>> {
-    let text = fs::read_to_string(package)?;
-    let old = json_version(&text)?;
-    if let Some(next) = change {
-        let (before, after) = text
-            .split_once("\"version\"")
-            .ok_or("Missing package.json version")?;
-        let updated = format!(
-            "{before}\"version\"{}",
-            after.replacen(&format!("\"{old}\""), &format!("\"{next}\""), 1)
-        );
-        if json_version(&updated)? != next {
-            return Err("Cannot update top-level package.json version".into());
-        }
-        return Ok(Some(updated));
-    } else if old != current {
-        return Err(format!("package.json has {old}, expected {current}").into());
-    }
-    Ok(None)
 }

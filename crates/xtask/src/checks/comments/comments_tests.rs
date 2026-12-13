@@ -29,12 +29,10 @@ fn every_allowlist_entry_has_a_reason_and_every_kept_id_is_listed() {
 }
 
 #[test]
-fn skips_vendored_frozen_settings_and_fixtures_and_scans_hooks() {
+fn skips_vendored_and_frozen_settings_and_scans_hooks() {
     for file in [
         "vendor/x/src/lib.rs",
         "crates/abb-engine/src/app_settings/saved_settings/v1.toml",
-        "scripts/fixtures/a.sh",
-        "scripts/x.ts",
     ] {
         assert!(!is_policy_file(file), "{file}");
     }

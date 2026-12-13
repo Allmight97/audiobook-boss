@@ -28,7 +28,6 @@ pub const DOCTESTED_CRATES: &[&str] = &["abb-engine"];
 const SKIP_PREFIX: &[&str] = &[
     "vendor/",
     "crates/abb-engine/src/app_settings/saved_settings/",
-    "scripts/fixtures/",
 ];
 
 const PLAIN: &str = "is a comment, and a comment does not hold a constraint. Fix: delete it. If it names a constraint, encode that constraint in the API, a type, a lint rule, or a test, and put the fix in the failure text. Root cause: prose in code goes stale and gets copied as an excuse.";

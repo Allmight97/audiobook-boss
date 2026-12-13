@@ -11,6 +11,10 @@ mod workflows;
 #[path = "checks_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "setup_tests.rs"]
+mod setup_tests;
+
 use std::path::Path;
 
 use clap::{arg, ArgMatches, Command};
