@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 use abb_metadata_core::{publication_year_from_date, validate_series_part, NamingMetadata};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;

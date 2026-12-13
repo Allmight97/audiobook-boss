@@ -25,6 +25,10 @@ pub fn write_output_header(
         let timescale = movie_timescale_for(rate, &spans).to_string();
         options.push("movie_timescale", &timescale, abb_ffmpeg::Step::WriteHeader)?;
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "write_output_header owns every output header so MP4 movie_timescale is pinned"
+    )]
     let (muxer, unused) = output.write_header(&options)?;
     if unused.is_empty() {
         Ok(muxer)

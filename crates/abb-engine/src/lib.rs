@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 //! ```
 //! use abb_engine::remote_source::{RemoteUiSnapshot, ReleaseGrabStatus};
 //! fn sent_releases(snapshot: &RemoteUiSnapshot) -> usize {

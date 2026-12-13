@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 pub mod bridge;
 mod launch;
 pub mod link;

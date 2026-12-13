@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 mod demuxer_options;
 mod download;
 mod endpoints;

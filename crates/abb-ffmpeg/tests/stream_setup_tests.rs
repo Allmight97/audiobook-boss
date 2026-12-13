@@ -42,6 +42,10 @@ fn an_aac_stream_built_from_facts_reads_back_with_those_facts() {
     let index = output
         .add_aac_stream(&aac(&AAC_LC_CONFIG))
         .expect("aac stream");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tests abb_ffmpeg::Output::write_header stream setup directly"
+    )]
     let (mut muxer, unused) = output.write_header(&Tags::default()).expect("header");
     assert!(unused.is_empty());
     muxer.set_tag("encoding_tool", "A Tool").expect("tag");
@@ -85,6 +89,10 @@ fn an_attachment_is_written_with_the_header_and_reads_back_whole() {
             &tags(&[("filename", "cover.jpg"), ("mimetype", "image/jpeg")]),
         )
         .expect("attachment");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tests abb_ffmpeg attachment muxing directly"
+    )]
     let (mut muxer, _) = output.write_header(&Tags::default()).expect("header");
     let mut packet = Packet::copy_of(&[0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c]).expect("packet");
     packet.set_stream_index(audio);
@@ -159,6 +167,10 @@ fn a_tag_with_a_nul_byte_is_refused_after_the_header() {
     output
         .add_aac_stream(&aac(&AAC_LC_CONFIG))
         .expect("aac stream");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tests abb_ffmpeg attachment muxing directly"
+    )]
     let (mut muxer, _) = output.write_header(&Tags::default()).expect("header");
 
     let error = muxer
