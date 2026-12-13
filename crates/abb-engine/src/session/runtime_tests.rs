@@ -9,7 +9,7 @@ use crate::metadata_lookup::{
     MetadataLookupDiagnostic, MetadataLookupDiagnosticKind, OnlineMetadataResult,
 };
 use crate::session::audio_choice::AudioEdit;
-use crate::session::cover_address::{self, tests::host_request};
+use crate::session::cover_address;
 use crate::session::lookup::LookupSnapshot;
 use crate::session::lookup::LookupSource;
 use crate::session::metadata_form::MetadataField;
@@ -312,7 +312,7 @@ impl Rig {
     async fn cover_shown(&self) -> Option<Vec<u8>> {
         let image = self.metadata().cover.image?;
         self.session
-            .cover(&host_request(&image))
+            .cover(&image)
             .await
             .expect("the displayed cover is served")
             .map(|cover| cover.to_vec())

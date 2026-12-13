@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { laneMap, parseLaneTable, planJobs, requiredLanes } from './verification';
 
 const script = path.resolve(import.meta.dirname, 'check-file-size.mjs');
@@ -158,10 +158,10 @@ describe('check-file-size --against', () => {
 		withRepo((root) => {
 			writeFileSync(
 				path.join(root, '.gitattributes'),
-				'vendor/** linguist-vendored\nsrc/lib/generated/** linguist-generated\n',
+				'vendor/** linguist-vendored\ngen/** linguist-generated\n',
 			);
 			writeBytes(root, 'vendor/frame.c', over);
-			writeBytes(root, 'src/lib/generated/tauri.ts', over);
+			writeBytes(root, 'gen/bindings.ts', over);
 			const base = commitAll(root, 'skipped');
 			expect(run(root, ['--all']).status, 'only skipped files').toBe(0);
 			writeBytes(root, 'src/authored.rs', over);
@@ -170,12 +170,12 @@ describe('check-file-size --against', () => {
 			expect(listed.status).toBe(1);
 			expect(listed.stdout).toContain('src/authored.rs');
 			expect(listed.stdout).not.toContain('vendor/frame.c');
-			expect(listed.stdout).not.toContain('src/lib/generated/tauri.ts');
+			expect(listed.stdout).not.toContain('gen/bindings.ts');
 			const gated = run(root, ['--against', base]);
 			expect(gated.status, gated.stderr).toBe(1);
 			expect(gated.stderr).toContain('src/authored.rs');
 			expect(gated.stderr).not.toContain('vendor/frame.c');
-			expect(gated.stderr).not.toContain('tauri.ts');
+			expect(gated.stderr).not.toContain('bindings.ts');
 		});
 	});
 
@@ -273,10 +273,10 @@ describe('file-size ratchet selection', () => {
 			.map((line) => line.slice(line.lastIndexOf('  ') + 2));
 		const files = [
 			'crates/abb-engine/src/session/runtime.rs',
-			'src/lib/tauri/client.ts',
+			'crates/abb-app/src/main.rs',
 			...fromChecker,
 		];
-		expect(fromChecker).toEqual(expect.arrayContaining(['vite.config.ts']));
+		expect(fromChecker).toEqual(expect.arrayContaining(['scripts/build-app.ts']));
 		for (const file of files) {
 			const selected = requiredLanes(map, lanes, [file], () => true);
 			expect(selected, file).toContain('tooling');

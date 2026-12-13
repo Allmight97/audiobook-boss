@@ -134,7 +134,7 @@ impl EngineBridge {
     ) -> JoinHandle<abb_engine::Result<Option<Arc<[u8]>>>> {
         let engine = self.engine.clone();
         self.runtime
-            .spawn(async move { engine.cover_by_address(&address).await })
+            .spawn(async move { engine.cover(&address).await })
     }
 
     pub fn open_audio_files(&self, paths: Vec<PathBuf>) -> JoinHandle<abb_engine::Result<()>> {

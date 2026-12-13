@@ -3,9 +3,9 @@
 ## Outside facts
 
 - `ci.yml` checkout depth 2 holds a PR's test-merge parents; a stacked base is
-  not one of them, so the plan job fetches it. The Workflows and shell job
-  checks out full history because the file-size ratchet merge-bases a stacked
-  PR and a depth-1 base has no ancestry.
+  not one of them, so the plan job fetches it. The Scripts, workflows, and
+  shell job checks out full history because the file-size ratchet merge-bases
+  a stacked PR and a depth-1 base has no ancestry.
 - The owner's admin role bypasses `gate`, so `release-publish.yml`'s CI wait
   is the only gate on a direct push.
 - `release-publish.yml`: `gh run list --commit` matches only a full SHA.

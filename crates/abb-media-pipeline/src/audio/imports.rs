@@ -30,7 +30,7 @@ pub fn supported_audio_import_support_text() -> String {
     )
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkippedImportPath {
     pub path: String,

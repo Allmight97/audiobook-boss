@@ -81,7 +81,7 @@ async fn preview_cancel_stops_a_scheduler_wait_and_survives_a_dropped_host_reply
         .expect("the running preview offers its artwork");
     let shown = rig
         .session
-        .cover(&host_request(&offered))
+        .cover(&offered)
         .await
         .expect("the running preview's artwork")
         .expect("a custom cover");

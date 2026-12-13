@@ -6,7 +6,7 @@ use super::settings_encoder::{
 };
 use serde::Serialize;
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, specta::Type)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct EncoderAvailability {
     pub aac_at_available: bool,
@@ -22,7 +22,7 @@ pub fn detect_encoder_availability() -> EncoderAvailability {
     }
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, specta::Type)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct EncoderConfigurationCapability {
     pub encoder_type: EncoderType,
@@ -35,14 +35,14 @@ pub struct EncoderConfigurationCapability {
     pub faac_profiles: Vec<FaacProfileCapability>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, specta::Type)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct FaacProfileCapability {
     pub profile: FaacProfile,
     pub explicit_sample_rates: Vec<u32>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, specta::Type)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct EncoderSettingsCapabilities {
     #[serde(skip)]

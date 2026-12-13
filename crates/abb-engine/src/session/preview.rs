@@ -7,7 +7,7 @@ use serde::Serialize;
 use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewSnapshot {
     pub operation: OperationSnapshot,

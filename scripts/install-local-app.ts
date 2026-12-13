@@ -2,29 +2,23 @@ import path from 'node:path';
 
 import {
 	assertSupportedMacOsHost,
-	buildTauriApp,
+	buildApp,
 	installLocalApplicationBundle,
+	parseBuildArgs,
 	pruneLocalInstallArtifacts,
 	resolveMacOsBundlePaths,
 	verifyMacOsBundle,
 } from './build-app';
 
 function main(): void {
-	if (process.platform !== 'darwin') {
-		throw new Error('Local app installation is only supported on macOS.');
-	}
-
 	assertSupportedMacOsHost();
 
 	const repoRoot = path.resolve(import.meta.dir, '..');
-	const args = process.argv.slice(2);
-	const skipBuild = args.includes('--skip-build');
+	const skipBuild = process.argv.slice(2).includes('--skip-build');
+	const bundlePaths = skipBuild
+		? resolveMacOsBundlePaths(repoRoot)
+		: buildApp(repoRoot, parseBuildArgs(['--bundles', 'app']));
 
-	if (!skipBuild) {
-		buildTauriApp(repoRoot, ['--bundles', 'app']);
-	}
-
-	const bundlePaths = resolveMacOsBundlePaths(repoRoot);
 	verifyMacOsBundle(bundlePaths);
 	installLocalApplicationBundle(bundlePaths);
 

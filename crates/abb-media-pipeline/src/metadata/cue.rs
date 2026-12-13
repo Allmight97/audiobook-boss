@@ -4,7 +4,7 @@ use abb_metadata_core::normalize_embedded_chapters;
 use std::io::Read;
 use std::path::Path;
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChapterPlan {
     pub chapters: Vec<ChapterSpec>,
@@ -12,7 +12,7 @@ pub struct ChapterPlan {
     pub source_fingerprint: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CueStatus {
     Ready,
@@ -22,7 +22,7 @@ pub enum CueStatus {
     EmbeddedPreferred,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CueChoice {
     ConfirmHundredths,
@@ -39,7 +39,7 @@ impl CueStatus {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CueSource {
     pub file_name: String,

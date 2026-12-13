@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, expect, it } from 'vitest';
+import { afterAll, expect, it } from 'bun:test';
 
 import { autoClean, clean, KEPT_RUNS, linuxOpenPaths, systemOpenPaths } from './clean';
 
@@ -40,35 +40,31 @@ const WHOLE_CHECKOUT = [
 	'target/abb-ffmpeg-cache/tree/dist/lib.a',
 	'target/abb-ffmpeg-source/commit.git/HEAD',
 	'target/abb-ffmpeg-upstream/FFmpeg.git/HEAD',
-	'dist/index.html',
-	'node_modules/.vite/cache',
-	'node_modules/solid-js/index.js',
+	'node_modules/oxfmt/index.js',
 	'.logs/final-verify.log',
-	'.logs/runs/one/tauri-dev.log',
+	'.logs/runs/one/app-dev.log',
 	'.logs/verification/run-1/engine.log',
 	'.logs/verify/20261108T000000Z/export.log',
 	'.logs/verification/receipts/engine.json',
 	'.logs/untangle/decision-log.md',
-	'src/main.ts',
+	'crates/abb-app/src/main.rs',
 ];
 
 const ALWAYS_KEPT = [
 	'.logs/verification/receipts/engine.json',
 	'.logs/untangle/decision-log.md',
-	'src/main.ts',
+	'crates/abb-app/src/main.rs',
 ];
 
 it('removes build output and machine logs but keeps the FFmpeg cache, tools, and notes', () => {
 	const root = checkout(WHOLE_CHECKOUT);
-	symlinkSync('runs/one/tauri-dev.log', path.join(root, '.logs/tauri-dev.log'));
+	symlinkSync('runs/one/app-dev.log', path.join(root, '.logs/app-dev.log'));
 
 	clean(root, { all: false });
 
 	for (const removed of [
 		'target/debug',
 		'target/release',
-		'dist',
-		'node_modules/.vite',
 		'.logs/final-verify.log',
 		'.logs/runs',
 		'.logs/verification/run-1',
@@ -81,7 +77,7 @@ it('removes build output and machine logs but keeps the FFmpeg cache, tools, and
 		'target/abb-ffmpeg-cache/tree/dist/lib.a',
 		'target/abb-ffmpeg-source/commit.git/HEAD',
 		'target/abb-ffmpeg-upstream/FFmpeg.git/HEAD',
-		'node_modules/solid-js/index.js',
+		'node_modules/oxfmt/index.js',
 	]) {
 		expect(has(root, kept), kept).toBe(true);
 	}

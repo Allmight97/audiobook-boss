@@ -13,9 +13,8 @@
 - `bun run app:build:test` builds a debug bundle under this checkout's dev
   identity. Write its `settings.toml` before launching, never while running:
   the engine reads settings once at start and its next save replaces the file.
-- Before asking the owner for pasted terminal output, read
-  `.logs/tauri-dev-summary.md`, then `.logs/tauri-dev.log`, from
-  `bun run app:dev:log`.
+- Before asking the owner for pasted terminal output, read the dev build's
+  `abb.log` (README, Script Guide).
 
 ## Traps
 
@@ -26,10 +25,10 @@
   rejects `-fuse-ld=mold`). A `RUSTFLAGS` env var replaces that config's flags.
 - Clippy still typechecks `ffmpeg-sys-next` after a build because Cargo treats
   check and build as separate units.
-- Direct Cargo or upstream Tauri CLI launches bypass `scripts/tauri.ts`'s
-  per-checkout dev identity. A release build with `custom-protocol` (such as
-  upstream `tauri build`) shares the installed app's settings, credentials,
-  and caches unless given its own identifier.
+- A debug `abb-app` build runs under its checkout's dev identity. A
+  `--release` build carries the installed app's identity and shares its
+  settings, credentials, and caches unless `ABB_APP_IDENTIFIER` names another
+  (`crates/abb-app/src/platform/identity.rs`).
 
 ## Script & Dependency Rules
 
@@ -48,7 +47,7 @@
 
 ## Environment & Outside Facts
 
-- Setup cannot install `rustup` or Homebrew; without root/sudo, Linux frontend
+- Setup cannot install `rustup` or Homebrew; without root/sudo, Linux tooling
   setup skips `shellcheck`.
 - `.githooks/pre-commit` runs formatters and lints on staged files only so
   commits stay fast; CI runs full lanes.
@@ -69,14 +68,8 @@
   `/private/tmp`).
 - `check-rust-complexity.sh` raises lizard's length limit because lizard can
   misread function ends. `check-workflows.sh` runs zizmor `--offline`.
-- `dev-tauri-log.sh`: drain signal is the tee exit-status file (written by
-  rename, awaited <=10 s, never `wait` because bash 5.3 returns 127 in an EXIT
-  trap after SIGINT). Tee runs with `-i` because Ctrl-C hits the process group
-  and `trap '' INT` inside process substitution does not reach tee.
-- `tauri.ts`: Bun 1.4 does not pass `process.env` changes to native `getenv`,
-  so it spawns `node_modules/.bin/tauri` to pass `ABB_BUILD_REVISION`
-  (`knip.json` ignores `@tauri-apps/cli` for that path). Parent ignores SIGINT
-  and forwards SIGTERM/SIGHUP because Bun exits on SIGINT immediately.
+- `tsc`, `oxlint`, and `oxfmt` start through `#!/usr/bin/env node`, so tooling
+  setup still installs Node.
 - `ffmpeg-upstream.ts` uses `gh api` REST only (cloud sessions block GraphQL).
 - `github-release.sh`: a draft release has no tag until published, yet
   `gh release view <tag>` finds it by that pending tag name.

@@ -42,9 +42,6 @@ const ENGINE_OUTSIDE_CODEC_ADAPTERS = (file: string) =>
 	!RUST_TEST_FILE(file) &&
 	ENGINE_TIER_SOURCE(file) &&
 	!FAAC_AND_FAAD_ADAPTERS.has(file);
-const SOLID_SOURCE = (file: string) => file.startsWith('src/') && file.endsWith('.tsx');
-const DESTRUCTURED_PROPS =
-	/\bfunction [A-Z]\w*\s*\(\s*\{|\b(?:const|let) [A-Z]\w*\s*=\s*\(\s*\{|\b(?:const|let)\s*\{[^}]*\}\s*=\s*props\b/;
 const ENGINE_DIR = (dir: string) => (file: string) =>
 	OWNED_RUST(file) &&
 	!RUST_TEST_FILE(file) &&
@@ -53,7 +50,6 @@ const PURE_CORE = (file: string) =>
 	OWNED_RUST(file) && !RUST_TEST_FILE(file) && /^crates\/abb-[a-z-]+-core\/src\//.test(file);
 const PROCESSING_SOURCE = (file: string) =>
 	file === 'crates/abb-media-pipeline/src/processing.rs' || ENGINE_DIR('processing')(file);
-const FRONTEND_TEST = (file: string) => /^src\/.*\.test\.tsx?$/.test(file);
 const FORMAT_CLASSIFIER_HOMES = new Set([
 	'crates/abb-media-pipeline/src/metadata/container.rs',
 	'crates/abb-media-pipeline/src/audio/format.rs',
@@ -74,10 +70,7 @@ const FORMAT_NAME_COMPARISONS = [
 ];
 const FFMPEG_LAYER = (file: string) =>
 	OWNED_RUST(file) && !RUST_TEST_FILE(file) && file.startsWith('crates/abb-ffmpeg/src/');
-const SCRIPT_SOURCE = (file: string) =>
-	/\.(ts|tsx|js|mjs)$/.test(file) &&
-	!file.startsWith('vendor/') &&
-	!file.startsWith('src/lib/generated/');
+const SCRIPT_SOURCE = (file: string) => /\.(ts|js|mjs)$/.test(file) && !file.startsWith('vendor/');
 const UVX_CALL = /(?:^\s*|[=(]\s*|\$\(\s*|&&\s*|;\s*)uvx\s+(?!--version\b)/;
 const PROFILE_WRITE =
 	/(?:>>?|\btee(?:\s+-a)?)\s*"?(?:\$HOME|\$\{HOME\}|~)\/\.(?:zshrc|zprofile|bashrc|bash_profile|profile)\b/;
@@ -96,9 +89,7 @@ const GNU_ONLY = [
 	/\$\{\w+(,,|\^\^)\}/,
 ];
 const OWNED_SOURCE = (file: string) =>
-	/\.(rs|ts|tsx|mjs|css|sh|toml|ya?ml)$/.test(file) &&
-	!file.startsWith('vendor/') &&
-	file !== 'src/lib/generated/tauri.ts';
+	/\.(rs|ts|mjs|sh|toml|ya?ml)$/.test(file) && !file.startsWith('vendor/');
 const STAND_IN_COMMENT =
 	/(?:^|\s)(?:\/\/+|#|\/\*+|\*)\s*([-=]{3,}\s*\S.*?\s*[-=]{3,}|EXCEPTION:|DO NOT REMOVE)/;
 const HISTORY_COMMENT =
@@ -112,15 +103,9 @@ type PinReason = `${string}; unpin when ${string}`;
 const CARGO_EXACT_PIN_REASONS: Readonly<Record<string, PinReason>> = {
 	gpui: 'pre-1.0 GUI runtime that breaks across minor releases and must match gpui-base; unpin when gpui 1.0 is stable',
 	gpui_platform: 'same synchronized GPUI release family as gpui; unpin when gpui 1.0 is stable',
-	specta:
-		'prerelease family whose generated TS contract changes between RCs; unpin when specta 2.0.0 is stable',
-	'specta-typescript': 'same specta prerelease family as specta; unpin when specta 2.0.0 is stable',
-	'tauri-specta': 'same specta prerelease family as specta; unpin when specta 2.0.0 is stable',
 };
 
-const PACKAGE_EXACT_PIN_REASONS: Readonly<Record<string, PinReason>> = {
-	'@solidjs/testing-library': 'prerelease that must match Solid 2; unpin when its 1.0 is stable',
-};
+const PACKAGE_EXACT_PIN_REASONS: Readonly<Record<string, PinReason>> = {};
 
 const SHELL_ALLOWANCES: readonly (LineRecord & { kind: 'gnu' | 'silence' })[] = [
 	{
@@ -183,18 +168,6 @@ const SHELL_ALLOWANCES: readonly (LineRecord & { kind: 'gnu' | 'silence' })[] = 
 		anchor: 'cat-file -e "${commit}^{commit}" 2>/dev/null',
 		reason: 'a missing mirror exits nonzero and means fetch it',
 	},
-	{
-		file: 'scripts/dev-tauri-log.sh',
-		kind: 'silence',
-		anchor: 'output="$("$@" 2>/dev/null)"',
-		reason: 'optional tool probe; the else branch prints unavailable',
-	},
-	{
-		file: 'scripts/dev-tauri-log.sh',
-		kind: 'silence',
-		anchor: 'git status --short 2>/dev/null || true',
-		reason: 'the summary also runs outside a git checkout',
-	},
 ];
 
 const PERMISSION_FAKE_SITES: readonly LineRecord[] = [
@@ -252,45 +225,6 @@ const RULES: Rule[] = [
 		findIn: (line) => CODE_ONLY(line).match(/audible|indexer|prowlarr/i)?.[0] ?? null,
 		message:
 			'names a provider in the provider-neutral core. Fix: put provider rules in abb-audible-core or the engine provider module.',
-	},
-	{
-		appliesTo: (file) => SOLID_SOURCE(file) && file !== 'src/ui/foundation/CoverImage.tsx',
-		comment: /^\s*(\/\/|\*|\/\*)/,
-		findIn: (line) => line.match(/<img\b/)?.[0] ?? null,
-		message:
-			'renders a cover outside CoverImage, which owns lazy loading, the fade-in, and the broken-image state. Fix: render `<CoverImage>` from src/ui/foundation.',
-	},
-	{
-		appliesTo: (file) => SOLID_SOURCE(file) && file !== 'src/ui/foundation/Select.tsx',
-		comment: /^\s*(\/\/|\*|\/\*)/,
-		findIn: (line) => line.match(/<select\b/)?.[0] ?? null,
-		message:
-			'renders a raw `<select>` outside Select, which snaps back to the engine value on refusal. Fix: render `<Select>` from src/ui/foundation.',
-	},
-	{
-		appliesTo: (file) =>
-			/^src\/.*\.(?:css|tsx?)$/.test(file) &&
-			!/\.test\.tsx?$/.test(file) &&
-			!file.startsWith('src/ui/foundation/') &&
-			!file.startsWith('src/lib/generated/') &&
-			!file.startsWith('src/test/'),
-		comment: /^\s*(\/\/|\*|\/\*)/,
-		findIn: (line) =>
-			line.match(
-				/\.abb-[a-z][a-z0-9-]*|\bclass(?:Name)?=\s*["'][^"']*\babb-[a-z][a-z0-9-]*/,
-			)?.[0] ?? null,
-		message:
-			'targets a private `.abb-*` foundation class outside src/ui/foundation. Fix: pass a prop on the foundation primitive instead.',
-	},
-	{
-		appliesTo: (file) =>
-			/^src\/.*\.tsx?$/.test(file) &&
-			!/\.test\.tsx?$/.test(file) &&
-			!file.startsWith('src/lib/platform/'),
-		comment: /^\s*(\/\/|\*|\/\*)/,
-		findIn: (line) => line.match(/navigator\.userAgent|⌘Q/)?.[0] ?? null,
-		message:
-			'words the host OS outside src/lib/platform. Fix: import the helper or constant from src/lib/platform.',
 	},
 	{
 		appliesTo: SCRIPT_SOURCE,
@@ -360,26 +294,6 @@ const RULES: Rule[] = [
 	},
 	{
 		appliesTo: (file) =>
-			/^src\/.*\.(?:tsx?|css)$/.test(file) &&
-			file !== 'src/styles.css' &&
-			!file.startsWith('src/lib/generated/'),
-		comment: /^\s*(\/\/|\*|\/\*)/,
-		findIn: (line) => line.match(/(?:@import|\bimport\b)[^;]*foundation\.css/)?.[0] ?? null,
-		message:
-			'imports the foundation stylesheet outside `src/styles.css`. Fix: only `src/styles.css` imports `internal/foundation.css`; a view imports its own stylesheet.',
-	},
-	{
-		appliesTo: FRONTEND_TEST,
-		comment: /^\s*(\/\/|\*|\/\*)/,
-		findIn: (line) =>
-			line.match(
-				/\bgetElementsByClassName\b|\.classList\b|\.className\b|\btoHaveClass\(|\b(?:getAttribute|toHaveAttribute)\(\s*['"]class['"]/,
-			)?.[0] ?? null,
-		message:
-			'reads CSS classes in a test, so a style refactor breaks it. Fix: find the element by role and accessible name, or read a data attribute.',
-	},
-	{
-		appliesTo: (file) =>
 			ENGINE_DIR('session')(file) &&
 			!file.endsWith('/runtime.rs') &&
 			!file.startsWith('crates/abb-engine/src/session/runtime/'),
@@ -388,23 +302,6 @@ const RULES: Rule[] = [
 			CODE_ONLY(line).match(/\b(?:std|tokio)::fs\b|\bFile::(?:open|create)\b/)?.[0] ?? null,
 		message:
 			'does file I/O in a session state module. Fix: return a ticket (`ReadTicket`, `SavePlan`, `PlanTicket`) and let `runtime.rs` or `runtime/` perform the I/O.',
-	},
-	{
-		appliesTo: (file) => file === 'src/test/fixtures/fakeEngine.ts',
-		comment: /^\s*(\/\/|\*|\/\*)/,
-		findIn: (line) =>
-			line.match(
-				/\bintent\.kind\b(?!\s*===\s*'import')|\.(?:totals|totalSizeBytes|canGroup)\s*=(?!=)/,
-			)?.[0] ?? null,
-		message:
-			'puts a product rule in the fake engine. Fix: seed the answer on the intent, or add a recorded scenario (src/app/AGENTS.md, Tests).',
-	},
-	{
-		appliesTo: SOLID_SOURCE,
-		comment: /^\s*(\/\/|\*|\/\*)/,
-		findIn: (line) => CODE_ONLY(line).match(DESTRUCTURED_PROPS)?.[0] ?? null,
-		message:
-			'destructures Solid component props, which reads each prop once and drops its reactivity. Fix: read `props.name`, or split props with `omit`.',
 	},
 	{
 		appliesTo: OWNED_SHELL,
@@ -493,12 +390,6 @@ const RULES: Rule[] = [
 	},
 	{
 		appliesTo: OWNED_RUST,
-		findIn: (line) => line.match(/^\s*\/\/\/.*(\(None if [a-z ]+\))/)?.[1] ?? null,
-		message:
-			'restates the `Option` in its doc, and the doc reaches the generated TypeScript. Fix: state the unit or meaning only.',
-	},
-	{
-		appliesTo: OWNED_RUST,
 		findIn: (line) => line.match(/reason\s*=\s*"(joined by (?:the|a) )/)?.[1] ?? null,
 		message:
 			'gives a vague join reason. Fix: name the function that joins the task, as `joined by <function>`.',
@@ -531,26 +422,6 @@ function testModuleFindings(file: string, lines: string[]): Finding[] {
 				file,
 				line: index + 1,
 				message: `\`mod tests;\` loads ${declared}, not the sibling ${expected}. Fix: \`#[cfg(test)] #[path = "${expected}"] mod tests;\` (AGENTS.md, Testing And Proof).`,
-			},
-		];
-	});
-}
-
-const SELECTOR_CALL =
-	/\b(querySelector(?:All)?|closest|matches)\s*(?:<[^>]*>)?\(\s*$|\b(querySelector(?:All)?|closest|matches)\s*(?:<[^>]*>)?\(\s*(['"`])(.*?)\3/;
-
-function classSelectorFindings(file: string, lines: string[]): Finding[] {
-	if (!FRONTEND_TEST(file)) return [];
-	return lines.flatMap((line, index) => {
-		const call = line.match(SELECTOR_CALL);
-		if (!call) return [];
-		const selector = call[4] ?? lines[index + 1]?.match(/^\s*(['"`])(.*?)\1/)?.[2] ?? '';
-		if (!/\.[A-Za-z_-]/.test(selector.replace(/\[[^\]]*\]/g, ''))) return [];
-		return [
-			{
-				file,
-				line: index + 1,
-				message: `\`${selector}\` selects by CSS class in a test, so a style refactor breaks it. Fix: find the element by role and accessible name, and read a \`data-state\` or \`data-status\` attribute.`,
 			},
 		];
 	});
@@ -708,7 +579,6 @@ export function checkFile(file: string, text: string): Finding[] {
 	const rules = RULES.filter((rule) => rule.appliesTo(file));
 	const findings: Finding[] = [
 		...testModuleFindings(file, text.split('\n')),
-		...classSelectorFindings(file, text.split('\n')),
 		...ffmpegPointerFindings(file, text.split('\n')),
 		...processingReexportFindings(file, text),
 		...cargoPinFindings(file, text),

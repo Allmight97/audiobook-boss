@@ -25,7 +25,7 @@ jobs:
         with:
           fetch-tags: true
           persist-credentials: false
-      - run: bash scripts/setup.sh frontend
+      - run: bash scripts/setup.sh tooling
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -96,7 +96,7 @@ jobs:
         with:
           cache-workspace-crates: false
           cache-on-failure: true
-      - run: bash scripts/setup.sh frontend
+      - run: bash scripts/setup.sh tooling
       - run: bun scripts/version-files.ts
       - run: bash scripts/setup.sh rust
       - id: toolchain

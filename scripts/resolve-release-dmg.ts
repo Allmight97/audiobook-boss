@@ -8,10 +8,7 @@ import {
 	writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-
-interface TauriConfig {
-	productName?: string;
-}
+import { PRODUCT_NAME } from './app-bundle';
 
 function usage(): string {
 	return [
@@ -27,15 +24,6 @@ function usage(): string {
 
 function isSemver(version: string): boolean {
 	return /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.]+)?$/.test(version);
-}
-
-function readProductName(repoRoot: string): string {
-	const configPath = path.join(repoRoot, 'src-tauri', 'tauri.conf.json');
-	const config = JSON.parse(readFileSync(configPath, 'utf8')) as TauriConfig;
-	if (!config.productName) {
-		throw new Error(`Missing productName in ${configPath}`);
-	}
-	return config.productName;
 }
 
 function matchesReleaseDmg(name: string, productName: string, version: string): boolean {
@@ -72,7 +60,7 @@ export function resolveReleaseDmgArtifact(repoRoot: string, version: string): st
 		throw new Error(`Release version must be semver (e.g., 1.0.12). Received '${version}'.`);
 	}
 
-	const productName = readProductName(repoRoot);
+	const productName = PRODUCT_NAME;
 	const bundleDir = path.join(repoRoot, 'target', 'release', 'bundle', 'dmg');
 	if (!existsSync(bundleDir)) {
 		throw new Error(`DMG bundle directory not found at ${bundleDir}`);

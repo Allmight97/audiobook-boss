@@ -8,7 +8,7 @@ use abb_media_pipeline::processing::{PayloadTitle, TitleSource};
 
 use super::title_totals::TitleTotals;
 
-#[derive(Debug, Clone, Serialize, specta::Type)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TitleSnapshot {
     pub anchor: AudioFile,
@@ -16,7 +16,7 @@ pub struct TitleSnapshot {
     pub totals: TitleTotals,
 }
 
-#[derive(Debug, Clone, Serialize, specta::Type)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceSnapshot {
     pub file: AudioFile,

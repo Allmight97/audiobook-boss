@@ -14,7 +14,7 @@ use abb_media_pipeline::output_artifact::{
 };
 use abb_media_pipeline::processing::{PayloadTitle, ProcessCommandResult, ProcessPayload};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SubmitRefusal {
     NoTitles,
@@ -50,10 +50,9 @@ impl SubmitRefusal {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CollisionReview {
-    #[specta(type = specta_typescript::Number)]
     pub review_id: u64,
     pub outputs: Vec<PlannedOutput>,
     pub choices: abb_output_artifact_core::CollisionChoices,
@@ -64,7 +63,7 @@ pub(crate) struct PendingReview {
     pub(crate) draft: Draft,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SubmissionStatus {
     Preparing {
@@ -84,7 +83,6 @@ pub enum SubmissionStatus {
     Submitted {
         operation_id: OperationId,
         title: String,
-        #[specta(type = specta_typescript::Number)]
         left_out: usize,
     },
     Previewing,

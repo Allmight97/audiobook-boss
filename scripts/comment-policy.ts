@@ -59,14 +59,7 @@ export interface AllowedSuppression {
 	readonly reason: string;
 }
 
-export const ALLOWED_SUPPRESSIONS: readonly AllowedSuppression[] = [
-	{
-		rule: 'import/default',
-		kind: 'faulty',
-		reason:
-			'A Vite ?raw import default-exports the file text. The import resolver does not see that default. The suppression stays only on the line before an import whose specifier ends in ?raw.',
-	},
-];
+export const ALLOWED_SUPPRESSIONS: readonly AllowedSuppression[] = [];
 
 const PLAIN =
 	'is a comment, and a comment does not hold a constraint. Fix: delete it. If it names a constraint, encode that constraint in the API, a type, a lint rule, or a test, and put the fix in the failure text. A comment may stay only when its shape is an entry in ALLOWLIST in scripts/comment-policy.ts. Root cause: prose in code goes stale and gets copied as an excuse.';
@@ -80,9 +73,6 @@ const UNLISTED =
 const NO_RULE =
 	'names no rule. Fix: satisfy the check, or name the one rule it suppresses so ALLOWED_SUPPRESSIONS can decide it. @ts-expect-error, @ts-ignore, and @ts-nocheck cannot name a rule. Root cause: a suppression without a rule id can hide any error.';
 
-const RAW_IMPORT =
-	'suppresses `import/default` beyond one Vite ?raw import. Fix: delete it, or keep it only as a next-line suppression on the line before an import whose specifier ends in ?raw. Root cause: import/default catches a real missing default export on every other import, and a file-wide disable turns it off for all of them.';
-
 const LICENSE =
 	/SPDX-License-Identifier:|Copyright\s+(?:\(c\)|©|\d{4})|Permission is hereby granted|licensed under the/i;
 const LICENSE_TERM = /\bLicen[cs]e\b|\bSoftware\b/;
@@ -91,7 +81,7 @@ const LICENSE_PHRASE =
 const SENTENCE_END = /[.!?][)"'`]*$/;
 const LINK_END = /https?:\/\/\S+$/;
 const SAFETY = /(?:^|\s)\/\/\s*SAFETY:\s+\S|\/\*\s*SAFETY:\s+\S/;
-const LINT_DIRECTIVE = /\b(?:(?:ox|es)lint-disable(?:-next-line|-line)?|biome-ignore)\b/;
+const LINT_DIRECTIVE = /\b(?:ox|es)lint-disable(?:-next-line|-line)?\b/;
 const TS_SUPPRESSION = /@ts-(?:expect-error|ignore|nocheck)\b/;
 const RUSTDOC_TEST_ATTRIBUTE =
 	/^(?:rust|compile_fail|should_panic|no_run|test_harness|standalone_crate|edition\d{4}|E\d{4})$/;
@@ -100,12 +90,11 @@ export const DOCTESTED_CRATES: readonly string[] = ['abb-engine'];
 
 const SKIP_PREFIX = [
 	'vendor/',
-	'src/lib/generated/',
 	'crates/abb-engine/src/app_settings/saved_settings/',
 	'scripts/fixtures/',
 ];
 
-const EXTENSIONS = /\.(?:rs|[cm]?[jt]s|[jt]sx|css|sh|toml|ya?ml|json|html)$/;
+const EXTENSIONS = /\.(?:rs|[cm]?[jt]s|css|sh|toml|ya?ml|json|html)$/;
 
 function isShellFile(file: string): boolean {
 	return file.endsWith('.sh') || file.startsWith('.githooks/');
@@ -130,7 +119,6 @@ interface Mark {
 	bare?: boolean;
 	unlisted?: readonly string[];
 	noRule?: boolean;
-	scope?: string;
 }
 
 const BARE_MARK: Mark = { keep: false, bare: true };
@@ -144,16 +132,9 @@ function allowedRule(rule: string): boolean {
 	return ALLOWED_SUPPRESSIONS.some((suppression) => suppression.rule === rule);
 }
 
-function rawImportFollows(source: string, end: number): boolean {
-	const next = source.slice(end).replace(/^\s*/, '').split('\n')[0] ?? '';
-	if (!/^\s*import\s/.test(next)) return false;
-	const specifier = next.match(/\bfrom\s+['"]([^'"]+)['"]/);
-	return specifier !== null && specifier[1].endsWith('?raw');
-}
-
 function lintRules(text: string): string[] {
 	const listed = text.match(
-		/\b(?:(?:ox|es)lint-disable(?:-next-line|-line)?|biome-ignore)\s+([^]*?)(?:\s--|\*\/|$)/,
+		/\b(?:ox|es)lint-disable(?:-next-line|-line)?\s+([^]*?)(?:\s--|\*\/|$)/,
 	);
 	const body = listed?.[1]?.trim() ?? '';
 	if (body.length === 0) return [];
@@ -176,22 +157,11 @@ function reasoned(text: string): boolean {
 	return /--\s*\S/.test(text) || /#\s*shellcheck\s+disable=\S+\s+#\s+\S/.test(text);
 }
 
-function suppressionMark(
-	text: string,
-	rules: readonly string[],
-	source: string,
-	end: number,
-): Mark {
+function suppressionMark(text: string, rules: readonly string[]): Mark {
 	if (rules.length === 0) return NO_RULE_MARK;
 	const missing = rules.filter((rule) => !allowedRule(rule));
 	if (missing.length > 0) return { keep: false, unlisted: missing };
 	if (!reasoned(text)) return BARE_MARK;
-	if (
-		rules.includes('import/default') &&
-		!(/\b(?:ox|es)lint-disable-next-line\b/.test(text) && rawImportFollows(source, end))
-	) {
-		return { keep: false, scope: RAW_IMPORT };
-	}
 	return entry('lint-directive');
 }
 
@@ -202,7 +172,7 @@ function commentBody(text: string): string {
 		.trim();
 }
 
-function classify(text: string, source = '', end = 0): Mark {
+function classify(text: string): Mark {
 	if (/#\s*shellcheck\b/.test(text)) {
 		if (/#\s*shellcheck\s+shell=bash\s*$/.test(text)) return entry('shellcheck');
 		const rules = shellcheckRules(text);
@@ -211,7 +181,7 @@ function classify(text: string, source = '', end = 0): Mark {
 		if (missing.length > 0) return { keep: false, unlisted: missing };
 		return reasoned(text) ? entry('shellcheck') : BARE_MARK;
 	}
-	if (LINT_DIRECTIVE.test(text)) return suppressionMark(text, lintRules(text), source, end);
+	if (LINT_DIRECTIVE.test(text)) return suppressionMark(text, lintRules(text));
 	if (/@ts-check\b/.test(text) && !TS_SUPPRESSION.test(text)) return entry('lint-directive');
 	if (!TS_SUPPRESSION.test(text)) return { keep: false };
 	return NO_RULE_MARK;
@@ -256,7 +226,6 @@ export interface Decision {
 	bare?: boolean;
 	unlisted?: readonly string[];
 	noRule?: boolean;
-	scope?: string;
 }
 
 function decideSpan(span: Span, mark: Mark): Decision {
@@ -270,7 +239,6 @@ function decideSpan(span: Span, mark: Mark): Decision {
 		bare: mark.bare,
 		unlisted: mark.unlisted,
 		noRule: mark.noRule,
-		scope: mark.scope,
 	};
 }
 
@@ -376,12 +344,12 @@ function markDocGroup(file: string, source: string, group: Span[]): Decision[] {
 	return markGroup(group, claimAnchors(group, claims), () => ({ keep: false }));
 }
 
-function markPlainGroup(source: string, group: Span[]): Decision[] {
+function markPlainGroup(group: Span[]): Decision[] {
 	const claims = claimAnchors(
 		group,
 		group.map(() => null),
 	);
-	return markGroup(group, claims, (span) => classify(span.text, source, span.end));
+	return markGroup(group, claims, (span) => classify(span.text));
 }
 
 export function decisions(file: string, source: string): Decision[] {
@@ -395,7 +363,7 @@ export function decisions(file: string, source: string): Decision[] {
 	}
 	const plain = spans.filter((span) => !claimed.has(span));
 	for (const group of groupSpans(source, plain, () => true)) {
-		marked.push(...markPlainGroup(source, group));
+		marked.push(...markPlainGroup(group));
 	}
 	return marked.toSorted((left, right) => left.start - right.start);
 }
@@ -403,7 +371,6 @@ export function decisions(file: string, source: string): Decision[] {
 function messageFor(decision: Decision): string {
 	const shown = decision.text.trim().replace(/\s+/g, ' ').slice(0, 80);
 	if (decision.noRule) return `\`${shown}\` ${NO_RULE}`;
-	if (decision.scope) return `\`${shown}\` ${decision.scope}`;
 	if (decision.unlisted && decision.unlisted.length > 0) {
 		const names = decision.unlisted.map((rule) => `\`${rule}\``).join(', ');
 		return `\`${shown}\` suppresses ${names}. ${UNLISTED}`;

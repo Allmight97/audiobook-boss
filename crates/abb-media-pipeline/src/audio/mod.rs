@@ -20,7 +20,7 @@ mod settings_capabilities;
 mod settings_encoder;
 mod stream_copy;
 
-#[derive(Debug, Clone, Serialize, specta::Type)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioFile {
     pub input_id: String,
@@ -33,7 +33,7 @@ pub struct AudioFile {
     pub status: AudioStatus,
 }
 
-#[derive(Debug, Clone, Serialize, specta::Type)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum AudioStatus {
     Ready(Box<ProbedAudio>),
@@ -44,7 +44,7 @@ pub enum AudioStatus {
     RemovedFinished,
 }
 
-#[derive(Debug, Clone, Serialize, specta::Type)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProbedAudio {
     pub size: f64,
@@ -84,7 +84,7 @@ impl AudioPreservation {
 
 pub type AudioChapter = crate::metadata::ChapterSpec;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DecoderSelection {
     pub decoder_id: String,
@@ -167,7 +167,7 @@ impl AudioFile {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum SampleRateConfig {
     Auto,

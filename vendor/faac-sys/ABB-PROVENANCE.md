@@ -21,5 +21,6 @@ FAAC and FAAD3 are licensed under LGPL-2.1-or-later; see `upstream/COPYING`.
 Each ABB release's source archive on
 [GitHub Releases](https://github.com/Allmight97/audiobook-boss/releases)
 contains this source and ABB's build scripts. To use a modified FAAC or FAAD3,
-edit `vendor/faac-sys/upstream/` in that source and rebuild ABB as its README
-describes.
+edit `vendor/faac-sys/upstream/` in that source, then on an Apple Silicon Mac
+run `bash scripts/setup.sh` and `bun run app:build:dmg`. The rebuilt app and
+DMG land in `target/release/bundle/`.

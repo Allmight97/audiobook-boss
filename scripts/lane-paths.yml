@@ -1,26 +1,3 @@
-frontend:
-  - .github/workflows/ci.yml
-  - scripts/lane-paths.yml
-  - src/**
-  - index.html
-  - public/**
-  - package.json
-  - bun.lock
-  - bunfig.toml
-  - tsconfig.json
-  - vite.config.ts
-  - vitest.config.ts
-  - biome.json
-  - .oxlintrc.json
-  - .oxfmtrc.json
-  - scripts/tsconfig.json
-  - knip.json
-  - .node-version
-  - scripts/**/*.ts
-  - scripts/*.mjs
-  - scripts/locked-bun-version.sh
-  - scripts/setup.sh
-  - scripts/verify.sh
 shared: &shared
   - .github/workflows/ci.yml
   - scripts/lane-paths.yml
@@ -29,20 +6,17 @@ shared: &shared
   - clippy.toml
   - .cargo/config.toml
   - crates/*/Cargo.toml
-  - src-tauri/Cargo.toml
   - rust-toolchain.toml
   - vendor/**
   - scripts/setup.sh
   - scripts/verify.sh
   - "!crates/**/*.md"
-  - "!src-tauri/**/*.md"
 core:
   - *shared
   - scripts/check-rust-tiers.sh
   - scripts/check-rust-complexity.sh
   - scripts/rust-complexity-allowlist.txt
   - crates/*/src/**
-  - src-tauri/src/**
   - crates/abb-*-core/**
 engine:
   - *shared
@@ -61,14 +35,10 @@ apple:
 host:
   - *shared
   - crates/**
-  - src-tauri/**
-  - src/lib/generated/**
-  - scripts/check-generated-bindings.sh
 supply-chain:
   - Cargo.lock
   - Cargo.toml
   - crates/*/Cargo.toml
-  - src-tauri/Cargo.toml
   - package.json
   - bun.lock
   - bunfig.toml
@@ -79,22 +49,16 @@ tooling:
   - crates/**
   - Cargo.toml
   - rust-toolchain.toml
-  - index.html
   - package.json
+  - bun.lock
   - Cargo.lock
   - bunfig.toml
-  - knip.json
+  - .node-version
   - .oxlintrc.json
   - .oxfmtrc.json
-  - biome.json
-  - tsconfig.json
   - scripts/tsconfig.json
-  - src/**
   - scripts/rust-complexity-allowlist.txt
-  - src-tauri/**
   - scripts/**/*.ts
-  - vite.config.ts
-  - vitest.config.ts
   - .github/workflows/**
   - .github/zizmor.yml
   - .gitattributes

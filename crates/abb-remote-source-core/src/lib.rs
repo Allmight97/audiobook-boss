@@ -4,7 +4,7 @@ mod js_safe;
 
 pub use js_safe::{JsSafeI64, JsSafeU64, OutsideJsSafeRange};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AcquisitionStage {
     License,
@@ -14,11 +14,10 @@ pub enum AcquisitionStage {
     ImportHandoff,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcquisitionProgress {
     pub stage: AcquisitionStage,
-    #[specta(type = specta_typescript::Number)]
     pub percentage: f32,
     pub message: String,
     pub bytes_downloaded: Option<JsSafeU64>,
@@ -27,7 +26,7 @@ pub struct AcquisitionProgress {
     pub position: Option<ItemPosition>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemPosition {
     pub index: u32,
     pub total: u32,

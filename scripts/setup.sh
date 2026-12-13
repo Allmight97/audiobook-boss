@@ -16,17 +16,17 @@ usage() {
 Agent and CI setup for ABB. Idempotent. Never edits shell profiles; sets
 this repo's core.hooksPath so commits run .githooks/pre-commit, unless a
 Cursor wrapper already points .cursor-original-hooks-path at those hooks.
-  bash scripts/setup.sh                 # frontend, rust, and supply-chain
-  bash scripts/setup.sh frontend        # locked Bun, Node, frozen install, actionlint, shellcheck, uv, zizmor
+  bash scripts/setup.sh                 # tooling, rust, and supply-chain
+  bash scripts/setup.sh tooling         # locked Bun, Node, frozen install, actionlint, shellcheck, uv, zizmor
   bash scripts/setup.sh rust            # bundled FFmpeg build deps and source, pinned FFmpeg readback CLI, uv, cargo fetch
   bash scripts/setup.sh supply-chain    # pinned cargo-deny
   bash scripts/setup.sh --check [mode]  # install nothing; exit nonzero if something is missing
-                                        # (no mode checks frontend and rust, not supply-chain)
+                                        # (no mode checks tooling and rust, not supply-chain)
   bash scripts/setup.sh --print-env     # eval-able PATH and toolchain exports
 
 rust installs nasm and static libopus for the engine's bundled FFmpeg
 (cargo compiles the vendored revision on first use and caches it in target/),
-Tauri's GTK/WebKit packages on Linux, and the pinned FFmpeg command-line build
+GPUI's X11, Wayland, and Vulkan packages on Linux, and the pinned FFmpeg command-line build
 for media-lane fixture readback.
 USAGE
 }
@@ -35,9 +35,9 @@ while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--check) check_only=1 ;;
 		--print-env) print_env_only=1 ;;
-		frontend | rust | supply-chain)
+		tooling | rust | supply-chain)
 			if [[ "${mode}" != all ]]; then
-				printf 'error: pass one mode (frontend, rust, or supply-chain), or none for all\n' >&2
+				printf 'error: pass one mode (tooling, rust, or supply-chain), or none for all\n' >&2
 				exit 1
 			fi
 			mode="$1"
@@ -47,7 +47,7 @@ while [[ $# -gt 0 ]]; do
 			exit 0
 			;;
 		*)
-			printf 'error: unknown argument %s (expected frontend, rust, supply-chain, --check, or --print-env)\n' "$1" >&2
+			printf 'error: unknown argument %s (expected tooling, rust, supply-chain, --check, or --print-env)\n' "$1" >&2
 			exit 1
 			;;
 	esac
@@ -257,8 +257,8 @@ need() {
 	missing=1
 }
 
-want_frontend() {
-	[[ "${mode}" == all || "${mode}" == frontend ]]
+want_tooling() {
+	[[ "${mode}" == all || "${mode}" == tooling ]]
 }
 
 want_rust() {
@@ -306,7 +306,7 @@ git_hooks_installed() {
 	[[ "${original}" == "${root}/.githooks" ]]
 }
 
-check_frontend() {
+check_tooling() {
 	local required_bun required_node bun_ver
 	required_bun="$(bash "${repo_root}/scripts/locked-bun-version.sh")"
 	required_node="$(pinned_node_version)"
@@ -330,18 +330,17 @@ check_frontend() {
 	if [[ -d "${repo_root}/node_modules" ]]; then
 		ok "node_modules"
 	else
-		need "node_modules (run: bash scripts/setup.sh frontend)"
+		need "node_modules (run: bash scripts/setup.sh tooling)"
 	fi
 	if git_hooks_installed "${repo_root}"; then
 		ok "git hooks"
 	else
-		need "git hooks (run: bash scripts/setup.sh frontend)"
+		need "git hooks (run: bash scripts/setup.sh tooling)"
 	fi
 }
 
 linux_rust_packages=(
 	build-essential clang mold nasm pkg-config libopus-dev
-	libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev librsvg2-dev
 	libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev
 	libfontconfig1-dev libvulkan-dev
 	shellcheck
@@ -410,7 +409,7 @@ check_rust() {
 		local missing_packages
 		mapfile -t missing_packages < <(missing_apt_packages "${linux_rust_packages[@]}")
 		if [[ ${#missing_packages[@]} -eq 0 ]]; then
-			ok "Linux build and Tauri packages"
+			ok "Linux build and GPUI packages"
 		else
 			need "Linux packages ${missing_packages[*]} (run as root or with sudo: bash scripts/setup.sh rust)"
 		fi
@@ -458,8 +457,8 @@ if [[ "${print_env_only}" -eq 1 ]]; then
 fi
 
 if [[ "${check_only}" -eq 1 ]]; then
-	if want_frontend; then
-		check_frontend
+	if want_tooling; then
+		check_tooling
 	fi
 	if want_rust; then
 		check_rust
@@ -582,7 +581,7 @@ install_linux_packages() {
 	if [[ ${#missing[@]} -eq 0 ]]; then
 		return
 	fi
-	log "Installing packages for the bundled FFmpeg build and Tauri host: ${missing[*]}"
+	log "Installing packages for the bundled FFmpeg build and GPUI host: ${missing[*]}"
 	apt_install "${missing[@]}"
 }
 
@@ -836,10 +835,10 @@ require_prerequisites
 ensure_download_tools
 install_git_hooks
 
-if want_frontend; then
+if want_tooling; then
 	ensure_node
 	ensure_bun
-	log "Installing frontend dependencies"
+	log "Installing Bun dependencies"
 	(cd "${repo_root}" && bun install --frozen-lockfile)
 	ensure_actionlint
 	ensure_shellcheck

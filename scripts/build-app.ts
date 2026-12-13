@@ -1,18 +1,42 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import {
+	chmodSync,
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
-import { developmentIdentity, hasDebugFlag } from './tauri';
+import {
+	APP_BINARY,
+	APP_ICON,
+	type AppIdentity,
+	appVersion,
+	buildRevision,
+	developmentIdentity,
+	dmgFileName,
+	INFO_PLIST_TEMPLATE,
+	LICENSE_RESOURCES,
+	productionIdentity,
+} from './app-bundle';
 
-interface PackageJson {
-	name: string;
+export type BuildProfile = 'release' | 'debug';
+type RequestedBundle = 'app' | 'dmg';
+
+export interface BuildRequest {
+	profile: BuildProfile;
+	bundles: Set<RequestedBundle>;
+	features: string[];
 }
 
-interface TauriConfig {
+export interface BundlePaths {
 	productName: string;
-}
-
-interface BundlePaths {
-	productName: string;
+	binaryPath: string;
 	bundleDir: string;
 	canonicalAppPath: string;
 	executablePath: string;
@@ -20,81 +44,15 @@ interface BundlePaths {
 	dmgDir: string;
 }
 
-type RequestedBundle = 'app' | 'dmg';
-
-export type BuildProfile = 'release' | 'debug';
-
-interface BuildTauriAppOptions {
-	commandRunner?: typeof spawnSync;
-	nonInteractiveDmg?: boolean;
-}
-
-function readJson<T>(filePath: string): T {
-	return JSON.parse(readFileSync(filePath, 'utf8')) as T;
-}
-
-function mergeFeatureList(value: string, requiredFeature: string): string {
-	const normalized = value
-		.split(',')
-		.map((entry) => entry.trim())
-		.filter((entry) => entry.length > 0);
-	if (normalized.includes(requiredFeature)) {
-		return normalized.join(',');
-	}
-	return [...normalized, requiredFeature].join(',');
-}
-
-export function ensureFeatureArg(args: string[], flag: string, requiredFeature: string): string[] {
-	const [tauriArgs, trailingArgs] = splitArgsAtBoundary(args);
-	const nextTauriArgs = [...tauriArgs];
-	let foundFlag = false;
-
-	for (let index = 0; index < nextTauriArgs.length; index += 1) {
-		const token = nextTauriArgs[index];
-
-		if (token === flag || (flag === '--features' && token === '-f')) {
-			foundFlag = true;
-			const valueIndex = index + 1;
-			const existingValue = nextTauriArgs[valueIndex];
-			if (!existingValue || existingValue.startsWith('-')) {
-				nextTauriArgs.splice(valueIndex, 0, requiredFeature);
-				index = valueIndex;
-				continue;
-			}
-
-			nextTauriArgs[valueIndex] = mergeFeatureList(existingValue, requiredFeature);
-			index = valueIndex;
-			continue;
-		}
-
-		if (flag === '--features' && token.startsWith('--features=')) {
-			foundFlag = true;
-			const existingValue = token.slice('--features='.length);
-			const mergedValue = mergeFeatureList(existingValue, requiredFeature);
-			nextTauriArgs[index] = `--features=${mergedValue}`;
-		}
-	}
-
-	if (!foundFlag) {
-		nextTauriArgs.push(flag, requiredFeature);
-	}
-
-	return [...nextTauriArgs, ...trailingArgs];
-}
-
-function splitArgsAtBoundary(args: string[]): [string[], string[]] {
-	const boundaryIndex = args.indexOf('--');
-	if (boundaryIndex === -1) {
-		return [args, []];
-	}
-	return [args.slice(0, boundaryIndex), args.slice(boundaryIndex)];
-}
+const MINIMUM_MACOS = '13.0';
+const ICON_FILE = 'icon.icns';
 
 export function assertSupportedMacOsHost(platform = process.platform, arch = process.arch): void {
 	if (platform !== 'darwin') {
-		return;
+		throw new Error(
+			`Packaging the AudioBook Boss app needs macOS on Apple Silicon. Refusing host platform '${platform}'.`,
+		);
 	}
-
 	if (arch !== 'arm64') {
 		throw new Error(
 			`AudioBook Boss supports only native Apple Silicon macOS hosts. Refusing host architecture '${arch}'.`,
@@ -102,9 +60,50 @@ export function assertSupportedMacOsHost(platform = process.platform, arch = pro
 	}
 }
 
-export function resolveBuildProfile(buildArgs: string[]): BuildProfile {
-	const [tauriArgs] = splitArgsAtBoundary(buildArgs);
-	return hasDebugFlag(tauriArgs) ? 'debug' : 'release';
+function bundleNames(value: string): RequestedBundle[] {
+	return value.split(',').flatMap((raw) => {
+		const entry = raw.trim().toLowerCase();
+		if (entry === 'all') return ['app', 'dmg'] as RequestedBundle[];
+		if (entry === 'app' || entry === 'dmg') return [entry];
+		throw new Error(`Unknown bundle '${raw}'. Pass app, dmg, or all.`);
+	});
+}
+
+export function parseBuildArgs(args: string[]): BuildRequest {
+	const request: BuildRequest = { profile: 'release', bundles: new Set(), features: [] };
+	for (let index = 0; index < args.length; index += 1) {
+		const token = args[index];
+		const value = () => {
+			const next = args[index + 1];
+			if (next === undefined || next.startsWith('-')) throw new Error(`${token} needs a value.`);
+			index += 1;
+			return next;
+		};
+		if (token === '--debug' || token === '-d') {
+			request.profile = 'debug';
+		} else if (token === '--bundles' || token === '-b') {
+			for (const bundle of bundleNames(value())) request.bundles.add(bundle);
+		} else if (token.startsWith('--bundles=')) {
+			for (const bundle of bundleNames(token.slice('--bundles='.length))) {
+				request.bundles.add(bundle);
+			}
+		} else if (token === '--features' || token === '-f') {
+			request.features.push(value());
+		} else if (token.startsWith('--features=')) {
+			request.features.push(token.slice('--features='.length));
+		} else {
+			throw new Error(`Unknown option '${token}'. Pass --debug, --bundles, or --features.`);
+		}
+	}
+	if (request.bundles.size === 0) {
+		request.bundles.add('app');
+		request.bundles.add('dmg');
+	}
+	return request;
+}
+
+export function bundleIdentity(repoRoot: string, profile: BuildProfile): AppIdentity {
+	return profile === 'debug' ? developmentIdentity(repoRoot) : productionIdentity();
 }
 
 export function resolveMacOsBundlePaths(
@@ -112,25 +111,155 @@ export function resolveMacOsBundlePaths(
 	applicationsDir = '/Applications',
 	profile: BuildProfile = 'release',
 ): BundlePaths {
-	const packageJson = readJson<PackageJson>(path.join(repoRoot, 'package.json'));
-	const productName =
-		profile === 'debug'
-			? developmentIdentity(repoRoot).productName
-			: readJson<TauriConfig>(path.join(repoRoot, 'src-tauri/tauri.conf.json')).productName;
+	const { productName } = bundleIdentity(repoRoot, profile);
 	const bundleDir = path.join(repoRoot, `target/${profile}/bundle/macos`);
 	const canonicalAppPath = path.join(bundleDir, `${productName}.app`);
-
 	return {
 		productName,
+		binaryPath: path.join(repoRoot, `target/${profile}/${APP_BINARY}`),
 		bundleDir,
 		canonicalAppPath,
-		executablePath: path.join(canonicalAppPath, 'Contents', 'MacOS', packageJson.name),
+		executablePath: path.join(canonicalAppPath, 'Contents', 'MacOS', APP_BINARY),
 		applicationsAppPath: path.join(applicationsDir, `${productName}.app`),
 		dmgDir: path.join(repoRoot, `target/${profile}/bundle/dmg`),
 	};
 }
 
-export function verifyTestBundle(
+export function cargoBuildArgs(request: Pick<BuildRequest, 'profile' | 'features'>): string[] {
+	return [
+		'build',
+		'--locked',
+		...(request.profile === 'release' ? ['--release'] : []),
+		'-p',
+		APP_BINARY,
+		...request.features.flatMap((features) => ['--features', features]),
+	];
+}
+
+export function buildAppBinary(
+	repoRoot: string,
+	request: Pick<BuildRequest, 'profile' | 'features'>,
+	commandRunner: typeof spawnSync = spawnSync,
+): void {
+	const revision = buildRevision(repoRoot);
+	console.log(`[build-app] cargo ${cargoBuildArgs(request).join(' ')} (revision ${revision})`);
+	runCheckedCommand(commandRunner, 'cargo', cargoBuildArgs(request), {
+		cwd: repoRoot,
+		env: { ...process.env, ABB_BUILD_REVISION: revision },
+	});
+}
+
+function escapeXml(value: string): string {
+	return value
+		.replaceAll('&', '&amp;')
+		.replaceAll('<', '&lt;')
+		.replaceAll('>', '&gt;')
+		.replaceAll('"', '&quot;');
+}
+
+export function renderInfoPlist(template: string, identity: AppIdentity, version: string): string {
+	const fields: [string, string | boolean][] = [
+		['CFBundleDevelopmentRegion', 'en'],
+		['CFBundleDisplayName', identity.productName],
+		['CFBundleExecutable', APP_BINARY],
+		['CFBundleIconFile', ICON_FILE],
+		['CFBundleIdentifier', identity.identifier],
+		['CFBundleInfoDictionaryVersion', '6.0'],
+		['CFBundleName', identity.productName],
+		['CFBundlePackageType', 'APPL'],
+		['CFBundleShortVersionString', version],
+		['CFBundleVersion', version],
+		['LSApplicationCategoryType', 'public.app-category.utilities'],
+		['LSMinimumSystemVersion', MINIMUM_MACOS],
+		['NSHighResolutionCapable', true],
+	];
+	const opening = template.indexOf('<dict>');
+	if (opening === -1) throw new Error(`${INFO_PLIST_TEMPLATE} has no top-level <dict>.`);
+	const taken = fields.map(([key]) => key).filter((key) => template.includes(`<key>${key}</key>`));
+	if (taken.length > 0) {
+		throw new Error(
+			`${INFO_PLIST_TEMPLATE} sets ${taken.join(', ')}, which scripts/build-app.ts owns. Fix: delete those keys from the template.`,
+		);
+	}
+	const rendered = fields
+		.map(([key, value]) => {
+			const element =
+				typeof value === 'boolean' ? `<${value}/>` : `<string>${escapeXml(value)}</string>`;
+			return `\t<key>${key}</key>\n\t${element}\n`;
+		})
+		.join('');
+	const insertAt = opening + '<dict>'.length + 1;
+	return `${template.slice(0, insertAt)}${rendered}${template.slice(insertAt)}`;
+}
+
+export function assembleAppBundle(
+	repoRoot: string,
+	paths: BundlePaths,
+	identity: AppIdentity,
+	version: string,
+): void {
+	if (!existsSync(paths.binaryPath)) {
+		throw new Error(`Expected the built app binary at ${paths.binaryPath}`);
+	}
+	rmSync(paths.canonicalAppPath, { force: true, recursive: true });
+	const contents = path.join(paths.canonicalAppPath, 'Contents');
+	const resources = path.join(contents, 'Resources');
+	mkdirSync(path.dirname(paths.executablePath), { recursive: true });
+	mkdirSync(path.join(resources, 'licenses'), { recursive: true });
+
+	copyFileSync(paths.binaryPath, paths.executablePath);
+	chmodSync(paths.executablePath, 0o755);
+	copyFileSync(path.join(repoRoot, APP_ICON), path.join(resources, ICON_FILE));
+	for (const [source, target] of LICENSE_RESOURCES) {
+		copyFileSync(path.join(repoRoot, source), path.join(resources, target));
+	}
+	const template = readFileSync(path.join(repoRoot, INFO_PLIST_TEMPLATE), 'utf8');
+	writeFileSync(path.join(contents, 'Info.plist'), renderInfoPlist(template, identity, version));
+	writeFileSync(path.join(contents, 'PkgInfo'), 'APPL????');
+}
+
+export function signAppBundle(appPath: string, commandRunner: typeof spawnSync = spawnSync): void {
+	runCheckedCommand(commandRunner, 'codesign', ['--force', '--deep', '--sign', '-', appPath]);
+}
+
+export function verifyMacOsBundle(
+	paths: BundlePaths,
+	commandRunner: typeof spawnSync = spawnSync,
+): void {
+	if (!existsSync(paths.canonicalAppPath)) {
+		throw new Error(`Expected canonical app bundle at ${paths.canonicalAppPath}`);
+	}
+	if (!existsSync(paths.executablePath)) {
+		throw new Error(`Expected app executable at ${paths.executablePath}`);
+	}
+	const macOsDir = path.dirname(paths.executablePath);
+	const unexpectedExecutables = readdirSync(macOsDir).filter(
+		(entry) => entry !== path.basename(paths.executablePath),
+	);
+	if (unexpectedExecutables.length > 0) {
+		throw new Error(
+			[
+				`Packaged app contains unexpected executables under ${macOsDir}:`,
+				...unexpectedExecutables.toSorted(),
+			].join('\n'),
+		);
+	}
+
+	runCheckedCommand(commandRunner, 'plutil', [
+		'-lint',
+		path.join(paths.canonicalAppPath, 'Contents', 'Info.plist'),
+	]);
+	verifyMacOsExecutableArchitecture(paths.executablePath, commandRunner);
+	verifyMacOsExecutableLinks(paths.executablePath, commandRunner);
+	runCheckedCommand(commandRunner, 'codesign', [
+		'--verify',
+		'--deep',
+		'--strict',
+		paths.canonicalAppPath,
+	]);
+}
+
+export function verifyBundleIdentity(
 	paths: BundlePaths,
 	expectedIdentifier: string,
 	commandRunner: typeof spawnSync = spawnSync,
@@ -147,131 +276,18 @@ export function verifyTestBundle(
 	const bundleId = result.stdout.trim();
 	if (bundleId !== expectedIdentifier) {
 		throw new Error(
-			`Test bundle ${paths.canonicalAppPath} carries bundle id ${bundleId}, expected ${expectedIdentifier}`,
+			`Bundle ${paths.canonicalAppPath} carries bundle id ${bundleId}, expected ${expectedIdentifier}`,
 		);
 	}
-	return `test_bundle path=${JSON.stringify(paths.canonicalAppPath)} bundle_id=${bundleId}`;
-}
-
-export function resolveRequestedBundles(buildArgs: string[]): Set<RequestedBundle> {
-	const bundles = new Set<RequestedBundle>();
-
-	for (let index = 0; index < buildArgs.length; index += 1) {
-		const token = buildArgs[index];
-		let rawValue: string | null = null;
-
-		if (token === '--bundles' || token === '-b') {
-			rawValue = buildArgs[index + 1] ?? '';
-			index += 1;
-		} else if (token.startsWith('--bundles=')) {
-			rawValue = token.slice('--bundles='.length);
-		}
-
-		if (rawValue === null) {
-			continue;
-		}
-
-		for (const entry of rawValue.split(',').map((value) => value.trim().toLowerCase())) {
-			if (entry === 'all') {
-				bundles.add('app');
-				bundles.add('dmg');
-				continue;
-			}
-			if (entry === 'app' || entry === 'dmg') {
-				bundles.add(entry);
-			}
-		}
-	}
-
-	if (bundles.size === 0) {
-		bundles.add('app');
-		bundles.add('dmg');
-	}
-
-	return bundles;
-}
-
-export function buildTauriApp(
-	repoRoot: string,
-	buildArgs: string[],
-	options: BuildTauriAppOptions = {},
-): void {
-	const tauriArgs = ensureFeatureArg(buildArgs, '--features', 'bundled-ffmpeg');
-	const env = options.nonInteractiveDmg
-		? {
-				...process.env,
-				CI: 'true',
-			}
-		: process.env;
-	if (options.nonInteractiveDmg) {
-		console.log('[build-app] DMG build is noninteractive; Tauri will skip Finder styling.');
-	}
-
-	const result = (options.commandRunner ?? spawnSync)(
-		'bun',
-		['run', 'tauri', 'build', ...tauriArgs],
-		{
-			cwd: repoRoot,
-			env,
-			stdio: 'inherit',
-		},
-	);
-
-	if (typeof result.status === 'number' && result.status !== 0) {
-		process.exit(result.status);
-	}
-
-	if (result.error) {
-		throw result.error;
-	}
-}
-
-export function verifyMacOsBundle(
-	paths: BundlePaths,
-	commandRunner: typeof spawnSync = spawnSync,
-): void {
-	if (!existsSync(paths.canonicalAppPath)) {
-		throw new Error(`Expected canonical app bundle at ${paths.canonicalAppPath}`);
-	}
-
-	if (!existsSync(paths.executablePath)) {
-		throw new Error(`Expected app executable at ${paths.executablePath}`);
-	}
-
-	const macOsDir = path.dirname(paths.executablePath);
-	const unexpectedExecutables = readdirSync(macOsDir).filter(
-		(entry) => entry !== path.basename(paths.executablePath),
-	);
-	if (unexpectedExecutables.length > 0) {
-		throw new Error(
-			[
-				`Packaged app contains unexpected executables under ${macOsDir}:`,
-				...unexpectedExecutables.toSorted(),
-			].join('\n'),
-		);
-	}
-
-	verifyMacOsExecutableArchitecture(paths.executablePath, commandRunner);
-	verifyMacOsExecutableLinks(paths.executablePath, commandRunner);
-	runCheckedCommand(commandRunner, 'codesign', [
-		'--verify',
-		'--deep',
-		'--strict',
-		paths.canonicalAppPath,
-	]);
+	return `app_bundle path=${JSON.stringify(paths.canonicalAppPath)} bundle_id=${bundleId}`;
 }
 
 function verifyMacOsExecutableLinks(executablePath: string, commandRunner: typeof spawnSync): void {
-	const result = commandRunner('otool', ['-L', executablePath], {
-		encoding: 'utf8',
-	});
-
+	const result = commandRunner('otool', ['-L', executablePath], { encoding: 'utf8' });
 	if (result.status !== 0) {
 		throw new Error(result.stderr.trim() || `otool failed for ${executablePath}`);
 	}
-
 	const forbiddenMatches = findForbiddenLinkedLibraries(result.stdout);
-
 	if (forbiddenMatches.length > 0) {
 		throw new Error(
 			[`Packaged app still links external libraries: ${executablePath}`, ...forbiddenMatches].join(
@@ -281,29 +297,14 @@ function verifyMacOsExecutableLinks(executablePath: string, commandRunner: typeo
 	}
 }
 
-export function verifyDmgBundle(paths: BundlePaths): void {
-	if (!existsSync(paths.dmgDir)) {
-		throw new Error(`Expected dmg bundle directory at ${paths.dmgDir}`);
-	}
-
-	const dmgArtifacts = readdirSync(paths.dmgDir).filter((entry) => entry.endsWith('.dmg'));
-	if (dmgArtifacts.length === 0) {
-		throw new Error(`Expected at least one dmg artifact under ${paths.dmgDir}`);
-	}
-}
-
 function verifyMacOsExecutableArchitecture(
 	executablePath: string,
 	commandRunner: typeof spawnSync,
 ): void {
-	const result = commandRunner('lipo', ['-archs', executablePath], {
-		encoding: 'utf8',
-	});
-
+	const result = commandRunner('lipo', ['-archs', executablePath], { encoding: 'utf8' });
 	if (result.status !== 0) {
 		throw new Error(result.stderr.trim() || `lipo failed for ${executablePath}`);
 	}
-
 	const unsupportedArchitectures = findUnsupportedMacOsArchitectures(result.stdout);
 	if (unsupportedArchitectures.length > 0) {
 		throw new Error(
@@ -318,8 +319,12 @@ function verifyMacOsExecutableArchitecture(
 export function findForbiddenLinkedLibraries(otoolOutput: string): string[] {
 	return otoolOutput
 		.split('\n')
-		.map((line) => line.trim())
-		.filter((line) => line.startsWith('/opt/homebrew/') || line.startsWith('/usr/local/'));
+		.slice(1)
+		.map((line) => line.trim().replace(/\s+\(compatibility version .*\)$/, ''))
+		.filter(
+			(line) =>
+				line.length > 0 && !line.startsWith('/System/Library/') && !line.startsWith('/usr/lib/'),
+		);
 }
 
 export function findUnsupportedMacOsArchitectures(lipoOutput: string): string[] {
@@ -328,6 +333,47 @@ export function findUnsupportedMacOsArchitectures(lipoOutput: string): string[] 
 		.split(/\s+/)
 		.filter((arch) => arch.length > 0)
 		.filter((arch) => arch !== 'arm64' && arch !== 'arm64e');
+}
+
+export function createDmg(
+	paths: BundlePaths,
+	version: string,
+	commandRunner: typeof spawnSync = spawnSync,
+): string {
+	mkdirSync(paths.dmgDir, { recursive: true });
+	const dmgPath = path.join(paths.dmgDir, dmgFileName(paths.productName, version));
+	const staging = mkdtempSync(path.join(path.dirname(paths.dmgDir), 'dmg-staging-'));
+	try {
+		runCheckedCommand(commandRunner, 'ditto', [
+			paths.canonicalAppPath,
+			path.join(staging, path.basename(paths.canonicalAppPath)),
+		]);
+		symlinkSync('/Applications', path.join(staging, 'Applications'));
+		runCheckedCommand(commandRunner, 'hdiutil', [
+			'create',
+			'-volname',
+			paths.productName,
+			'-srcfolder',
+			staging,
+			'-ov',
+			'-format',
+			'UDZO',
+			dmgPath,
+		]);
+	} finally {
+		rmSync(staging, { force: true, recursive: true });
+	}
+	return dmgPath;
+}
+
+export function verifyDmgBundle(
+	dmgPath: string,
+	commandRunner: typeof spawnSync = spawnSync,
+): void {
+	if (!existsSync(dmgPath)) {
+		throw new Error(`Expected dmg artifact at ${dmgPath}`);
+	}
+	runCheckedCommand(commandRunner, 'hdiutil', ['verify', dmgPath]);
 }
 
 export function installLocalApplicationBundle(
@@ -341,13 +387,7 @@ export function installLocalApplicationBundle(
 	rmSync(paths.applicationsAppPath, { force: true, recursive: true });
 
 	runCheckedCommand(commandRunner, 'ditto', [paths.canonicalAppPath, paths.applicationsAppPath]);
-	runCheckedCommand(commandRunner, 'codesign', [
-		'--force',
-		'--deep',
-		'--sign',
-		'-',
-		paths.applicationsAppPath,
-	]);
+	signAppBundle(paths.applicationsAppPath, commandRunner);
 	runCheckedCommand(commandRunner, 'codesign', [
 		'--verify',
 		'--deep',
@@ -360,34 +400,23 @@ export function installLocalApplicationBundle(
 }
 
 export function pruneLocalInstallArtifacts(paths: BundlePaths): string[] {
-	const removedPaths: string[] = [];
-
-	if (existsSync(paths.canonicalAppPath)) {
-		rmSync(paths.canonicalAppPath, { force: true, recursive: true });
-		removedPaths.push(paths.canonicalAppPath);
-	}
-
-	if (existsSync(paths.bundleDir)) {
-		for (const entry of readdirSync(paths.bundleDir)) {
-			if (!/^rw\.\d+\..+\.dmg$/.test(entry)) {
-				continue;
-			}
-			const artifactPath = path.join(paths.bundleDir, entry);
-			rmSync(artifactPath, { force: true, recursive: true });
-			removedPaths.push(artifactPath);
-		}
-	}
-
-	return removedPaths;
+	if (!existsSync(paths.canonicalAppPath)) return [];
+	rmSync(paths.canonicalAppPath, { force: true, recursive: true });
+	return [paths.canonicalAppPath];
 }
 
-function runCheckedCommand(commandRunner: typeof spawnSync, command: string, args: string[]): void {
-	const result = commandRunner(command, args, { stdio: 'inherit' });
-	if (typeof result.status === 'number' && result.status !== 0) {
-		throw new Error(`${command} failed with status ${result.status}`);
-	}
+function runCheckedCommand(
+	commandRunner: typeof spawnSync,
+	command: string,
+	args: string[],
+	options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+): void {
+	const result = commandRunner(command, args, { ...options, stdio: 'inherit' });
 	if (result.error) {
 		throw result.error;
+	}
+	if (result.status !== 0) {
+		throw new Error(`${command} failed with status ${result.status}`);
 	}
 }
 
@@ -398,33 +427,31 @@ function launchServicesRegisterPath(): string {
 	].join('/');
 }
 
-function main(): void {
-	const repoRoot = path.resolve(import.meta.dir, '..');
-	const buildArgs = process.argv.slice(2);
-	const requestedBundles = resolveRequestedBundles(buildArgs);
-	const profile = resolveBuildProfile(buildArgs);
-
+export function buildApp(repoRoot: string, request: BuildRequest): BundlePaths {
 	assertSupportedMacOsHost();
-	buildTauriApp(repoRoot, buildArgs, { nonInteractiveDmg: requestedBundles.has('dmg') });
+	const identity = bundleIdentity(repoRoot, request.profile);
+	const version = appVersion(repoRoot);
+	const paths = resolveMacOsBundlePaths(repoRoot, undefined, request.profile);
 
-	if (process.platform !== 'darwin') {
-		return;
-	}
+	buildAppBinary(repoRoot, request);
+	assembleAppBundle(repoRoot, paths, identity, version);
+	signAppBundle(paths.canonicalAppPath);
+	verifyMacOsBundle(paths);
+	console.log(verifyBundleIdentity(paths, identity.identifier));
 
-	const bundlePaths = resolveMacOsBundlePaths(repoRoot, undefined, profile);
-	if (requestedBundles.has('app') || requestedBundles.has('dmg')) {
-		verifyMacOsBundle(bundlePaths);
+	if (request.bundles.has('dmg')) {
+		const dmgPath = createDmg(paths, version);
+		verifyDmgBundle(dmgPath);
+		console.log(`dmg path=${JSON.stringify(dmgPath)}`);
 	}
-
-	if (requestedBundles.has('dmg')) {
-		verifyDmgBundle(bundlePaths);
-	}
-
-	if (profile === 'debug') {
-		console.log(verifyTestBundle(bundlePaths, developmentIdentity(repoRoot).identifier));
-	}
+	return paths;
 }
 
 if (import.meta.main) {
-	main();
+	try {
+		buildApp(path.resolve(import.meta.dir, '..'), parseBuildArgs(process.argv.slice(2)));
+	} catch (error) {
+		console.error(`[build-app] ${error instanceof Error ? error.message : String(error)}`);
+		process.exit(1);
+	}
 }

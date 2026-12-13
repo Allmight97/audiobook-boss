@@ -111,7 +111,7 @@ async fn covers_are_served_only_for_what_the_session_shows() {
     .await;
     let request = |path: &std::path::Path| {
         let canonical = path.canonicalize().expect("canonical");
-        host_request(&cover_address::audio(&canonical, 0))
+        cover_address::audio(&canonical, 0)
     };
 
     assert_eq!(
@@ -122,14 +122,14 @@ async fn covers_are_served_only_for_what_the_session_shows() {
     assert!(rig.session.cover(&request(&unlisted)).await.is_err());
     assert!(rig
         .session
-        .cover(&host_request(&cover_address::remote(
+        .cover(&cover_address::remote(
             "https://covers.test/never-shown.jpg"
-        )))
+        ))
         .await
         .is_err());
     assert_eq!(
         rig.session
-            .cover(&host_request(&cover_address::session(0)))
+            .cover(&cover_address::session(0))
             .await
             .expect("session"),
         None

@@ -4,8 +4,6 @@
 
 - Each path's nested `AGENTS.md` adds its rules; when a task crosses owners,
   read each owner's file.
-- The live TS/Rust runtime contract is `src-tauri/src/ipc_contract.rs`,
-  `src/lib/tauri/client.ts`, and the generated bindings.
 - Cargo commands run from the repository root. Verification:
   `scripts/AGENTS.md`.
 - "Public API Strip" means an owned module's allowed import/export surface;
@@ -38,26 +36,23 @@ the simpler design.
 
 ## Hard Invariants
 
-- Preserve data-loss protections, TS↔Rust parity, path safety, and owning
-  boundaries. An authorized contract change updates its owner, callers, and
-  focused proof; pause when a consequential choice or data-loss risk is
-  unresolved.
+- Preserve data-loss protections, path safety, and owning boundaries. An
+  authorized contract change updates its owner, callers, and focused proof;
+  pause when a consequential choice or data-loss risk is unresolved.
 - Working-session and settings truth live in `abb-engine`, and product rules
-  go in `abb-engine` and `abb-media-pipeline`. The Tauri host and frontend
-  send intents and render snapshots. Provider protocol rules live in that
-  provider's core, never in `abb-remote-source-core`.
-- ABB is migrating its desktop shell from Tauri + Solid (`src-tauri/`, `src/`)
-  to a native GPUI crate (`crates/abb-app`). Releases ship the macOS `.dmg`;
-  Linux is built and tested in CI (Windows stays WSL, #557). Until parity cut-over,
-  both hosts coexist on `main` and engine changes stay additive.
-- `src/`: for version-sensitive Solid 2 behavior use `library-research`
+  go in `abb-engine` and `abb-media-pipeline`. The GPUI host
+  (`crates/abb-app`) sends intents and renders snapshots. Provider protocol
+  rules live in that provider's core, never in `abb-remote-source-core`.
+- Releases ship the macOS `.dmg` of `crates/abb-app`; Linux is built and
+  tested in CI (Windows stays WSL, #557).
+- `crates/abb-app`: for version-sensitive GPUI behavior use `library-research`
   (`/personal-skills:library-research`; Codex `$library-research`). UI
   behavior also needs visual review where tests cannot prove UX.
 - Greenfield: internal payloads and aliases change freely. Interoperability
   with real-world external audiobook files and tag variants is preserved.
 - External provider partial failure is handled at the owning engine module
   with typed diagnostics; hard-fail when the selected contract cannot be met.
-  Every IPC, metadata, path, and lifecycle boundary behaves explicitly, with
+  Every intent, metadata, path, and lifecycle boundary behaves explicitly, with
   no silent or caller-side substitute.
 
 ## Environment
@@ -67,18 +62,13 @@ The same two commands on macOS, Linux, cloud agents, and CI:
     bash scripts/setup.sh
     bash scripts/verify.sh
 
-Run `verify.sh` lanes, `setup.sh --check` and `--print-env`,
-`bun run bindings:check`, and `bun scripts/verification.ts plan --explain`
-without asking; they write only `.logs/`, `target/`, and temp dirs. PATH
-comes from `eval "$(scripts/setup.sh --print-env)"`.
+Run `verify.sh` lanes, `setup.sh --check` and `--print-env`, and
+`bun scripts/verification.ts plan --explain` without asking; they write only
+`.logs/`, `target/`, and temp dirs. PATH comes from
+`eval "$(scripts/setup.sh --print-env)"`.
 
 ## Root Config Facts
 
-- `vite.config.ts`: `tauri://localhost` serves the built app without CORS
-  headers and WebKit then refuses `crossorigin` tags, so
-  `removeCrossoriginPlugin` strips them. WebKit under `tauri://localhost` also
-  rejects cross-chunk import cycles, so the build emits one bundle
-  (`codeSplitting: false`). Tauri expects a fixed dev port (`strictPort`).
 - `Cargo.toml` optimizes image codecs in dev and test profiles because
   unoptimized cover decoding is many times slower than release.
 
@@ -103,8 +93,8 @@ comes from `eval "$(scripts/setup.sh --print-env)"`.
 - Test narrower pieces only where end to end cannot do the job:
   - pure domain logic with many input cases: its `abb-*-core` crate;
   - non-deterministic or slow runs: the engine owner's tests;
-  - request ordering and TS↔Rust contract shape: `src-tauri` and binding tests;
-  - DOM and UI state: Vitest under `src/`.
+  - view state and intent dispatch: `crates/abb-app` tests (GPUI
+    `test-support`).
 - Propose the refactor that makes end-to-end proof possible before adding a
   narrower test.
 

@@ -9,7 +9,7 @@ use abb_media_pipeline::audio::{
     AudioPlanField, ChannelConfig, EncoderSettingsCapabilities, SampleRateConfig, TitleAudioRequest,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioChoiceView {
     pub choice: AudioChoice,
@@ -17,7 +17,7 @@ pub struct AudioChoiceView {
     pub request: TitleAudioRequest,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TitleAudio {
     pub choice: AudioChoice,
@@ -50,10 +50,9 @@ impl TitleAudio {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioSnapshot {
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
     pub capabilities: Option<EncoderSettingsCapabilities>,
     pub defaults: AudioChoiceView,
@@ -62,7 +61,7 @@ pub struct AudioSnapshot {
     pub refusal: Option<AudioRefusal>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SelectionAudio {
     pub choice: AudioChoice,
@@ -72,14 +71,14 @@ pub struct SelectionAudio {
     pub auto_channels: AutoReading,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutoReading {
     pub outcome: AutoOutcome,
     pub problem: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AutoOutcome {
     #[default]
@@ -92,7 +91,7 @@ pub enum AutoOutcome {
 
 macro_rules! audio_fields {
     ($($field:ident),+ $(,)?) => {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
         #[serde(rename_all = "camelCase")]
         pub enum AudioField {
             $($field),+
@@ -117,7 +116,7 @@ audio_fields!(
     Channels,
 );
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AudioRefusal {
     Locked,

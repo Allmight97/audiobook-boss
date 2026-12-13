@@ -1,1 +1,0 @@
-export { CollisionDialogView } from './CollisionDialogView';

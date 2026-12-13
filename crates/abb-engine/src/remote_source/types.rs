@@ -5,21 +5,21 @@ use abb_remote_source_core::{acquisition_progress, AcquisitionStage, JsSafeI64, 
 
 const PDF_LOOKUP_MESSAGE: &str = "Looking up the title for its Supplemental PDF.";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderId {
     Audible,
     Indexer,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteSourceProviderCapabilities {
     pub provider_id: ProviderId,
     pub label: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteAccountStatus {
     Connected,
@@ -27,7 +27,7 @@ pub enum RemoteAccountStatus {
     Error,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteSourceAccountState {
     pub provider_id: ProviderId,
@@ -35,7 +35,7 @@ pub struct RemoteSourceAccountState {
     pub message: Option<String>,
 }
 
-#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteAuthStartResponse {
     pub authorization_url: String,
@@ -47,7 +47,7 @@ impl std::fmt::Debug for RemoteAuthStartResponse {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteTitle {
     pub title_id: String,
@@ -59,7 +59,7 @@ pub struct RemoteTitle {
     pub availability: RemoteTitleAvailability,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteTitleAvailabilityStatus {
     Available,
@@ -68,7 +68,7 @@ pub enum RemoteTitleAvailabilityStatus {
     ProviderUnavailable,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteTitleAvailability {
     pub status: RemoteTitleAvailabilityStatus,
@@ -77,14 +77,14 @@ pub struct RemoteTitleAvailability {
     pub detail: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteLibraryResponse {
     pub titles: Vec<RemoteTitle>,
     pub diagnostics: Vec<RemoteSourceDiagnostic>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteReleaseProtocol {
     Usenet,
@@ -96,14 +96,14 @@ pub(crate) fn release_key(indexer_id: i64, guid: &str) -> String {
     serde_json::to_string(&(indexer_id, guid)).expect("release identity is serializable")
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteReleaseCategory {
     pub id: u32,
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteRelease {
     pub key: String,
@@ -118,34 +118,34 @@ pub struct RemoteRelease {
     pub categories: Vec<RemoteReleaseCategory>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteReleaseSearchRequest {
     pub author: Option<String>,
     pub title: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteReleaseSearchResponse {
     pub releases: Vec<RemoteRelease>,
     pub diagnostics: Vec<RemoteSourceDiagnostic>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteReleaseGrabRequest {
     pub release: RemoteRelease,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GrabDelivery {
     Sent,
     Unconfirmed,
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteReleaseGrabResponse {
     pub delivery: GrabDelivery,
@@ -159,21 +159,21 @@ pub struct RemoteIndexerConnectionUpdate {
     pub api_key: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteIndexerConnectionTestResult {
     pub ok: bool,
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcquisitionSelection {
     pub title_id: String,
     pub include_supplemental_pdf: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcquisitionPlan {
     pub selections: Vec<AcquisitionSelection>,
@@ -219,7 +219,7 @@ pub(crate) struct AcquiredJob {
     pub(crate) content: AcquiredContent,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteAcquisitionFailureKind {
     AuthRequired,
@@ -256,7 +256,7 @@ impl RemoteAcquisitionFailureKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteSourceDiagnostic {
     pub kind: RemoteAcquisitionFailureKind,
@@ -264,17 +264,16 @@ pub struct RemoteSourceDiagnostic {
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MaterializedSourceFile {
     pub input_id: String,
     pub title_id: String,
     pub path: PathBuf,
-    #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SupplementalAsset {
     #[serde(skip)]
@@ -283,12 +282,11 @@ pub struct SupplementalAsset {
     pub title_id: String,
     pub path: PathBuf,
     pub file_name: String,
-    #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
     pub sha256: String,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcquisitionJob {
     pub job_id: String,
@@ -296,7 +294,7 @@ pub struct AcquisitionJob {
     pub diagnostics: Vec<RemoteSourceDiagnostic>,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcquisitionSnapshot {
     #[serde(flatten)]
@@ -304,7 +302,7 @@ pub struct AcquisitionSnapshot {
     pub state: AcquisitionJobState,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AcquisitionJobState {
     Running,
@@ -327,7 +325,7 @@ impl AcquisitionJobState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum JobEnding {
     Handoff { handoff: AcquisitionHandoff },
@@ -340,10 +338,9 @@ pub(crate) struct RemoteRevisions {
     pub(super) library: u64,
     pub(super) acquisition: u64,
 }
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteAcquisitionSnapshot {
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
     #[serde(skip)]
     pub acquiring: bool,
@@ -375,33 +372,28 @@ impl std::ops::Deref for AcquisitionSnapshot {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "job", content = "outcome", rename_all = "camelCase")]
 pub enum AcquisitionHandoff {
     Titles(TitlesHandoff),
     Pdf(PdfHandoff),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TitlesHandoff {
-    Imported {
-        #[specta(type = specta_typescript::Number)]
-        count: usize,
-    },
-    Removed {
-        reason: HandoffRefusal,
-    },
+    Imported { count: usize },
+    Removed { reason: HandoffRefusal },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PdfHandoff {
     Saved { path: PathBuf },
     NotSaved { error: crate::AppErrorEnvelope },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum HandoffRefusal {
     ImportFailed { error: crate::AppErrorEnvelope },

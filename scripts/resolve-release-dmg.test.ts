@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 
 import {
 	releaseAssetFileName,
@@ -11,13 +11,7 @@ import {
 } from './resolve-release-dmg';
 
 function createFixture(): string {
-	const repoRoot = mkdtempSync(path.join(os.tmpdir(), 'abb-release-dmg-'));
-	mkdirSync(path.join(repoRoot, 'src-tauri'), { recursive: true });
-	writeFileSync(
-		path.join(repoRoot, 'src-tauri', 'tauri.conf.json'),
-		JSON.stringify({ productName: 'AudioBook Boss' }, null, 2),
-	);
-	return repoRoot;
+	return mkdtempSync(path.join(os.tmpdir(), 'abb-release-dmg-'));
 }
 
 describe('resolveReleaseDmgArtifact', () => {

@@ -12,7 +12,7 @@ function pushSpan(source: string, spans: Span[], start: number, end: number, doc
 	spans.push({ start, end, line, text: source.slice(start, end), doc });
 }
 
-type Language = 'rust' | 'css' | 'json' | 'script' | 'jsx';
+type Language = 'rust' | 'css' | 'json' | 'script';
 
 const EXPRESSION_KEYWORDS = new Set([
 	'return',
@@ -30,9 +30,6 @@ const EXPRESSION_KEYWORDS = new Set([
 	'yield',
 	'await',
 ]);
-
-const JSX_HEAD = /^<(?:(?=>)|[A-Za-z_$][\w$.:-]*(?=[>/]|\s+(?!extends\b)[^\s,]))/;
-const JSX_COMMENT = /\{[ \t]*\/\*[\s\S]*?\*\/[ \t]*\}/y;
 
 function skipQuoted(source: string, index: number, quote: string): number {
 	let cursor = index + 1;
@@ -147,7 +144,7 @@ class CScanner {
 	}
 
 	private get script(): boolean {
-		return this.language === 'script' || this.language === 'jsx';
+		return this.language === 'script';
 	}
 
 	private scanUntilBrace(stopAtBrace: boolean): void {
@@ -218,16 +215,11 @@ class CScanner {
 			this.skipTemplate();
 			return true;
 		}
-		const scriptEnd = this.expressionStart ? this.expressionLiteralEnd(char) : null;
+		const scriptEnd =
+			this.expressionStart && char === '/' ? regexEnd(this.source, this.index) : null;
 		if (scriptEnd === null) return false;
 		this.index = scriptEnd;
 		return true;
-	}
-
-	private expressionLiteralEnd(char: string): number | null {
-		if (char === '/') return regexEnd(this.source, this.index);
-		if (char === '<' && this.language === 'jsx') return this.tryJsx();
-		return null;
 	}
 
 	private skipTemplate(): void {
@@ -256,88 +248,13 @@ class CScanner {
 		this.scanUntilBrace(true);
 		this.index += 1;
 	}
-
-	private tryJsx(): number | null {
-		const saved = { index: this.index, spans: this.spans.length };
-		const end = this.jsxElement();
-		this.index = saved.index;
-		if (end === null) this.spans.length = saved.spans;
-		return end;
-	}
-
-	private jsxElement(): number | null {
-		const head = JSX_HEAD.exec(this.source.slice(this.index, this.index + 200));
-		if (!head) return null;
-		this.index += head[0].length;
-		const opened = this.jsxAttributes();
-		if (opened !== 'children') return opened === 'closed' ? this.index : null;
-		return this.jsxChildren();
-	}
-
-	private jsxAttributes(): 'closed' | 'children' | null {
-		const { source } = this;
-		while (this.index < source.length) {
-			const char = source[this.index];
-			if (source.startsWith('/>', this.index)) {
-				this.index += 2;
-				return 'closed';
-			}
-			if (char === '>') {
-				this.index += 1;
-				return 'children';
-			}
-			if (char === '{') {
-				this.index += 1;
-				this.scanExpression();
-			} else if (char === '"' || char === "'") {
-				this.index = skipQuoted(source, this.index, char);
-			} else {
-				this.index += 1;
-			}
-		}
-		return null;
-	}
-
-	private jsxChildren(): number | null {
-		const { source } = this;
-		while (this.index < source.length) {
-			if (source.startsWith('</', this.index)) {
-				const close = source.indexOf('>', this.index);
-				return close < 0 ? null : close + 1;
-			}
-			if (source[this.index] === '<') {
-				const end = this.jsxElement();
-				if (end === null) return null;
-				this.index = end;
-				continue;
-			}
-			if (source[this.index] === '{') {
-				this.jsxBraces();
-				continue;
-			}
-			this.index += 1;
-		}
-		return null;
-	}
-
-	private jsxBraces(): void {
-		JSX_COMMENT.lastIndex = this.index;
-		const comment = JSX_COMMENT.exec(this.source);
-		if (comment) {
-			pushSpan(this.source, this.spans, this.index, this.index + comment[0].length, false);
-			this.index += comment[0].length;
-			return;
-		}
-		this.index += 1;
-		this.scanExpression();
-	}
 }
 
 function languageFor(file: string): Language {
 	if (file.endsWith('.rs')) return 'rust';
 	if (file.endsWith('.css')) return 'css';
 	if (file.endsWith('.json')) return 'json';
-	return /\.[jt]sx$/.test(file) ? 'jsx' : 'script';
+	return 'script';
 }
 
 export function extractC(file: string, source: string): Span[] {

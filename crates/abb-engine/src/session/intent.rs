@@ -9,7 +9,7 @@ use crate::AppErrorEnvelope;
 use abb_media_pipeline::metadata::CueChoice;
 use abb_media_pipeline::output_artifact::{CollisionPolicy, NamingPreset};
 
-#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SessionIntent {
     Remote {
@@ -38,7 +38,6 @@ pub enum SessionIntent {
     #[serde(rename_all = "camelCase")]
     ReorderFiles {
         title_id: String,
-        #[specta(type = specta_typescript::Number)]
         to: usize,
     },
     ToggleSort,
@@ -51,9 +50,7 @@ pub enum SessionIntent {
     #[serde(rename_all = "camelCase")]
     ReorderSources {
         title_id: String,
-        #[specta(type = specta_typescript::Number)]
         from: usize,
-        #[specta(type = specta_typescript::Number)]
         to: usize,
     },
     #[serde(rename_all = "camelCase")]
@@ -65,25 +62,21 @@ pub enum SessionIntent {
     Preview,
     #[serde(rename_all = "camelCase")]
     ChooseCollisionPolicy {
-        #[specta(type = specta_typescript::Number)]
         review_id: u64,
         policy: CollisionPolicy,
     },
     #[serde(rename_all = "camelCase")]
     CancelCollisionReview {
-        #[specta(type = specta_typescript::Number)]
         review_id: u64,
     },
     #[serde(rename_all = "camelCase")]
     RestartTitle {
         title_id: String,
-        #[specta(type = specta_typescript::Number)]
         revision: u64,
     },
     #[serde(rename_all = "camelCase")]
     KeepTitleLocation {
         title_id: String,
-        #[specta(type = specta_typescript::Number)]
         revision: u64,
     },
 
@@ -125,13 +118,11 @@ pub enum SessionIntent {
     },
 
     SetField {
-        #[specta(type = specta_typescript::Number)]
         binding: u64,
         field: MetadataField,
         value: String,
     },
     SetFieldAction {
-        #[specta(type = specta_typescript::Number)]
         binding: u64,
         field: MetadataField,
         action: FieldAction,
@@ -152,9 +143,7 @@ pub enum SessionIntent {
     LookupClose,
     LookupSearch,
     LookupApply {
-        #[specta(type = specta_typescript::Number)]
         index: usize,
-        #[specta(type = specta_typescript::Number)]
         revision: u64,
     },
     LookupSkip,
@@ -175,7 +164,7 @@ pub enum SessionIntent {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SessionOutcome {
     Applied,
@@ -197,7 +186,7 @@ pub enum SessionOutcome {
     EditLost,
 }
 
-#[derive(Debug, Clone, Serialize, specta::Type)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionReply {
     pub outcome: SessionOutcome,

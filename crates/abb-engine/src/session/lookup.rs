@@ -8,7 +8,7 @@ use abb_media_pipeline::metadata::AudiobookMetadata;
 
 pub(crate) const RESULT_LIMIT: u8 = 8;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LookupSource {
     #[default]
@@ -27,7 +27,7 @@ impl LookupSource {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LookupApplyMode {
     #[default]
@@ -35,7 +35,7 @@ pub enum LookupApplyMode {
     Queue,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum QueueStep {
     Applied,
@@ -43,7 +43,7 @@ pub enum QueueStep {
     Skipped,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum LookupStatus {
     NoValidTitle,
@@ -54,7 +54,6 @@ pub enum LookupStatus {
     Searching,
     #[serde(rename_all = "camelCase")]
     Found {
-        #[specta(type = specta_typescript::Number)]
         count: usize,
         partial: bool,
         after: Option<QueueStep>,
@@ -81,21 +80,18 @@ pub enum LookupStatus {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LookupQueuePosition {
-    #[specta(type = specta_typescript::Number)]
     pub index: usize,
-    #[specta(type = specta_typescript::Number)]
     pub total: usize,
     pub path: PathBuf,
     pub label: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LookupSnapshot {
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
     pub open: bool,
     pub title_query: String,

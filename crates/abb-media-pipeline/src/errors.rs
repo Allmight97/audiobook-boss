@@ -1,7 +1,7 @@
 use std::{fmt, path::Path};
 use thiserror::Error;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AppErrorCategory {
     Validation,
@@ -14,7 +14,7 @@ pub enum AppErrorCategory {
     Internal,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AppErrorCode {
     FileValidationFailed,
@@ -30,7 +30,7 @@ pub enum AppErrorCode {
     ProcessingCancelled,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppErrorEnvelope {
     pub code: AppErrorCode,
@@ -213,12 +213,6 @@ pub fn sanitize_path_for_display(path: &Path) -> String {
 
 pub fn sanitize_path_str_for_display(path: &str) -> String {
     sanitize_path_for_display(Path::new(path))
-}
-
-impl specta::Type for MediaError {
-    fn definition(types: &mut specta::Types) -> specta::datatype::DataType {
-        <String as specta::Type>::definition(types)
-    }
 }
 
 #[cfg(test)]

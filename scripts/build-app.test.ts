@@ -1,200 +1,376 @@
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import type { spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readlinkSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'bun:test';
 
 import {
+	APP_ICON,
+	developmentIdentity,
+	developmentIdentityForRoot,
+	INFO_PLIST_TEMPLATE,
+	LICENSE_RESOURCES,
+	PRODUCTION_IDENTIFIER,
+	PRODUCT_NAME,
+} from './app-bundle';
+import {
+	assembleAppBundle,
 	assertSupportedMacOsHost,
-	buildTauriApp,
-	ensureFeatureArg,
+	cargoBuildArgs,
+	createDmg,
 	findForbiddenLinkedLibraries,
 	findUnsupportedMacOsArchitectures,
 	installLocalApplicationBundle,
+	parseBuildArgs,
 	pruneLocalInstallArtifacts,
-	resolveBuildProfile,
-	resolveRequestedBundles,
+	renderInfoPlist,
 	resolveMacOsBundlePaths,
-	verifyMacOsBundle,
+	verifyBundleIdentity,
 	verifyDmgBundle,
-	verifyTestBundle,
+	verifyMacOsBundle,
 } from './build-app';
-import { developmentIdentity } from './tauri';
 
+const repoRoot = path.resolve(import.meta.dirname, '..');
 const tempRoots: string[] = [];
+type Call = { args: string[]; command: string };
 
-function createRepoFixture(): { applicationsDir: string; repoRoot: string } {
-	const repoRoot = mkdtempSync(path.join(os.tmpdir(), 'abb-build-app-'));
-	const applicationsDir = path.join(repoRoot, 'Applications');
-	tempRoots.push(repoRoot);
+function scratch(): string {
+	const root = mkdtempSync(path.join(os.tmpdir(), 'abb-build-app-'));
+	tempRoots.push(root);
+	return root;
+}
 
-	writeFileSync(path.join(repoRoot, 'package.json'), JSON.stringify({ name: 'audiobook-boss' }));
-	mkdirSync(path.join(repoRoot, 'src-tauri'), { recursive: true });
-	writeFileSync(
-		path.join(repoRoot, 'src-tauri/tauri.conf.json'),
-		JSON.stringify({ identifier: 'com.audiobook-boss', productName: 'AudioBook Boss' }),
-	);
-	mkdirSync(path.join(repoRoot, 'target/release/bundle/macos'), { recursive: true });
-	mkdirSync(applicationsDir, { recursive: true });
-
-	return { applicationsDir, repoRoot };
+function recording(stdout: (command: string, args: string[]) => string = () => '') {
+	const calls: Call[] = [];
+	const runner = ((command: string, args: string[]) => {
+		calls.push({ command, args });
+		return { status: 0, stdout: stdout(command, args), stderr: '' };
+	}) as unknown as typeof spawnSync;
+	return { calls, runner };
 }
 
 afterAll(() => {
-	for (const tempRoot of tempRoots.splice(0, tempRoots.length)) {
-		rmSync(tempRoot, { force: true, recursive: true });
-	}
+	for (const root of tempRoots.splice(0)) rmSync(root, { force: true, recursive: true });
 });
 
-describe('resolveMacOsBundlePaths', () => {
-	it('derives canonical macOS bundle paths from repo metadata', () => {
-		const { applicationsDir, repoRoot } = createRepoFixture();
-		const paths = resolveMacOsBundlePaths(repoRoot, applicationsDir);
-
-		expect(paths.canonicalAppPath).toBe(
-			path.join(repoRoot, 'target/release/bundle/macos/AudioBook Boss.app'),
+describe('identity', () => {
+	it('matches the identity the GPUI app derives at launch', () => {
+		const source = readFileSync(
+			path.join(repoRoot, 'crates/abb-app/src/platform/identity.rs'),
+			'utf8',
 		);
-		expect(paths.executablePath).toBe(
-			path.join(
-				repoRoot,
-				'target/release/bundle/macos/AudioBook Boss.app/Contents/MacOS/audiobook-boss',
-			),
+		expect(source).toContain(`PRODUCT_NAME: &str = "${PRODUCT_NAME}"`);
+		expect(source).toContain(`PRODUCTION_IDENTIFIER: &str = "${PRODUCTION_IDENTIFIER}"`);
+		expect(source).toContain('const CHECKOUT_ID_LEN: usize = 12;');
+		expect(source).toContain('const DEV_NAME_ID_LEN: usize = 6;');
+		expect(developmentIdentityForRoot('/tmp/abb-checkout').identifier).toBe(
+			'com.audiobook-boss.dev.176ad3dd2cbb',
 		);
-		expect(paths.applicationsAppPath).toBe(path.join(applicationsDir, 'AudioBook Boss.app'));
-		expect(paths.dmgDir).toBe(path.join(repoRoot, 'target/release/bundle/dmg'));
+		const { identifier, productName } = developmentIdentity(repoRoot);
+		expect(identifier).toMatch(/^com\.audiobook-boss\.dev\.[0-9a-f]{12}$/);
+		expect(productName).toBe(`AudioBook Boss Dev ${identifier.slice(-12, -6)}`);
 	});
 });
 
-describe('test bundle', () => {
-	it('builds a debug bundle under the checkout development identity', () => {
-		const { applicationsDir, repoRoot } = createRepoFixture();
-		const { productName } = developmentIdentity(repoRoot);
-		const paths = resolveMacOsBundlePaths(repoRoot, applicationsDir, 'debug');
-
-		expect(resolveBuildProfile(['--debug', '--bundles', 'app'])).toBe('debug');
-		expect(resolveBuildProfile(['-d'])).toBe('debug');
-		expect(resolveBuildProfile(['--bundles', 'app', '--', '--debug'])).toBe('release');
-		expect(paths.canonicalAppPath).toBe(
-			path.join(repoRoot, `target/debug/bundle/macos/${productName}.app`),
+describe('parseBuildArgs', () => {
+	it('reads the profile, bundles, and extra cargo features', () => {
+		expect(parseBuildArgs([])).toEqual({
+			profile: 'release',
+			bundles: new Set(['app', 'dmg']),
+			features: [],
+		});
+		expect(parseBuildArgs(['--debug', '--bundles', 'app'])).toEqual({
+			profile: 'debug',
+			bundles: new Set(['app']),
+			features: [],
+		});
+		expect(parseBuildArgs(['--bundles=app,dmg', '-f', 'x']).bundles).toEqual(
+			new Set(['app', 'dmg']),
 		);
-		expect(paths.executablePath).toBe(
-			path.join(paths.canonicalAppPath, 'Contents/MacOS/audiobook-boss'),
-		);
+		expect(parseBuildArgs(['--bundles', 'all']).bundles).toEqual(new Set(['app', 'dmg']));
+		expect(parseBuildArgs(['--features=a,b', '--features', 'c']).features).toEqual(['a,b', 'c']);
 	});
 
-	it('reports the bundle only when its bundle id is the development identity', () => {
-		const { applicationsDir, repoRoot } = createRepoFixture();
-		const { identifier } = developmentIdentity(repoRoot);
-		const paths = resolveMacOsBundlePaths(repoRoot, applicationsDir, 'debug');
-		const reading = (bundleId: string) =>
-			((command: string, args: string[]) => {
-				expect(command).toBe('plutil');
-				expect(args.at(-1)).toBe(path.join(paths.canonicalAppPath, 'Contents/Info.plist'));
-				return { status: 0, stdout: `${bundleId}\n`, stderr: '' };
-			}) as typeof spawnSync;
-
-		expect(verifyTestBundle(paths, identifier, reading(identifier))).toBe(
-			`test_bundle path=${JSON.stringify(paths.canonicalAppPath)} bundle_id=${identifier}`,
-		);
-		expect(() => verifyTestBundle(paths, identifier, reading('com.audiobook-boss'))).toThrow(
-			`carries bundle id com.audiobook-boss, expected ${identifier}`,
-		);
-		const failing = ((_command: string) => ({
-			status: 1,
-			stdout: '',
-			stderr: 'no plist',
-		})) as typeof spawnSync;
-		expect(() => verifyTestBundle(paths, identifier, failing)).toThrow('no plist');
+	it('refuses an unknown option, bundle, or missing value', () => {
+		expect(() => parseBuildArgs(['--target', 'x86_64'])).toThrow("Unknown option '--target'");
+		expect(() => parseBuildArgs(['--bundles', 'msi'])).toThrow("Unknown bundle 'msi'");
+		expect(() => parseBuildArgs(['--features'])).toThrow('--features needs a value');
 	});
-});
 
-describe('findForbiddenLinkedLibraries', () => {
-	it('detects Homebrew-linked dylibs in otool output', () => {
-		const output = [
-			'/tmp/AudioBook Boss.app/Contents/MacOS/audiobook-boss:',
-			'\t/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit',
-			'\t/opt/homebrew/opt/ffmpeg/lib/libavcodec.62.dylib',
-			'\t/usr/local/opt/libx11/lib/libX11.6.dylib',
-		].join('\n');
-
-		expect(findForbiddenLinkedLibraries(output)).toEqual([
-			'/opt/homebrew/opt/ffmpeg/lib/libavcodec.62.dylib',
-			'/usr/local/opt/libx11/lib/libX11.6.dylib',
+	it('builds the abb-app package locked, in the requested profile', () => {
+		expect(cargoBuildArgs({ profile: 'release', features: [] })).toEqual([
+			'build',
+			'--locked',
+			'--release',
+			'-p',
+			'abb-app',
+		]);
+		expect(cargoBuildArgs({ profile: 'debug', features: ['x'] })).toEqual([
+			'build',
+			'--locked',
+			'-p',
+			'abb-app',
+			'--features',
+			'x',
 		]);
 	});
 });
 
-describe('verifyMacOsBundle', () => {
-	function createPackagedAppFixture(): {
-		commandRunner: typeof spawnSync;
-		paths: ReturnType<typeof resolveMacOsBundlePaths>;
-		toolCalls: Array<{ args: string[]; command: string }>;
-	} {
-		const { applicationsDir, repoRoot } = createRepoFixture();
-		const paths = resolveMacOsBundlePaths(repoRoot, applicationsDir);
-		const macOsDir = path.dirname(paths.executablePath);
-		mkdirSync(macOsDir, { recursive: true });
-		writeFileSync(paths.executablePath, 'app');
+describe('resolveMacOsBundlePaths', () => {
+	it('names the release bundle after the product and the debug bundle after the checkout', () => {
+		const release = resolveMacOsBundlePaths(repoRoot, '/Apps');
+		expect(release.binaryPath).toBe(path.join(repoRoot, 'target/release/abb-app'));
+		expect(release.canonicalAppPath).toBe(
+			path.join(repoRoot, 'target/release/bundle/macos/AudioBook Boss.app'),
+		);
+		expect(release.executablePath).toBe(
+			path.join(release.canonicalAppPath, 'Contents/MacOS/abb-app'),
+		);
+		expect(release.applicationsAppPath).toBe('/Apps/AudioBook Boss.app');
+		expect(release.dmgDir).toBe(path.join(repoRoot, 'target/release/bundle/dmg'));
 
-		const toolCalls: Array<{ args: string[]; command: string }> = [];
-		const commandRunner = ((command: string, args: string[]) => {
-			toolCalls.push({ command, args });
-			return {
-				status: 0,
-				stderr: '',
-				stdout:
-					command === 'lipo'
-						? 'arm64\n'
-						: `${args[1]}:\n\t/System/Library/Frameworks/Foundation.framework/Foundation\n`,
-			};
-		}) as typeof spawnSync;
+		const debug = resolveMacOsBundlePaths(repoRoot, '/Apps', 'debug');
+		expect(debug.canonicalAppPath).toBe(
+			path.join(
+				repoRoot,
+				`target/debug/bundle/macos/${developmentIdentity(repoRoot).productName}.app`,
+			),
+		);
+	});
+});
 
-		return { commandRunner, paths, toolCalls };
-	}
+describe('renderInfoPlist', () => {
+	const template = readFileSync(path.join(repoRoot, INFO_PLIST_TEMPLATE), 'utf8');
+	const identity = { identifier: 'com.example.dev.abc', productName: 'A & B' };
 
-	it('rejects an app with an invalid resource signature', () => {
-		const { paths, commandRunner } = createPackagedAppFixture();
-		const unsignedRunner = ((command: string, args: string[]) =>
-			command === 'codesign' ? { status: 1 } : commandRunner(command, args)) as typeof spawnSync;
-		expect(() => verifyMacOsBundle(paths, unsignedRunner)).toThrow('codesign failed with status 1');
+	it('adds the bundle keys and keeps the document types', () => {
+		const plist = renderInfoPlist(template, identity, '1.2.3');
+		for (const fragment of [
+			'<key>CFBundleExecutable</key>\n\t<string>abb-app</string>',
+			'<key>CFBundleIdentifier</key>\n\t<string>com.example.dev.abc</string>',
+			'<key>CFBundleName</key>\n\t<string>A &amp; B</string>',
+			'<key>CFBundleShortVersionString</key>\n\t<string>1.2.3</string>',
+			'<key>CFBundleVersion</key>\n\t<string>1.2.3</string>',
+			'<key>CFBundleIconFile</key>\n\t<string>icon.icns</string>',
+			'<key>CFBundlePackageType</key>\n\t<string>APPL</string>',
+			'<key>LSMinimumSystemVersion</key>\n\t<string>13.0</string>',
+			'<key>NSHighResolutionCapable</key>\n\t<true/>',
+			'<string>public.mpeg-4-audio</string>',
+			'<key>LSHandlerRank</key>\n\t\t\t<string>Alternate</string>',
+		]) {
+			expect(plist).toContain(fragment);
+		}
 	});
 
-	it('accepts exactly the app executable and inspects it', () => {
-		const { commandRunner, paths, toolCalls } = createPackagedAppFixture();
+	it('refuses a template that sets a key the build owns', () => {
+		const owned = template.replace(
+			'<dict>',
+			'<dict>\n\t<key>CFBundleIdentifier</key>\n\t<string>x</string>',
+		);
+		expect(() => renderInfoPlist(owned, identity, '1.2.3')).toThrow(
+			'sets CFBundleIdentifier, which scripts/build-app.ts owns',
+		);
+	});
 
-		expect(() => verifyMacOsBundle(paths, commandRunner)).not.toThrow();
-		expect(toolCalls).toEqual([
+	it.skipIf(process.platform !== 'darwin')('renders a plist plutil accepts', () => {
+		const root = scratch();
+		const file = path.join(root, 'Info.plist');
+		writeFileSync(file, renderInfoPlist(template, identity, '1.2.3'));
+		const lint = spawnSync('plutil', ['-lint', file], { encoding: 'utf8' });
+		expect(lint.status, lint.stdout + lint.stderr).toBe(0);
+	});
+});
+
+describe('assembleAppBundle', () => {
+	it('lays out the executable, icon, license notices, Info.plist, and PkgInfo', () => {
+		const root = scratch();
+		const paths = {
+			...resolveMacOsBundlePaths(repoRoot),
+			binaryPath: path.join(root, 'abb-app'),
+			canonicalAppPath: path.join(root, 'Test.app'),
+			executablePath: path.join(root, 'Test.app/Contents/MacOS/abb-app'),
+		};
+		writeFileSync(paths.binaryPath, 'binary');
+		mkdirSync(path.join(paths.canonicalAppPath, 'Contents/MacOS'), { recursive: true });
+		writeFileSync(path.join(paths.canonicalAppPath, 'Contents/MacOS/stale'), 'old');
+
+		assembleAppBundle(repoRoot, paths, { identifier: 'com.x', productName: 'Test' }, '9.9.9');
+
+		const contents = path.join(paths.canonicalAppPath, 'Contents');
+		expect(readFileSync(paths.executablePath, 'utf8')).toBe('binary');
+		expect(statSync(paths.executablePath).mode & 0o777).toBe(0o755);
+		expect(existsSync(path.join(contents, 'MacOS/stale'))).toBe(false);
+		expect(readFileSync(path.join(contents, 'Resources/icon.icns'))).toEqual(
+			readFileSync(path.join(repoRoot, APP_ICON)),
+		);
+		for (const [source, target] of LICENSE_RESOURCES) {
+			expect(readFileSync(path.join(contents, 'Resources', target))).toEqual(
+				readFileSync(path.join(repoRoot, source)),
+			);
+		}
+		expect(readFileSync(path.join(contents, 'Info.plist'), 'utf8')).toContain(
+			'<string>9.9.9</string>',
+		);
+		expect(readFileSync(path.join(contents, 'PkgInfo'), 'utf8')).toBe('APPL????');
+	});
+
+	it('refuses to package a binary that was not built', () => {
+		const root = scratch();
+		const paths = { ...resolveMacOsBundlePaths(root), binaryPath: path.join(root, 'missing') };
+		expect(() =>
+			assembleAppBundle(repoRoot, paths, { identifier: 'x', productName: 'x' }, '1.0.0'),
+		).toThrow('Expected the built app binary');
+	});
+});
+
+describe('verifyMacOsBundle', () => {
+	function packagedApp() {
+		const root = scratch();
+		const paths = resolveMacOsBundlePaths(root);
+		mkdirSync(path.dirname(paths.executablePath), { recursive: true });
+		writeFileSync(paths.executablePath, 'app');
+		return paths;
+	}
+
+	it('lints the plist, checks the architecture and links, and verifies the signature', () => {
+		const paths = packagedApp();
+		const { calls, runner } = recording((command, args) =>
+			command === 'lipo'
+				? 'arm64\n'
+				: `${args[1]}:\n\t/System/Library/Frameworks/Foundation.framework/Foundation (compatibility version 300.0.0)\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n`,
+		);
+		expect(() => verifyMacOsBundle(paths, runner)).not.toThrow();
+		expect(calls).toEqual([
+			{
+				command: 'plutil',
+				args: ['-lint', path.join(paths.canonicalAppPath, 'Contents/Info.plist')],
+			},
 			{ command: 'lipo', args: ['-archs', paths.executablePath] },
 			{ command: 'otool', args: ['-L', paths.executablePath] },
 			{ command: 'codesign', args: ['--verify', '--deep', '--strict', paths.canonicalAppPath] },
 		]);
 	});
 
-	it('rejects an unexpected executable before inspecting the bundle', () => {
-		const { commandRunner, paths, toolCalls } = createPackagedAppFixture();
-		writeFileSync(path.join(path.dirname(paths.executablePath), 'export_bindings'), 'unexpected');
+	it('rejects an invalid signature', () => {
+		const paths = packagedApp();
+		const runner = ((command: string) => ({
+			status: command === 'codesign' ? 1 : 0,
+			stdout: command === 'lipo' ? 'arm64' : 'x:\n',
+			stderr: '',
+		})) as unknown as typeof spawnSync;
+		expect(() => verifyMacOsBundle(paths, runner)).toThrow('codesign failed with status 1');
+	});
 
-		expect(() => verifyMacOsBundle(paths, commandRunner)).toThrow(
+	it('rejects an unexpected executable before inspecting the bundle', () => {
+		const paths = packagedApp();
+		writeFileSync(path.join(path.dirname(paths.executablePath), 'helper'), 'unexpected');
+		const { calls, runner } = recording();
+		expect(() => verifyMacOsBundle(paths, runner)).toThrow(
 			'Packaged app contains unexpected executables',
 		);
-		expect(toolCalls).toEqual([]);
+		expect(calls).toEqual([]);
+	});
+});
+
+describe('findForbiddenLinkedLibraries', () => {
+	it('allows only system frameworks and libraries', () => {
+		const output = [
+			'/tmp/AudioBook Boss.app/Contents/MacOS/abb-app:',
+			'\t/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit (compatibility version 45.0.0, current version 2575.0.0)',
+			'\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1351.0.0)',
+			'\t/opt/homebrew/opt/ffmpeg/lib/libavcodec.62.dylib (compatibility version 62.0.0, current version 62.1.0)',
+			'\t/usr/local/opt/opus/lib/libopus.0.dylib (compatibility version 11.0.0, current version 11.0.0)',
+			'\t@rpath/libfoo.dylib (compatibility version 1.0.0, current version 1.0.0)',
+		].join('\n');
+
+		expect(findForbiddenLinkedLibraries(output)).toEqual([
+			'/opt/homebrew/opt/ffmpeg/lib/libavcodec.62.dylib',
+			'/usr/local/opt/opus/lib/libopus.0.dylib',
+			'@rpath/libfoo.dylib',
+		]);
+	});
+});
+
+describe('verifyBundleIdentity', () => {
+	it('reports the bundle only when it carries the expected bundle id', () => {
+		const paths = resolveMacOsBundlePaths(repoRoot, '/Apps', 'debug');
+		const { identifier } = developmentIdentity(repoRoot);
+		const reading = (bundleId: string) => recording(() => `${bundleId}\n`).runner;
+		expect(verifyBundleIdentity(paths, identifier, reading(identifier))).toBe(
+			`app_bundle path=${JSON.stringify(paths.canonicalAppPath)} bundle_id=${identifier}`,
+		);
+		expect(() => verifyBundleIdentity(paths, identifier, reading(PRODUCTION_IDENTIFIER))).toThrow(
+			`carries bundle id ${PRODUCTION_IDENTIFIER}, expected ${identifier}`,
+		);
+	});
+});
+
+describe('createDmg', () => {
+	it('stages the app beside an Applications link and writes a compressed image', () => {
+		const root = scratch();
+		const paths = resolveMacOsBundlePaths(root);
+		let staged: string[] = [];
+		const { calls, runner } = recording((command, args) => {
+			if (command === 'hdiutil') {
+				const staging = args[args.indexOf('-srcfolder') + 1];
+				staged = [
+					lstatSync(path.join(staging, 'Applications')).isSymbolicLink()
+						? readlinkSync(path.join(staging, 'Applications'))
+						: 'not a link',
+				];
+			}
+			return '';
+		});
+
+		const dmg = createDmg(paths, '1.2.3', runner);
+
+		expect(dmg).toBe(path.join(root, 'target/release/bundle/dmg/AudioBook Boss_1.2.3_aarch64.dmg'));
+		expect(staged).toEqual(['/Applications']);
+		expect(calls.map((call) => call.command)).toEqual(['ditto', 'hdiutil']);
+		expect(calls[1]?.args).toEqual([
+			'create',
+			'-volname',
+			'AudioBook Boss',
+			'-srcfolder',
+			expect.stringContaining('dmg-staging-'),
+			'-ov',
+			'-format',
+			'UDZO',
+			dmg,
+		]);
+		expect(existsSync(calls[1]?.args[4] ?? '')).toBe(false);
+	});
+
+	it('verifies an image that exists and refuses a missing one', () => {
+		const root = scratch();
+		const dmg = path.join(root, 'x.dmg');
+		const { calls, runner } = recording();
+		expect(() => verifyDmgBundle(dmg, runner)).toThrow(`Expected dmg artifact at ${dmg}`);
+		writeFileSync(dmg, '');
+		verifyDmgBundle(dmg, runner);
+		expect(calls).toEqual([{ command: 'hdiutil', args: ['verify', dmg] }]);
 	});
 });
 
 describe('installLocalApplicationBundle', () => {
 	it('copies, signs, verifies, registers, and imports the Applications bundle', () => {
-		const { applicationsDir, repoRoot } = createRepoFixture();
-		const paths = resolveMacOsBundlePaths(repoRoot, applicationsDir);
+		const root = scratch();
+		const paths = resolveMacOsBundlePaths(root, path.join(root, 'Applications'));
 		mkdirSync(paths.canonicalAppPath, { recursive: true });
 		mkdirSync(paths.applicationsAppPath, { recursive: true });
+		const { calls, runner } = recording();
 
-		const calls: Array<{ args: string[]; command: string }> = [];
-		const commandRunner = ((command: string, args: string[]) => {
-			calls.push({ command, args });
-			return { status: 0 };
-		}) as typeof spawnSync;
-
-		installLocalApplicationBundle(paths, commandRunner);
+		installLocalApplicationBundle(paths, runner);
 
 		expect(existsSync(paths.applicationsAppPath)).toBe(false);
 		expect(calls).toEqual([
@@ -216,224 +392,30 @@ describe('installLocalApplicationBundle', () => {
 		]);
 	});
 
-	it('fails when a local install command fails', () => {
-		const { applicationsDir, repoRoot } = createRepoFixture();
-		const paths = resolveMacOsBundlePaths(repoRoot, applicationsDir);
+	it('removes the repo-local app bundle after installing', () => {
+		const root = scratch();
+		const paths = resolveMacOsBundlePaths(root);
 		mkdirSync(paths.canonicalAppPath, { recursive: true });
-
-		const commandRunner = ((command: string) => ({
-			status: command === 'codesign' ? 1 : 0,
-		})) as typeof spawnSync;
-
-		expect(() => installLocalApplicationBundle(paths, commandRunner)).toThrow(
-			'codesign failed with status 1',
-		);
-	});
-});
-
-describe('pruneLocalInstallArtifacts', () => {
-	it('removes the repo-local app bundle and temporary writable dmg residue', () => {
-		const { applicationsDir, repoRoot } = createRepoFixture();
-		const paths = resolveMacOsBundlePaths(repoRoot, applicationsDir);
-		mkdirSync(paths.canonicalAppPath, { recursive: true });
-		writeFileSync(path.join(paths.bundleDir, 'rw.123.AudioBook Boss_1.0.23_aarch64.dmg'), '');
-		writeFileSync(path.join(paths.bundleDir, 'AudioBook Boss_1.0.23_aarch64.dmg'), '');
-
-		expect(pruneLocalInstallArtifacts(paths).toSorted()).toEqual(
-			[
-				paths.canonicalAppPath,
-				path.join(paths.bundleDir, 'rw.123.AudioBook Boss_1.0.23_aarch64.dmg'),
-			].toSorted(),
-		);
+		expect(pruneLocalInstallArtifacts(paths)).toEqual([paths.canonicalAppPath]);
 		expect(existsSync(paths.canonicalAppPath)).toBe(false);
-		expect(existsSync(path.join(paths.bundleDir, 'rw.123.AudioBook Boss_1.0.23_aarch64.dmg'))).toBe(
-			false,
-		);
-		expect(existsSync(path.join(paths.bundleDir, 'AudioBook Boss_1.0.23_aarch64.dmg'))).toBe(true);
+		expect(pruneLocalInstallArtifacts(paths)).toEqual([]);
 	});
 });
 
-describe('assertSupportedMacOsHost', () => {
-	it('allows Apple Silicon macOS hosts', () => {
+describe('host guards', () => {
+	it('allows only Apple Silicon macOS hosts', () => {
 		expect(() => assertSupportedMacOsHost('darwin', 'arm64')).not.toThrow();
-	});
-
-	it('rejects Intel or translated macOS hosts', () => {
 		expect(() => assertSupportedMacOsHost('darwin', 'x64')).toThrow(
 			"AudioBook Boss supports only native Apple Silicon macOS hosts. Refusing host architecture 'x64'.",
 		);
+		expect(() => assertSupportedMacOsHost('linux', 'x64')).toThrow(
+			"Refusing host platform 'linux'",
+		);
 	});
-});
 
-describe('findUnsupportedMacOsArchitectures', () => {
 	it('rejects non-arm64 slices in packaged binaries', () => {
 		expect(findUnsupportedMacOsArchitectures('arm64')).toEqual([]);
 		expect(findUnsupportedMacOsArchitectures('arm64 arm64e')).toEqual([]);
 		expect(findUnsupportedMacOsArchitectures('x86_64 arm64')).toEqual(['x86_64']);
-	});
-});
-
-describe('ensureFeatureArg', () => {
-	it('adds bundled-ffmpeg when no features flag is present', () => {
-		expect(ensureFeatureArg(['--bundles', 'app'], '--features', 'bundled-ffmpeg')).toEqual([
-			'--bundles',
-			'app',
-			'--features',
-			'bundled-ffmpeg',
-		]);
-	});
-
-	it('merges bundled-ffmpeg into --features value', () => {
-		expect(
-			ensureFeatureArg(['--features', 'custom-protocol'], '--features', 'bundled-ffmpeg'),
-		).toEqual(['--features', 'custom-protocol,bundled-ffmpeg']);
-	});
-
-	it('merges bundled-ffmpeg into --features=value', () => {
-		expect(
-			ensureFeatureArg(['--features=custom-protocol'], '--features', 'bundled-ffmpeg'),
-		).toEqual(['--features=custom-protocol,bundled-ffmpeg']);
-	});
-
-	it('merges bundled-ffmpeg into -f value', () => {
-		expect(ensureFeatureArg(['-f', 'custom-protocol'], '--features', 'bundled-ffmpeg')).toEqual([
-			'-f',
-			'custom-protocol,bundled-ffmpeg',
-		]);
-	});
-
-	it('does not duplicate bundled-ffmpeg when already present', () => {
-		expect(
-			ensureFeatureArg(
-				['--features', 'custom-protocol,bundled-ffmpeg'],
-				'--features',
-				'bundled-ffmpeg',
-			),
-		).toEqual(['--features', 'custom-protocol,bundled-ffmpeg']);
-	});
-
-	it('ignores arguments after -- boundary', () => {
-		expect(
-			ensureFeatureArg(
-				['--features', 'custom-protocol', '--', '--features', 'runner-only'],
-				'--features',
-				'bundled-ffmpeg',
-			),
-		).toEqual(['--features', 'custom-protocol,bundled-ffmpeg', '--', '--features', 'runner-only']);
-	});
-
-	it('fills malformed repeated features flags predictably', () => {
-		expect(
-			ensureFeatureArg(
-				['--features', '--bundles', 'app', '--features', 'custom-protocol'],
-				'--features',
-				'bundled-ffmpeg',
-			),
-		).toEqual([
-			'--features',
-			'bundled-ffmpeg',
-			'--bundles',
-			'app',
-			'--features',
-			'custom-protocol,bundled-ffmpeg',
-		]);
-	});
-});
-
-describe('buildTauriApp', () => {
-	it('forces noninteractive Finder-free DMG packaging when requested', () => {
-		const { repoRoot } = createRepoFixture();
-		const calls: Array<{
-			args: string[];
-			command: string;
-			env?: NodeJS.ProcessEnv;
-			stdio?: unknown;
-		}> = [];
-		const commandRunner = ((
-			command: string,
-			args: string[],
-			options?: { env?: NodeJS.ProcessEnv; stdio?: unknown },
-		) => {
-			calls.push({ command, args, env: options?.env, stdio: options?.stdio });
-			return { status: 0 };
-		}) as typeof spawnSync;
-
-		buildTauriApp(repoRoot, ['--bundles', 'dmg'], {
-			commandRunner,
-			nonInteractiveDmg: true,
-		});
-
-		expect(calls).toHaveLength(1);
-		expect(calls[0]?.command).toBe('bun');
-		expect(calls[0]?.args).toEqual([
-			'run',
-			'tauri',
-			'build',
-			'--bundles',
-			'dmg',
-			'--features',
-			'bundled-ffmpeg',
-		]);
-		expect(calls[0]?.stdio).toBe('inherit');
-		expect(calls[0]?.env?.CI).toBe('true');
-	});
-
-	it('leaves CI value untouched for non-DMG app builds', () => {
-		const { repoRoot } = createRepoFixture();
-		const calls: Array<{ env?: NodeJS.ProcessEnv }> = [];
-		const commandRunner = ((
-			_command: string,
-			_args: string[],
-			options?: { env?: NodeJS.ProcessEnv },
-		) => {
-			calls.push({ env: options?.env });
-			return { status: 0 };
-		}) as typeof spawnSync;
-
-		buildTauriApp(repoRoot, ['--bundles', 'app'], {
-			commandRunner,
-			nonInteractiveDmg: false,
-		});
-
-		expect(calls).toHaveLength(1);
-		expect(calls[0]?.env?.CI).toBe(process.env.CI);
-		expect(calls[0]?.env).toBe(process.env);
-	});
-});
-
-describe('resolveRequestedBundles', () => {
-	it('defaults to app and dmg when no bundle selection is passed', () => {
-		expect(resolveRequestedBundles([])).toEqual(new Set(['app', 'dmg']));
-	});
-
-	it('parses explicit app and dmg bundle selections', () => {
-		expect(resolveRequestedBundles(['--bundles', 'dmg'])).toEqual(new Set(['dmg']));
-		expect(resolveRequestedBundles(['--bundles=app,dmg'])).toEqual(new Set(['app', 'dmg']));
-		expect(resolveRequestedBundles(['-b', 'app'])).toEqual(new Set(['app']));
-	});
-
-	it('treats explicit all as app and dmg', () => {
-		expect(resolveRequestedBundles(['--bundles', 'all'])).toEqual(new Set(['app', 'dmg']));
-	});
-});
-
-describe('verifyDmgBundle', () => {
-	it('accepts dmg artifacts without requiring a surviving app bundle', () => {
-		const { applicationsDir, repoRoot } = createRepoFixture();
-		const paths = resolveMacOsBundlePaths(repoRoot, applicationsDir);
-		mkdirSync(paths.dmgDir, { recursive: true });
-		writeFileSync(path.join(paths.dmgDir, 'AudioBook Boss_1.0.12_aarch64.dmg'), '');
-
-		expect(() => verifyDmgBundle(paths)).not.toThrow();
-	});
-
-	it('rejects missing dmg artifacts', () => {
-		const { applicationsDir, repoRoot } = createRepoFixture();
-		const paths = resolveMacOsBundlePaths(repoRoot, applicationsDir);
-		mkdirSync(paths.dmgDir, { recursive: true });
-
-		expect(() => verifyDmgBundle(paths)).toThrow(
-			`Expected at least one dmg artifact under ${paths.dmgDir}`,
-		);
 	});
 });

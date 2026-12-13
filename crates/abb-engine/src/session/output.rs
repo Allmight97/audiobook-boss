@@ -16,7 +16,7 @@ const NO_PDF_FOLDER: &str =
 
 pub const DEFAULT_CUSTOM_TEMPLATE: &str = "{author}/{title}";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum OutputPreview {
     NoDirectory,
@@ -25,10 +25,9 @@ pub enum OutputPreview {
     Unavailable { message: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputSnapshot {
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
     pub directory: Option<String>,
     pub preset: NamingPreset,

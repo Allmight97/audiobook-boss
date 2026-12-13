@@ -12,15 +12,14 @@ const USAGE = `Usage: bun run clean [--all]
              remove the frequently rebuilt workspace crates from it
              (cargo clean -p) and keep third-party builds; remove all of
              target/debug if it is still over 14 GB. Keep the newest
-             verification runs. verify.sh and app:dev:log run this.
+             verification runs. verify.sh runs this.
 
 Other folders under .logs/ and verification receipts always stay.`;
 
 const FFMPEG_DIRS = new Set(['abb-ffmpeg-cache', 'abb-ffmpeg-source', 'abb-ffmpeg-upstream']);
-const BUILD_OUTPUT = ['dist', 'node_modules/.vite'];
 
 const DEBUG_BUDGET_KB = 14 * 1024 * 1024;
-const WORKSPACE_PACKAGES = ['abb-media-pipeline', 'abb-engine', 'audiobook-boss'];
+const WORKSPACE_PACKAGES = ['abb-media-pipeline', 'abb-engine', 'abb-app'];
 export const KEPT_RUNS = 5;
 
 function remove(root: string, relative: string): void {
@@ -120,7 +119,6 @@ export function clean(
 	for (const entry of entriesOf(path.join(root, 'target'))) {
 		if (!FFMPEG_DIRS.has(entry.name)) remove(root, path.join('target', entry.name));
 	}
-	for (const relative of BUILD_OUTPUT) remove(root, relative);
 	removeLogs(root);
 	if (!all) return;
 	remove(root, 'target');

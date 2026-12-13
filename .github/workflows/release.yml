@@ -43,7 +43,7 @@ jobs:
           git cat-file -e "$BASE^{commit}" || git fetch --no-tags --depth=1 origin "$BASE"
           git cat-file -e "$BASE^{commit}"
           changed="$(git diff --name-only "$BASE" HEAD)"
-          if grep -Eq '^\.github/workflows/release(-publish)?\.yml$' <<<"$changed"; then
+          if grep -Eq '^(\.github/workflows/release(-publish)?\.yml|scripts/(app-bundle|build-app|check-bundled-licenses|resolve-release-dmg)\.ts|crates/abb-app/Info\.plist)$' <<<"$changed"; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "build=false" >> "$GITHUB_OUTPUT"
@@ -87,7 +87,7 @@ jobs:
         with:
           cache-workspace-crates: false
           cache-on-failure: true
-      - run: bash scripts/setup.sh frontend
+      - run: bash scripts/setup.sh tooling
       - run: bun scripts/version-files.ts
       - run: bash scripts/setup.sh rust
       - id: toolchain

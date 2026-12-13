@@ -30,8 +30,6 @@ env_logger = "0.11.10"
 reqwest = { version = "0.13.4", default-features = false, features = ["rustls", "http2", "stream", "json", "query", "form"] }
 url = "2.5.8"
 percent-encoding = "2.3.2"
-specta.workspace = true
-specta-typescript.workspace = true
 keyring-core = "1.0.1"
 secrecy = "0.10.3"
 sha2 = "0.11.1"

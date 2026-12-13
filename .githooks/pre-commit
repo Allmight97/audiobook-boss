@@ -44,7 +44,7 @@ if has '\.rs$'; then
 	require cargo
 	cargo fmt --all -- --check
 fi
-if has '\.(ts|tsx|js|json|jsonc|css)$'; then
+if has '\.(ts|mts|js|mjs|json|jsonc)$'; then
 	require bun
 	bunx oxfmt --check --no-error-on-unmatched-pattern "${staged[@]}"
 fi

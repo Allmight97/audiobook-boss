@@ -14,7 +14,7 @@ use super::title::{moved_index, Source, SourceSnapshot, Title, TitleSnapshot};
 use super::title_status;
 use super::title_totals::{list_totals, PreviewLength};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SortDirection {
     #[default]
@@ -23,21 +23,21 @@ pub enum SortDirection {
     Descending,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SelectionModifiers {
     pub multi: bool,
     pub range: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MoveDirection {
     Up,
     Down,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum InputNotice {
     OrderLocked,
@@ -54,10 +54,9 @@ pub enum InputNotice {
     },
 }
 
-#[derive(Debug, Clone, Serialize, specta::Type)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TitlesSnapshot {
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
     pub titles: Vec<TitleSnapshot>,
     pub total_size_bytes: f64,
@@ -68,14 +67,11 @@ pub struct TitlesSnapshot {
     pub order_differs_from_import: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SelectionSnapshot {
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
-    #[specta(type = Vec<specta_typescript::Number>)]
     pub selected_indices: Vec<usize>,
-    #[specta(type = Option<specta_typescript::Number>)]
     pub selected_anchor: Option<usize>,
     pub can_group: bool,
 }

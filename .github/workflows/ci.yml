@@ -30,7 +30,6 @@ jobs:
     env:
       BASE: ${{ github.event.pull_request.base.sha || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
     outputs:
-      frontend: ${{ steps.plan.outputs.frontend }}
       core: ${{ steps.plan.outputs.core }}
       tooling: ${{ steps.plan.outputs.tooling }}
       supply_chain: ${{ steps.plan.outputs.supply_chain }}
@@ -44,7 +43,7 @@ jobs:
           persist-credentials: false
       - if: env.BASE != ''
         run: git fetch --no-tags --depth=1 origin "$BASE"
-      - run: bash scripts/setup.sh frontend
+      - run: bash scripts/setup.sh tooling
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
@@ -58,29 +57,6 @@ jobs:
             bun scripts/verification.ts plan
           fi
 
-  frontend:
-    name: Frontend typecheck and tests
-    needs: changes
-    if: github.event.pull_request.draft != true && needs.changes.outputs.frontend == 'true'
-    permissions:
-      contents: read
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-tags: true
-          persist-credentials: false
-      - run: bash scripts/setup.sh frontend
-      - run: bash scripts/verify.sh frontend
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: proof-frontend
-          path: .logs/verification
-          include-hidden-files: true
-          retention-days: 14
-
   core:
     name: Core crate tests and clippy
     needs: changes
@@ -93,7 +69,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: bash scripts/setup.sh frontend
+      - run: bash scripts/setup.sh tooling
       - run: sudo apt-get install -y -q --no-install-recommends mold
       - run: rustup toolchain install
       - run: bash scripts/verify.sh core
@@ -133,7 +109,7 @@ jobs:
         with:
           cache-workspace-crates: false
           cache-on-failure: true
-      - run: bash scripts/setup.sh frontend
+      - run: bash scripts/setup.sh tooling
       - if: matrix.native
         run: bash scripts/setup.sh rust
       - id: toolchain
@@ -188,13 +164,13 @@ jobs:
           retention-days: 14
 
   tooling:
-    name: Workflows and shell
+    name: Scripts, workflows, and shell
     needs: changes
     if: github.event.pull_request.draft != true && needs.changes.outputs.tooling == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -210,7 +186,7 @@ jobs:
           fi
           git cat-file -e "$BASE^{commit}" || git fetch --no-tags origin "$BASE"
           git cat-file -e "$BASE^{commit}"
-      - run: bash scripts/setup.sh frontend
+      - run: bash scripts/setup.sh tooling
       - env:
           ABB_FILE_SIZE_BASE: ${{ github.event.pull_request.base.sha || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
         run: bash scripts/verify.sh tooling
@@ -234,7 +210,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: bash scripts/setup.sh frontend
+      - run: bash scripts/setup.sh tooling
       - run: bash scripts/setup.sh supply-chain
       - run: rustup toolchain install
       - run: bash scripts/verify.sh supply-chain
@@ -248,7 +224,7 @@ jobs:
 
   gate:
     name: gate
-    needs: [changes, frontend, core, rust, tooling, supply-chain]
+    needs: [changes, core, rust, tooling, supply-chain]
     if: always() && github.event.pull_request.draft != true && github.event.action != 'closed'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -258,7 +234,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: bash scripts/setup.sh frontend
+      - run: bash scripts/setup.sh tooling
       - env:
           VERIFY_NEEDS: ${{ toJSON(needs) }}
         run: bun scripts/verification.ts gate

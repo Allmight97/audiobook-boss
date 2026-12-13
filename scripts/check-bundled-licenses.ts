@@ -1,49 +1,36 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-
-const FFMPEG_SYS = 'vendor/ffmpeg-sys-next-9.0.1';
+import { FFMPEG_PROVENANCE, LICENSE_RESOURCES, PRODUCT_NAME } from './app-bundle';
 
 const HELP = `Usage: bun scripts/check-bundled-licenses.ts [app-path]
 
-Checks that the built app ships every file in src-tauri/tauri.conf.json
-bundle.resources, byte for byte, and that the FFmpeg notice names the pinned
-commit. With no app path, checks target/release/bundle/macos/<productName>.app.`;
+Checks that the built app ships every license file in LICENSE_RESOURCES
+(scripts/app-bundle.ts), byte for byte, and that the FFmpeg notice names the
+pinned commit. With no app path, checks
+target/release/bundle/macos/${PRODUCT_NAME}.app.`;
 
-export interface TauriBundle {
-	bundle?: { resources?: unknown };
-	productName?: string;
-}
-
-export function bundleResources(config: TauriBundle): [string, string][] {
-	const resources = config.bundle?.resources;
-	if (!resources || typeof resources !== 'object' || Array.isArray(resources)) {
-		throw new Error(
-			'src-tauri/tauri.conf.json bundle.resources must map each source to its target.',
-		);
-	}
-	return Object.entries(resources as Record<string, string>);
-}
+type Resources = readonly (readonly [source: string, target: string])[];
 
 export function bundleResourceProblems(
-	resources: [string, string][],
-	srcTauriDir: string,
+	resources: Resources,
+	repoRoot: string,
 	resourcesDir: string,
 ): string[] {
 	return resources.flatMap(([source, target]) => {
 		const shipped = path.join(resourcesDir, target);
 		if (!existsSync(shipped)) return [`${target} is missing (from ${source})`];
-		const expected = readFileSync(path.resolve(srcTauriDir, source));
+		const expected = readFileSync(path.join(repoRoot, source));
 		return readFileSync(shipped).equals(expected) ? [] : [`${target} differs from ${source}`];
 	});
 }
 
 export function ffmpegNoticeProblem(
-	resources: [string, string][],
+	resources: Resources,
 	resourcesDir: string,
 	revision: string,
 ): string | undefined {
-	const target = resources.find(([source]) => source === `../${FFMPEG_SYS}/ABB-PROVENANCE.md`)?.[1];
-	if (!target) return `bundle.resources ships no ${FFMPEG_SYS}/ABB-PROVENANCE.md`;
+	const target = resources.find(([source]) => source === FFMPEG_PROVENANCE)?.[1];
+	if (!target) return `LICENSE_RESOURCES ships no ${FFMPEG_PROVENANCE}`;
 	const shipped = path.join(resourcesDir, target);
 	if (!existsSync(shipped)) return undefined;
 	return readFileSync(shipped, 'utf8').includes(revision)
@@ -52,26 +39,15 @@ export function ffmpegNoticeProblem(
 }
 
 function bundledLicenseProblems(repoRoot: string, app: string): string[] {
-	const config = JSON.parse(
-		readFileSync(path.join(repoRoot, 'src-tauri/tauri.conf.json'), 'utf8'),
-	) as TauriBundle;
-	const resources = bundleResources(config);
 	const resourcesDir = path.join(app, 'Contents/Resources');
-	const revision = readFileSync(path.join(repoRoot, FFMPEG_SYS, 'ffmpeg-revision'), 'utf8').trim();
+	const revision = readFileSync(
+		path.join(repoRoot, path.dirname(FFMPEG_PROVENANCE), 'ffmpeg-revision'),
+		'utf8',
+	).trim();
 	return [
-		...bundleResourceProblems(resources, path.join(repoRoot, 'src-tauri'), resourcesDir),
-		ffmpegNoticeProblem(resources, resourcesDir, revision),
+		...bundleResourceProblems(LICENSE_RESOURCES, repoRoot, resourcesDir),
+		ffmpegNoticeProblem(LICENSE_RESOURCES, resourcesDir, revision),
 	].filter((problem) => problem !== undefined);
-}
-
-function defaultApp(repoRoot: string): string {
-	const config = JSON.parse(
-		readFileSync(path.join(repoRoot, 'src-tauri/tauri.conf.json'), 'utf8'),
-	) as TauriBundle;
-	if (!config.productName) {
-		throw new Error('src-tauri/tauri.conf.json has no productName.');
-	}
-	return path.join(repoRoot, 'target/release/bundle/macos', `${config.productName}.app`);
 }
 
 function main(): void {
@@ -80,12 +56,15 @@ function main(): void {
 		return;
 	}
 	const repoRoot = path.resolve(import.meta.dirname, '..');
-	const app = process.argv[2] ? path.resolve(process.argv[2]) : defaultApp(repoRoot);
+	const app = process.argv[2]
+		? path.resolve(process.argv[2])
+		: path.join(repoRoot, 'target/release/bundle/macos', `${PRODUCT_NAME}.app`);
+	if (!existsSync(app)) throw new Error(`No app bundle at ${app}. Fix: run bun run app:build.`);
 	const problems = bundledLicenseProblems(repoRoot, app);
 	if (problems.length > 0) {
 		throw new Error(`${app} does not ship its license notices:\n- ${problems.join('\n- ')}`);
 	}
-	console.log(`Licenses in ${app} match tauri.conf.json bundle.resources.`);
+	console.log(`Licenses in ${app} match LICENSE_RESOURCES (${LICENSE_RESOURCES.length} files).`);
 }
 
 if (import.meta.main) {

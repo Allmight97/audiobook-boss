@@ -50,7 +50,7 @@ fn debug_builds_refuse_the_production_identity() {
 }
 
 #[test]
-fn the_dev_identity_matches_the_tauri_script_checkout_hash() {
+fn the_dev_identity_matches_the_packaging_script_checkout_hash() {
     assert_eq!(
         dev_identifier_for_root("/tmp/abb-checkout"),
         "com.audiobook-boss.dev.176ad3dd2cbb"
@@ -104,7 +104,7 @@ fn paths(config: &str, cache: &str, log: &str) -> Option<AppPaths> {
 }
 
 #[test]
-fn macos_paths_match_the_tauri_app_folders() {
+fn macos_paths_match_the_released_app_folders() {
     let home = Some(PathBuf::from("/Users/me"));
     let xdg = Some(PathBuf::from("/xdg"));
     assert_eq!(

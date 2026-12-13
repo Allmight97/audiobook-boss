@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import {
 	checkGuidance,
 	type GuidanceContext,
@@ -8,9 +8,11 @@ import {
 
 const context: GuidanceContext = {
 	packageScripts: new Set(['app:dev:log', 'test']),
-	trackedTopLevel: new Set(['scripts', 'src-tauri', 'src']),
+	trackedTopLevel: new Set(['scripts', 'crates']),
 	pathExists: (repoRelativePath) =>
-		['scripts/verify.sh', 'src-tauri/AGENTS.md', 'crates/x/src/lib.rs'].includes(repoRelativePath),
+		['scripts/verify.sh', 'crates/abb-app/AGENTS.md', 'crates/x/src/lib.rs'].includes(
+			repoRelativePath,
+		),
 };
 
 function messages(text: string, file = 'scripts/AGENTS.md'): string[] {
@@ -73,11 +75,9 @@ describe('check-guidance', () => {
 	});
 
 	it('rejects a repo path that resolves nowhere, from the root or the file', () => {
-		expect(messages('Rules: `src-tauri/src/commands/AGENTS.md` + `src-tauri/AGENTS.md`.')).toEqual([
-			expect.stringMatching(
-				/`src-tauri\/src\/commands\/AGENTS.md` names a path that does not exist/,
-			),
-		]);
+		expect(messages('Rules: `crates/abb-app/src/AGENTS.md` + `crates/abb-app/AGENTS.md`.')).toEqual(
+			[expect.stringMatching(/`crates\/abb-app\/src\/AGENTS.md` names a path that does not exist/)],
+		);
 		expect(messages('See `src/lib.rs`.', 'crates/x/AGENTS.md')).toEqual([]);
 	});
 

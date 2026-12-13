@@ -13,9 +13,6 @@ on:
       - bun.lock
       - bunfig.toml
       - tsconfig.json
-      - vite.config.ts
-      - vitest.config.ts
-      - biome.json
       - scripts/**/*.ts
       - scripts/locked-bun-version.sh
       - scripts/setup-linux-agent.sh
@@ -27,9 +24,6 @@ on:
       - bun.lock
       - bunfig.toml
       - tsconfig.json
-      - vite.config.ts
-      - vitest.config.ts
-      - biome.json
       - scripts/**/*.ts
       - scripts/locked-bun-version.sh
       - scripts/setup-linux-agent.sh

@@ -2,7 +2,7 @@ use super::{AudioFile, EncoderSettings, FileListInfo, SampleRateConfig};
 use crate::errors::{MediaError, Result};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "handling", rename_all = "camelCase")]
 pub enum AudioHandling {
     Encode { settings: EncoderSettings },
@@ -15,7 +15,7 @@ impl AudioHandling {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AudiobookFormat {
     #[default]
@@ -31,7 +31,7 @@ impl AudiobookFormat {
         self.spec().codec_family == super::CodecFamily::Opus
     }
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AudioIntent {
     #[default]
@@ -42,7 +42,7 @@ pub enum AudioIntent {
 impl AudioIntent {
     pub const ALL: [Self; 3] = [Self::Auto, Self::Preserve, Self::Encode];
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "format", rename_all = "camelCase")]
 pub enum OutputAudio {
     M4b { settings: EncoderSettings },
@@ -72,7 +72,7 @@ impl OutputAudio {
         }
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TitleAudioRequest {
     #[serde(flatten)]
@@ -85,7 +85,7 @@ impl TitleAudioRequest {
         self.output.format()
     }
 }
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TitleAudioPlan {
     pub format: AudiobookFormat,
@@ -97,7 +97,7 @@ pub struct TitleAudioPlan {
     pub reason: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AudioPlanField {
     SampleRate,

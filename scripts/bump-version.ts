@@ -3,8 +3,6 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.]+)?$/;
 export const VERSION_SURFACES = [
 	'package.json',
-	'src-tauri/tauri.conf.json',
-	'src-tauri/Cargo.toml',
 	'crates/abb-app/Cargo.toml',
 	'Cargo.lock',
 ] as const;
@@ -28,10 +26,7 @@ function main(): void {
 	}
 
 	updateJsonVersion('package.json', newVersion);
-	updateJsonVersion('src-tauri/tauri.conf.json', newVersion);
-	updateCargoPackageVersion('src-tauri/Cargo.toml', 'audiobook-boss', newVersion);
 	updateCargoPackageVersion('crates/abb-app/Cargo.toml', 'abb-app', newVersion);
-	updateCargoLockPackageVersion('Cargo.lock', 'audiobook-boss', newVersion);
 	updateCargoLockPackageVersion('Cargo.lock', 'abb-app', newVersion);
 	verifyVersionSurfaces(newVersion);
 
@@ -219,25 +214,17 @@ function replaceVersionLine(block: string, version: string, filePath: string): s
 
 function verifyVersionSurfaces(version: string): void {
 	const packageJson = readJsonObject('package.json');
-	const tauriConf = readJsonObject('src-tauri/tauri.conf.json');
-	const cargoToml = Bun.TOML.parse(readFileSync('src-tauri/Cargo.toml', 'utf8')) as {
-		package?: { version?: unknown };
-	};
 	const gpuiCargoToml = Bun.TOML.parse(readFileSync('crates/abb-app/Cargo.toml', 'utf8')) as {
 		package?: { version?: unknown };
 	};
 	const cargoLock = Bun.TOML.parse(readFileSync('Cargo.lock', 'utf8')) as {
 		package?: Array<{ name?: unknown; version?: unknown }>;
 	};
-	const cargoLockPackage = (cargoLock.package ?? []).find((pkg) => pkg.name === 'audiobook-boss');
 	const gpuiLockPackage = (cargoLock.package ?? []).find((pkg) => pkg.name === 'abb-app');
 
 	const surfaces = new Map<string, unknown>([
 		['package.json', packageJson.version],
-		['src-tauri/tauri.conf.json', tauriConf.version],
-		['src-tauri/Cargo.toml', cargoToml.package?.version],
 		['crates/abb-app/Cargo.toml', gpuiCargoToml.package?.version],
-		['Cargo.lock (audiobook-boss)', cargoLockPackage?.version],
 		['Cargo.lock (abb-app)', gpuiLockPackage?.version],
 	]);
 

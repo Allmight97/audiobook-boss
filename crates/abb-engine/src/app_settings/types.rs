@@ -5,9 +5,7 @@ use abb_media_pipeline::audio::{
 };
 use abb_media_pipeline::output_artifact::OutputNamingConfig;
 
-#[derive(
-    Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum AcquisitionLane {
     #[default]
@@ -15,7 +13,7 @@ pub enum AcquisitionLane {
     Indexer,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub keep_awake_while_working: bool,
@@ -30,14 +28,14 @@ pub struct AppSettings {
     pub indexer_connection: IndexerConnection,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexerConnection {
     pub base_url: Option<String>,
     pub category_ids: Vec<u32>,
 }
 
-#[derive(Debug, Clone, Copy, serde::Serialize, PartialEq, Eq, specta::Type)]
+#[derive(Debug, Clone, Copy, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum SettingsUnit {
     KeepAwake,
@@ -82,16 +80,14 @@ impl SettingsUnit {
     }
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize, PartialEq, Eq, specta::Type)]
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsRecovery {
     pub reset: Vec<SettingsUnit>,
     pub set_aside_as: Option<String>,
 }
 
-#[derive(
-    Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum StartupBehavior {
     #[default]
@@ -99,7 +95,7 @@ pub enum StartupBehavior {
     PinnedDefaults,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PinnedDefaults {
     pub max_concurrent_jobs: ConcurrencyPreference,
@@ -107,7 +103,7 @@ pub struct PinnedDefaults {
     pub output_defaults: OutputDefaults,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct EncoderDefaults {
     pub format: AudiobookFormat,
@@ -116,23 +112,19 @@ pub struct EncoderDefaults {
     pub sample_rate: SampleRateConfig,
 }
 
-#[derive(
-    Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type,
-)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputDefaults {
     pub output_directory: Option<String>,
     pub output_naming: OutputNamingConfig,
 }
 
-#[derive(
-    Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(tag = "mode", content = "value", rename_all = "camelCase")]
 pub enum ConcurrencyPreference {
     #[default]
     Auto,
-    Fixed(#[specta(type = specta_typescript::Number)] usize),
+    Fixed(usize),
 }
 
 impl Default for AppSettings {

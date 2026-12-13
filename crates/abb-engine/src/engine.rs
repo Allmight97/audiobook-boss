@@ -346,17 +346,10 @@ impl Engine {
         self.inner.tasks.wait_until_idle().await;
     }
 
-    pub async fn cover(&self, request: &str) -> Result<Option<std::sync::Arc<[u8]>>> {
+    pub async fn cover(&self, address: &str) -> Result<Option<std::sync::Arc<[u8]>>> {
         self.inner
             .tasks
-            .until_closing(self.inner.session.cover(request))
-            .await
-    }
-
-    pub async fn cover_by_address(&self, address: &str) -> Result<Option<std::sync::Arc<[u8]>>> {
-        self.inner
-            .tasks
-            .until_closing(self.inner.session.cover_by_address(address))
+            .until_closing(self.inner.session.cover(address))
             .await
     }
 

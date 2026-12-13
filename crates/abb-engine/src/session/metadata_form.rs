@@ -6,7 +6,7 @@ use abb_media_pipeline::metadata::{
     MetadataIntentValidationField, PatchOp,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MetadataField {
     Title,
@@ -168,7 +168,7 @@ const _: () = {
     }
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FieldAction {
     #[default]
@@ -176,7 +176,7 @@ pub enum FieldAction {
     Blank,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FormMode {
     #[default]
@@ -184,7 +184,7 @@ pub enum FormMode {
     Multi,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FieldSnapshot {
     pub field: MetadataField,
@@ -194,7 +194,7 @@ pub struct FieldSnapshot {
     pub mixed: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SeriesPartWarning {
     Invalid { message: String },
@@ -202,18 +202,17 @@ pub enum SeriesPartWarning {
     MissingBookNumber,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SubseriesPartWarning {
     Invalid { message: String },
     MissingNumber,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MetadataFormSnapshot {
     pub mode: FormMode,
-    #[specta(type = specta_typescript::Number)]
     pub selection_count: usize,
     pub fields: Vec<FieldSnapshot>,
     pub series_part_warning: Option<SeriesPartWarning>,

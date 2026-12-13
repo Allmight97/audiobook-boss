@@ -36,11 +36,7 @@ fi
 repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set. Fix: run this step in GitHub Actions.}"
 version="$(bun scripts/version-files.ts --print)"
 tag="v${version}"
-product="$(jq -r '.productName' src-tauri/tauri.conf.json)"
-if [[ -z "$product" || "$product" == null ]]; then
-	printf '%s\n' 'src-tauri/tauri.conf.json has no productName.' >&2
-	exit 1
-fi
+product="$(bun scripts/app-bundle.ts product-name)"
 asset="$(printf '%s_%s_aarch64.dmg' "$(printf '%s' "$product" | tr ' ' '.')" "$version")"
 checksum="${asset}.sha256"
 head="$(git rev-parse HEAD)"

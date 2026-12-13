@@ -8,12 +8,11 @@ use std::path::{Path, PathBuf};
 
 const FILE_HASH_BUFFER_BYTES: usize = 64 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SupplementalProcessingAsset {
     pub path: PathBuf,
     pub file_name: String,
-    #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
     pub sha256: String,
 }

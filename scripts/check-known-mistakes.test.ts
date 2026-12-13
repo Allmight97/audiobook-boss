@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import {
 	cargoPinFindings,
 	changedSampleFindings,
@@ -21,33 +21,17 @@ function found(file: string, text: string): string[] {
 }
 
 describe('check-known-mistakes', () => {
-	it('rejects a cover image outside CoverImage', () => {
-		expect(found('src/ui/coverArt/CoverArtView.tsx', '\t<img src={url()} />')).toEqual([
-			expect.stringMatching(/^1: .*outside CoverImage/),
-		]);
-		expect(found('src/ui/foundation/CoverImage.tsx', '\t<img src={url()} />')).toEqual([]);
-	});
-
-	it('rejects host OS wording outside the platform helper', () => {
-		expect(found('src/ui/QuitReminder.tsx', "\tconst key = '⌘Q';")).toEqual([
-			expect.stringMatching(/^1: .*src\/lib\/platform/),
-		]);
-		expect(found('src/app/x.ts', "\tnavigator.userAgent.includes('Mac');")).toHaveLength(1);
-		expect(found('src/lib/platform/index.ts', "export const QUIT_SHORTCUT = '⌘Q';")).toEqual([]);
-		expect(found('src/ui/x.test.tsx', "\tvi.spyOn(navigator, 'userAgent', 'get');")).toEqual([]);
-	});
-
 	it('rejects a lint suppression without a reason', () => {
-		expect(found('src/x.ts', `// ${DISABLE}-next-line no-explicit-any`)).toHaveLength(1);
+		expect(found('scripts/x.ts', `// ${DISABLE}-next-line no-explicit-any`)).toHaveLength(1);
 		expect(
 			found('scripts/x.ts', `/* ${DISABLE} typescript/no-unsafe-type-assertion */`),
 		).toHaveLength(1);
-		expect(found('src/x.ts', `// ${DISABLE}-next-line no-explicit-any -- generated shape`)).toEqual(
-			[],
-		);
-		expect(found('src/x.ts', '/* oxlint-enable typescript/no-unsafe-type-assertion */')).toEqual(
-			[],
-		);
+		expect(
+			found('scripts/x.ts', `// ${DISABLE}-next-line no-explicit-any -- generated shape`),
+		).toEqual([]);
+		expect(
+			found('scripts/x.ts', '/* oxlint-enable typescript/no-unsafe-type-assertion */'),
+		).toEqual([]);
 	});
 
 	it('rejects a uvx call without the release wait', () => {
@@ -160,30 +144,11 @@ describe('check-known-mistakes', () => {
 		);
 	});
 
-	it('keeps product rules out of the fake engine', () => {
-		const fake = 'src/test/fixtures/fakeEngine.ts';
-		expect(
-			found(fake, "\t\tif (!answered && intent.kind === 'import') appendFiles(paths);"),
-		).toEqual([]);
-		expect(found(fake, "\t\tif (intent.kind === 'setField') rewrite(intent);")).toEqual([
-			expect.stringMatching(/^1: `intent\.kind` puts a product rule in the fake engine/),
-		]);
-		expect(found(fake, '\t\tswitch (intent.kind) {')).toHaveLength(1);
-		expect(found(fake, '\t\tselection.canGroup = selection.selectedIndices.length >= 2;')).toEqual([
-			expect.stringMatching(/^1: `\.canGroup =` puts a product rule in the fake engine/),
-		]);
-		expect(found(fake, '\t\ttitle.totals = {};')).toHaveLength(1);
-		expect(found(fake, '\t\tif (selection.canGroup === true) pass();')).toEqual([]);
-		expect(
-			found('src/test/fixtures/recordedInvoke.ts', "if (intent.kind === 'setField') x();"),
-		).toEqual([]);
-	});
-
 	it('rejects comments that narrate history', () => {
-		expect(found('src/app/x.ts', '// Advances as it did before the rewrite.')).toEqual([
+		expect(found('scripts/x.ts', '// Advances as it did before the rewrite.')).toEqual([
 			expect.stringMatching(/^1: `as it did` is a comment that narrates history/),
 		]);
-		expect(found('src-tauri/Cargo.toml', '# formerly pinned by hand')).toHaveLength(1);
+		expect(found('crates/abb-app/Cargo.toml', '# formerly pinned by hand')).toHaveLength(1);
 		expect(
 			found(
 				'crates/abb-engine/src/x.rs',
@@ -191,10 +156,10 @@ describe('check-known-mistakes', () => {
 			),
 		).toHaveLength(1);
 		expect(found('scripts/x.sh', '# d7c41f03:scripts/setup.sh:24 is the cause')).toHaveLength(1);
-		expect(found('src/app/x.ts', '// A reply that lands after disposal changes nothing.')).toEqual(
+		expect(found('scripts/x.ts', '// A reply that lands after disposal changes nothing.')).toEqual(
 			[],
 		);
-		expect(found('src/app/x.ts', 'const note = "as it did";')).toEqual([]);
+		expect(found('scripts/x.ts', 'const note = "as it did";')).toEqual([]);
 		expect(
 			found('crates/abb-engine/src/x.rs', '/// A read begun before the save can no longer land.'),
 		).toEqual([]);
@@ -210,8 +175,6 @@ describe('check-known-mistakes', () => {
 		expect(found(file, '    // Safety: ensure the path passes validation.')).toHaveLength(1);
 		expect(found(file, '    // SAFETY: the pointer is valid for the call.')).toEqual([]);
 		expect(found(file, '    /// Cleans up and never panics.')).toHaveLength(1);
-		expect(found(file, '    /// Seconds (None if unavailable)')).toHaveLength(1);
-		expect(found(file, '    /// Seconds.')).toEqual([]);
 		expect(found(file, '/// Names the rule (#299 Branch A).')).toHaveLength(1);
 		expect(found(file, '/// Names the rule (#299).')).toEqual([]);
 		expect(found(file, '#[expect(lint, reason = "joined by the test that starts it")]')).toEqual([
@@ -221,13 +184,7 @@ describe('check-known-mistakes', () => {
 	});
 
 	it('records every exact Cargo pin and rejects one the record does not name', () => {
-		expect(cargoPinFindings('crates/x/Cargo.toml', 'specta = "=2.0.0-rc.25"')).toEqual([]);
-		expect(
-			cargoPinFindings(
-				'crates/x/Cargo.toml',
-				'specta-typescript = "=0.0.12"\ntauri-specta = "=2.0.0-rc.25"',
-			),
-		).toEqual([]);
+		expect(cargoPinFindings('crates/x/Cargo.toml', 'gpui = "=0.3.0"')).toEqual([]);
 		expect(cargoPinFindings('crates/x/Cargo.toml', 'made-up = "=1.0.0"')).toEqual([
 			expect.objectContaining({
 				line: 1,
@@ -238,7 +195,7 @@ describe('check-known-mistakes', () => {
 		expect(cargoPinFindings('vendor/x/Cargo.toml', 'made-up = "=1.0.0"')).toEqual([]);
 		expect(
 			cargoPinFindings('Cargo.toml', 'serde = "1.0"').map((finding) => finding.message),
-		).toEqual(expect.arrayContaining([expect.stringContaining('`specta`')]));
+		).toEqual(expect.arrayContaining([expect.stringContaining('`gpui`')]));
 	});
 
 	it('records the Rust toolchain pin', () => {
@@ -250,12 +207,12 @@ describe('check-known-mistakes', () => {
 
 	it('requires a pin-table row for each exact package pin and override', () => {
 		const manifest = JSON.stringify({
-			dependencies: { 'solid-js': '2.0.0-rc.18' },
-			devDependencies: { typescript: 'npm:typescript@7.0.2', vitest: '^4.0.0' },
+			dependencies: { 'left-pad': '2.0.0-rc.18' },
+			devDependencies: { typescript: 'npm:typescript@7.0.2', oxlint: '^1.0.0' },
 			overrides: { undici: '^7.30.1' },
 		});
 		const reasons = {
-			'solid-js': 'a; unpin when b',
+			'left-pad': 'a; unpin when b',
 			typescript: 'a; unpin when b',
 			'undici (override)': 'a; unpin when b',
 		} as const;
@@ -266,7 +223,7 @@ describe('check-known-mistakes', () => {
 				'undici (override)': reasons['undici (override)'],
 			}),
 		).toEqual([
-			expect.objectContaining({ message: expect.stringContaining('`solid-js` is an exact pin') }),
+			expect.objectContaining({ message: expect.stringContaining('`left-pad` is an exact pin') }),
 		]);
 		expect(
 			packagePinFindings(manifest, {
@@ -278,19 +235,6 @@ describe('check-known-mistakes', () => {
 				message: expect.stringContaining('`unused-pin` is recorded in PACKAGE_EXACT_PIN_REASONS'),
 			}),
 		]);
-	});
-
-	it('rejects raw <select> and private .abb-* classes outside src/ui/foundation', () => {
-		expect(found('src/ui/encoderPanel/EncoderView.tsx', '<select id="x"></select>')).toHaveLength(
-			1,
-		);
-		expect(found('src/ui/foundation/Select.tsx', '<select id="x"></select>')).toEqual([]);
-		expect(
-			found('src/ui/remoteSource/remoteSourceAcquire.css', '#m .abb-dialog { width: 10px; }'),
-		).toHaveLength(1);
-		expect(found('src/ui/foundation/internal/dialogs.css', '.abb-dialog { width: 10px; }')).toEqual(
-			[],
-		);
 	});
 
 	it('keeps pure cores free of I/O and provider names', () => {
@@ -342,18 +286,6 @@ describe('check-known-mistakes', () => {
 		).toEqual([]);
 	});
 
-	it('rejects destructured Solid component props', () => {
-		const file = 'src/ui/probe/Probe.tsx';
-		expect(found(file, 'export function Probe({ name }: Props): JSX.Element {')).toEqual([
-			expect.stringMatching(/^1: .*destructures Solid component props/),
-		]);
-		expect(found(file, 'const Probe = ({ name }: Props) => <p>{name}</p>;')).toHaveLength(1);
-		expect(found(file, '\tconst { name, size } = props;')).toHaveLength(1);
-		expect(found(file, 'export function Probe(props: Props): JSX.Element {')).toEqual([]);
-		expect(found(file, '\tconst { name } = options;')).toEqual([]);
-		expect(found('src/lib/probe.ts', 'export function Probe({ name }: Props) {')).toEqual([]);
-	});
-
 	it('rejects GNU-only regex escapes in sed', () => {
 		expect(found('scripts/setup.sh', `\tsed -n '2,12p' "$0" | sed 's/^# \\?//'`)).toEqual([
 			expect.stringMatching(/^1: .*GNU-only/),
@@ -399,7 +331,9 @@ describe('check-known-mistakes', () => {
 		expect(
 			found('scripts/x.sh', 'v="$(tool --version 2>/dev/null)" # allow-silence: optional probe'),
 		).toHaveLength(1);
-		expect(found('scripts/dev-tauri-log.sh', 'if output="$("$@" 2>/dev/null)"; then')).toEqual([]);
+		expect(found('scripts/setup.sh', '\tif version="$("$@" --version 2>/dev/null)"; then')).toEqual(
+			[],
+		);
 		expect(found('scripts/x.sh', 'kill "$pid" 2>/dev/null || true')).toEqual([]);
 	});
 
@@ -426,9 +360,7 @@ describe('check-known-mistakes', () => {
 
 	it('records each shell allowance and permission-fake site, and rejects a missing anchor', () => {
 		const setup = readFileSync('scripts/setup.sh', 'utf8');
-		const devLog = readFileSync('scripts/dev-tauri-log.sh', 'utf8');
 		expect(shellAllowanceFindings('scripts/setup.sh', setup)).toEqual([]);
-		expect(shellAllowanceFindings('scripts/dev-tauri-log.sh', devLog)).toEqual([]);
 		expect(shellAllowanceFindings('scripts/setup.sh', 'echo\n').length).toBeGreaterThan(0);
 		expect(
 			permissionFakeFindings(
@@ -445,10 +377,12 @@ describe('check-known-mistakes', () => {
 		expect(found('crates/abb-engine/src/session/state.rs', '// ---- Titles ----')).toEqual([
 			expect.stringMatching(/^1: `---- Titles ----` is a comment that stands in/),
 		]);
-		expect(found('src-tauri/src/lib.rs', '// EXCEPTION: tiny helper inline test.')).toHaveLength(1);
-		expect(found('src-tauri/Cargo.toml', '# DO NOT REMOVE!!')).toHaveLength(1);
-		expect(found('src/app/x.ts', '/* ==== Layout ==== */')).toHaveLength(1);
-		expect(found('src/app/x.ts', "const rule = '---';\n// Titles")).toEqual([]);
+		expect(
+			found('crates/abb-app/src/lib.rs', '// EXCEPTION: tiny helper inline test.'),
+		).toHaveLength(1);
+		expect(found('crates/abb-app/Cargo.toml', '# DO NOT REMOVE!!')).toHaveLength(1);
+		expect(found('scripts/x.ts', '/* ==== Layout ==== */')).toHaveLength(1);
+		expect(found('scripts/x.ts', "const rule = '---';\n// Titles")).toEqual([]);
 		expect(found('docs/x.md', '<!-- ---- Section ---- -->')).toEqual([]);
 	});
 
@@ -457,9 +391,9 @@ describe('check-known-mistakes', () => {
 		expect(found('crates/abb-engine/src/session/state.rs', inline)).toEqual([
 			expect.stringMatching(/^3: `#\[test\]` is a rust test outside a test file/),
 		]);
-		expect(found('src-tauri/src/lib.rs', '    #[tokio::test]\n    async fn t() {}')).toHaveLength(
-			1,
-		);
+		expect(
+			found('crates/abb-app/src/lib.rs', '    #[tokio::test]\n    async fn t() {}'),
+		).toHaveLength(1);
 		expect(found('crates/abb-engine/src/x.rs', 'proptest! {\n    fn p() {}\n}')).toHaveLength(1);
 		expect(found('crates/abb-engine/src/session/state_tests.rs', inline)).toEqual([]);
 		expect(found('crates/abb-media-pipeline/src/processing/job_registry/tests.rs', inline)).toEqual(
@@ -591,38 +525,6 @@ describe('check-known-mistakes', () => {
 				'    assert!(name == "matroska");',
 			),
 		).toEqual([]);
-	});
-
-	it('lets only src/styles.css import the foundation stylesheet', () => {
-		expect(found('src/ui/x.tsx', "import './foundation/internal/foundation.css';")).toEqual([
-			expect.stringMatching(/^1: .*imports the foundation stylesheet outside `src\/styles\.css`/),
-		]);
-		expect(found('src/ui/x.css', '@import "./foundation/internal/foundation.css";')).toHaveLength(
-			1,
-		);
-		expect(found('src/styles.css', '@import "./ui/foundation/internal/foundation.css";')).toEqual(
-			[],
-		);
-		expect(found('src/ui/x.tsx', "import './fileImport.css';")).toEqual([]);
-	});
-
-	it('keeps CSS classes out of frontend tests', () => {
-		const file = 'src/ui/__tests__/x.test.tsx';
-		expect(found(file, "\tconst row = container.querySelector('.file-row');")).toEqual([
-			expect.stringMatching(/^1: `\.file-row` selects by CSS class/),
-		]);
-		expect(
-			found(file, '\tconst rows = document.querySelectorAll<HTMLElement>(\n\t\t"li.row",\n\t);'),
-		).toHaveLength(1);
-		expect(found(file, "\texpect(row).toHaveClass('is-active');")).toHaveLength(1);
-		expect(found(file, '\texpect(row.className).toContain("active");')).toHaveLength(1);
-		expect(found(file, "\texpect(row.getAttribute('class')).toBe('x');")).toHaveLength(1);
-		expect(found(file, "\texpect(row).toHaveAttribute('class', 'x');")).toHaveLength(1);
-		expect(found(file, "\texpect(row).toHaveAttribute('data-state', 'x');")).toEqual([]);
-		expect(found(file, '\tdocument.querySelectorAll(\'[data-testid="cover.png"]\');')).toEqual([]);
-		expect(found(file, '\tdocument.querySelectorAll(\'[src$=".png"]\');')).toEqual([]);
-		expect(found(file, "\tscreen.getByRole('button', { name: 'Save' });")).toEqual([]);
-		expect(found('src/ui/x.tsx', "\tel.querySelector('.file-row');")).toEqual([]);
 	});
 
 	it('leaves vendored code alone', () => {

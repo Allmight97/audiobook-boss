@@ -12,7 +12,7 @@ if [[ "${1:-}" == --prefetch ]]; then
 	exit 0
 fi
 
-"${lizard[@]}" crates/*/src src-tauri/src \
+"${lizard[@]}" crates/*/src \
 	--CCN 20 --length 100000 --warnings_only \
 	--whitelist scripts/rust-complexity-allowlist.txt \
 	--exclude "*_tests.rs" --exclude "*/tests.rs" --exclude "*/test_cases/*"

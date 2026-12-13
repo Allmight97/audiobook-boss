@@ -14,9 +14,9 @@
   LFE); `resampler_options` normalizes coefficients to avoid overflow.
   Silence padding requires an explicit policy or verified missing plane with
   regression coverage.
-- `scripts/dev-log-analysis.ts` treats WARN as actionable, so `CLIP_WARN_PEAK`
-  (`buffer.rs`) controls log level: peaks up to +1 dBFS are routine after
-  lossy decode/resample near 0 dBFS.
+- A WARN in `abb.log` reads as actionable, so `CLIP_WARN_PEAK` (`buffer.rs`)
+  sets the clipping log level: peaks up to +1 dBFS are routine after lossy
+  decode/resample near 0 dBFS.
 - Sample-buffer, resampler, or encoder-boundary changes add channel/tail/frame
   regression coverage; Native AAC changes add real-media probes separating
   structural correctness from subjective quality.

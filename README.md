@@ -21,11 +21,11 @@ Convert, tag, and organize your audiobook library with metadata that works every
 # Installs everything except rustup and Homebrew.
 bash scripts/setup.sh
 
-# Starts Tauri with bundled FFmpeg and reusable logs.
-bun run app:dev:log
+# Runs a debug build of the GPUI app with bundled FFmpeg, under this checkout's dev identity.
+bun run app:dev
 ```
 
-Requires: macOS (Apple Silicon) or x86_64 Ubuntu 22.04 or newer (WebKitGTK 4.1), and Rust (rustup). macOS also needs Homebrew. Setup installs the Bun version `bun.lock` names. App, test, and release builds use **bundled FFmpeg** — Homebrew `ffmpeg` is not required to run the app. Install it only for the real-media test lane (fixture/readback).
+Requires: macOS (Apple Silicon) or x86_64 Ubuntu 22.04 or newer (X11 or Wayland with Vulkan), and Rust (rustup). macOS also needs Homebrew. Setup installs the Bun version `bun.lock` names. App, test, and release builds use **bundled FFmpeg** — Homebrew `ffmpeg` is not required to run the app. Install it only for the real-media test lane (fixture/readback).
 
 **AAC runtime contract**: output encoder and input decoder are separate. Auto
 selects Native NMR; Apple AAC and bundled FAAC are explicit choices.
@@ -58,9 +58,10 @@ provenance ship with the app; their source and build configuration live in
 including the selected codec source and build scripts. To rebuild with a
 modified FAAC or FAAD library, extract the matching
 release source archive, edit `vendor/faac-sys/upstream/`, run
-`bun install --frozen-lockfile`, then `bun run app:build:dmg` on an Apple Silicon
-Mac with the prerequisites above. The build compiles and links that local codec
-source; no proprietary relinking tool is required.
+`bash scripts/setup.sh`, then `bun run app:build:dmg` on an Apple Silicon Mac
+with the prerequisites above. The app and DMG land in `target/release/bundle/`.
+The build compiles and links that local codec source; no proprietary relinking
+tool is required.
 
 [Download latest release →](https://github.com/Allmight97/audiobook-boss/releases)
 
@@ -103,16 +104,17 @@ bun run app:install-local:existing   # install an already-built bundle (--skip-b
 On a supported Apple Silicon Mac, `bundled-ffmpeg` always uses the portable
 Apple Silicon baseline (`ffmpeg-sys-next/build-portable`). `bun run app:build`
 builds the repo-local app; `bun run app:build:dmg` and `bun run app:build:all`
-package a DMG that may run on an unknown recipient Mac.
+package a DMG that may run on an unknown recipient Mac. `bun run app:build:test`
+packages a debug app under this checkout's dev identity.
 
 ## Script Guide
 
 `package.json` holds the shortcuts.
 
-- Run the app: `bun run app:dev:log` (bundled FFmpeg).
+- Run the app: `bun run app:dev` (bundled FFmpeg).
 - Read the app log: `~/Library/Logs/com.audiobook-boss/abb.log` on macOS,
-  `~/.local/share/com.audiobook-boss/logs/abb.log` on Linux. A dev build
-  (`bun run app:dev:log`) writes the same file name under its own
+  `~/.local/share/com.audiobook-boss/logs/abb.log` on Linux. A debug build
+  (`bun run app:dev`) writes the same file name under its own
   `com.audiobook-boss.dev.<checkout id>` folder. A launch adds to it. When it is
   over 5 MB at launch, it becomes `abb.previous.log` and a new one starts.
 - Run the checks: `bash scripts/verify.sh`; `bash scripts/verify.sh --help` lists the lanes.

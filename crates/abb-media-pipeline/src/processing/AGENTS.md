@@ -1,8 +1,7 @@
 # Processing
 
-- `scripts/dev-log-analysis.ts` parses `OperationKind::log_label` (keep labels
-  stable); `run_job.rs` logs `OperationKind::ProcessingBatch` while
-  `work_runtime` owns operation kinds.
+- `run_job.rs` logs `OperationKind::ProcessingBatch` while `work_runtime`
+  owns operation kinds.
 - Post-publication tag-write or companion PDF failures never flip a published
   title's export outcome (`title_output.rs`; PDF sets `supplemental_warning`).
 - `run_job.rs` runs output-path checks and companion commits on

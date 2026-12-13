@@ -9,7 +9,7 @@ use abb_media_pipeline::audio::{
 use abb_media_pipeline::metadata::ChapterPlan;
 use abb_media_pipeline::processing::AudioHandling;
 
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TitlePlan {
     Pending,
@@ -23,13 +23,10 @@ pub enum TitlePlan {
     ChoiceRequired,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SizeEstimate {
-    Bytes {
-        #[specta(type = specta_typescript::Number)]
-        bytes: u64,
-    },
+    Bytes { bytes: u64 },
     VariesWithAudio,
 }
 

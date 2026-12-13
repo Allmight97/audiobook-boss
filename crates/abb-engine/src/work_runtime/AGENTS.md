@@ -19,5 +19,3 @@
   run survives.
 - Only `terminalize` transitions an operation to terminal status, never a
   progress event (cleanup ends after the last progress event).
-- `title_cancel_requested` is not a `work_operation` record because
-  `scripts/dev-log-analysis.ts` validates `work_operation` as lifecycle truth.

@@ -1,1 +1,0 @@
-export { WorkCenterView } from './WorkCenterView';

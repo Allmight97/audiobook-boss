@@ -13,7 +13,7 @@ pub const PROGRESS_COMPLETE: f32 = 100.0;
 
 const PROGRESS_CONVERTING_SPAN: f32 = PROGRESS_CONVERTING_MAX - PROGRESS_CONVERTING_START;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EventStage {
     Analyzing,

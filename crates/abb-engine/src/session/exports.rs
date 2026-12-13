@@ -9,12 +9,11 @@ use abb_media_pipeline::metadata::MetadataIntentPatch;
 use abb_media_pipeline::output_artifact::OutputNamingConfig;
 use abb_media_pipeline::processing::TitleOutput;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RestartOffer {
     pub title_id: String,
     pub operation_id: OperationId,
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
     pub from: String,
     pub to: String,
@@ -29,16 +28,12 @@ pub(crate) struct ExportLink {
     acknowledged: MetadataIntentPatch,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputEdits {
-    #[specta(type = specta_typescript::Number)]
     pub updated: usize,
-    #[specta(type = specta_typescript::Number)]
     pub elsewhere: usize,
-    #[specta(type = specta_typescript::Number)]
     pub restart_offered: usize,
-    #[specta(type = specta_typescript::Number)]
     pub failed: usize,
 }
 

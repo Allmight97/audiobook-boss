@@ -21,18 +21,18 @@ if [[ -z "${bundle_path}" || -z "${bundle_id}" ]]; then
 		fail "app:build:test failed (see gui-smoke-build.log)"
 	parsed="$(bun -e '
 const text = require("node:fs").readFileSync(process.argv[1], "utf8");
-const line = text.split("\n").find((row) => row.startsWith("test_bundle "));
+const line = text.split("\n").find((row) => row.startsWith("app_bundle "));
 if (!line) process.exit(1);
-const match = line.match(/^test_bundle path=(".*") bundle_id=(\S+)$/);
+const match = line.match(/^app_bundle path=(".*") bundle_id=(\S+)$/);
 if (!match) process.exit(1);
 console.log(JSON.parse(match[1]));
 console.log(match[2]);
-' "${build_out}")" || fail "could not parse test_bundle output (see gui-smoke-build.log)"
+' "${build_out}")" || fail "could not parse app_bundle output (see gui-smoke-build.log)"
 	bundle_path="$(printf '%s\n' "${parsed}" | sed -n '1p')"
 	bundle_id="$(printf '%s\n' "${parsed}" | sed -n '2p')"
 fi
 
-app_bin="${bundle_path}/Contents/MacOS/audiobook-boss"
+app_bin="${bundle_path}/Contents/MacOS/abb-app"
 [[ -x "${app_bin}" ]] || fail "test bundle binary not executable: ${app_bin}"
 case "${bundle_id}" in
 	com.audiobook-boss.dev.*) ;;
@@ -74,7 +74,7 @@ fi
 rm -f "${settings_file}"
 
 app_log="${EVIDENCE}/gui-smoke-app.log"
-RUST_LOG="audiobook_boss=info,abb_engine=info,abb_media_pipeline=info,tauri=warn,wry=warn" \
+RUST_LOG="abb_app=info,abb_engine=info,abb_media_pipeline=info" \
 	"${app_bin}" >"${app_log}" 2>&1 &
 app_pid="$!"
 
@@ -124,7 +124,7 @@ if (btn?.element_token) console.log(btn.element_token);
 	[[ -n "${find_metadata_token}" ]] && break
 done
 [[ -n "${find_metadata_token}" ]] ||
-	fail "WKWebView accessibility tree did not expose Find Metadata button (see gui-smoke-launch.json)"
+	fail "the app accessibility tree did not expose Find Metadata button (see gui-smoke-launch.json)"
 
 bun -e '
 const fs = require("node:fs");

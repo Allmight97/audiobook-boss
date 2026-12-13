@@ -2,10 +2,6 @@ use super::*;
 
 const AWKWARD: &str = "/books/a b/100% (final) ä#1?x=y&z.m4b";
 
-pub(in crate::session) fn host_request(address: &str) -> String {
-    format!("/{}", utf8_percent_encode(address, COMPONENT))
-}
-
 #[test]
 fn every_offered_cover_path_parses_back_to_its_request() {
     let url = "https://covers.test/a b/c.jpg?x=1&y=ä";
@@ -31,12 +27,7 @@ fn every_offered_cover_path_parses_back_to_its_request() {
         ),
     ] {
         assert_eq!(
-            CoverRequest::parse(&host_request(&address)).expect("parses"),
-            request,
-            "{address}"
-        );
-        assert_eq!(
-            CoverRequest::parse_address(&address).expect("parses raw address"),
+            CoverRequest::parse(&address).expect("parses"),
             request,
             "{address}"
         );

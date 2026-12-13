@@ -13,7 +13,7 @@ usage() {
 	cat <<'USAGE'
 Usage: bash scripts/verify.sh [lane ...] | --changed <base> | --describe
 
-Lanes: frontend, core, engine, media, host, apple, tooling, supply-chain
+Lanes: core, engine, media, host, apple, tooling, supply-chain
 No argument runs every lane this OS supports (apple is skipped on Linux).
 supply-chain runs when named or selected by changed dependency/policy files.
 --changed runs only affected lanes without a current passing input receipt.
@@ -33,11 +33,10 @@ join_words() {
 }
 
 lane_table=(
-	"frontend frontend linux bun,node"
 	"core core linux,darwin bun,$(join_words "${rust_tools[@]}"),lizard"
 	"engine rust linux,darwin bun,$(join_words "${native_tools[@]}")"
 	"media rust linux,darwin bun,$(join_words "${native_tools[@]}")"
-	"host rust linux,darwin bun,node,$(join_words "${native_tools[@]}")"
+	"host rust linux,darwin bun,$(join_words "${native_tools[@]}")"
 	"apple rust darwin bun,$(join_words "${native_tools[@]}")"
 	"tooling tooling linux bun,node,zizmor,actionlint,shellcheck"
 	"supply-chain supply-chain linux bun,$(join_words "${rust_tools[@]}"),cargo-deny"
@@ -70,11 +69,11 @@ is_known_lane() {
 
 setup_bin="${repo_root}/scripts/setup.sh"
 
-require_frontend() {
-	if bash "${setup_bin}" --check frontend; then
+require_tooling() {
+	if bash "${setup_bin}" --check tooling; then
 		return 0
 	fi
-	printf 'Install with: bash scripts/setup.sh frontend\n' >&2
+	printf 'Install with: bash scripts/setup.sh tooling\n' >&2
 	return 1
 }
 
@@ -137,16 +136,6 @@ check_rust_fmt() {
 	touch "${marker}"
 }
 
-lane_frontend() {
-	require_frontend
-	bun run fmt:check
-	bun run lint:check
-	bun run typecheck
-	bun run knip
-	bun run test -- --project frontend
-	bun run test -- --project tooling src
-}
-
 lane_core() {
 	require_core
 	check_rust_fmt
@@ -181,9 +170,6 @@ lane_media() {
 lane_host() {
 	require_rust
 	check_rust_fmt
-	cargo test --locked -p audiobook-boss --features binding-export
-	bash scripts/check-generated-bindings.sh
-	cargo clippy --locked -p audiobook-boss --features binding-export --all-targets -- -D warnings
 	cargo test --locked -p abb-app
 	cargo clippy --locked -p abb-app --all-targets -- -D warnings
 }
@@ -200,13 +186,17 @@ lane_apple() {
 
 lane_tooling() {
 	local tool
-	for tool in actionlint shellcheck uvx bun; do
+	require_tooling
+	for tool in actionlint shellcheck uvx; do
 		if ! command -v "${tool}" >/dev/null 2>&1; then
-			printf 'MISSING %s\nInstall with: bash scripts/setup.sh frontend\n' "${tool}" >&2
+			printf 'MISSING %s\nInstall with: bash scripts/setup.sh tooling\n' "${tool}" >&2
 			return 1
 		fi
 	done
-	bun run test -- --project tooling scripts
+	bun run fmt:check
+	bun run lint:check
+	bun run typecheck
+	bun test scripts
 	bash scripts/check-workflows.sh
 	bun scripts/check-guidance.ts
 	local file_size_base="${ABB_FILE_SIZE_BASE:-}"

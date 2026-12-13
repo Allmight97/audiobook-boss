@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 
 import { VERSION_SURFACES } from './bump-version';
 import { latestStableTag, versionReleaseFindings, type VersionSurface } from './version-files';
@@ -71,7 +71,7 @@ describe('version release check', () => {
 
 	it('mismatched version files fail', () => {
 		const surfaces = versions('1.20.0');
-		const cargo = surfaces.find((surface) => surface.file === 'src-tauri/Cargo.toml');
+		const cargo = surfaces.find((surface) => surface.file === 'crates/abb-app/Cargo.toml');
 		expect(cargo).toBeDefined();
 		if (cargo) cargo.version = '1.19.2';
 		const findings = versionReleaseFindings({
@@ -81,7 +81,7 @@ describe('version release check', () => {
 		});
 		expect(findings).toHaveLength(1);
 		expect(findings[0]?.message).toContain('Version files disagree');
-		expect(findings[0]?.message).toContain('src-tauri/Cargo.toml is 1.19.2');
+		expect(findings[0]?.message).toContain('crates/abb-app/Cargo.toml is 1.19.2');
 		expect(findings[0]?.message).toContain('bun scripts/bump-version.ts');
 		expect(findings[0]?.message).toContain('Fix:');
 	});

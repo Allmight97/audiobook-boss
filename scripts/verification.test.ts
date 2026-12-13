@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { parse } from 'yaml';
 import { PINNED_RUNNERS } from './check-pr-workflow-policy';
 import {
@@ -33,9 +33,8 @@ const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const described = parseLaneTable(
 	execFileSync('bash', ['scripts/verify.sh', '--describe'], { cwd: repoRoot, encoding: 'utf8' }),
 );
-const lanes = ['frontend', 'core', 'engine', 'tooling'];
+const lanes = ['core', 'engine', 'tooling'];
 const map = {
-	frontend: ['src/**'],
 	shared: ['Cargo.toml'],
 	core: ['crates/*/src/**'],
 	engine: ['crates/**'],
@@ -72,10 +71,13 @@ describe('plan --explain', () => {
 	const yaml = readFileSync(path.resolve(import.meta.dirname, 'lane-paths.yml'), 'utf8');
 	const laneNames = described.map((lane) => lane.name);
 
-	it('names the lane and pattern for a frontend path, an engine path, and a no-lane file', () => {
+	it('names the lane and pattern for a script, an engine path, and a no-lane file', () => {
 		expect(
-			formatExplanation('src/app/entry.tsx', explainPath(yaml, laneNames, 'src/app/entry.tsx')),
-		).toBe('src/app/entry.tsx\n  frontend  src/**\n  tooling  src/**');
+			formatExplanation(
+				'scripts/build-app.ts',
+				explainPath(yaml, laneNames, 'scripts/build-app.ts'),
+			),
+		).toBe('scripts/build-app.ts\n  tooling  scripts/**/*.ts');
 		expect(
 			explainPath(yaml, laneNames, 'crates/abb-engine/src/lib.rs').map((choice) => choice.lane),
 		).toEqual(['core', 'engine', 'media', 'host', 'tooling']);
@@ -192,22 +194,21 @@ describe('requiredLanes', () => {
 describe('platform job planning', () => {
 	it('does not provision an empty Linux Rust job for core-only work', () => {
 		expect(planJobs(['core'], described)).toEqual({
-			frontend: false,
 			core: true,
 			tooling: false,
 			supplyChain: false,
-			rust: [{ os: 'macos-26', lanes: ['core'], native: false, frontend: false }],
+			rust: [{ os: 'macos-26', lanes: ['core'], native: false }],
 		});
 	});
 	it('adds Apple proof only when a native engine path is exercised', () => {
 		expect(planJobs(['engine', 'media'], described).rust).toEqual([
-			{ os: 'ubuntu-24.04', lanes: ['engine', 'media'], native: true, frontend: false },
-			{ os: 'macos-26', lanes: ['engine', 'media', 'apple'], native: true, frontend: false },
+			{ os: 'ubuntu-24.04', lanes: ['engine', 'media'], native: true },
+			{ os: 'macos-26', lanes: ['engine', 'media', 'apple'], native: true },
 		]);
 	});
 	it('plans Rust jobs only on the runner labels the workflow policy pins', () => {
 		const pinned = Object.values(PINNED_RUNNERS);
-		const all = ['frontend', 'core', 'engine', 'media', 'host', 'apple', 'tooling'];
+		const all = ['core', 'engine', 'media', 'host', 'apple', 'tooling'];
 		for (const job of planJobs(all, described).rust) expect(pinned).toContain(job.os);
 	});
 });
@@ -240,15 +241,15 @@ describe('validation boundaries', () => {
 		expect(() => laneMap('no-lane:\n - LICENSE\n', lanes)).toThrow(/reason/);
 	});
 	it('rejects a selected job that was skipped even when every other job passed', () => {
-		const jobs = planJobs(['frontend'], described);
+		const jobs = planJobs(['tooling'], described);
 		const results = Object.fromEntries(
-			['changes', 'frontend', 'core', 'rust', 'tooling', 'supply-chain'].map((job) => [
+			['changes', 'core', 'rust', 'tooling', 'supply-chain'].map((job) => [
 				job,
 				{ result: job === 'changes' ? 'success' : 'skipped' },
 			]),
 		);
-		expect(gateFailures(jobs, results)).toEqual(['frontend: expected success, received skipped']);
-		results.frontend.result = 'success';
+		expect(gateFailures(jobs, results)).toEqual(['tooling: expected success, received skipped']);
+		results.tooling.result = 'success';
 		expect(gateFailures(jobs, results)).toEqual([]);
 	});
 	it('invalidates proof for content changes with unchanged timestamps, deletions, and environment changes', () => {
@@ -288,7 +289,7 @@ describe('verification execution and harness handoff', () => {
 		const root = mkdtempSync(path.join(os.tmpdir(), 'abb-verify-run-'));
 		const sourceRoot = path.resolve(import.meta.dirname, '..');
 		try {
-			for (const directory of ['scripts', 'src', 'bin']) mkdirSync(path.join(root, directory));
+			for (const directory of ['scripts', 'input', 'bin']) mkdirSync(path.join(root, directory));
 			for (const file of ['verify.sh', 'verification.ts'])
 				copyFileSync(path.join(sourceRoot, 'scripts', file), path.join(root, 'scripts', file));
 			writeFileSync(path.join(root, '.gitignore'), '.logs/\nnode_modules\nbin/\n');
@@ -300,8 +301,13 @@ if [[ "$1" == --print-env ]]; then printf 'export ABB_FFMPEG=/setup/ffmpeg\\nexp
 `,
 				{ mode: 0o755 },
 			);
-			writeFileSync(path.join(root, 'scripts/lane-paths.yml'), 'frontend:\n - "**"\n');
-			writeFileSync(path.join(root, 'src/input.ts'), 'before');
+			writeFileSync(path.join(root, 'scripts/lane-paths.yml'), 'tooling:\n - "**"\n');
+			writeFileSync(path.join(root, 'scripts/check-workflows.sh'), 'echo "zizmor stub"\n');
+			for (const tool of ['actionlint', 'shellcheck', 'uvx'])
+				writeFileSync(path.join(root, 'bin', tool), '#!/bin/bash\necho "stub 1.0"\n', {
+					mode: 0o755,
+				});
+			writeFileSync(path.join(root, 'input/input.ts'), 'before');
 			const realBun = execFileSync('which', ['bun'], { encoding: 'utf8' }).trim();
 			writeFileSync(
 				path.join(root, 'bin/bun'),
@@ -330,7 +336,7 @@ if [[ "$*" == 'run lint:check' ]]; then exit "\${VERIFY_TEST_EXIT:-0}"; fi
 			);
 			const env = { ...process.env, REAL_BUN: realBun, PATH: `${root}/bin:${process.env.PATH}` };
 			const run = (code: string) =>
-				spawnSync('bash', ['scripts/verify.sh', 'frontend'], {
+				spawnSync('bash', ['scripts/verify.sh', 'tooling'], {
 					cwd: root,
 					env: { ...env, VERIFY_TEST_EXIT: code },
 					encoding: 'utf8',
@@ -339,7 +345,7 @@ if [[ "$*" == 'run lint:check' ]]; then exit "\${VERIFY_TEST_EXIT:-0}"; fi
 			const receiptFile = path.join(
 				root,
 				'.logs/verification/receipts',
-				`${process.platform}-${process.arch}-frontend.json`,
+				`${process.platform}-${process.arch}-tooling.json`,
 			);
 			const failure = JSON.parse(readFileSync(receiptFile, 'utf8'));
 			expect(failure.status).toBe('fail');
@@ -359,8 +365,8 @@ if [[ "$*" == 'run lint:check' ]]; then exit "\${VERIFY_TEST_EXIT:-0}"; fi
 			expect(needed().stdout.trim()).toBe('');
 			expect(needed(`${env.PATH}:/another-harness/bin`).stdout.trim()).toBe('');
 			expect(JSON.parse(readFileSync(receiptFile, 'utf8')).status).toBe('pass');
-			writeFileSync(path.join(root, 'src/input.ts'), 'after');
-			expect(needed().stdout.trim()).toBe('frontend');
+			writeFileSync(path.join(root, 'input/input.ts'), 'after');
+			expect(needed().stdout.trim()).toBe('tooling');
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

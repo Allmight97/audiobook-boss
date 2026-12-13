@@ -7,7 +7,7 @@ use abb_media_pipeline::audio::{
     FaacProfile, OutputAudio, SampleRateConfig, TitleAudioRequest, FORMATS,
 };
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FaacRateControl {
     #[default]
@@ -15,7 +15,7 @@ pub enum FaacRateControl {
     Vbr,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "field", content = "value", rename_all = "camelCase")]
 pub enum AudioEdit {
     Format(AudiobookFormat),
@@ -55,7 +55,7 @@ struct RateOffer {
     by_this_encoder: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioChoice {
     pub format: AudiobookFormat,
@@ -93,21 +93,21 @@ impl Default for AudioChoice {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EncoderOption {
     pub encoder: EncoderType,
     pub available: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormatOption {
     pub format: AudiobookFormat,
     pub codec_family: CodecFamily,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioChoiceFacts {
     pub format_options: Vec<FormatOption>,

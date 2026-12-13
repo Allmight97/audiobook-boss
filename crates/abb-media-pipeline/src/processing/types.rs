@@ -53,7 +53,7 @@ impl ProcessPayload {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessingPreflightPlan {
     pub preview: bool,
@@ -64,10 +64,9 @@ pub struct ProcessingPreflightPlan {
     pub audio_plans: Vec<audio::TitleAudioPlan>,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessResultEntry {
-    #[specta(type = specta_typescript::Number)]
     pub input_index: usize,
     pub status: ProcessResultStatus,
     pub message: String,
@@ -78,7 +77,7 @@ pub struct ProcessResultEntry {
     pub warnings: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessCommandResult {
     pub summary: OperationResultSummary,
@@ -99,9 +98,7 @@ impl ProcessCommandResult {
     }
 }
 
-#[derive(
-    Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OperationKind {
     #[default]
@@ -118,22 +115,17 @@ impl OperationKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OperationResultSummary {
-    #[specta(type = specta_typescript::Number)]
     pub total: usize,
-    #[specta(type = specta_typescript::Number)]
     pub succeeded: usize,
-    #[specta(type = specta_typescript::Number)]
     pub skipped: usize,
-    #[specta(type = specta_typescript::Number)]
     pub cancelled: usize,
-    #[specta(type = specta_typescript::Number)]
     pub failed: usize,
 }
 
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum ProcessResultStatus {
     Success,
@@ -142,7 +134,7 @@ pub enum ProcessResultStatus {
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RunTerminalClass {
     Empty,

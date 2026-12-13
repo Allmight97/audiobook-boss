@@ -11,7 +11,7 @@ use crate::metadata::{
 use crate::output_artifact::{lock_output_file, FileIdentity, OutputNamingConfig};
 use crate::processing::plan::{output_path_for, NamingInputs};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum OutputUpdateStatus {
     Waiting,
@@ -20,10 +20,9 @@ pub enum OutputUpdateStatus {
     NotApplied,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputUpdate {
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
     pub status: OutputUpdateStatus,
 }

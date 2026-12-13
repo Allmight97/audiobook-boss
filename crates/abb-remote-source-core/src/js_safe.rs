@@ -1,7 +1,6 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use specta::{datatype::DataType, Type, Types};
 
 const MAX_JS_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
@@ -56,12 +55,6 @@ impl fmt::Display for JsSafeU64 {
     }
 }
 
-impl Type for JsSafeU64 {
-    fn definition(types: &mut Types) -> DataType {
-        specta_typescript::Number::<u64>::definition(types)
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(into = "i64", try_from = "i64")]
 pub struct JsSafeI64(i64);
@@ -93,12 +86,6 @@ impl From<JsSafeI64> for i64 {
 impl fmt::Display for JsSafeI64 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
-    }
-}
-
-impl Type for JsSafeI64 {
-    fn definition(types: &mut Types) -> DataType {
-        specta_typescript::Number::<i64>::definition(types)
     }
 }
 

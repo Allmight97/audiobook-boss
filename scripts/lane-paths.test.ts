@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { parseDocument } from 'yaml';
 
 import { laneMatcher, laneMap, requiredLanes, unmappedPaths } from './verification';
@@ -29,7 +29,7 @@ function noLaneEntriesWithoutReason(mapYaml: string): string[] {
 		.map(([pattern]) => pattern);
 }
 
-const lanes = ['frontend', 'core', 'engine', 'media', 'apple', 'host', 'tooling', 'supply-chain'];
+const lanes = ['core', 'engine', 'media', 'apple', 'host', 'tooling', 'supply-chain'];
 
 describe('scripts/lane-paths.yml', () => {
 	const mapYaml = readFileSync(mapPath, 'utf8');
@@ -58,8 +58,7 @@ describe('scripts/lane-paths.yml', () => {
 		const tooling = lanesFor(mapYaml, 'tooling');
 		for (const file of [
 			'crates/abb-engine/src/lib.rs',
-			'src/ui/App.tsx',
-			'src-tauri/src/main.rs',
+			'crates/abb-app/src/main.rs',
 			'scripts/ci-timing.ts',
 		]) {
 			expect(tooling(file), file).toBe(true);
@@ -79,16 +78,9 @@ describe('scripts/lane-paths.yml', () => {
 		}
 	});
 
-	it('does not trigger host or engine for frontend-only package.json edits', () => {
-		const bindingsCheck = readFileSync(
-			path.join(repoRoot, 'scripts/check-generated-bindings.sh'),
-			'utf8',
-		);
-		expect(bindingsCheck).toContain('cargo run --locked');
-		expect(bindingsCheck).not.toMatch(/^\s*bun run bindings:generate/m);
+	it('does not trigger host or engine for package.json edits', () => {
 		expect(selected('package.json')).not.toContain('host');
 		expect(selected('package.json')).not.toContain('engine');
-		expect(selected('package.json')).toContain('frontend');
 		expect(selected('package.json')).toContain('tooling');
 	});
 

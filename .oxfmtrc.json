@@ -4,7 +4,6 @@
 	"tabWidth": 2,
 	"printWidth": 100,
 	"singleQuote": true,
-	"jsxSingleQuote": false,
 	"quoteProps": "as-needed",
 	"trailingComma": "all",
 	"semi": true,
@@ -12,10 +11,7 @@
 	"bracketSameLine": false,
 	"bracketSpacing": true,
 	"ignorePatterns": [
-		"src/lib/generated/**",
-		"src-tauri/**",
 		"target/**",
-		"dist/**",
 		"coverage/**",
 		"site/**",
 		"vendor/**",
@@ -26,13 +22,5 @@
 		"**/*.toml"
 	],
 	"endOfLine": "lf",
-	"sortPackageJson": false,
-	"overrides": [
-		{
-			"files": ["**/*.css"],
-			"options": {
-				"singleQuote": false
-			}
-		}
-	]
+	"sortPackageJson": false
 }

@@ -4,7 +4,9 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
+
+import { PRODUCT_NAME } from './app-bundle';
 
 const repo = path.resolve(import.meta.dirname, '..');
 const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
@@ -14,9 +16,7 @@ const version = execFileSync('bun', [path.join(repo, 'scripts', 'version-files.t
 	encoding: 'utf8',
 }).trim();
 const tag = `v${version}`;
-const product = JSON.parse(readFileSync(path.join(repo, 'src-tauri/tauri.conf.json'), 'utf8'))
-	.productName as string;
-const asset = `${product.replaceAll(' ', '.')}_${version}_aarch64.dmg`;
+const asset = `${PRODUCT_NAME.replaceAll(' ', '.')}_${version}_aarch64.dmg`;
 const checksum = `${asset}.sha256`;
 
 interface Release {

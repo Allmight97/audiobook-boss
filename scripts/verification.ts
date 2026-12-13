@@ -25,10 +25,8 @@ interface RustJob {
 	os: string;
 	lanes: string[];
 	native: boolean;
-	frontend: boolean;
 }
 interface Jobs {
-	frontend: boolean;
 	core: boolean;
 	tooling: boolean;
 	supplyChain: boolean;
@@ -120,14 +118,12 @@ export function planJobs(lanes: string[], table: LaneInfo[]): Jobs {
 		(lane) => laneInfo(table, lane).platforms.includes('darwin') && !darwinOnly.includes(lane),
 	);
 	if (nativeLanes.length > 0 || appleLanes.length > 0) macLanes.push(...darwinOnly);
-	const needsFrontend = nativeLanes.some((lane) => laneInfo(table, lane).tools.includes('node'));
 	const rust: RustJob[] = [];
 	if (nativeLanes.length > 0) {
 		rust.push({
 			os: 'ubuntu-24.04',
 			lanes: nativeLanes,
 			native: true,
-			frontend: needsFrontend,
 		});
 	}
 	if (macLanes.length > 0) {
@@ -135,11 +131,9 @@ export function planJobs(lanes: string[], table: LaneInfo[]): Jobs {
 			os: 'macos-26',
 			lanes: macLanes,
 			native: nativeLanes.length > 0 || appleLanes.length > 0,
-			frontend: needsFrontend,
 		});
 	}
 	return {
-		frontend: lanes.includes('frontend'),
 		core: lanes.includes('core'),
 		tooling: lanes.includes('tooling'),
 		supplyChain: lanes.includes('supply-chain'),
@@ -162,7 +156,6 @@ export function receiptMatches(receipt: unknown, fingerprint: string): boolean {
 export function gateFailures(jobs: Jobs, results: Record<string, { result?: string }>): string[] {
 	const expected = {
 		changes: true,
-		frontend: jobs.frontend,
 		core: jobs.core,
 		rust: jobs.rust.length > 0,
 		tooling: jobs.tooling,
@@ -509,7 +502,6 @@ function emitPlan(root: string, { map, lanes, table }: Config, base?: string): v
 				: lanes;
 	const jobs = planJobs(selected, table);
 	const output = {
-		frontend: String(jobs.frontend),
 		core: String(jobs.core),
 		tooling: String(jobs.tooling),
 		supply_chain: String(jobs.supplyChain),

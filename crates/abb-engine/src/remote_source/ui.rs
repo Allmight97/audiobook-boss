@@ -12,7 +12,7 @@ use crate::{AppError, AppErrorEnvelope, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Deserialize, specta::Type)]
+#[derive(Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum RemoteUiIntent {
     StartAuth,
@@ -75,7 +75,7 @@ impl std::fmt::Debug for RemoteUiIntent {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum RemoteDraftStatus {
     #[default]
@@ -87,7 +87,7 @@ pub enum RemoteDraftStatus {
     },
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ConnectionTest {
     #[default]
@@ -102,7 +102,7 @@ pub enum ConnectionTest {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexerCategoryOption {
     pub id: u32,
@@ -110,7 +110,7 @@ pub struct IndexerCategoryOption {
     pub recommended: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexerDraftSnapshot {
     pub base_url: String,
@@ -125,13 +125,13 @@ pub struct IndexerDraftSnapshot {
     pub empty_categories_refused: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReleaseGrabSnapshot {
     pub status: ReleaseGrabStatus,
     pub message: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReleaseGrabStatus {
     Queued,
@@ -139,7 +139,7 @@ pub enum ReleaseGrabStatus {
     Sent,
     Error,
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexerWorkSnapshot {
     pub releases: Vec<RemoteRelease>,
@@ -150,19 +150,17 @@ pub struct IndexerWorkSnapshot {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteLibrarySnapshot {
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
     pub titles: Vec<RemoteTitle>,
     pub diagnostics: Vec<super::RemoteSourceDiagnostic>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteUiSnapshot {
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
     pub lane: ProviderId,
     pub providers: Vec<super::RemoteSourceProviderCapabilities>,
