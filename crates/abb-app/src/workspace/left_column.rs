@@ -191,7 +191,7 @@ pub fn render(
                 .gap(px(10.0))
                 .p(px(14.0))
                 .child(heading(view, scene, theme, cx))
-                .child(import::actions(scene, theme, cx))
+                .child(import::actions(view, scene, theme, cx))
                 .children(import::notice(scene, theme))
                 .child(list_toolbar(scene, theme, cx))
                 .child(import::drop_zone(scene, theme, cx))

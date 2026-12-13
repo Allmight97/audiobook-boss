@@ -1,30 +1,68 @@
 use std::path::Path;
 
 use abb_engine::session::{CoverNotice, MetadataSnapshot, SessionIntent};
-use gpui::{div, prelude::*, px, App, ExternalPaths, IntoElement, PathPromptOptions};
+use gpui::{
+    div, img, prelude::*, px, App, ExternalPaths, IntoElement, ObjectFit, PathPromptOptions,
+    SharedString, StyledImage,
+};
 
-use crate::theme::Theme;
-use crate::ui::cover_cache::cover_image;
-use crate::ui::{action_button, button, compact, field_label, muted, Tone};
+use crate::theme::{color, Theme};
+use crate::ui::cover_cache::CoverEntry;
+use crate::ui::{action_button, button, compact, field_label, muted, Tone, BODY_TEXT};
 
 use super::MetadataPanel;
 
-pub(super) fn render(
+fn cover_box(
     panel: &MetadataPanel,
     metadata: &MetadataSnapshot,
     theme: &Theme,
     cx: &mut gpui::Context<MetadataPanel>,
 ) -> impl IntoElement {
-    let has_cover = metadata.cover.image.is_some();
     let loading = metadata.cover.loading;
+    let accent = color(theme.accent);
+    let hover_bg = color(theme.bg_hover);
+    let entry = metadata.cover.image.as_deref().map(|address| {
+        panel
+            .covers
+            .update(cx, |cache, cx| cache.request(address, cx))
+    });
+    let content = match entry {
+        Some(CoverEntry::Ready(image)) => img(image)
+            .debug_selector(|| "cover-image".into())
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
+        _ => div()
+            .debug_selector(|| "cover-fallback".into())
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(12.0))
+            .text_size(px(BODY_TEXT))
+            .text_center()
+            .text_color(color(theme.text_muted))
+            .child(SharedString::from(if loading {
+                "Loading…"
+            } else {
+                "Click or Drag Image"
+            }))
+            .into_any_element(),
+    };
     let area = div()
         .id("cover-art-area")
         .debug_selector(|| "cover-art-area".into())
         .relative()
         .size(px(COVER_SIZE))
         .rounded(px(8.0))
+        .overflow_hidden()
+        .border_2()
+        .border_dashed()
+        .border_color(color(theme.border_secondary))
+        .bg(color(theme.bg_drag_area))
         .cursor_pointer()
-        .hover(|style| style.opacity(0.9))
+        .hover(move |style| style.border_color(accent).bg(hover_bg))
+        .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(accent).bg(hover_bg))
         .on_drop(cx.listener(|panel, paths: &ExternalPaths, _, cx| {
             panel.dispatch(
                 SessionIntent::LoadCoverFromDrop {
@@ -37,23 +75,23 @@ pub(super) fn render(
                 cx,
             );
         }))
-        .child(cover_image(
-            &panel.covers,
-            metadata.cover.image.as_deref(),
-            COVER_SIZE,
-            if loading {
-                "Loading…"
-            } else {
-                "Click or Drag Image"
-            },
-            theme,
-            cx,
-        ));
-    let area = action_button(
+        .child(content);
+    action_button(
         area,
         !loading,
         cx.listener(|panel, _, _, cx| panel.pick_cover(cx)),
-    );
+    )
+}
+
+pub(super) fn render(
+    panel: &MetadataPanel,
+    metadata: &MetadataSnapshot,
+    theme: &Theme,
+    cx: &mut gpui::Context<MetadataPanel>,
+) -> impl IntoElement {
+    let has_cover = metadata.cover.image.is_some();
+    let loading = metadata.cover.loading;
+    let area = cover_box(panel, metadata, theme, cx);
     div()
         .w_full()
         .flex()

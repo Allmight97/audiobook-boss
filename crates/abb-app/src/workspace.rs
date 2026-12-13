@@ -280,6 +280,12 @@ impl WorkspaceView {
         menu_toggle(id, |view: &mut Self| &mut view.open_menu, cx)
     }
 
+    fn close_menus(&mut self, cx: &mut Context<Self>) {
+        if self.open_menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
     pub fn toggle_expanded(&mut self, title_id: &str, cx: &mut Context<Self>) {
         if !self.expanded.remove(title_id) {
             self.expanded.insert(title_id.to_string());
@@ -318,7 +324,6 @@ impl WorkspaceView {
             .gap(px(10.0))
             .children(notices::settings_notice(self, scene, theme, cx))
             .children(notices::refusal(scene, theme, cx))
-            .children(notices::quit_reminder(scene, theme))
             .child(
                 div()
                     .id("right-column-scroll")
@@ -368,6 +373,7 @@ impl Render for WorkspaceView {
                     .child(self.right_column(&scene, theme, cx)),
             )
             .children(dialog)
+            .children(notices::quit_reminder(&scene, theme))
             .child(self.lookup_modal.clone())
             .child(self.settings_modal.clone())
             .child(self.remote_modal.clone())

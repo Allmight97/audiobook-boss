@@ -4,8 +4,8 @@ pub mod dropdown;
 pub mod text_field;
 
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, px, relative, App, ClickEvent, Div,
-    ElementId, FontWeight, IntoElement, SharedString, Stateful, Window,
+    div, linear_color_stop, linear_gradient, prelude::*, px, relative, App, Background, ClickEvent,
+    Div, ElementId, FontWeight, IntoElement, SharedString, Stateful, Window,
 };
 use gpui_base::{Checkbox, CheckboxState, Progress, SelectableText};
 
@@ -54,6 +54,22 @@ fn tone_colors(tone: Tone, theme: &Theme) -> ToneColors {
     }
 }
 
+pub fn primary_gradient(theme: &Theme) -> Background {
+    linear_gradient(
+        135.0,
+        linear_color_stop(color(theme.button_fill), 0.0),
+        linear_color_stop(color(theme.accent), 1.0),
+    )
+}
+
+pub fn primary_hover_gradient(theme: &Theme) -> Background {
+    linear_gradient(
+        135.0,
+        linear_color_stop(color(theme.accent), 0.0),
+        linear_color_stop(color(0x60a5fa), 1.0),
+    )
+}
+
 pub fn button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -81,13 +97,7 @@ pub fn button(
         .cursor_pointer()
         .child(label.into());
     let base = match tone {
-        Tone::Primary => base
-            .bg(linear_gradient(
-                135.0,
-                linear_color_stop(color(theme.button_fill), 0.0),
-                linear_color_stop(color(theme.accent), 1.0),
-            ))
-            .shadow_sm(),
+        Tone::Primary => base.bg(primary_gradient(theme)).shadow_sm(),
         Tone::Secondary | Tone::Danger | Tone::Ghost => match colors.fill {
             Some(fill) => base.bg(color(fill)),
             None => base,
@@ -97,13 +107,9 @@ pub fn button(
         Some(border) => base.border_1().border_color(color(border)),
         None => base,
     };
-    let accent = theme.accent;
+    let theme = *theme;
     base.hover(move |style| match tone {
-        Tone::Primary => style.bg(linear_gradient(
-            135.0,
-            linear_color_stop(color(accent), 0.0),
-            linear_color_stop(color(0x60a5fa), 1.0),
-        )),
+        Tone::Primary => style.bg(primary_hover_gradient(&theme)),
         Tone::Secondary | Tone::Danger | Tone::Ghost => style.bg(color(hover)),
     })
 }

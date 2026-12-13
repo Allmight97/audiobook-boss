@@ -4,9 +4,13 @@ use gpui::{div, prelude::*, px, AnyElement, Context};
 use super::text::recovery_text;
 use super::{Scene, WorkspaceView};
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, panel, selectable_text, Tone};
+use crate::ui::{action_button, button, compact, panel, selectable_text, Tone};
 
-pub const QUIT_AGAIN: &str = "Press Quit again to quit AudioBook Boss.";
+#[cfg(target_os = "macos")]
+const QUIT_AGAIN: &str = "Press ⌘Q again to quit";
+
+#[cfg(not(target_os = "macos"))]
+const QUIT_AGAIN: &str = "Press Ctrl+Q again to quit";
 
 fn titled(id: &'static str, heading: &'static str, body: String, theme: &Theme) -> gpui::Div {
     div()
@@ -83,19 +87,27 @@ pub fn settings_notice(
 
 pub fn refusal(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> Option<AnyElement> {
     scene.notices.refusal.clone().map(|message| {
-        panel(theme)
+        div()
             .debug_selector(|| "refusal-banner".into())
+            .flex()
             .flex_row()
             .justify_between()
             .items_center()
-            .border_color(color(theme.text_error))
+            .gap(px(12.0))
+            .px(px(12.0))
+            .py(px(8.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(color(theme.border_primary))
+            .bg(color(theme.bg_panel))
+            .text_sm()
             .child(div().flex_1().child(selectable_text(
                 "refusal-text",
                 message,
                 theme.text_primary,
             )))
             .child(action_button(
-                button("dismiss-refusal", "Dismiss", Tone::Secondary, theme)
+                compact(button("dismiss-refusal", "Dismiss", Tone::Secondary, theme))
                     .debug_selector(|| "dismiss-refusal".into()),
                 true,
                 cx.listener(|view, _, _, cx| view.link.dismiss_refusal(cx)),
@@ -106,10 +118,27 @@ pub fn refusal(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> Opt
 
 pub fn quit_reminder(scene: &Scene, theme: &Theme) -> Option<AnyElement> {
     scene.notices.quit_reminder.then(|| {
-        panel(theme)
-            .debug_selector(|| "quit-reminder".into())
-            .border_color(color(theme.border_focus))
-            .child(QUIT_AGAIN)
+        div()
+            .absolute()
+            .top(px(16.0))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .debug_selector(|| "quit-reminder".into())
+                    .px(px(18.0))
+                    .py(px(10.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(color(theme.border_primary))
+                    .bg(color(theme.bg_panel))
+                    .text_color(color(theme.text_primary))
+                    .text_sm()
+                    .shadow_md()
+                    .child(QUIT_AGAIN),
+            )
             .into_any_element()
     })
 }

@@ -226,6 +226,18 @@ fn workspace_opens_and_closes_settings_remote_and_lookup_modals(cx: &mut TestApp
     click(&rig, &mut cx, "remote-source-close");
     assert!(!shows(&mut cx, "remote-source-modal"));
 
+    click(&rig, &mut cx, "import-split-caret");
+    assert!(shows(&mut cx, "import-split-dropdown"));
+    click(&rig, &mut cx, "import-lane-indexer");
+    assert!(!shows(&mut cx, "import-split-dropdown"));
+    assert!(shows(&mut cx, "remote-source-modal"));
+    assert_eq!(
+        cx.read(|cx| rig.link.parts.remote.read(cx).value.lane),
+        abb_engine::remote_source::ProviderId::Indexer
+    );
+    click(&rig, &mut cx, "remote-source-close");
+    assert!(!shows(&mut cx, "remote-source-modal"));
+
     click(&rig, &mut cx, "title-row-0");
     click(&rig, &mut cx, "metadata-lookup");
     assert!(shows(&mut cx, "metadata-lookup-modal"));

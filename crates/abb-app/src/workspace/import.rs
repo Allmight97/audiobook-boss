@@ -1,15 +1,26 @@
 use std::path::PathBuf;
 
+use abb_engine::app_settings::AcquisitionLane;
 use abb_engine::audio::supported_audio_import_support_text;
 use abb_engine::session::SessionIntent;
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, IntoElement, PathPromptOptions, SharedString,
+    anchored, deferred, div, prelude::*, px, AnyElement, Context, ExternalPaths, FontWeight,
+    IntoElement, PathPromptOptions, SharedString,
 };
 
 use super::text::notice_text;
 use super::{Scene, WorkspaceView};
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, Tone, BODY_TEXT};
+use crate::ui::{
+    action_button, button, primary_gradient, primary_hover_gradient, Tone, BODY_TEXT, BUTTON_TEXT,
+};
+
+const IMPORT_MENU: &str = "import-lanes";
+
+const IMPORT_LANES: [(AcquisitionLane, &str, &str); 2] = [
+    (AcquisitionLane::Audible, "Audible", "import-lane-audible"),
+    (AcquisitionLane::Indexer, "Indexer", "import-lane-indexer"),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickKind {
@@ -66,22 +77,137 @@ impl WorkspaceView {
     }
 }
 
+fn import_lane_menu(
+    view: &WorkspaceView,
+    theme: &Theme,
+    cx: &Context<WorkspaceView>,
+) -> AnyElement {
+    let close = view.menu_toggle(IMPORT_MENU, cx);
+    let hover = color(theme.bg_hover);
+    let rows = IMPORT_LANES.into_iter().map(|(lane, label, selector)| {
+        div()
+            .id(selector)
+            .debug_selector(move || selector.into())
+            .px(px(12.0))
+            .py(px(6.0))
+            .text_size(px(BODY_TEXT))
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.close_menus(cx);
+                view.open_remote_source(Some(lane), window, cx);
+            }))
+            .child(label)
+    });
+    deferred(
+        anchored().child(
+            div()
+                .id("import-split-dropdown")
+                .debug_selector(|| "import-split-dropdown".into())
+                .occlude()
+                .mt(px(4.0))
+                .min_w(px(136.0))
+                .py(px(4.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(color(theme.border_secondary))
+                .bg(color(theme.bg_panel))
+                .text_color(color(theme.text_primary))
+                .shadow_md()
+                .on_mouse_down_out(move |_, window, cx| close(false, window, cx))
+                .children(rows),
+        ),
+    )
+    .with_priority(1)
+    .into_any_element()
+}
+
 pub fn remote_source_acquire(
+    view: &WorkspaceView,
     scene: &Scene,
     theme: &Theme,
     cx: &Context<WorkspaceView>,
 ) -> AnyElement {
     let unlocked = !scene.titles.order_locked;
-    action_button(
-        button("open-remote-source", "Import", Tone::Primary, theme)
-            .debug_selector(|| "open-remote-source".into()),
+    let menu_open = view.is_menu_open(IMPORT_MENU);
+    let hover_bg = primary_hover_gradient(theme);
+    let main = action_button(
+        div()
+            .id("open-remote-source")
+            .debug_selector(|| "open-remote-source".into())
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(28.0))
+            .pl(px(14.0))
+            .pr(px(10.0))
+            .text_size(px(BUTTON_TEXT))
+            .font_weight(FontWeight::SEMIBOLD)
+            .whitespace_nowrap()
+            .text_color(color(theme.text_inverse))
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg))
+            .child("Import"),
         unlocked,
-        cx.listener(|view, _, window, cx| view.open_remote_source(None, window, cx)),
-    )
-    .into_any_element()
+        cx.listener(|view, _, window, cx| {
+            view.close_menus(cx);
+            view.open_remote_source(None, window, cx);
+        }),
+    );
+    let toggle = view.menu_toggle(IMPORT_MENU, cx);
+    let caret = action_button(
+        div()
+            .id("import-split-caret")
+            .debug_selector(|| "import-split-caret".into())
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(28.0))
+            .pl(px(7.0))
+            .pr(px(10.0))
+            .text_size(px(11.0))
+            .text_color(color(theme.text_inverse))
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg))
+            .child("▾"),
+        unlocked,
+        move |_, window, cx| toggle(!menu_open, window, cx),
+    );
+    let mut pill = div()
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .h(px(28.0))
+        .rounded_full()
+        .overflow_hidden()
+        .border_1()
+        .border_color(color(theme.button_fill))
+        .bg(primary_gradient(theme))
+        .shadow_sm()
+        .child(main)
+        .child(div().w(px(1.0)).h(px(28.0)).bg(gpui::rgba(0xffffff40)))
+        .child(caret);
+    if !unlocked {
+        pill = pill.opacity(0.4).shadow_none();
+    }
+    div()
+        .relative()
+        .flex_none()
+        .child(pill)
+        .children((menu_open && unlocked).then(|| import_lane_menu(view, theme, cx)))
+        .into_any_element()
 }
 
-pub fn actions(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> impl IntoElement {
+pub fn actions(
+    view: &WorkspaceView,
+    scene: &Scene,
+    theme: &Theme,
+    cx: &Context<WorkspaceView>,
+) -> impl IntoElement {
     let unlocked = !scene.titles.order_locked;
     div()
         .flex()
@@ -108,7 +234,7 @@ pub fn actions(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> imp
             unlocked,
             cx.listener(|view, _, _, cx| view.pick_imports(PickKind::Files, cx)),
         ))
-        .child(remote_source_acquire(scene, theme, cx))
+        .child(remote_source_acquire(view, scene, theme, cx))
 }
 
 pub fn notice(scene: &Scene, theme: &Theme) -> Option<AnyElement> {
@@ -134,6 +260,8 @@ pub fn notice(scene: &Scene, theme: &Theme) -> Option<AnyElement> {
 
 pub fn drop_zone(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> impl IntoElement {
     let empty = scene.titles.titles.is_empty();
+    let accent = color(theme.accent);
+    let hover_bg = color(theme.bg_hover);
     let zone = div()
         .id("drop-zone")
         .debug_selector(move || {
@@ -157,11 +285,8 @@ pub fn drop_zone(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> i
         .text_size(px(BODY_TEXT))
         .text_center()
         .text_color(color(theme.text_secondary))
-        .hover(|style| {
-            style
-                .border_color(color(theme.accent))
-                .bg(color(theme.bg_hover))
-        })
+        .hover(move |style| style.border_color(accent).bg(hover_bg))
+        .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(accent).bg(hover_bg))
         .child("Drop files or folders here, click to choose files, or use Add Folder")
         .child(
             div()
