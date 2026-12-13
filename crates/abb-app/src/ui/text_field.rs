@@ -75,6 +75,21 @@ impl TextField {
         Self::watch(state, Rc::new(on_change), window, cx)
     }
 
+    pub fn password(
+        placeholder: impl Into<SharedString>,
+        on_change: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let placeholder = placeholder.into();
+        let state = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(placeholder)
+                .masked(true)
+        });
+        Self::watch(state, Rc::new(on_change), window, cx)
+    }
+
     pub fn render(&self, theme: &Theme) -> AnyElement {
         frame(theme)
             .child(Input::new(&self.state))

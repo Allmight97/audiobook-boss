@@ -66,8 +66,19 @@ impl WorkspaceView {
     }
 }
 
-pub fn remote_source_acquire(_: &Scene, _: &Theme) -> Option<AnyElement> {
-    None
+pub fn remote_source_acquire(
+    scene: &Scene,
+    theme: &Theme,
+    cx: &Context<WorkspaceView>,
+) -> AnyElement {
+    let unlocked = !scene.titles.order_locked;
+    action_button(
+        button("open-remote-source", "Acquire", Tone::Secondary, theme)
+            .debug_selector(|| "open-remote-source".into()),
+        unlocked,
+        cx.listener(|view, _, window, cx| view.open_remote_source(None, window, cx)),
+    )
+    .into_any_element()
 }
 
 pub fn actions(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> impl IntoElement {
@@ -75,6 +86,7 @@ pub fn actions(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> imp
     div()
         .flex()
         .flex_row()
+        .flex_wrap()
         .gap(px(8.0))
         .child(action_button(
             button("add-folder", "Add Folder", Tone::Secondary, theme)
@@ -88,7 +100,13 @@ pub fn actions(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> imp
             unlocked,
             cx.listener(|view, _, _, cx| view.pick_imports(PickKind::Files, cx)),
         ))
-        .children(remote_source_acquire(scene, theme))
+        .child(remote_source_acquire(scene, theme, cx))
+        .child(action_button(
+            button("open-settings", "Settings", Tone::Secondary, theme)
+                .debug_selector(|| "open-settings".into()),
+            true,
+            cx.listener(|view, _, window, cx| view.set_settings_open(true, window, cx)),
+        ))
 }
 
 pub fn notice(scene: &Scene, theme: &Theme) -> Option<AnyElement> {

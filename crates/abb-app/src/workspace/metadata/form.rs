@@ -9,6 +9,30 @@ use crate::ui::{action_button, button, muted, section_header, Tone};
 
 use super::MetadataPanel;
 
+pub(super) fn header_actions(
+    metadata: &MetadataSnapshot,
+    theme: &Theme,
+    cx: &mut gpui::Context<MetadataPanel>,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap(px(8.0))
+        .child(action_button(
+            button("metadata-lookup", "Find Metadata", Tone::Secondary, theme)
+                .debug_selector(|| "metadata-lookup".into()),
+            true,
+            cx.listener(|panel, _, _, cx| panel.dispatch(SessionIntent::LookupOpen, cx)),
+        ))
+        .child(action_button(
+            button("metadata-save", "Save All Changes", Tone::Primary, theme)
+                .debug_selector(|| "metadata-save".into()),
+            !metadata.save_in_progress,
+            cx.listener(|panel, _, _, cx| panel.dispatch(SessionIntent::Save, cx)),
+        ))
+}
+
 pub(super) fn render(
     panel: &MetadataPanel,
     metadata: &MetadataSnapshot,
@@ -16,7 +40,6 @@ pub(super) fn render(
     cx: &mut gpui::Context<MetadataPanel>,
 ) -> impl IntoElement {
     let count = metadata.form.selection_count;
-    let selected = count > 0;
     let mut content = div()
         .flex()
         .flex_col()
@@ -86,24 +109,7 @@ pub(super) fn render(
     if let Some(warning) = metadata.form.subseries_part_warning.as_ref() {
         content = content.child(muted(subseries_warning(warning), theme));
     }
-    content.child(
-        div()
-            .flex()
-            .flex_row()
-            .gap(px(8.0))
-            .child(action_button(
-                button("metadata-lookup", "Lookup Online", Tone::Secondary, theme)
-                    .debug_selector(|| "metadata-lookup".into()),
-                selected,
-                cx.listener(|panel, _, _, cx| panel.dispatch(SessionIntent::LookupOpen, cx)),
-            ))
-            .child(action_button(
-                button("metadata-save", "Save Metadata", Tone::Primary, theme)
-                    .debug_selector(|| "metadata-save".into()),
-                selected && metadata.has_pending_edits && !metadata.save_in_progress,
-                cx.listener(|panel, _, _, cx| panel.dispatch(SessionIntent::Save, cx)),
-            )),
-    )
+    content
 }
 
 fn row(

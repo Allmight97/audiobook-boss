@@ -148,7 +148,17 @@ impl Render for MetadataPanel {
         let theme = Theme::for_appearance(window.appearance());
         panel(theme)
             .debug_selector(|| "metadata-section".into())
-            .child(section_header("Metadata Manager"))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(section_header("Metadata Manager"))
+                    .child(form::header_actions(&snapshot, theme, cx)),
+            )
             .child(
                 div()
                     .debug_selector(|| "metadata-panel".into())

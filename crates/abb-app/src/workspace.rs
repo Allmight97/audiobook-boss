@@ -4,17 +4,20 @@ mod file_list;
 mod import;
 mod inspector;
 mod left_column;
+mod lookup;
 mod metadata;
 mod notices;
 mod output;
+mod remote_source;
 mod selection_audio;
+mod settings_dialog;
 mod status;
 mod text;
 mod title_extras;
 
 use std::collections::HashSet;
 
-use abb_engine::app_settings::{SettingsIntent, SettingsSnapshot};
+use abb_engine::app_settings::{AcquisitionLane, SettingsIntent, SettingsSnapshot};
 use abb_engine::session::{
     AudioSnapshot, OutputSnapshot, SelectionModifiers, SelectionSnapshot, SessionIntent,
     TitlesSnapshot,
@@ -94,6 +97,9 @@ pub struct WorkspaceView {
     metadata_panel: Entity<metadata::MetadataPanel>,
     output_panel: Entity<output::OutputAndTagsPanel>,
     status_panel: Entity<status::StatusAndWorkPanel>,
+    lookup_modal: Entity<lookup::MetadataLookupModal>,
+    settings_modal: Entity<settings_dialog::AppSettingsModal>,
+    remote_modal: Entity<remote_source::RemoteSourceModal>,
     focus: FocusHandle,
     list_focus: FocusHandle,
     dialog_focus: FocusHandle,
@@ -114,6 +120,41 @@ impl WorkspaceView {
         let output_panel = cx.new(|cx| output::OutputAndTagsPanel::new(link.clone(), window, cx));
         let status_panel =
             cx.new(|cx| status::StatusAndWorkPanel::new(link.clone(), covers.clone(), window, cx));
+        let lookup_modal =
+            cx.new(|cx| lookup::MetadataLookupModal::new(link.clone(), covers.clone(), window, cx));
+        let weak_close = cx.entity().downgrade();
+        let settings_modal = cx.new(|cx| {
+            settings_dialog::AppSettingsModal::new(
+                link.clone(),
+                move |window, cx| {
+                    if let Err(error) = weak_close.update(cx, |view, cx| {
+                        view.set_settings_open(false, window, cx);
+                    }) {
+                        log::debug!("Workspace closed before settings modal dismissed: {error}");
+                    }
+                },
+                window,
+                cx,
+            )
+        });
+        let weak_open = cx.entity().downgrade();
+        let remote_modal = cx.new(|cx| {
+            remote_source::RemoteSourceModal::new(
+                link.clone(),
+                covers.clone(),
+                move |window, cx| {
+                    if let Err(error) = weak_open.update(cx, |view, cx| {
+                        view.set_settings_open(true, window, cx);
+                    }) {
+                        log::debug!(
+                            "Workspace closed before remote source opened settings: {error}"
+                        );
+                    }
+                },
+                window,
+                cx,
+            )
+        });
         let parts = &link.parts;
         let mut subscriptions = vec![
             cx.observe(&parts.titles, |_, _, cx| cx.notify()),
@@ -147,6 +188,9 @@ impl WorkspaceView {
             metadata_panel,
             output_panel,
             status_panel,
+            lookup_modal,
+            settings_modal,
+            remote_modal,
             focus,
             list_focus: cx.focus_handle(),
             dialog_focus: cx.focus_handle(),
@@ -184,8 +228,28 @@ impl WorkspaceView {
         self.dispatch(SessionIntent::Save, cx);
     }
 
-    pub fn toggle_settings(&mut self, cx: &mut Context<Self>) {
-        self.settings_open = !self.settings_open;
+    pub fn set_settings_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_open = open;
+        self.settings_modal
+            .update(cx, |modal, cx| modal.set_open(open, window, cx));
+        if !open {
+            self.focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_settings_open(!self.settings_open, window, cx);
+    }
+
+    pub fn open_remote_source(
+        &mut self,
+        lane: Option<AcquisitionLane>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.remote_modal
+            .update(cx, |modal, cx| modal.open(lane, window, cx));
         cx.notify();
     }
 
@@ -308,7 +372,9 @@ impl Render for WorkspaceView {
             .key_context("Workspace")
             .track_focus(&self.focus)
             .on_action(cx.listener(|view, _: &SaveMetadata, _, cx| view.save(cx)))
-            .on_action(cx.listener(|view, _: &OpenSettings, _, cx| view.toggle_settings(cx)))
+            .on_action(cx.listener(|view, _: &OpenSettings, window, cx| {
+                view.toggle_settings(window, cx);
+            }))
             .relative()
             .size_full()
             .flex()
@@ -320,6 +386,9 @@ impl Render for WorkspaceView {
             .child(left_column::render(self, &scene, theme, cx))
             .child(self.right_column(&scene, theme, cx))
             .children(dialog)
+            .child(self.lookup_modal.clone())
+            .child(self.settings_modal.clone())
+            .child(self.remote_modal.clone())
     }
 }
 

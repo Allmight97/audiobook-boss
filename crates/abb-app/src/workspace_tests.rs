@@ -216,3 +216,28 @@ async fn an_existing_output_opens_the_collision_dialog_and_escape_cancels_it(
     cx.simulate_keystrokes(&primary(","));
     assert!(cx.read(|cx| view.read(cx).settings_open()));
 }
+
+#[gpui::test]
+fn workspace_opens_and_closes_settings_remote_and_lookup_modals(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let book = rig.wav("book");
+    let (_view, mut cx) = open_workspace(&rig, cx);
+    let imported = rig.import(&[book]);
+    cx.update(|_, cx| rig.link.apply_reply(imported, cx));
+
+    click(&rig, &mut cx, "open-settings");
+    assert!(shows(&mut cx, "app-settings-modal"));
+    click(&rig, &mut cx, "app-settings-close");
+    assert!(!shows(&mut cx, "app-settings-modal"));
+
+    click(&rig, &mut cx, "open-remote-source");
+    assert!(shows(&mut cx, "remote-source-modal"));
+    click(&rig, &mut cx, "remote-source-close");
+    assert!(!shows(&mut cx, "remote-source-modal"));
+
+    click(&rig, &mut cx, "title-row-0");
+    click(&rig, &mut cx, "metadata-lookup");
+    assert!(shows(&mut cx, "metadata-lookup-modal"));
+    click(&rig, &mut cx, "metadata-lookup-close");
+    assert!(!shows(&mut cx, "metadata-lookup-modal"));
+}
