@@ -22,6 +22,17 @@ fn plist_preserves_document_types_and_rejects_build_owned_keys() -> Result<()> {
     let xml = app.plist(include_str!("../../../abb-app/Info.plist"))?;
     assert!(xml.contains("<key>CFBundleDocumentTypes</key>"));
     assert!(xml.contains("<string>com.audiobook-boss</string>"));
+    assert!(xml.contains("<string>public.mpeg-4-audio</string>"));
+    let role = "<key>CFBundleTypeRole</key>";
+    assert!(xml.contains(role));
+    for document in xml.split(role).skip(1) {
+        let entry = document.split_once("</dict>").expect("document type").0;
+        let rank = entry
+            .split_once("<key>LSHandlerRank</key>")
+            .expect("handler rank")
+            .1;
+        assert!(rank.trim_start().starts_with("<string>Alternate</string>"));
+    }
     assert!(app
         .plist("<dict><key>CFBundleVersion</key></dict>")
         .is_err());

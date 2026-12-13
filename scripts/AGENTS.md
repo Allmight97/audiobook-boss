@@ -1,76 +1,27 @@
-# Scripts
+# Build and verification
 
-`scripts/` holds the bash bootstrap (`setup.sh`), the `abb-dev` launcher
-(`abb-dev.sh`), and the CI planner shim (`ci-plan.rs`, which compiles
-`crates/xtask/src/plan_core.rs` with bare `rustc` before Cargo is set up).
-Everything else runs as `cargo xtask`; `cargo xtask --help` lists it.
+- Keep CI planning std-only. CI compiles it before Cargo setup. Put other
+  repository tooling in xtask. For CI speed changes cite before/after lane
+  times from `.logs/verification/` in the commit.
+- For direct tool invocations use `eval "$(scripts/setup.sh --print-env)"`.
+  RUSTFLAGS replaces Cargo's Linux linker flags. GCC before 12 rejects mold.
+- Debug logs and launch commands are in [README](../README.md#development).
+  Release builds share the installed app's settings, credentials and caches
+  unless isolated with ABB_APP_IDENTIFIER. Edit settings only while stopped
+  because the next save replaces the file.
+- The fixture CLI differs from the bundled encoder. Homebrew lacks NMR and
+  FFmpeg 6 reads edit lists and Opus pre-skip differently. Use macOS for
+  Apple AAC. For raw ADTS measure decoded duration because ffprobe estimates
+  short. The corpus tolerance covers AAC priming at 22.05 kHz.
+- Manual dependency updates need a concrete reason. Consider Dependabot's
+  cooldown because Cargo has none. Security fixes may bypass it with proof.
 
-## Proof
+## Tool traps
 
-- `cargo xtask golden-path corpus` runs only when `ABB_CORPUS_DIR` names a
-  folder (the owner's audiobooks) and works only on copies.
-- CI sets `ABB_FILE_SIZE_BASE` to the PR base or push parent because a
-  checkout makes the index and HEAD the same commit.
-- A change to CI or validation speed quotes before/after lane durations in
-  its commit message (receipts under `.logs/verification/` record them).
-- `bash scripts/abb-dev.sh bench-metadata` measures local/SMB metadata save
-  timings and verifies every `mdat` SHA-256 digest on temporary copies.
-- `cargo xtask bundle --debug` builds a debug bundle under this checkout's dev
-  identity. Write its `settings.toml` before launching, never while running:
-  the engine reads settings once at start and its next save replaces the file.
-- Before asking the owner for pasted terminal output, read the debug build's
-  `.logs/app/abb.log`. For native stderr, launch with `cargo xtask dev` and
-  read `.logs/app/native.log`.
+Homebrew FFmpeg may be unlinked and print its version to stderr. Linux
+FFmpeg daily archives expire sooner than month-end builds. BSD sed treats
+`\?` literally. Cursor can wrap core.hooksPath. Release source archives
+lack Git metadata. macOS resolves /tmp through /private/tmp.
 
-## Traps
-
-- Select Rust packages with `-p` so Cargo workspace discovery does not pull
-  unrelated binaries.
-- Each git worktree holds its own `target/`; remove finished worktrees.
-- Linux links with `mold` through `clang` (`.cargo/config.toml`; GCC < 12
-  rejects `-fuse-ld=mold`). A `RUSTFLAGS` env var replaces that config's flags.
-- Clippy still typechecks `ffmpeg-sys-next` after a build because Cargo treats
-  check and build as separate units.
-- A debug `abb-app` build runs under its checkout's dev identity. A
-  `--release` build carries the installed app's identity and shares its
-  settings, credentials, and caches unless `ABB_APP_IDENTIFIER` names another
-  (`crates/abb-app/src/platform/identity.rs`).
-
-## Dependency Rules
-
-- Manifest ranges stay compatible; exact pins are for prereleases,
-  cross-version boundaries, synchronized families, and vendored/provenance
-  dependencies (reasons enforced by `crates/xtask/src/checks/mistakes/`).
-- Dependabot waits 5 days for supply-chain safety; Cargo has no age gate, so
-  review manual `cargo update` for that risk. A security fix may skip the wait
-  with focused proof.
-- Update a direct dependency only for a concrete trigger in the touched owner.
-
-## Environment & Outside Facts
-
-- Setup cannot install `rustup` or Homebrew; without root/sudo, Linux tooling
-  setup skips `shellcheck`.
-- `.githooks/pre-commit` checks the staged index only so commits stay fast;
-  CI runs full lanes.
-- Run `eval "$(scripts/setup.sh --print-env)"` before calling `zizmor`,
-  `actionlint`, or the readback FFmpeg directly in agent shells; do not copy
-  its tool lookups into callers.
-- The FFmpeg CLI media tests spawn is not ABB's encoder (Homebrew's lacks the
-  NMR coder); run ABB's bundled FFmpeg through `scripts/abb-dev.sh`. Distro
-  FFmpeg 6.x decodes edit lists and Opus pre-skip differently (readback
-  artifact, not a regression). Linux cannot prove Apple AAC (`apple` lane runs
-  on macOS).
-- `setup.sh`: Homebrew FFmpeg prints `-version` on stderr and may be unlinked
-  (setup reads the formula prefix). FFmpeg-Builds appends `-YYYYMMDD`, keeps
-  dailies 14 days and month-ends 2 years. Uses `awk` because BSD `sed` reads
-  `\?` literally. `setup.sh rust` mirrors pinned FFmpeg source for offline
-  runs. Cursor cloud wraps `core.hooksPath` in `.cursor-original-hooks-path`.
-  An archive without `.git` skips hook installation.
-- Git resolves symlinks in the repo root (macOS `/tmp` is `/private/tmp`), so
-  tests that compare git paths canonicalize their temp roots.
-- `crates/xtask/src/ffmpeg/` uses `gh api` REST only (cloud sessions block GraphQL).
-- `crates/xtask/src/release/`: a draft release has no tag until published, yet
-  `gh release view <tag>` finds it by that pending tag name.
-- `crates/xtask/src/golden_path/corpus.rs` measures raw ADTS length by decoding
-  (ffprobe estimates ~1.1% short); its 0.25 s tolerance covers 2112 AAC
-  priming samples at 22.05 kHz.
+Cloud sessions can block GitHub GraphQL. A draft release is discoverable
+by pending tag name even before the tag exists.

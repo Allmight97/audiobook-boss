@@ -70,7 +70,7 @@ at which point it posts one comment on issue #669 so ABB can switch off
    Then run `cargo xtask ffmpeg pin <commit-or-tag>` and
    `bash scripts/setup.sh rust` to fetch the new FFmpeg source.
 2. Build the engine with its `bundled-ffmpeg` feature
-   (`bash scripts/verify.sh engine`). `crates/abb-ffmpeg` is the only code
+   (`cargo xtask verify engine`). `crates/abb-ffmpeg` is the only code
    that uses these bindings: an FFmpeg function or field it calls that
    upstream renamed or removed fails its build there, and a component set
    `configure` enables other than the lists in `build.rs` fails `build.rs`. The chapter patch must
@@ -84,7 +84,7 @@ at which point it posts one comment on issue #669 so ABB can switch off
    `parity record` the old output and `parity check` the new one without
    `--bytes`. Packet bytes can change while the decoded audio stays identical. A decoded difference needs the real-media
    probe in `crates/abb-media-pipeline/src/audio/AGENTS.md`.
-5. Run `bash scripts/verify.sh engine media`.
+5. Run `cargo xtask verify engine media`.
 
 FFmpeg is configured with `--disable-autodetect`; its enabled external codec
 library is static libopus, with AudioToolbox supplied by the Apple SDK on macOS.

@@ -1,33 +1,15 @@
-# Output Artifact
+# Output safety
 
-- Folder claims are process-wide and recorded in cache (`folder_records.rs`,
-  surviving crashes); cleanup removes only empty ABB-created folders below
-  their anchor after the last claimant ends.
-- Publication, post-export tag saves, metadata Saves, and companion PDF name
-  selection hold the target's `file_lock.rs` lock so concurrent writes cannot
-  clobber newer outputs.
-- Publishing under a new name hard-links staged complete content (atomic,
-  never replaces). Any hard-link error except name-taken falls back to an
-  empty placeholder plus rename (network/FUSE mounts vary in error codes),
-  refusing rename unless the placeholder is still a zero-length regular file.
-- Replacement temps hash the final name instead of embedding it so stale-temp
-  sweeps remove only that title's temps after a successful publish;
-  `replace_file` returns `CrossesDevices` before moving an existing target.
-  Staged-source cleanup failure after publish is a retried warning, not a
-  failure.
-- Audiobookshelf layout rules live in its
-  [Book Library Structure](https://audiobookshelf.org/docs/documentation/libraries/book-library/directory-structure/)
-  guide (verify real scanner import;
-  [Plex Audiobook Guide](https://github.com/seanap/Plex-Audiobook-Guide)
-  applies only to that Plex setup).
-- Audio resolves output extension before collision review; naming/collision
-  take that path and never pick codecs.
-
-## Outside facts
-
-- `file_lock.rs` folds case on macOS/Windows so case-differing names wait on
-  each other.
-- APFS folds Unicode normalization forms; NFC/NFD collisions must fail, never
-  replace.
-- Stale-temp sweep in `commit.rs` uses `DirEntry::file_type` (does not follow
-  symlinks) so imitating symlinks/folders stay untouched.
+- Use one target lock across publication, tag saves and PDF naming. The
+  audio plan fixes the extension before collision review. APFS can treat
+  NFC and NFD as the same name. A collision never authorizes replacement.
+- Network and FUSE mounts vary in hard-link errors. Only rename over an
+  intact empty regular placeholder we created. Never follow mimicking
+  symlinks during cleanup.
+- Folder claims outlive individual jobs and can survive crashes. Remove only
+  empty ABB-created folders below their anchor after the last claimant.
+  Sweep only the published title's temps. Cleanup failure after publication
+  is a retried warning.
+- Verify actual scanner import against [Audiobookshelf layout](https://audiobookshelf.org/docs/documentation/libraries/book-library/directory-structure/).
+  The [Plex guide](https://github.com/seanap/Plex-Audiobook-Guide) applies
+  only to that setup.

@@ -2,7 +2,7 @@
 
 **Personal audiobook management for power users.**
 
-Convert, tag, and organize your audiobook library with metadata that works everywhere — Audiobookshelf, Plex, and Apple Books.
+Convert, tag, and organize your audiobook library with metadata for Audiobookshelf, Plex, and Apple Books.
 
 ## What it does
 
@@ -27,7 +27,9 @@ cargo xtask dev
 
 Requires: macOS (Apple Silicon) or x86_64 Ubuntu 22.04 or newer (X11 or Wayland with Vulkan), and Rust (rustup). macOS also needs Homebrew. App, test, and release builds use **bundled FFmpeg** — Homebrew `ffmpeg` is not required to run the app. Install it only for the real-media test lane (fixture/readback).
 
-**AAC runtime contract**: output encoder and input decoder are separate. Auto
+## Audio choices
+
+Choose the output encoder and input decoder independently. Auto
 selects Native NMR; Apple AAC and bundled FAAC are explicit choices.
 Native AAC uses the bundled NMR coder with a numeric target and speed control.
 Apple AAC uses a numeric target. Bundled FAAC offers Auto, AAC-LC, and HE-AAC v1
@@ -35,7 +37,7 @@ profiles with ABR or VBR. FAAC defaults to profile Auto and ABR; the shared
 target defaults to 65 kbps, and sample rate/channels retain their Auto behavior.
 FAAC chooses Auto’s profile from the requested output settings when encoding
 opens: HE-AAC v1 when the bitrate per channel suits HE at the output rate (for
-example 64 kbps stereo at 32, 44.1, or 48 kHz), otherwise AAC-LC. VBR offers Smaller (50), Standard (100), and Higher (200); size varies
+example 64 kbps stereo at 32, 44.1, or 48 kHz), otherwise AAC-LC. VBR offers Q50, Q100, and Q200; size varies
 with the audio, so use ABR for a bitrate target. Explicit HE supports 32, 44.1,
 and 48 kHz; Auto and LC also support the other available output rates. Saved
 HE/ABR preferences retain that intent.
@@ -48,22 +50,8 @@ other AAC profiles, including xHE-AAC, keep Auto. The choice is saved between
 launches. `vendor/faac-sys/ABB-PROVENANCE.md` names the bundled FAAC and FAAD3 source. A failed FAAD3 decode is
 reported without switching decoders.
 
-All processing runs in the in-process Audio engine. Bundled source revisions
-and wrapper changes are recorded under `vendor/`. ABB-produced FAAC HE files
-retain Apple-compatible gapless timing; re-import accounts for SBR decoder
-delay under both decoders. Third-party HE files declaring iTunSMPB also retain
-their audio alignment and tail. FAAC and FAAD's LGPL license and source
-provenance ship with the app; their source and build configuration live in
-`vendor/faac-sys/`. Each public release provides the corresponding ABB source,
-including the selected codec source and build scripts. To rebuild with a
-modified FAAC or FAAD library, extract the matching
-release source archive, edit `vendor/faac-sys/upstream/`, run
-`bash scripts/setup.sh`, then `cargo xtask bundle --release --dmg` on an Apple
-Silicon Mac with the prerequisites above. `cargo xtask bundle --verify-rebuild` checks that a copy of
-the tree without Git passes `bash scripts/setup.sh --check` and packages the
-license notices. The app and DMG land in `target/release/bundle/`.
-The build compiles and links that local codec source; no proprietary relinking
-tool is required.
+ABB preserves gapless timing on re-import of its FAAC HE files and accounts
+for SBR decoder delay on third-party HE files with valid iTunSMPB.
 
 [Download latest release →](https://github.com/Allmight97/audiobook-boss/releases)
 
@@ -77,12 +65,13 @@ closure, and low-battery sleep remain controlled by macOS.
 
 ## Development
 
-After clone, `bash scripts/setup.sh` then `cargo xtask verify`. Setup
-prints the line that puts its tools on PATH, installs this repo's pre-commit
-hook, and never edits shell profiles. Lanes and owner mapping: root
-`AGENTS.md` Environment and `scripts/AGENTS.md`. Codex cloud: paste
-`bash scripts/setup.sh` into the Codex environment settings field once; that
-setting is not in the repo.
+Run `cargo xtask verify` after setup. For focused verification use
+`cargo xtask verify --changed origin/main`. To see which lanes cover a file,
+run `cargo xtask plan --explain <path>`.
+
+Debug builds log to `.logs/app/abb.log`. Running `cargo xtask dev` also
+captures stderr in `.logs/app/native.log`. For a headless session with
+separate state, run `bash scripts/abb-dev.sh --help`.
 
 Linux is a tested target.
 A saved Audible sign-in and indexer key go to the desktop secret service when
@@ -103,30 +92,17 @@ cargo xtask bundle --install               # release build, verify, install
 cargo xtask bundle --install --skip-build  # install the already-built bundle
 ```
 
-On a supported Apple Silicon Mac, `bundled-ffmpeg` always uses the portable
-Apple Silicon baseline (`ffmpeg-sys-next/build-portable`). `cargo xtask bundle`
-builds the release app; `cargo xtask bundle --release --dmg` also packages a DMG
-that may run on an unknown recipient Mac. `cargo xtask bundle --debug` packages
-a debug app under this checkout's dev identity. Both land in
-`target/<profile>/bundle/`.
+`cargo xtask bundle --debug` packages a checkout-specific app. To build a
+release DMG on Apple Silicon with macOS 27 or later, run
+`cargo xtask bundle --release --dmg`. The output is in `target/release/bundle/`.
 
-## Script Guide
+### Rebuilding bundled codecs
 
-`cargo xtask --help` lists the commands.
-
-- Run the app: `cargo xtask dev` (bundled FFmpeg; native stderr also goes to
-  `.logs/app/native.log`).
-- Read the app log: a debug build writes `.logs/app/abb.log` in its checkout.
-  A release build writes `~/Library/Logs/com.audiobook-boss/abb.log` on macOS
-  and `~/.local/share/com.audiobook-boss/logs/abb.log` on Linux. A launch adds to it. When it is
-  over 5 MB at launch, it becomes `abb.previous.log` and a new one starts.
-- Run the checks: `cargo xtask verify`; `cargo xtask verify --help` lists the
-  lanes, and `cargo xtask plan --explain <path>` names the lanes a path feeds.
-- Drive the engine without a window: `bash scripts/abb-dev.sh --help`. It keeps
-  its own state and never touches the app's settings.
-- Audit dependencies: `cargo xtask verify supply-chain` (cargo-deny advisories,
-  bans, licenses, and sources).
-- Remove build output: `cargo xtask clean` (`--all` also drops the FFmpeg cache).
+The app includes license and source notices. Start from the matching release
+source archive and follow the [FAAC and FAAD3](vendor/faac-sys/ABB-PROVENANCE.md),
+[FFmpeg](vendor/ffmpeg-sys-next-9.0.1/ABB-PROVENANCE.md) and
+[Opus](vendor/opus/ABB-PROVENANCE.md) build instructions.
+`cargo xtask bundle --verify-rebuild` checks setup and bundle assembly from an unpacked source archive without Git.
 
 ## Docs
 

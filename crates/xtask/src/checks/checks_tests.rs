@@ -183,6 +183,34 @@ fn guidance_rejects_copied_commands_trigger_lists_and_missing_paths() {
 }
 
 #[test]
+fn guidance_checks_script_commands_and_relative_links() -> Result<()> {
+    let dir = repo();
+    let root = dir.path();
+    fs::create_dir(root.join("scripts"))?;
+    fs::write(root.join("scripts/setup.sh"), "")?;
+    fs::write(root.join("AGENTS.md"), "")?;
+    let guide = root.join("scripts/AGENTS.md");
+    fs::write(&guide, "")?;
+    git_in(root, &["add", "."]);
+    for (text, valid) in [
+        ("`bash scripts/setup.sh rust`", true),
+        ("`bash scripts/obsolete.sh engine`", false),
+        ("`rustc scripts/missing.rs -o planner`", false),
+        ("`bun scripts/missing.ts`", false),
+        ("```sh\nbash scripts/missing.sh\n```", false),
+        ("[root](../AGENTS.md#proof)", true),
+        ("[missing](../gone.md)", false),
+        ("[external](https://example.org/docs)", true),
+    ] {
+        fs::write(&guide, text)?;
+        assert_eq!(guidance::run(root).is_ok(), valid, "{text}");
+    }
+    fs::write(&guide, [0xff])?;
+    assert!(guidance::run(root).is_err());
+    Ok(())
+}
+
+#[test]
 fn parses_renames_in_name_status() {
     let changes = git::name_status("R090\told.rs\tnew.rs\nM\ta.rs\n");
     assert_eq!(changes[0].path, "new.rs");

@@ -27,6 +27,9 @@ static CI_TRIGGERS: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 static CODE_SPAN: LazyLock<Regex> = LazyLock::new(|| regex(r"`([^`]+)`"));
+static SCRIPT: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"(?:^|[\s(])(?:\./)?(scripts/[\w./-]+\.(?:sh|rs|ts|mjs))\b"));
+static LOCAL_LINK: LazyLock<Regex> = LazyLock::new(|| regex(r"\]\(([^\s:#?)]+)(?:[?#][^)]*)?\)"));
 static NOT_PATH: LazyLock<Regex> = LazyLock::new(|| regex(r"[\s*<>{}$~]|^[a-z]+://|^@|^-"));
 static EXTENSION: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\.[a-z0-9]+$"));
 static LINE_SUFFIX: LazyLock<Regex> = LazyLock::new(|| regex(r":\d+(-\d+)?$"));
@@ -88,6 +91,20 @@ fn path_finding(file: &str, span: &str, context: &Context<'_>) -> Option<String>
     ))
 }
 
+fn missing_references(file: &str, line: &str, context: &Context<'_>) -> Vec<String> {
+    let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
+    LOCAL_LINK
+        .captures_iter(line)
+        .filter_map(|link| {
+            let target = &link[1];
+            let path = normalize(&format!("{dir}/{target}"));
+            (path.starts_with("../") || !(context.exists)(&path)).then(|| {
+                format!("Broken local link to `{target}`. Fix the path relative to {file}.")
+            })
+        })
+        .collect()
+}
+
 fn line_findings(file: &str, line: &str, in_fence: bool, context: &Context<'_>) -> Vec<String> {
     let spans: Vec<&str> = if in_fence {
         vec![line]
@@ -98,7 +115,11 @@ fn line_findings(file: &str, line: &str, in_fence: bool, context: &Context<'_>) 
             .map(|m| m.as_str())
             .collect()
     };
-    let mut messages = Vec::new();
+    let mut messages = if in_fence {
+        Vec::new()
+    } else {
+        missing_references(file, line, context)
+    };
     for span in spans {
         if COMMAND_COPY.is_match(span) {
             messages.push(format!(
@@ -106,7 +127,16 @@ fn line_findings(file: &str, line: &str, in_fence: bool, context: &Context<'_>) 
                 span.trim()
             ));
         }
-        if !in_fence && looks_like_repo_path(span) {
+        if in_fence || span.contains(char::is_whitespace) {
+            for script in SCRIPT.captures_iter(span) {
+                if !(context.exists)(&script[1]) {
+                    messages.push(format!(
+                        "Missing script `{}`. Use the current command or remove the example.",
+                        &script[1]
+                    ));
+                }
+            }
+        } else if looks_like_repo_path(span) {
             messages.extend(path_finding(file, span, context));
         }
     }
@@ -147,9 +177,8 @@ pub fn run(root: &Path) -> Result<()> {
     };
     let mut findings = markdown_home_findings(&tracked);
     for file in tracked.iter().filter(|file| GUIDANCE_FILE.is_match(file)) {
-        let Ok(text) = fs::read_to_string(root.join(file)) else {
-            continue;
-        };
+        let text = fs::read_to_string(root.join(file))
+            .map_err(|error| format!("cannot read guidance {file}: {error}"))?;
         findings.extend(check_guidance(file, &text, &context));
     }
     report("guidance", &findings)
