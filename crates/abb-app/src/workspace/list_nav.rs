@@ -56,6 +56,7 @@ impl WorkspaceView {
             multi: false,
             range,
         };
+        self.file_list_state.scroll_to_reveal_item(index);
         self.select_title(index, modifiers, window, cx);
     }
 

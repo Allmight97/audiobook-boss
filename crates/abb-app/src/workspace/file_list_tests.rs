@@ -196,3 +196,41 @@ fn a_title_audio_override_reaches_the_engine(cx: &mut TestAppContext) {
     });
     assert_ne!(intent, AudioIntent::Preserve);
 }
+
+#[gpui::test]
+fn large_local_lists_virtualize_cover_requests_below_cache_cap(cx: &mut TestAppContext) {
+    use crate::store::offer;
+    use crate::ui::cover_cache::MAX_COVERS;
+    use abb_engine::audio::AudioStatus;
+
+    let rig = rig(cx);
+    let seed = rig.wav("seed");
+    let (view, mut cx) = open_workspace(&rig, cx);
+    let reply = rig.import(&[seed]);
+    cx.update(|_, cx| rig.link.apply_reply(reply, cx));
+
+    let mut titles = cx.read(|cx| rig.link.parts.titles.read(cx).value.clone());
+    let template = titles.titles[0].clone();
+    let total = MAX_COVERS + 32;
+    titles.titles = (0..total)
+        .map(|index| {
+            let mut item = template.clone();
+            item.anchor.input_id = format!("title-{index}");
+            item.anchor.label = format!("Book {index}");
+            if let AudioStatus::Ready(ref mut probed) = item.anchor.status {
+                probed.cover = Some(format!("local-cover-{index}"));
+            }
+            item
+        })
+        .collect();
+    titles.revision += 1;
+    cx.update(|_, cx| {
+        offer(&rig.link.parts.titles, titles, cx);
+    });
+    cx.run_until_parked();
+    let cached = cx.read(|cx| view.read(cx).covers().read(cx).len());
+    assert!(
+        cached < 100,
+        "expected virtualized local list to request only visible covers, got {cached} of {total}"
+    );
+}

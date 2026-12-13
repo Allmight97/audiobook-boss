@@ -161,8 +161,8 @@ pub fn render(
     theme: &Theme,
     cx: &mut Context<WorkspaceView>,
 ) -> impl IntoElement {
-    let rows = file_list::rows(view, scene, theme, cx);
-    let has_rows = !rows.is_empty();
+    let has_rows = !scene.titles.titles.is_empty();
+    let list_theme = *theme;
     let inspector_view = inspector_view(&scene.titles, &scene.selection);
     div()
         .id("left-column")
@@ -227,11 +227,15 @@ pub fn render(
                         }))
                         .when(has_rows, |list| list.flex_1())
                         .min_h(px(0.0))
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.0))
-                        .children(rows),
+                        .children(has_rows.then(|| {
+                            gpui::list(
+                                view.file_list_state.clone(),
+                                cx.processor(move |view, index, _, cx| {
+                                    file_list::render_row(view, index, &list_theme, cx)
+                                }),
+                            )
+                            .size_full()
+                        })),
                 ),
         )
         .child(inspector(&inspector_view, theme))

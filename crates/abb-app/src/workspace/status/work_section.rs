@@ -1,8 +1,8 @@
 use abb_engine::work_runtime::{OperationSnapshot, WorkOperationsSnapshot};
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
 
+use super::operation_message;
 use super::panel::StatusAndWorkPanel;
-use super::stage_label;
 use super::timing::{
     child_status_text, operation_eta, operation_progress_text, operation_status_text,
 };
@@ -76,11 +76,7 @@ fn operation_row(
     let op_id = op.operation_id.clone();
     let expanded = view.is_op_expanded(&op_id);
     let can_cancel = op.cancellable && !op.state.is_finished();
-    let message = if op.progress.message.is_empty() {
-        stage_label(op.progress.stage).to_string()
-    } else {
-        op.progress.message.clone()
-    };
+    let message = operation_message(op);
     let toggle_id = op_id.clone();
     let cancel_id = op_id.clone();
     let has_details = !op.children.is_empty() || !op.log_tail.is_empty();

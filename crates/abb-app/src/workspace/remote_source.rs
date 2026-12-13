@@ -189,7 +189,6 @@ impl Render for RemoteSourceModal {
         }
         let theme = Theme::for_appearance(window.appearance());
         let remote = self.link.parts.remote.read(cx).value.clone();
-        let library = self.link.parts.remote_library.read(cx).value.clone();
         let acquisition = self.link.parts.remote_acquisition.read(cx).value.clone();
         let controls = model::lane_controls(&remote);
         let status = model::status_message(&remote, &acquisition, self.lane_error(remote.lane));
@@ -198,9 +197,7 @@ impl Render for RemoteSourceModal {
             ProviderId::Indexer => indexer::toolbar(self, &remote, controls, theme, cx),
         };
         let lane_body = match remote.lane {
-            ProviderId::Audible => {
-                audible::body(self, &remote, &library, &acquisition, controls, theme, cx)
-            }
+            ProviderId::Audible => audible::body(self, &remote, &acquisition, controls, theme, cx),
             ProviderId::Indexer => indexer::body(self, &remote, controls, theme, cx),
         };
         chrome::render_modal(

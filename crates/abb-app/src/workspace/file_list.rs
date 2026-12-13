@@ -232,29 +232,28 @@ fn row(
     .into_any_element()
 }
 
-pub fn rows(
+pub fn render_row(
     view: &WorkspaceView,
-    scene: &Scene,
+    index: usize,
     theme: &Theme,
     cx: &mut Context<WorkspaceView>,
-) -> Vec<AnyElement> {
+) -> AnyElement {
+    let scene = Scene::read(&view.link, cx);
     let count = scene.titles.titles.len();
-    scene
-        .titles
-        .titles
-        .iter()
-        .enumerate()
-        .map(|(index, title)| {
-            let facts = RowFacts {
-                index,
-                id: title.anchor.input_id.clone(),
-                selected: scene.selection.selected_indices.contains(&index),
-                locked: scene.titles.order_locked,
-                last: index + 1 == count,
-            };
-            row(view, scene, title, facts, theme, cx)
-        })
-        .collect()
+    let Some(title) = scene.titles.titles.get(index) else {
+        return div().into_any_element();
+    };
+    let facts = RowFacts {
+        index,
+        id: title.anchor.input_id.clone(),
+        selected: scene.selection.selected_indices.contains(&index),
+        locked: scene.titles.order_locked,
+        last: index + 1 == count,
+    };
+    div()
+        .pb(px(4.0))
+        .child(row(view, &scene, title, facts, theme, cx))
+        .into_any_element()
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@ mod work_section;
 
 pub use panel::StatusAndWorkPanel;
 
-use abb_engine::work_runtime::WorkProgressStage;
+use abb_engine::work_runtime::{OperationSnapshot, WorkProgressStage};
 
 pub(super) fn stage_label(stage: WorkProgressStage) -> &'static str {
     match stage {
@@ -17,6 +17,14 @@ pub(super) fn stage_label(stage: WorkProgressStage) -> &'static str {
         WorkProgressStage::Complete => "Complete",
         WorkProgressStage::Failed => "Failed",
         WorkProgressStage::Cancelled => "Cancelled",
+    }
+}
+
+pub(super) fn operation_message(op: &OperationSnapshot) -> String {
+    if op.progress.message.is_empty() {
+        stage_label(op.progress.stage).to_string()
+    } else {
+        op.progress.message.clone()
     }
 }
 

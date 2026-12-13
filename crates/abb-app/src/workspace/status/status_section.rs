@@ -8,8 +8,8 @@ use abb_engine::work_runtime::{
 use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 
 use super::panel::StatusAndWorkPanel;
-use super::stage_label;
 use super::timing::{child_status_text, operation_eta};
+use super::{operation_message, stage_label};
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::cover_thumb;
 use crate::ui::{
@@ -319,13 +319,7 @@ pub(super) fn render(
     );
     let eta = focused_op.and_then(operation_eta);
     let step_text = focused_op
-        .map(|op| {
-            if op.progress.message.is_empty() {
-                stage_label(op.progress.stage).to_string()
-            } else {
-                op.progress.message.clone()
-            }
-        })
+        .map(operation_message)
         .unwrap_or_else(|| "Select files and press Start Processing.".to_string());
     let concurrency = if work.concurrency_locked {
         format!(

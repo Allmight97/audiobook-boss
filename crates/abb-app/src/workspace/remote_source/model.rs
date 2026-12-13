@@ -103,16 +103,26 @@ pub fn status_message(
     }
 }
 
+pub fn visible_title_indices(titles: &[RemoteTitle], filter: TitleFilter<'_>) -> Vec<usize> {
+    let normalized = filter.query.trim().to_lowercase();
+    titles
+        .iter()
+        .enumerate()
+        .filter(|(_, title)| !filter.supplemental_pdf_only || title.supplemental_pdf_available)
+        .filter(|(_, title)| !filter.hide_unavailable || title.availability.acquirable)
+        .filter(|(_, title)| normalized.is_empty() || title_matches_query(title, &normalized))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+#[cfg(test)]
 pub fn visible_titles<'a>(
     titles: &'a [RemoteTitle],
     filter: TitleFilter<'_>,
 ) -> Vec<&'a RemoteTitle> {
-    let normalized = filter.query.trim().to_lowercase();
-    titles
-        .iter()
-        .filter(|title| !filter.supplemental_pdf_only || title.supplemental_pdf_available)
-        .filter(|title| !filter.hide_unavailable || title.availability.acquirable)
-        .filter(|title| normalized.is_empty() || title_matches_query(title, &normalized))
+    visible_title_indices(titles, filter)
+        .into_iter()
+        .map(|index| &titles[index])
         .collect()
 }
 

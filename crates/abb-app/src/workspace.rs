@@ -26,8 +26,8 @@ use abb_engine::session::{
 };
 use abb_engine::work_runtime::WorkOperationsSnapshot;
 use gpui::{
-    div, prelude::*, px, App, ClickEvent, Context, Entity, FocusHandle, IntoElement, Render,
-    SharedString, Subscription, Window,
+    div, prelude::*, px, App, ClickEvent, Context, Entity, FocusHandle, IntoElement, ListAlignment,
+    ListState, Render, SharedString, Subscription, Window,
 };
 
 use crate::link::SessionLink;
@@ -103,6 +103,7 @@ pub struct WorkspaceView {
     remote_modal: Entity<remote_source::RemoteSourceModal>,
     focus: FocusHandle,
     list_focus: FocusHandle,
+    file_list_state: ListState,
     dialog_focus: FocusHandle,
     dialog_open: bool,
     settings_open: bool,
@@ -197,6 +198,7 @@ impl WorkspaceView {
             remote_modal,
             focus,
             list_focus: cx.focus_handle(),
+            file_list_state: ListState::new(0, ListAlignment::Top, px(200.0)),
             dialog_focus: cx.focus_handle(),
             dialog_open: false,
             settings_open: false,
@@ -370,6 +372,10 @@ impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_appearance(window.appearance());
         let scene = Scene::read(&self.link, cx);
+        let title_count = scene.titles.titles.len();
+        if self.file_list_state.item_count() != title_count {
+            self.file_list_state.reset(title_count);
+        }
         let dialog = collision_dialog::render(self, &scene, theme, cx);
         div()
             .id("workspace")
