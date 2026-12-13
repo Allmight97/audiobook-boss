@@ -4,8 +4,8 @@ pub mod dropdown;
 pub mod text_field;
 
 use gpui::{
-    div, prelude::*, px, relative, App, ClickEvent, Div, ElementId, FontWeight, IntoElement,
-    SharedString, Stateful, Window,
+    div, linear_color_stop, linear_gradient, prelude::*, px, relative, App, ClickEvent, Div,
+    ElementId, FontWeight, IntoElement, SharedString, Stateful, Window,
 };
 use gpui_base::{Checkbox, CheckboxState, Progress, SelectableText};
 
@@ -80,19 +80,32 @@ pub fn button(
         .text_color(color(colors.text))
         .cursor_pointer()
         .child(label.into());
-    let base = match colors.fill {
-        Some(fill) => base.bg(color(fill)),
-        None => base,
-    };
     let base = match tone {
-        Tone::Primary => base.shadow_sm(),
-        Tone::Secondary | Tone::Danger | Tone::Ghost => base,
+        Tone::Primary => base
+            .bg(linear_gradient(
+                135.0,
+                linear_color_stop(color(theme.button_fill), 0.0),
+                linear_color_stop(color(theme.accent), 1.0),
+            ))
+            .shadow_sm(),
+        Tone::Secondary | Tone::Danger | Tone::Ghost => match colors.fill {
+            Some(fill) => base.bg(color(fill)),
+            None => base,
+        },
     };
     let base = match colors.border {
         Some(border) => base.border_1().border_color(color(border)),
         None => base,
     };
-    base.hover(move |style| style.bg(color(hover)))
+    let accent = theme.accent;
+    base.hover(move |style| match tone {
+        Tone::Primary => style.bg(linear_gradient(
+            135.0,
+            linear_color_stop(color(accent), 0.0),
+            linear_color_stop(color(0x60a5fa), 1.0),
+        )),
+        Tone::Secondary | Tone::Danger | Tone::Ghost => style.bg(color(hover)),
+    })
 }
 
 pub fn compact(button: Stateful<Div>) -> Stateful<Div> {
