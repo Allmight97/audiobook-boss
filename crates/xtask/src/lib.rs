@@ -1,4 +1,8 @@
 mod bundle;
+mod complexity;
+mod dev;
+mod ffmpeg;
+mod golden_path;
 mod release;
 
 use std::{
@@ -34,6 +38,10 @@ fn dispatch() -> Result<()> {
     let args = clap::Command::new("xtask")
         .subcommand_required(true)
         .subcommand(bundle::cli())
+        .subcommand(complexity::cli())
+        .subcommand(dev::cli())
+        .subcommand(ffmpeg::cli())
+        .subcommand(golden_path::cli())
         .subcommand(release::cli())
         .get_matches();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -41,8 +49,12 @@ fn dispatch() -> Result<()> {
         .canonicalize()?;
     match args.subcommand() {
         Some(("bundle", m)) => bundle::run(&root, m),
+        Some(("check-complexity", m)) => complexity::run(&root, m),
+        Some(("dev", m)) => dev::run(&root, m),
+        Some(("ffmpeg", m)) => ffmpeg::run(&root, m),
+        Some(("golden-path", m)) => golden_path::run(&root, m),
         Some(("release", m)) => release::run(&root, m),
-        _ => Err("expected bundle or release".into()),
+        _ => Err("unknown xtask subcommand".into()),
     }
 }
 

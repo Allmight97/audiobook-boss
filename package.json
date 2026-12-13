@@ -7,9 +7,9 @@
 	"scripts": {
 		"typecheck": "tsc --noEmit -p scripts",
 		"ci:timing": "bun scripts/ci-timing.ts",
-		"ffmpeg:pin": "bun scripts/ffmpeg-upstream.ts --pin",
-		"ffmpeg:upstream": "bun scripts/ffmpeg-upstream.ts",
-		"ffmpeg:used": "bun scripts/ffmpeg-upstream.ts --used-files",
+		"ffmpeg:pin": "cargo xtask ffmpeg pin",
+		"ffmpeg:upstream": "cargo xtask ffmpeg upstream",
+		"ffmpeg:used": "cargo xtask ffmpeg used-files",
 		"fmt": "oxfmt",
 		"fmt:check": "oxfmt --check",
 		"lint:check": "oxlint --type-aware --deny-warnings --report-unused-disable-directives scripts",
@@ -24,7 +24,7 @@
 		"app:install-local": "bun scripts/install-local-app.ts",
 		"app:install-local:existing": "bun scripts/install-local-app.ts --skip-build",
 		"clean": "bun scripts/clean.ts",
-		"check:rust-complexity": "bash scripts/check-rust-complexity.sh",
+		"check:rust-complexity": "cargo xtask check-complexity",
 		"check:rust-tiers": "bash scripts/check-rust-tiers.sh"
 	},
 	"devDependencies": {

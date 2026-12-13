@@ -14,18 +14,19 @@ shared: &shared
 core:
   - *shared
   - scripts/check-rust-tiers.sh
-  - scripts/check-rust-complexity.sh
-  - scripts/rust-complexity-allowlist.txt
   - crates/*/src/**
   - crates/abb-*-core/**
 engine:
   - *shared
   - crates/**
+  - "!crates/xtask/**"
 media:
   - *shared
   - crates/**
+  - "!crates/xtask/**"
 apple:
   - *shared
+  - "!crates/xtask/**"
   - crates/abb-media-pipeline/**
   - crates/abb-ffmpeg/**
   - crates/abb-media-core/**
@@ -35,6 +36,7 @@ apple:
 host:
   - *shared
   - crates/**
+  - "!crates/xtask/**"
 supply-chain:
   - Cargo.lock
   - Cargo.toml
@@ -57,7 +59,6 @@ tooling:
   - .oxlintrc.json
   - .oxfmtrc.json
   - scripts/tsconfig.json
-  - scripts/rust-complexity-allowlist.txt
   - scripts/**/*.ts
   - .github/workflows/**
   - .github/zizmor.yml
@@ -66,7 +67,6 @@ tooling:
   - scripts/fixtures/**
   - scripts/lane-paths.yml
   - scripts/*.sh
-  - scripts/golden-path/**
   - .githooks/**
   - .claude/**
   - .cursor/**

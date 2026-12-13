@@ -5,7 +5,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"
 
 core_crates=(
-	-p abb-audible-core -p abb-media-core -p abb-metadata-core
+	-p xtask -p abb-audible-core -p abb-media-core -p abb-metadata-core
 	-p abb-output-artifact-core -p abb-remote-source-core
 )
 
@@ -33,7 +33,7 @@ join_words() {
 }
 
 lane_table=(
-	"core core linux,darwin bun,$(join_words "${rust_tools[@]}"),lizard"
+	"core core linux,darwin bun,$(join_words "${rust_tools[@]}")"
 	"engine rust linux,darwin bun,$(join_words "${native_tools[@]}")"
 	"media rust linux,darwin bun,$(join_words "${native_tools[@]}")"
 	"host rust linux,darwin bun,$(join_words "${native_tools[@]}")"
@@ -99,10 +99,6 @@ require_core() {
 		printf 'MISSING clippy\n' >&2
 		missing=1
 	fi
-	if ! command -v uvx >/dev/null 2>&1; then
-		printf 'MISSING uvx\n' >&2
-		missing=1
-	fi
 	if [[ "$(uname -s)" == Linux ]] && ! command -v mold >/dev/null 2>&1; then
 		printf 'MISSING mold (.cargo/config.toml links Linux builds with it)\n' >&2
 		missing=1
@@ -140,7 +136,7 @@ lane_core() {
 	require_core
 	check_rust_fmt
 	bash scripts/check-rust-tiers.sh
-	bash scripts/check-rust-complexity.sh
+	cargo xtask check-complexity
 	cargo test --locked "${core_crates[@]}"
 	cargo clippy --locked "${core_crates[@]}" --all-targets -- -D warnings
 }
@@ -152,7 +148,7 @@ lane_engine() {
 		--skip test_cases::integration_media
 	cargo test --locked -p abb-engine --lib --bin abb-dev --test all_tests -- \
 		--skip test_cases::integration_media
-	bun scripts/ffmpeg-upstream.ts --used-files check
+	cargo xtask ffmpeg used-files check
 	cargo test --locked -p faac-sys
 	cargo test --locked -p abb-ffmpeg
 	cargo test --locked -p abb-engine --doc
@@ -187,7 +183,7 @@ lane_apple() {
 lane_tooling() {
 	local tool
 	require_tooling
-	for tool in actionlint shellcheck uvx; do
+	for tool in actionlint shellcheck zizmor; do
 		if ! command -v "${tool}" >/dev/null 2>&1; then
 			printf 'MISSING %s\nInstall with: bash scripts/setup.sh tooling\n' "${tool}" >&2
 			return 1
@@ -207,7 +203,7 @@ lane_tooling() {
 	bun scripts/check-known-mistakes.ts --against "${file_size_base}"
 	bun scripts/check-pr-workflow-policy.ts
 	local scripts
-	scripts=(scripts/*.sh .claude/hooks/*.sh .githooks/* scripts/golden-path/*.sh scripts/golden-path/features/*.sh)
+	scripts=(scripts/*.sh .claude/hooks/*.sh .githooks/*)
 	shellcheck -S warning "${scripts[@]}"
 	if ! git rev-parse --verify --end-of-options "${file_size_base}^{commit}" >/dev/null; then
 		printf 'file-size ratchet: base %s is not in this checkout. Fetch it before the tooling lane; a missing base fails closed.\n' "${file_size_base}" >&2

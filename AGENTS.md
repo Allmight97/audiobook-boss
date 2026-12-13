@@ -76,7 +76,7 @@ Run `verify.sh` lanes, `setup.sh --check` and `--print-env`, and
 
 - Move truth to its owning layer before extracting helpers. A function on a
   complexity allowlist gains no logic except one dispatch arm for a new intent;
-  a touched exemption (`.oxlintrc.json`, `scripts/rust-complexity-allowlist.txt`)
+  a touched exemption (`.oxlintrc.json`, `crates/xtask/src/complexity/allowlist.rs`)
   gets a disposition with evidence and its next trigger, and a commit touching
   an over-budget file names the split it needs.
 - When merging code paths, name what each old path relied on and keep it or

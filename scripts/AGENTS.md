@@ -2,7 +2,7 @@
 
 ## Proof
 
-- `scripts/golden-path/run.sh corpus` runs only when `ABB_CORPUS_DIR` names a
+- `cargo xtask golden-path corpus` runs only when `ABB_CORPUS_DIR` names a
   folder (the owner's audiobooks) and works only on copies.
 - CI sets `ABB_FILE_SIZE_BASE` to the PR base or push parent because a
   checkout makes the index and HEAD the same commit.
@@ -14,7 +14,8 @@
   identity. Write its `settings.toml` before launching, never while running:
   the engine reads settings once at start and its next save replaces the file.
 - Before asking the owner for pasted terminal output, read the dev build's
-  `abb.log` (README, Script Guide).
+  `abb.log` (README, Script Guide). For native stderr, launch with
+  `cargo xtask dev` and read `.logs/app/native.log`.
 
 ## Traps
 
@@ -41,8 +42,7 @@
   dependencies (reasons enforced by `scripts/check-known-mistakes.ts`).
 - Fresh Bun resolutions and Dependabot wait 5 days for supply-chain safety;
   Cargo has no age gate, so review manual `cargo update` for that risk. A
-  security fix may skip the wait with focused proof. An owner-approved early
-  Python tool release goes in `--exclude-newer-package` with a removal date.
+  security fix may skip the wait with focused proof.
 - Update a direct dependency only for a concrete trigger in the touched owner.
 
 ## Environment & Outside Facts
@@ -51,7 +51,7 @@
   setup skips `shellcheck`.
 - `.githooks/pre-commit` runs formatters and lints on staged files only so
   commits stay fast; CI runs full lanes.
-- Run `eval "$(scripts/setup.sh --print-env)"` before calling `bun` or `uvx`
+- Run `eval "$(scripts/setup.sh --print-env)"` before calling `bun` or `zizmor`
   directly in agent shells; do not copy its tool lookups into callers.
 - The FFmpeg CLI media tests spawn is not ABB's encoder (Homebrew's lacks the
   NMR coder); run ABB's bundled FFmpeg through `scripts/abb-dev.sh`. Distro
@@ -66,13 +66,11 @@
   Cursor cloud wraps `core.hooksPath` in `.cursor-original-hooks-path`.
 - `check-file-size.mjs`: git resolves symlinks in repo root (macOS `/tmp` is
   `/private/tmp`).
-- `check-rust-complexity.sh` raises lizard's length limit because lizard can
-  misread function ends. `check-workflows.sh` runs zizmor `--offline`.
 - `tsc`, `oxlint`, and `oxfmt` start through `#!/usr/bin/env node`, so tooling
   setup still installs Node.
-- `ffmpeg-upstream.ts` uses `gh api` REST only (cloud sessions block GraphQL).
+- `crates/xtask/src/ffmpeg/` uses `gh api` REST only (cloud sessions block GraphQL).
 - `github-release.sh`: a draft release has no tag until published, yet
   `gh release view <tag>` finds it by that pending tag name.
-- `golden-path/features/corpus.sh` measures raw ADTS length by decoding
+- `crates/xtask/src/golden_path/corpus.rs` measures raw ADTS length by decoding
   (ffprobe estimates ~1.1% short); its 0.25 s tolerance covers 2112 AAC
   priming samples at 22.05 kHz.

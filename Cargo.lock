@@ -8573,9 +8573,11 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "hex",
+ "regex",
  "serde",
  "serde_json",
  "sha2",
+ "syn 2.0.119",
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
  "toml_edit 0.25.13+spec-1.1.0",

@@ -17,8 +17,8 @@ Agent and CI setup for ABB. Idempotent. Never edits shell profiles; sets
 this repo's core.hooksPath so commits run .githooks/pre-commit, unless a
 Cursor wrapper already points .cursor-original-hooks-path at those hooks.
   bash scripts/setup.sh                 # tooling, rust, and supply-chain
-  bash scripts/setup.sh tooling         # locked Bun, Node, frozen install, actionlint, shellcheck, uv, zizmor
-  bash scripts/setup.sh rust            # bundled FFmpeg build deps and source, pinned FFmpeg readback CLI, uv, cargo fetch
+  bash scripts/setup.sh tooling         # locked Bun, Node, frozen install, actionlint, shellcheck, zizmor
+  bash scripts/setup.sh rust            # bundled FFmpeg build deps and source, pinned FFmpeg readback CLI, cargo fetch
   bash scripts/setup.sh supply-chain    # pinned cargo-deny
   bash scripts/setup.sh --check [mode]  # install nothing; exit nonzero if something is missing
                                         # (no mode checks tooling and rust, not supply-chain)
@@ -311,7 +311,18 @@ git_hooks_installed() {
 	[[ "${original}" == "${root}/.githooks" ]]
 }
 
+zizmor_version=1.33.1
+
+zizmor_ready() {
+	[[ -x "${tools_bin}/zizmor" && "$("${tools_bin}/zizmor" --version)" == "zizmor ${zizmor_version}" ]]
+}
+
 check_tooling() {
+	if zizmor_ready; then
+		ok "zizmor ${zizmor_version}"
+	else
+		need "zizmor ${zizmor_version} (run: bash scripts/setup.sh tooling)"
+	fi
 	local required_bun required_node bun_ver
 	required_bun="$(bash "${repo_root}/scripts/locked-bun-version.sh")"
 	required_node="$(pinned_node_version)"
@@ -385,11 +396,6 @@ check_rust() {
 		ok "clippy"
 	else
 		need "clippy (rust-toolchain.toml component)"
-	fi
-	if have uvx; then
-		ok "uvx"
-	else
-		need "uvx (run: bash scripts/setup.sh rust)"
 	fi
 	if have nasm; then
 		ok "nasm"
@@ -720,39 +726,40 @@ ensure_shellcheck() {
 	fi
 }
 
-uv_version=0.13.10
-
-ensure_uv() {
-	if have uvx; then
-		log "Using uv $(uvx --version | awk 'NR == 1 {print $2; exit}')"
+ensure_zizmor() {
+	local triple sha256
+	if zizmor_ready; then
+		log "Using zizmor ${zizmor_version}"
 		return
 	fi
-	local triple asset tmp
 	case "$(uname -s)-$(uname -m)" in
-		Linux-x86_64) triple=x86_64-unknown-linux-gnu ;;
-		Linux-aarch64 | Linux-arm64) triple=aarch64-unknown-linux-gnu ;;
-		Darwin-arm64) triple=aarch64-apple-darwin ;;
+		Darwin-arm64)
+			triple=aarch64-apple-darwin
+			sha256=68516d45723aac36e9c87c47d56e8418009fcb919c6ceb44514d85b9d0c1c011
+			;;
+		Darwin-x86_64)
+			triple=x86_64-apple-darwin
+			sha256=8b609d38243c6dd6ddd29bf93d02d886eb507383fe4735b1cde73e66e4de4f29
+			;;
+		Linux-x86_64)
+			triple=x86_64-unknown-linux-gnu
+			sha256=3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+			;;
+		Linux-aarch64 | Linux-arm64)
+			triple=aarch64-unknown-linux-gnu
+			sha256=aa487c792a7cbbe86e4f8dccd3b66de33b3b51813c090aaa0842d7ea08a3fc35
+			;;
 		*)
-			printf 'error: no uv release for %s %s\n' "$(uname -s)" "$(uname -m)" >&2
+			printf 'error: no zizmor release for %s %s\n' "$(uname -s)" "$(uname -m)" >&2
 			exit 1
 			;;
 	esac
-	asset="uv-${triple}.tar.gz"
-	tmp="$(mktemp -d)"
-	log "Installing uv ${uv_version} into ${tools_bin}"
-	fetch_verified "https://github.com/astral-sh/uv/releases/download/${uv_version}" \
-		"${asset}" sha256.sum "${tmp}"
-	tar -xzf "${tmp}/${asset}" -C "${tmp}"
-	mkdir -p "${tools_bin}"
-	if [[ -x "${tmp}/uv-${triple}/uv" ]]; then
-		install -m 755 "${tmp}/uv-${triple}/uv" "${tmp}/uv-${triple}/uvx" "${tools_bin}/"
-	else
-		install -m 755 "${tmp}/uv" "${tmp}/uvx" "${tools_bin}/"
-	fi
-	rm -rf "${tmp}"
+	install_pinned_binary zizmor "${zizmor_version}" \
+		"https://github.com/zizmorcore/zizmor/releases/download/v${zizmor_version}/zizmor-${triple}.tar.gz" \
+		"${sha256}"
 }
 
-install_cargo_tool() {
+install_pinned_binary() {
 	local tool="$1" version="$2" url="$3" sha256="$4" tmp
 	tmp="$(mktemp -d)"
 	log "Installing ${tool} ${version} into ${tools_bin}"
@@ -791,7 +798,7 @@ ensure_cargo_deny() {
 			exit 1
 			;;
 	esac
-	install_cargo_tool cargo-deny "${cargo_deny_version}" \
+	install_pinned_binary cargo-deny "${cargo_deny_version}" \
 		"https://github.com/EmbarkStudios/cargo-deny/releases/download/${cargo_deny_version}/cargo-deny-${cargo_deny_version}-${triple}.tar.gz" \
 		"${sha256}"
 }
@@ -849,18 +856,13 @@ if want_tooling; then
 	(cd "${repo_root}" && bun install --frozen-lockfile)
 	ensure_actionlint
 	ensure_shellcheck
-	ensure_uv
-	log "Prefetching zizmor for the workflow check"
-	bash "${repo_root}/scripts/check-workflows.sh" --prefetch
+	ensure_zizmor
 fi
 
 if want_rust; then
 	install_rust_packages
 	ensure_readback_cli
 	ensure_bun
-	ensure_uv
-	log "Prefetching lizard for the complexity check"
-	bash "${repo_root}/scripts/check-rust-complexity.sh" --prefetch
 	log "Fetching Cargo crates"
 	(cd "${repo_root}" && cargo fetch --locked)
 	ensure_ffmpeg_source

@@ -34,14 +34,6 @@ describe('check-known-mistakes', () => {
 		).toEqual([]);
 	});
 
-	it('rejects a uvx call without the release wait', () => {
-		expect(found('scripts/x.sh', 'tool=(uvx lizard)')).toHaveLength(1);
-		expect(found('scripts/x.sh', 'out="$(uvx zizmor .)"')).toHaveLength(1);
-		expect(found('scripts/x.sh', 'tool=(uvx --exclude-newer "5 days" lizard)')).toEqual([]);
-		expect(found('scripts/x.sh', 'if ! command -v uvx >/dev/null 2>&1; then')).toEqual([]);
-		expect(found('scripts/x.sh', 'for tool in actionlint uvx bun; do')).toEqual([]);
-	});
-
 	it('rejects a write to a shell profile', () => {
 		expect(found('scripts/setup.sh', 'echo "export PATH" >> "$HOME/.zshrc"')).toHaveLength(1);
 		expect(found('scripts/setup.sh', 'printf x | tee -a ~/.bashrc')).toHaveLength(1);

@@ -319,8 +319,7 @@ export const TOOL_PROBES: Record<string, ToolProbe> = {
 	ffprobe: { version: () => version(process.env.ABB_FFPROBE ?? 'ffprobe', ['-version']) },
 	sdk: { platform: 'darwin', version: () => version('xcrun', ['--show-sdk-version']) },
 	'cargo-deny': commandProbe('cargo', ['deny', '--version']),
-	lizard: commandProbe('bash', ['scripts/check-rust-complexity.sh', '--version']),
-	zizmor: commandProbe('bash', ['scripts/check-workflows.sh', '--version']),
+	zizmor: commandProbe('zizmor', ['--version']),
 	actionlint: commandProbe('actionlint', ['-version']),
 	shellcheck: commandProbe('shellcheck', ['--version']),
 };

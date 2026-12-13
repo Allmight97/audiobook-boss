@@ -5,9 +5,6 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
-const pinnedUv = /^uv_version=(\S+)$/m.exec(
-	readFileSync(path.join(repoRoot, 'scripts/setup.sh'), 'utf8'),
-)?.[1];
 const bashDir = path.dirname(execFileSync('which', ['bash'], { encoding: 'utf8' }).trim());
 const scratch: string[] = [];
 
@@ -15,48 +12,44 @@ afterEach(() => {
 	for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function ensureUvWith(installedVersion: string | null) {
-	const home = mkdtempSync(path.join(os.tmpdir(), 'abb-setup-uv-'));
+function ensureZizmorWith(installedVersion: string | null) {
+	const home = mkdtempSync(path.join(os.tmpdir(), 'abb-setup-zizmor-'));
 	scratch.push(home);
 	const bin = path.join(home, 'bin');
 	mkdirSync(bin);
 	if (installedVersion) {
-		const uvx = path.join(bin, 'uvx');
-		writeFileSync(uvx, `#!/bin/bash\necho "uvx ${installedVersion} (test)"\n`);
-		chmodSync(uvx, 0o755);
+		writeFileSync(path.join(bin, 'zizmor'), `#!/bin/bash\necho "zizmor ${installedVersion}"\n`, {
+			mode: 0o755,
+		});
 	}
 	const script = [
 		`source <(sed '/^require_prerequisites$/,$d' scripts/setup.sh)`,
-		'fetch_verified() { echo "DOWNLOAD $1"; exit 42; }',
-		'ensure_uv',
+		'install_pinned_binary() { echo "DOWNLOAD $3 $4"; exit 42; }',
+		'ensure_zizmor',
 	].join('\n');
 	return spawnSync('bash', ['-c', script], {
 		cwd: repoRoot,
 		encoding: 'utf8',
-		env: {
-			PATH: `${bin}:${bashDir}:/usr/bin:/bin`,
-			HOME: home,
-			ABB_TOOLS_BIN: path.join(home, 'tools'),
-		},
+		env: { PATH: `${bashDir}:/usr/bin:/bin`, HOME: home, ABB_TOOLS_BIN: bin },
 	});
 }
 
-describe('uv install', () => {
-	it('keeps any uvx already on PATH, whatever its version', () => {
-		for (const version of [pinnedUv ?? '', '0.0.1']) {
-			const result = ensureUvWith(version);
-			expect(result.status, result.stderr).toBe(0);
-			expect(result.stdout).not.toContain('DOWNLOAD');
-			expect(result.stdout).toContain(`Using uv ${version}`);
-		}
+describe('standalone zizmor', () => {
+	it('keeps the pinned tools-folder binary', () => {
+		const result = ensureZizmorWith('1.33.1');
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stdout).toContain('Using zizmor 1.33.1');
 	});
 
-	it('installs the pinned uv when none is on PATH', () => {
-		const result = ensureUvWith(null);
-		expect(result.status, result.stderr).toBe(42);
-		expect(result.stdout).toContain(
-			`DOWNLOAD https://github.com/astral-sh/uv/releases/download/${pinnedUv}`,
-		);
+	it('downloads a checksum-pinned release for missing or outdated binaries', () => {
+		for (const version of [null, '0.0.1']) {
+			const result = ensureZizmorWith(version);
+			expect(result.status, result.stderr).toBe(42);
+			expect(result.stdout).toContain(
+				'DOWNLOAD https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-',
+			);
+			expect(result.stdout).toMatch(/\.tar\.gz [a-f0-9]{64}\s*$/);
+		}
 	});
 });
 
@@ -173,7 +166,7 @@ describe('tool pins live in setup.sh', () => {
 	const workflow = readFileSync(path.join(repoRoot, '.github/workflows/ci.yml'), 'utf8');
 
 	it('has ci.yml call setup.sh instead of installing pinned tools itself', () => {
-		expect(workflow).not.toMatch(/astral-sh\/setup-uv|taiki-e\/install-action|cargo-(audit|deny)@/);
+		expect(workflow).not.toMatch(/taiki-e\/install-action|cargo-(audit|deny)@/);
 		expect(workflow).toContain('bash scripts/setup.sh supply-chain');
 	});
 });

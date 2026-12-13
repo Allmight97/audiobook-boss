@@ -71,6 +71,12 @@ describe('plan --explain', () => {
 	const yaml = readFileSync(path.resolve(import.meta.dirname, 'lane-paths.yml'), 'utf8');
 	const laneNames = described.map((lane) => lane.name);
 
+	it('limits xtask source changes to core and tooling', () => {
+		expect(
+			explainPath(yaml, laneNames, 'crates/xtask/src/dev.rs').map((choice) => choice.lane),
+		).toEqual(['core', 'tooling']);
+	});
+
 	it('names the lane and pattern for a script, an engine path, and a no-lane file', () => {
 		expect(
 			formatExplanation(
@@ -302,8 +308,11 @@ if [[ "$1" == --print-env ]]; then printf 'export ABB_FFMPEG=/setup/ffmpeg\\nexp
 				{ mode: 0o755 },
 			);
 			writeFileSync(path.join(root, 'scripts/lane-paths.yml'), 'tooling:\n - "**"\n');
-			writeFileSync(path.join(root, 'scripts/check-workflows.sh'), 'echo "zizmor stub"\n');
-			for (const tool of ['actionlint', 'shellcheck', 'uvx'])
+			writeFileSync(
+				path.join(root, 'scripts/check-workflows.sh'),
+				'zizmor --offline .github/workflows\n',
+			);
+			for (const tool of ['actionlint', 'shellcheck', 'zizmor'])
 				writeFileSync(path.join(root, 'bin', tool), '#!/bin/bash\necho "stub 1.0"\n', {
 					mode: 0o755,
 				});

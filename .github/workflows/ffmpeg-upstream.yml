@@ -23,7 +23,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: bash scripts/setup.sh tooling
-      - run: bun run ffmpeg:upstream --release-check 669
+      - run: sudo apt-get install -y -q --no-install-recommends mold
+      - run: rustup toolchain install
+      - run: cargo xtask ffmpeg release-check 669
         env:
           GH_TOKEN: ${{ github.token }}

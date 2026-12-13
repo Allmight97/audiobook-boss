@@ -71,7 +71,6 @@ const FORMAT_NAME_COMPARISONS = [
 const FFMPEG_LAYER = (file: string) =>
 	OWNED_RUST(file) && !RUST_TEST_FILE(file) && file.startsWith('crates/abb-ffmpeg/src/');
 const SCRIPT_SOURCE = (file: string) => /\.(ts|js|mjs)$/.test(file) && !file.startsWith('vendor/');
-const UVX_CALL = /(?:^\s*|[=(]\s*|\$\(\s*|&&\s*|;\s*)uvx\s+(?!--version\b)/;
 const PROFILE_WRITE =
 	/(?:>>?|\btee(?:\s+-a)?)\s*"?(?:\$HOME|\$\{HOME\}|~)\/\.(?:zshrc|zprofile|bashrc|bash_profile|profile)\b/;
 const CODE_ONLY = (line: string) => line.replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/\/\/.*$/, '');
@@ -232,13 +231,6 @@ const RULES: Rule[] = [
 			/\boxlint-disable/.test(line) && !line.includes(' -- ') ? 'oxlint-disable' : null,
 		message:
 			'suppresses a lint without a reason. Fix: name the rule and give its reason after ` -- `.',
-	},
-	{
-		appliesTo: OWNED_SHELL,
-		comment: /^\s*#/,
-		findIn: (line) => (UVX_CALL.test(line) && !line.includes('--exclude-newer') ? 'uvx' : null),
-		message:
-			'runs a Python tool without the release wait. Fix: call `uvx --exclude-newer "5 days"` (scripts/AGENTS.md, Dependencies).',
 	},
 	{
 		appliesTo: OWNED_SHELL,
