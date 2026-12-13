@@ -34,21 +34,16 @@ fn with_elapsed(label: &str, started: Option<i64>, finished: Option<i64>) -> Str
     }
 }
 
-pub fn operation_running(op: &OperationSnapshot) -> bool {
-    matches!(
-        op.state,
-        OperationState::Active {
-            status: ActiveStatus::Running,
-            ..
-        }
-    )
-}
-
 pub fn operation_eta(op: &OperationSnapshot) -> Option<String> {
-    op.progress
-        .eta_seconds
-        .filter(|_| operation_running(op))
-        .map(format_eta_remaining)
+    if let OperationState::Active {
+        status: ActiveStatus::Running,
+        ..
+    } = op.state
+    {
+        op.progress.eta_seconds.map(format_eta_remaining)
+    } else {
+        None
+    }
 }
 
 pub fn operation_status_text(op: &OperationSnapshot) -> String {
@@ -78,27 +73,15 @@ pub fn operation_status_text(op: &OperationSnapshot) -> String {
     }
 }
 
-pub fn operation_progress_text(op: &OperationSnapshot) -> String {
-    let percent = format!("{:.0}%", op.progress.percentage);
-    match operation_eta(op) {
+pub fn operation_progress_text(percentage: f32, eta: Option<String>) -> String {
+    let percent = format!("{percentage:.0}%");
+    match eta {
         Some(eta) => format!("{percent} · {eta}"),
         None => percent,
     }
 }
 
-pub fn child_status_label(status: &ChildJobStatus) -> &'static str {
-    match status {
-        ChildJobStatus::Queued { .. } => "Queued",
-        ChildJobStatus::Running { .. } => "Running",
-        ChildJobStatus::Completed { .. } => "Complete",
-        ChildJobStatus::Skipped(_) => "Skipped",
-        ChildJobStatus::Cancelled(_) => "Cancelled",
-        ChildJobStatus::Failed(_) => "Failed",
-    }
-}
-
 pub fn child_status_text(child: &ChildJobSnapshot) -> String {
-    let label = child_status_label(&child.status);
     match &child.status {
         ChildJobStatus::Queued { .. } | ChildJobStatus::Running { .. }
             if child.status.cancel_requested() =>
@@ -106,18 +89,18 @@ pub fn child_status_text(child: &ChildJobSnapshot) -> String {
             "Cancelling".into()
         }
         ChildJobStatus::Running { .. } => {
-            let running = format!("{label} ({:.1}%)", child.progress.percentage);
+            let running = format!("Running ({:.1}%)", child.progress.percentage);
             match child.progress.eta_seconds {
                 Some(eta) => format!("{running} · {}", format_eta_remaining(eta)),
                 None => running,
             }
         }
         ChildJobStatus::Completed { end, .. } => {
-            with_elapsed(label, end.started_at_ms, end.finished_at_ms)
+            with_elapsed("Complete", end.started_at_ms, end.finished_at_ms)
         }
-        ChildJobStatus::Queued { .. }
-        | ChildJobStatus::Skipped(_)
-        | ChildJobStatus::Cancelled(_)
-        | ChildJobStatus::Failed(_) => label.into(),
+        ChildJobStatus::Queued { .. } => "Queued".into(),
+        ChildJobStatus::Skipped(_) => "Skipped".into(),
+        ChildJobStatus::Cancelled(_) => "Cancelled".into(),
+        ChildJobStatus::Failed(_) => "Failed".into(),
     }
 }

@@ -4,7 +4,7 @@ use super::{
         self,
         Lane::{Apple, Core, Engine, Host, Media, SupplyChain, Tooling},
     },
-    lane_input_files, required_lanes_for_base, ALL_LANES,
+    lane_input_files, required_lanes_for_base,
 };
 use serde_json::json;
 use std::{fs, path::Path, process::Command};
@@ -12,10 +12,6 @@ use std::{fs, path::Path, process::Command};
 #[test]
 fn covers_tracked_paths_and_explains_exemptions() -> crate::Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    assert_eq!(
-        core::LANES.iter().map(|l| l.name()).collect::<Vec<_>>(),
-        ALL_LANES
-    );
     for file in core::repository(&root)?.split_terminator('\0') {
         assert!(!core::explain(file).ends_with("  unmapped"), "{file}");
     }

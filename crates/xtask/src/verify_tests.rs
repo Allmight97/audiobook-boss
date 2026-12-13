@@ -30,7 +30,7 @@ fn receipt(status: Status, fingerprint: &str, tool: &str) -> Receipt {
 #[test]
 fn lanes_run_rust_and_xtask_steps_without_bun_or_node() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for lane in plan::ALL_LANES {
+    for lane in plan::lane_names() {
         let steps = lane_steps(&root, lane, "origin/main").expect("steps");
         assert!(!steps.is_empty(), "{lane}");
         assert!(
@@ -151,7 +151,10 @@ fn selects_named_lanes_once_or_every_default_lane() {
     assert_eq!(select(root, &named).expect("select"), ["core", "host"]);
     let all = cli().try_get_matches_from(["verify"]).expect("parse");
     let lanes = select(root, &all).expect("select");
-    assert!(!lanes.contains(&"supply-chain".to_owned()) && lanes.contains(&"apple".to_owned()));
+    assert_eq!(
+        lanes,
+        ["core", "engine", "media", "host", "apple", "tooling"]
+    );
     assert!(cli().try_get_matches_from(["verify", "bogus"]).is_err());
     assert!(cli()
         .try_get_matches_from(["verify", "core", "--changed", "main"])

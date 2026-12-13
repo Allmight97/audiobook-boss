@@ -27,7 +27,7 @@ use crate::ui::{action_button, button, Tone};
 const RESET_CONFIRM_MS: u64 = 4000;
 
 type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
-pub(super) type MenuToggle = Box<dyn Fn(bool, &mut Window, &mut App)>;
+use super::MenuToggle;
 
 pub struct AppSettingsModal {
     link: SessionLink,
@@ -143,10 +143,6 @@ impl AppSettingsModal {
 
     pub(super) fn dispatch_settings(&self, intent: SettingsIntent, cx: &mut Context<Self>) {
         self.link.dispatch_settings(intent, cx).detach();
-    }
-
-    pub(super) fn is_menu_open(&self, id: &str) -> bool {
-        self.open_menu.as_deref() == Some(id)
     }
 
     pub(super) fn set_menu(&mut self, id: SharedString, open: bool, cx: &mut Context<Self>) {

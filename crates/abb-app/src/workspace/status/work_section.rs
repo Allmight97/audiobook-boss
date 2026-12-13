@@ -41,7 +41,9 @@ fn title_and_status(op: &OperationSnapshot, theme: &Theme) -> gpui::Div {
         )
 }
 
-fn progress_row(index: usize, op: &OperationSnapshot, eta_shown: bool, theme: &Theme) -> gpui::Div {
+fn progress_row(index: usize, op: &OperationSnapshot, theme: &Theme) -> gpui::Div {
+    let eta = operation_eta(op);
+    let eta_shown = eta.is_some();
     div()
         .flex()
         .flex_row()
@@ -54,7 +56,7 @@ fn progress_row(index: usize, op: &OperationSnapshot, eta_shown: bool, theme: &T
             theme,
         )))
         .child(
-            muted(operation_progress_text(op), theme)
+            muted(operation_progress_text(op.progress.percentage, eta), theme)
                 .flex_none()
                 .debug_selector(move || {
                     if eta_shown {
@@ -106,7 +108,6 @@ fn operation_row(
             cx.listener(move |view, _, _, cx| view.toggle_op(toggle_id.clone(), cx)),
         )
     });
-    let eta_shown = operation_eta(op).is_some();
     div()
         .debug_selector(|| "work-row".into())
         .flex()
@@ -127,7 +128,7 @@ fn operation_row(
                 .children(details_toggle)
                 .children(cancel),
         )
-        .child(progress_row(index, op, eta_shown, theme))
+        .child(progress_row(index, op, theme))
         .child(
             muted(message, theme)
                 .overflow_hidden()

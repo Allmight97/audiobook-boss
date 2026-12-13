@@ -2,15 +2,9 @@ use std::path::Path;
 
 use clap::Command;
 
-pub const ALL_LANES: &[&str] = &[
-    "core",
-    "engine",
-    "media",
-    "host",
-    "apple",
-    "tooling",
-    "supply-chain",
-];
+pub fn lane_names() -> impl Iterator<Item = &'static str> {
+    core::LANES.iter().map(|lane| lane.name())
+}
 
 #[path = "plan_core.rs"]
 mod core;

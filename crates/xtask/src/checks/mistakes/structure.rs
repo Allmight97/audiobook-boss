@@ -55,7 +55,7 @@ pub fn test_module_findings(file: &str, lines: &[&str]) -> Vec<Finding> {
                 .map_or("tests.rs", |m| m.as_str());
             (!allowed.iter().any(|name| name == declared)).then(|| {
                 Finding::new(file, index + 1, format!(
-                    "`mod tests;` loads {declared}, not the sibling {expected}. Fix: `#[cfg(test)] #[path = \"{expected}\"] mod tests;` (AGENTS.md, Testing And Proof)."
+                    "`mod tests;` loads {declared}, not the sibling {expected}. Fix: `#[cfg(test)] #[path = \"{expected}\"] mod tests;`."
                 ))
             })
         })

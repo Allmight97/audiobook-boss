@@ -6,8 +6,8 @@ use abb_engine::work_runtime::{
 use gpui::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext};
 
 use super::timing::{
-    child_status_text, format_elapsed, format_eta_remaining, operation_progress_text,
-    operation_status_text,
+    child_status_text, format_elapsed, format_eta_remaining, operation_eta,
+    operation_progress_text, operation_status_text,
 };
 use super::StatusAndWorkPanel;
 use crate::store::offer;
@@ -173,7 +173,10 @@ fn eta_and_elapsed_text_match_the_work_center_format() {
 fn running_work_shows_eta_and_finished_work_shows_wall_time() {
     let running = with_eta(active_operation());
     assert_eq!(operation_status_text(&running), "Converting");
-    assert_eq!(operation_progress_text(&running), "40% · 03:12 left");
+    assert_eq!(
+        operation_progress_text(running.progress.percentage, operation_eta(&running)),
+        "40% · 03:12 left"
+    );
     assert_eq!(
         child_status_text(&running.children[0]),
         "Running (40.0%) · 1:02:05 left"
@@ -181,7 +184,10 @@ fn running_work_shows_eta_and_finished_work_shows_wall_time() {
 
     let done = finished(running);
     assert_eq!(operation_status_text(&done), "Complete in 02:05");
-    assert_eq!(operation_progress_text(&done), "100%");
+    assert_eq!(
+        operation_progress_text(done.progress.percentage, operation_eta(&done)),
+        "100%"
+    );
     assert_eq!(child_status_text(&done.children[0]), "Complete in 01:01");
 }
 

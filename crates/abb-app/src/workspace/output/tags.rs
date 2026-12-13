@@ -5,18 +5,13 @@ use super::panel::OutputAndTagsPanel;
 use crate::theme::{color, Theme};
 use crate::ui::{action_button, button, compact, muted, section_header, Tone, LABEL_TEXT};
 
-pub(super) fn left_tag_rows(tags: &TagPreview) -> [(&'static str, &str); 5] {
+pub(super) fn all_tag_rows(tags: &TagPreview) -> [(&'static str, &str); 12] {
     [
         ("Title (Book Title)", tags.title.as_str()),
         ("Album (Book Title)", tags.album.as_str()),
         ("Artist (Author)", tags.artist.as_str()),
         ("Album Artist (Author)", tags.album_artist.as_str()),
         ("Composer (Narrator)", tags.composer.as_str()),
-    ]
-}
-
-pub(super) fn right_tag_rows(tags: &TagPreview) -> [(&'static str, &str); 7] {
-    [
         ("SERIES (Series)", tags.series.as_str()),
         ("SERIES-PART (Book #)", tags.series_part.as_str()),
         ("SERIES (Sub-series)", tags.subseries.as_str()),
@@ -39,7 +34,11 @@ pub(super) fn summary_tag_rows(tags: &TagPreview) -> [(&'static str, &str); 7] {
     ]
 }
 
-fn tag_table(rows: Vec<(&'static str, &str)>, label_width: f32, theme: &Theme) -> AnyElement {
+fn tag_table<const N: usize>(
+    rows: [(&'static str, &str); N],
+    label_width: f32,
+    theme: &Theme,
+) -> AnyElement {
     div()
         .debug_selector(|| "tag-table".into())
         .flex()
@@ -91,17 +90,13 @@ pub(super) fn render(
     theme: &Theme,
     cx: &Context<OutputAndTagsPanel>,
 ) -> AnyElement {
-    let preview_active = output
+    let active = output
         .preview_run
         .as_ref()
-        .is_some_and(|run| !run.operation.state.is_finished());
-    let can_preview = has_titles && !output.submission_in_progress && !preview_active;
-    let preview_id = output
-        .preview_run
-        .as_ref()
-        .map(|run| run.operation.operation_id.as_str().to_string());
-    let cancel_preview = preview_active.then(|| {
-        let run_id = preview_id.clone();
+        .filter(|run| !run.operation.state.is_finished());
+    let can_preview = has_titles && !output.submission_in_progress && active.is_none();
+    let cancel_preview = active.map(|run| {
+        let run_id = run.operation.operation_id.as_str().to_string();
         action_button(
             compact(button(
                 "cancel-preview-inline",
@@ -112,25 +107,21 @@ pub(super) fn render(
             .debug_selector(|| "cancel-preview-inline".into()),
             true,
             cx.listener(move |view, _, _, cx| {
-                if let Some(run_id) = run_id.clone() {
-                    view.dispatch(
-                        SessionIntent::CancelPreview {
-                            run_id,
-                            child_job_id: None,
-                        },
-                        cx,
-                    );
-                }
+                view.dispatch(
+                    SessionIntent::CancelPreview {
+                        run_id: run_id.clone(),
+                        child_job_id: None,
+                    },
+                    cx,
+                );
             }),
         )
     });
     let show_all = view.show_all_tags;
-    let (rows, label_width): (Vec<(&'static str, &str)>, f32) = if show_all {
-        let mut rows = left_tag_rows(tags).to_vec();
-        rows.extend(right_tag_rows(tags));
-        (rows, 168.0)
+    let table = if show_all {
+        tag_table(all_tag_rows(tags), 168.0, theme)
     } else {
-        (summary_tag_rows(tags).to_vec(), 96.0)
+        tag_table(summary_tag_rows(tags), 96.0, theme)
     };
     div()
         .debug_selector(|| "tags-preview".into())
@@ -166,7 +157,7 @@ pub(super) fn render(
                         )),
                 ),
         )
-        .child(tag_table(rows, label_width, theme))
+        .child(table)
         .child(action_button(
             button(
                 "show-all-tags",

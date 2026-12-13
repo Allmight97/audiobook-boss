@@ -1,5 +1,6 @@
 mod audio;
 mod collision_dialog;
+mod default_audio;
 mod drag;
 mod file_list;
 mod import;

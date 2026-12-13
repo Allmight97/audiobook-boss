@@ -511,7 +511,7 @@ pub fn cli() -> Cli {
         .about("Run verification lanes and record proof receipts")
         .arg(
             arg!([LANES] ... "Lanes to run (default: every lane except supply-chain)")
-                .value_parser(PossibleValuesParser::new(plan::ALL_LANES.iter().copied())),
+                .value_parser(PossibleValuesParser::new(plan::lane_names())),
         )
         .arg(arg!(--changed <BASE> "Run only lanes the changes since BASE affect that lack a current passing receipt").conflicts_with("LANES"))
 }
@@ -546,10 +546,9 @@ pub fn select(root: &Path, matches: &ArgMatches) -> Result<Vec<String>> {
         .map(|l| l.cloned().collect())
         .unwrap_or_default();
     if lanes.is_empty() {
-        lanes = plan::ALL_LANES
-            .iter()
-            .filter(|lane| **lane != "supply-chain")
-            .map(|l| (*l).to_owned())
+        lanes = plan::lane_names()
+            .filter(|lane| *lane != "supply-chain")
+            .map(str::to_owned)
             .collect();
     }
     let mut unique: Vec<String> = Vec::new();

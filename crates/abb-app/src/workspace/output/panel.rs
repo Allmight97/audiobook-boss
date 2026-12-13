@@ -3,8 +3,8 @@ use std::path::Path;
 use abb_engine::output_artifact::NamingPreset;
 use abb_engine::session::{OutputPreview, OutputSnapshot, SessionIntent};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, IntoElement, PathPromptOptions, Render,
-    SharedString, Subscription, Window,
+    div, prelude::*, px, AnyElement, Context, IntoElement, PathPromptOptions, Render, SharedString,
+    Subscription, Window,
 };
 
 use super::{encoder, tags};
@@ -17,11 +17,11 @@ use crate::ui::{
     selectable_text, Tone, LABEL_TEXT,
 };
 
-type MenuToggle = Box<dyn Fn(bool, &mut Window, &mut App)>;
+use crate::workspace::MenuToggle;
 
 pub struct OutputAndTagsPanel {
-    link: SessionLink,
-    open_menu: Option<SharedString>,
+    pub(super) link: SessionLink,
+    pub(super) open_menu: Option<SharedString>,
     template_field: TextField,
     claiming_preview: Option<String>,
     pub(super) show_all_tags: bool,
@@ -324,7 +324,6 @@ impl Render for OutputAndTagsPanel {
         let metadata = self.link.parts.metadata.read(cx).value.clone();
         let has_titles = !self.link.parts.titles.read(cx).value.titles.is_empty();
         self.template_field.sync(&output.template, window, cx);
-        let summary = encoder::summary_text(&audio);
         panel(theme)
             .debug_selector(|| "output-section".into())
             .child(
@@ -341,7 +340,7 @@ impl Render for OutputAndTagsPanel {
                             .gap(px(8.0))
                             .child(folder_row(&output, theme, cx))
                             .child(naming_section(self, &output, theme, cx))
-                            .child(encoder::render(self, &audio, summary, theme, cx)),
+                            .child(encoder::render(self, &audio, theme, cx)),
                     )
                     .child(
                         inset(theme)
