@@ -21,6 +21,7 @@ license = "Apache-2.0"
 [workspace.dependencies]
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
+gpui_platform_apple = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders", "test-support"] }
 gpui-base = { git = "https://github.com/longbridge/gpui-kit", rev = "243d1a42e1aadb7af1addfb6c149e9af45ad81c2" }
 
 [workspace.lints.rust]

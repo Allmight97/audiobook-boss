@@ -390,3 +390,7 @@ pub(crate) fn select_all_listener(cx: &Context<WorkspaceView>) -> SelectAllHandl
 #[cfg(test)]
 #[path = "workspace_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "workspace/visual_tests.rs"]
+mod visual_tests;

@@ -30,6 +30,7 @@ fn cover_box(
         Some(CoverEntry::Ready(image)) => img(image)
             .debug_selector(|| "cover-image".into())
             .size_full()
+            .rounded(px(6.0))
             .object_fit(ObjectFit::Cover)
             .into_any_element(),
         _ => div()

@@ -60,13 +60,29 @@ pub(super) fn render(
             .min_w(px(0.0))
             .child(field(panel, metadata, theme, cx, key))
     };
+    let title_row = div()
+        .flex()
+        .flex_row()
+        .gap(px(12.0))
+        .child(div().flex_1().min_w(px(0.0)).child(field(
+            panel,
+            metadata,
+            theme,
+            cx,
+            MetadataField::Title,
+        )))
+        .child(div().w(px(156.0)).flex_none().child(field(
+            panel,
+            metadata,
+            theme,
+            cx,
+            MetadataField::Date,
+        )));
     let grid = div()
         .grid()
         .grid_cols(4)
         .gap_x(px(12.0))
         .gap_y(px(6.0))
-        .child(cell(MetadataField::Title, 3, cx))
-        .child(cell(MetadataField::Date, 1, cx))
         .child(cell(MetadataField::Author, 2, cx))
         .child(cell(MetadataField::Narrator, 2, cx))
         .child(cell(MetadataField::Series, 2, cx))
@@ -76,7 +92,7 @@ pub(super) fn render(
         .child(cell(MetadataField::SubseriesPart, 1, cx))
         .child(cell(MetadataField::Genre, 1, cx))
         .child(cell(MetadataField::Description, 4, cx));
-    content = content.child(grid);
+    content = content.child(title_row).child(grid);
     if let Some(warning) = metadata.form.series_part_warning.as_ref() {
         content = content.child(muted(series_warning(warning), theme));
     }

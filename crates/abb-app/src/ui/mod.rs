@@ -79,7 +79,12 @@ pub fn button(
     let colors = tone_colors(tone, theme);
     let hover = match tone {
         Tone::Primary => theme.accent,
-        Tone::Secondary | Tone::Danger | Tone::Ghost => theme.bg_hover,
+        Tone::Secondary => theme.button_secondary_hover,
+        Tone::Danger | Tone::Ghost => theme.bg_hover,
+    };
+    let hover_text = match tone {
+        Tone::Secondary => Some(theme.text_primary),
+        Tone::Primary | Tone::Danger | Tone::Ghost => None,
     };
     let base = div()
         .id(id.into())
@@ -110,7 +115,13 @@ pub fn button(
     let theme = *theme;
     base.hover(move |style| match tone {
         Tone::Primary => style.bg(primary_hover_gradient(&theme)),
-        Tone::Secondary | Tone::Danger | Tone::Ghost => style.bg(color(hover)),
+        Tone::Secondary | Tone::Danger | Tone::Ghost => {
+            let style = style.bg(color(hover));
+            match hover_text {
+                Some(text) => style.text_color(color(text)),
+                None => style,
+            }
+        }
     })
 }
 

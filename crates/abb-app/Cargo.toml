@@ -29,8 +29,13 @@ url = "2"
 [dev-dependencies]
 abb-test-fixtures = { path = "../abb-test-fixtures" }
 gpui = { workspace = true, features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["test-support"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 tempfile = "3"
 tokio = { version = "1.53.3", features = ["macros", "rt", "test-util"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform_apple = { workspace = true }
 
 [features]
 default = ["bundled-ffmpeg"]

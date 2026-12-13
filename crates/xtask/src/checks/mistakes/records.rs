@@ -12,6 +12,7 @@ pub struct LineRecord {
 pub const CARGO_EXACT_PIN_REASONS: &[(&str, &str)] = &[
     ("gpui", "pre-1.0 GUI runtime that breaks across minor releases and must match gpui-base; unpin when gpui 1.0 is stable"),
     ("gpui_platform", "same synchronized GPUI release family as gpui; unpin when gpui 1.0 is stable"),
+    ("gpui_platform_apple", "same synchronized GPUI release family as gpui for headless Metal visual tests; unpin when gpui 1.0 is stable"),
 ];
 
 pub const GNU_ALLOWANCES: &[LineRecord] = &[

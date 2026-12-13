@@ -20,6 +20,7 @@ pub struct Theme {
     pub accent: u32,
     pub button_fill: u32,
     pub button_secondary: u32,
+    pub button_secondary_hover: u32,
     pub progress_track: u32,
     pub progress_fill: u32,
 }
@@ -43,6 +44,7 @@ pub const LIGHT: Theme = Theme {
     accent: 0x3b82f6,
     button_fill: 0x2563eb,
     button_secondary: 0xf3f4f6,
+    button_secondary_hover: 0xe5e7eb,
     progress_track: 0xe5e7eb,
     progress_fill: 0x2563eb,
 };
@@ -66,16 +68,39 @@ pub const DARK: Theme = Theme {
     accent: 0x3b82f6,
     button_fill: 0x2563eb,
     button_secondary: 0x4b5563,
+    button_secondary_hover: 0x374151,
     progress_track: 0x374151,
     progress_fill: 0x60a5fa,
 };
 
+#[cfg(test)]
+thread_local! {
+    static TEST_THEME: std::cell::Cell<Option<&'static Theme>> = const { std::cell::Cell::new(None) };
+}
+
 impl Theme {
     pub fn for_appearance(appearance: WindowAppearance) -> &'static Theme {
+        #[cfg(test)]
+        if let Some(theme) = TEST_THEME.with(std::cell::Cell::get) {
+            return theme;
+        }
         match appearance {
             WindowAppearance::Light | WindowAppearance::VibrantLight => &LIGHT,
             WindowAppearance::Dark | WindowAppearance::VibrantDark => &DARK,
         }
+    }
+
+    #[cfg(test)]
+    pub fn with_override<R>(theme: &'static Theme, f: impl FnOnce() -> R) -> R {
+        struct Reset(Option<&'static Theme>);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                TEST_THEME.with(|cell| cell.set(self.0));
+            }
+        }
+        let previous = TEST_THEME.with(|cell| cell.replace(Some(theme)));
+        let _reset = Reset(previous);
+        f()
     }
 }
 

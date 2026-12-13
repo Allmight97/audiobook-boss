@@ -150,6 +150,44 @@ fn split_menu(
     .into_any_element()
 }
 
+struct SplitPalette {
+    text: gpui::Rgba,
+    hover_text: gpui::Rgba,
+    border: gpui::Rgba,
+    divider: gpui::Rgba,
+    hover_bg: gpui::Background,
+}
+
+fn split_palette(tone: Tone, theme: &Theme) -> SplitPalette {
+    match tone {
+        Tone::Primary => SplitPalette {
+            text: color(theme.text_inverse),
+            hover_text: color(theme.text_inverse),
+            border: color(theme.button_fill),
+            divider: gpui::rgba(0xffffff40),
+            hover_bg: primary_hover_gradient(theme),
+        },
+        Tone::Secondary => SplitPalette {
+            text: color(theme.text_secondary),
+            hover_text: color(theme.text_primary),
+            border: color(theme.border_secondary),
+            divider: if theme.bg_main == crate::theme::DARK.bg_main {
+                gpui::rgba(0xffffff2c)
+            } else {
+                color(theme.border_secondary)
+            },
+            hover_bg: color(theme.button_secondary_hover).into(),
+        },
+        Tone::Danger | Tone::Ghost => SplitPalette {
+            text: color(theme.text_secondary),
+            hover_text: color(theme.text_primary),
+            border: color(theme.border_secondary),
+            divider: color(theme.border_secondary),
+            hover_bg: color(theme.bg_hover).into(),
+        },
+    }
+}
+
 fn split_button(
     view: &WorkspaceView,
     spec: SplitButton,
@@ -157,24 +195,11 @@ fn split_button(
     cx: &Context<WorkspaceView>,
 ) -> AnyElement {
     let menu_open = view.is_menu_open(spec.menu_key);
-    let (text_color, border_color, divider_color) = match spec.tone {
-        Tone::Primary => (
-            color(theme.text_inverse),
-            color(theme.button_fill),
-            gpui::rgba(0xffffff40),
-        ),
-        Tone::Secondary | Tone::Danger | Tone::Ghost => (
-            color(theme.text_secondary),
-            color(theme.border_secondary),
-            color(theme.border_secondary),
-        ),
-    };
-    let hover_bg = match spec.tone {
-        Tone::Primary => primary_hover_gradient(theme),
-        Tone::Secondary | Tone::Danger | Tone::Ghost => color(theme.bg_hover).into(),
-    };
+    let palette = split_palette(spec.tone, theme);
     let main_id = spec.main_id;
     let caret_id = spec.caret_id;
+    let hover_bg = palette.hover_bg;
+    let hover_text = palette.hover_text;
     let main = action_button(
         div()
             .id(main_id)
@@ -183,15 +208,16 @@ fn split_button(
             .flex()
             .items_center()
             .justify_center()
-            .h(px(28.0))
+            .h_full()
+            .rounded_l_full()
             .pl(px(14.0))
             .pr(px(10.0))
             .text_size(px(BUTTON_TEXT))
             .font_weight(FontWeight::SEMIBOLD)
             .whitespace_nowrap()
-            .text_color(text_color)
+            .text_color(palette.text)
             .cursor_pointer()
-            .hover(move |style| style.bg(hover_bg))
+            .hover(move |style| style.bg(hover_bg).text_color(hover_text))
             .child(spec.label),
         spec.unlocked,
         spec.on_main,
@@ -205,13 +231,14 @@ fn split_button(
             .flex()
             .items_center()
             .justify_center()
-            .h(px(28.0))
+            .h_full()
+            .rounded_r_full()
             .pl(px(7.0))
             .pr(px(10.0))
             .text_size(px(11.0))
-            .text_color(text_color)
+            .text_color(palette.text)
             .cursor_pointer()
-            .hover(move |style| style.bg(hover_bg))
+            .hover(move |style| style.bg(hover_bg).text_color(hover_text))
             .child("▾"),
         spec.unlocked,
         move |_, window, cx| toggle(!menu_open, window, cx),
@@ -223,11 +250,10 @@ fn split_button(
         .items_center()
         .h(px(28.0))
         .rounded_full()
-        .overflow_hidden()
         .border_1()
-        .border_color(border_color)
+        .border_color(palette.border)
         .child(main)
-        .child(div().w(px(1.0)).h(px(28.0)).bg(divider_color))
+        .child(div().w(px(1.0)).h_full().bg(palette.divider))
         .child(caret);
     pill = match spec.tone {
         Tone::Primary => pill.bg(primary_gradient(theme)).shadow_sm(),

@@ -188,8 +188,10 @@ fn requires_a_reason_for_each_exact_cargo_pin() {
         [1]
     );
     let root = check_file("Cargo.toml", "gpui = \"=0.3.0\"\n");
-    assert_eq!(root.len(), 1);
-    assert!(root[0].message.contains("gpui_platform"));
+    assert_eq!(root.len(), records::CARGO_EXACT_PIN_REASONS.len() - 1);
+    assert!(root
+        .iter()
+        .any(|finding| finding.message.contains("gpui_platform")));
     assert!(check_file("vendor/x/Cargo.toml", "serde = \"=1.0.0\"\n").is_empty());
 }
 

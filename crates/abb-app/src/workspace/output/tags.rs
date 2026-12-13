@@ -43,7 +43,7 @@ fn tag_table<const N: usize>(
         .debug_selector(|| "tag-table".into())
         .flex()
         .flex_col()
-        .py(px(4.0))
+        .py(px(2.0))
         .rounded(px(6.0))
         .bg(color(theme.bg_input))
         .children(rows.into_iter().map(|(label, value)| {
@@ -53,7 +53,7 @@ fn tag_table<const N: usize>(
                 .items_center()
                 .gap(px(8.0))
                 .px(px(10.0))
-                .py(px(2.0))
+                .py(px(1.0))
                 .child(
                     div()
                         .w(px(label_width))
@@ -127,7 +127,7 @@ pub(super) fn render(
         .debug_selector(|| "tags-preview".into())
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap(px(6.0))
         .child(
             div()
                 .flex()
@@ -159,7 +159,7 @@ pub(super) fn render(
         )
         .child(table)
         .child(action_button(
-            button(
+            compact(button(
                 "show-all-tags",
                 if show_all {
                     "Show Fewer Tags"
@@ -168,7 +168,7 @@ pub(super) fn render(
                 },
                 Tone::Secondary,
                 theme,
-            )
+            ))
             .debug_selector(|| "show-all-tags".into())
             .w_full()
             .rounded(px(7.0)),
