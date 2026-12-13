@@ -57,6 +57,15 @@ fn a_refused_submission_names_what_to_fix() {
         }),
         "Choose an output folder before encoding."
     );
+    assert_eq!(
+        submission_text(&SubmissionStatus::Refused {
+            reason: SubmitRefusal::MissingTitle {
+                title_id: "t1".into(),
+                label: "Dune".into(),
+            }
+        }),
+        "Dune has no title. Select it and type a title before processing."
+    );
 }
 
 #[test]

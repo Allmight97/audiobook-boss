@@ -216,7 +216,7 @@ pub fn refusal_text(reason: &SubmitRefusal) -> String {
         }
         SubmitRefusal::Busy => "An export is already preparing.".to_string(),
         SubmitRefusal::MissingTitle { label, .. } => {
-            format!("'{label}' is no longer in the list.")
+            format!("{label} has no title. Select it and type a title before processing.")
         }
         SubmitRefusal::SourceRemoved => "A source file was removed before encoding.".to_string(),
         SubmitRefusal::Closing => "ABB is shutting down.".to_string(),
