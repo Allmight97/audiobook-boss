@@ -12,7 +12,9 @@ use crate::link::SessionLink;
 use crate::theme::{color, Theme};
 use crate::ui::dropdown::Dropdown;
 use crate::ui::text_field::TextField;
-use crate::ui::{action_button, button, checkbox_row, muted, panel, section_header, Tone};
+use crate::ui::{
+    action_button, button, checkbox_row, muted, panel, section_header, selectable_text, Tone,
+};
 
 fn rule(theme: &Theme) -> gpui::Div {
     div().w_full().h(px(1.0)).bg(color(theme.border_secondary))
@@ -181,10 +183,11 @@ fn folder_row(
                 .flex_1()
                 .min_w(px(0.0))
                 .overflow_hidden()
-                .text_ellipsis()
-                .text_sm()
-                .text_color(color(theme.text_secondary))
-                .child(SharedString::from(folder)),
+                .child(selectable_text(
+                    "output-folder-path",
+                    folder,
+                    theme.text_secondary,
+                )),
         )
         .child(action_button(
             button("reveal-output", "Reveal", Tone::Secondary, theme),
@@ -267,7 +270,11 @@ fn naming_section(
                         .then(|| muted("Enter a naming template.", theme)),
                 )
         }))
-        .child(muted(output_preview_text(&output.preview), theme))
+        .child(selectable_text(
+            "output-preview-path",
+            output_preview_text(&output.preview),
+            theme.text_secondary,
+        ))
         .into_any_element()
 }
 

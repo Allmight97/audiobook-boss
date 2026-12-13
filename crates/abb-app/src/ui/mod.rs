@@ -7,7 +7,7 @@ use gpui::{
     div, prelude::*, px, relative, App, ClickEvent, Div, ElementId, FontWeight, IntoElement,
     SharedString, Stateful, Window,
 };
-use gpui_base::{Checkbox, CheckboxState, Progress};
+use gpui_base::{Checkbox, CheckboxState, Progress, SelectableText};
 
 use crate::theme::{color, Theme};
 
@@ -126,6 +126,17 @@ pub fn muted(text: impl Into<SharedString>, theme: &Theme) -> Div {
         .text_sm()
         .text_color(color(theme.text_secondary))
         .child(text.into())
+}
+
+pub fn selectable_text(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    text_color: u32,
+) -> Div {
+    div()
+        .text_sm()
+        .text_color(color(text_color))
+        .child(SelectableText::new(id, text))
 }
 
 pub fn progress_bar(

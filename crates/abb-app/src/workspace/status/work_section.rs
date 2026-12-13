@@ -5,7 +5,9 @@ use super::panel::StatusAndWorkPanel;
 use super::stage_label;
 use super::status_section::child_status_label;
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, muted, panel, progress_bar, section_header, Tone};
+use crate::ui::{
+    action_button, button, muted, panel, progress_bar, section_header, selectable_text, Tone,
+};
 
 fn operation_row(
     view: &StatusAndWorkPanel,
@@ -91,11 +93,13 @@ fn operation_row(
                         theme,
                     )
                 }))
-                .children(
-                    op.log_tail
-                        .iter()
-                        .map(|entry| muted(entry.message.clone(), theme)),
-                )
+                .children(op.log_tail.iter().enumerate().map(|(log_index, entry)| {
+                    selectable_text(
+                        ("work-log", index * 64 + log_index),
+                        entry.message.clone(),
+                        theme.text_secondary,
+                    )
+                }))
         }))
         .into_any_element()
 }

@@ -1,9 +1,11 @@
 mod audio;
 mod collision_dialog;
+mod drag;
 mod file_list;
 mod import;
 mod inspector;
 mod left_column;
+mod list_nav;
 mod lookup;
 mod metadata;
 mod notices;
@@ -165,7 +167,10 @@ impl WorkspaceView {
             cx.observe(&link.settings, |_, _, cx| cx.notify()),
             cx.observe(&link.notices, |_, _, cx| cx.notify()),
             cx.observe(&covers, |_, _, cx| cx.notify()),
-            cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
+            cx.observe_window_appearance(window, |_, _, cx| {
+                gpui_base::apply_system_reduce_motion(cx);
+                cx.notify();
+            }),
         ];
         subscriptions.push(
             cx.observe_in(&parts.output, window, |view, output, window, cx| {
@@ -389,6 +394,7 @@ impl Render for WorkspaceView {
             .child(self.lookup_modal.clone())
             .child(self.settings_modal.clone())
             .child(self.remote_modal.clone())
+            .child(gpui_base::TextSelectionLayer)
     }
 }
 

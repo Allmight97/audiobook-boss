@@ -3,9 +3,14 @@ use abb_engine::session::{SessionIntent, SortDirection};
 use gpui::{div, prelude::*, px, relative, Context, ExternalPaths, IntoElement, SharedString};
 
 use super::inspector::{inspector_view, render as inspector};
+use super::list_nav::NavTarget;
 use super::text::{list_counts, sort_label};
 use super::FILE_LIST_CONTEXT;
 use super::{file_list, import, select_all_listener, selection_audio, Scene, WorkspaceView};
+use crate::shell::{
+    ClearTitleSelection, ExtendSelectNextTitle, ExtendSelectPrevTitle, RemoveSelectedTitle,
+    SelectFirstTitle, SelectLastTitle, SelectNextTitle, SelectPrevTitle,
+};
 use crate::theme::{color, Theme};
 use crate::ui::dropdown::Dropdown;
 use crate::ui::{action_button, button, muted, section_header, Tone};
@@ -194,6 +199,30 @@ pub fn render(
                         .key_context(FILE_LIST_CONTEXT)
                         .track_focus(&view.list_focus)
                         .on_action(select_all_listener(cx))
+                        .on_action(cx.listener(|view, _: &SelectNextTitle, window, cx| {
+                            view.navigate_list(NavTarget::Next, false, window, cx);
+                        }))
+                        .on_action(cx.listener(|view, _: &SelectPrevTitle, window, cx| {
+                            view.navigate_list(NavTarget::Prev, false, window, cx);
+                        }))
+                        .on_action(cx.listener(|view, _: &ExtendSelectNextTitle, window, cx| {
+                            view.navigate_list(NavTarget::Next, true, window, cx);
+                        }))
+                        .on_action(cx.listener(|view, _: &ExtendSelectPrevTitle, window, cx| {
+                            view.navigate_list(NavTarget::Prev, true, window, cx);
+                        }))
+                        .on_action(cx.listener(|view, _: &SelectFirstTitle, window, cx| {
+                            view.navigate_list(NavTarget::First, false, window, cx);
+                        }))
+                        .on_action(cx.listener(|view, _: &SelectLastTitle, window, cx| {
+                            view.navigate_list(NavTarget::Last, false, window, cx);
+                        }))
+                        .on_action(cx.listener(|view, _: &RemoveSelectedTitle, _, cx| {
+                            view.remove_selected_titles(cx);
+                        }))
+                        .on_action(cx.listener(|view, _: &ClearTitleSelection, _, cx| {
+                            view.clear_title_selection(cx);
+                        }))
                         .flex_1()
                         .min_h(px(0.0))
                         .overflow_y_scroll()

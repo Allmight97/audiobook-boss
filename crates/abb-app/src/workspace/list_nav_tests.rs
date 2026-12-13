@@ -1,0 +1,158 @@
+use abb_engine::session::SelectionSnapshot;
+use gpui::{TestAppContext, VisualTestContext};
+
+use super::{target_index, NavTarget};
+use crate::test_support::{click, open_workspace, rig, settle_view, shows, Rig};
+
+fn selected(rig: &Rig, cx: &VisualTestContext) -> Vec<usize> {
+    cx.read(|cx| {
+        rig.link
+            .parts
+            .selection
+            .read(cx)
+            .value
+            .selected_indices
+            .clone()
+    })
+}
+
+fn labels(rig: &Rig, cx: &VisualTestContext) -> Vec<String> {
+    cx.read(|cx| {
+        rig.link
+            .parts
+            .titles
+            .read(cx)
+            .value
+            .titles
+            .iter()
+            .map(|title| title.anchor.label.clone())
+            .collect()
+    })
+}
+
+#[test]
+fn target_index_handles_empty_unselected_and_bounds() {
+    let empty = SelectionSnapshot {
+        revision: 0,
+        selected_indices: Vec::new(),
+        selected_anchor: None,
+        can_group: false,
+    };
+    assert_eq!(target_index(0, &empty, NavTarget::Next), None);
+    assert_eq!(target_index(3, &empty, NavTarget::Next), Some(0));
+    assert_eq!(target_index(3, &empty, NavTarget::Prev), Some(2));
+    assert_eq!(target_index(3, &empty, NavTarget::First), Some(0));
+    assert_eq!(target_index(3, &empty, NavTarget::Last), Some(2));
+
+    let middle = SelectionSnapshot {
+        revision: 1,
+        selected_indices: vec![1],
+        selected_anchor: Some(1),
+        can_group: false,
+    };
+    assert_eq!(target_index(3, &middle, NavTarget::Next), Some(2));
+    assert_eq!(target_index(3, &middle, NavTarget::Prev), Some(0));
+
+    let end = SelectionSnapshot {
+        revision: 2,
+        selected_indices: vec![2],
+        selected_anchor: Some(2),
+        can_group: false,
+    };
+    assert_eq!(target_index(3, &end, NavTarget::Next), Some(2));
+}
+
+#[gpui::test]
+fn keyboard_navigation_selects_extends_clears_and_removes_titles(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let paths = [rig.wav("alpha"), rig.wav("beta"), rig.wav("gamma")];
+    let (_view, mut cx) = open_workspace(&rig, cx);
+    let reply = rig.import(&paths);
+    cx.update(|_, cx| rig.link.apply_reply(reply, cx));
+    assert!(shows(&mut cx, "title-row"));
+
+    click(&rig, &mut cx, "title-row-0");
+    assert_eq!(selected(&rig, &cx), vec![0]);
+
+    cx.simulate_keystrokes("down");
+    settle_view(&rig, &mut cx);
+    assert_eq!(selected(&rig, &cx), vec![1]);
+
+    cx.simulate_keystrokes("shift-down");
+    settle_view(&rig, &mut cx);
+    assert_eq!(selected(&rig, &cx), vec![1, 2]);
+
+    cx.simulate_keystrokes("home");
+    settle_view(&rig, &mut cx);
+    assert_eq!(selected(&rig, &cx), vec![0]);
+
+    cx.simulate_keystrokes("end");
+    settle_view(&rig, &mut cx);
+    assert_eq!(selected(&rig, &cx), vec![2]);
+
+    cx.simulate_keystrokes("up");
+    settle_view(&rig, &mut cx);
+    assert_eq!(selected(&rig, &cx), vec![1]);
+
+    cx.simulate_keystrokes("backspace");
+    settle_view(&rig, &mut cx);
+    assert_eq!(labels(&rig, &cx), vec!["alpha", "gamma"]);
+
+    click(&rig, &mut cx, "title-row-0");
+    assert_eq!(selected(&rig, &cx), vec![0]);
+    cx.simulate_keystrokes("escape");
+    settle_view(&rig, &mut cx);
+    assert!(selected(&rig, &cx).is_empty());
+}
+
+#[gpui::test]
+fn drag_reorder_helpers_reorder_titles_and_grouped_sources(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let paths = [rig.wav("alpha"), rig.wav("beta"), rig.wav("gamma")];
+    let (view, mut cx) = open_workspace(&rig, cx);
+    let reply = rig.import(&paths);
+    cx.update(|_, cx| rig.link.apply_reply(reply, cx));
+    assert!(shows(&mut cx, "title-row"));
+
+    let gamma_id = cx.read(|cx| {
+        rig.link.parts.titles.read(cx).value.titles[2]
+            .anchor
+            .input_id
+            .clone()
+    });
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| view.reorder_title(gamma_id, 0, cx));
+    });
+    settle_view(&rig, &mut cx);
+    assert_eq!(labels(&rig, &cx), vec!["gamma", "alpha", "beta"]);
+
+    click(&rig, &mut cx, "title-row-0");
+    cx.simulate_keystrokes("shift-down");
+    settle_view(&rig, &mut cx);
+    click(&rig, &mut cx, "group-enabled");
+    let grouped_id = cx.read(|cx| {
+        rig.link.parts.titles.read(cx).value.titles[0]
+            .anchor
+            .input_id
+            .clone()
+    });
+    let before: Vec<String> = cx.read(|cx| {
+        rig.link.parts.titles.read(cx).value.titles[0]
+            .sources
+            .iter()
+            .map(|src| src.file.label.clone())
+            .collect()
+    });
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| view.reorder_source(grouped_id, 0, 1, cx));
+    });
+    settle_view(&rig, &mut cx);
+    let after: Vec<String> = cx.read(|cx| {
+        rig.link.parts.titles.read(cx).value.titles[0]
+            .sources
+            .iter()
+            .map(|src| src.file.label.clone())
+            .collect()
+    });
+    assert_eq!(after, vec![before[1].clone(), before[0].clone()]);
+}

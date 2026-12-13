@@ -2,6 +2,7 @@ use abb_engine::audio::AudioFile;
 use abb_engine::session::{CueChoice, CueStatus, RestartOffer, SessionIntent, TitleSnapshot};
 use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 
+use super::drag::{DragGhost, DraggedSource};
 use super::text::{audio_properties, basename, file_details};
 use super::{Scene, WorkspaceView};
 use crate::theme::{color, Theme};
@@ -175,20 +176,45 @@ fn source_row(
             },
         )
     };
-    div()
+    let label = basename(file);
+    let focus_border = color(theme.border_focus);
+    let drop_title_id = title_id.to_string();
+    let mut row = div()
+        .id(("title-source-row", position))
         .debug_selector(|| "title-source".into())
         .flex()
         .flex_row()
         .items_center()
         .gap(px(6.0))
-        .child(muted((position + 1).to_string(), theme))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(gpui::transparent_black());
+    if !locked {
+        let payload = DraggedSource {
+            title_id: title_id.to_string(),
+            from: position,
+            label: label.clone(),
+        };
+        row = row
+            .on_drag(payload, |dragged, _, _, cx| {
+                let text = dragged.label.clone();
+                cx.new(|_| DragGhost::new(text))
+            })
+            .drag_over::<DraggedSource>(move |style, _, _, _| style.border_color(focus_border))
+            .on_drop(cx.listener(move |view, dragged: &DraggedSource, _, cx| {
+                if dragged.title_id == drop_title_id {
+                    view.reorder_source(dragged.title_id.clone(), dragged.from, position, cx);
+                }
+            }));
+    }
+    row.child(muted((position + 1).to_string(), theme))
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_sm().child(SharedString::from(basename(file))))
+                .child(div().text_sm().child(SharedString::from(label)))
                 .child(
                     muted(
                         format!("{} · {}", file_details(file), audio_properties(file)),

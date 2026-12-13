@@ -3,6 +3,7 @@ use abb_engine::session::{MoveDirection, SessionIntent, TitleSnapshot};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString};
 
 use super::audio::{audio_copy, estimate_text, title_panel};
+use super::drag::{DragGhost, DraggedTitle};
 use super::text::{audio_properties, status_label, title_details};
 use super::{click_modifiers, title_extras, Scene, WorkspaceView};
 use crate::theme::{color, Theme};
@@ -188,7 +189,13 @@ fn row(
     } else {
         theme.border_primary
     };
-    div()
+    let focus_border = color(theme.border_focus);
+    let drag_payload = DraggedTitle {
+        title_id: facts.id.clone(),
+        label: title.anchor.label.clone(),
+    };
+    let mut card = div()
+        .id(("title-card", index))
         .debug_selector(|| "title-row".into())
         .flex_none()
         .flex()
@@ -198,20 +205,31 @@ fn row(
         .rounded(px(6.0))
         .border_1()
         .border_color(color(border))
-        .bg(color(fill))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .child(select)
-                .children(audio_badge(scene, title, &facts, theme, cx))
-                .child(controls(&facts, theme, cx)),
-        )
-        .children(title_extras::render(view, scene, title, index, theme, cx))
-        .children(panel)
-        .into_any_element()
+        .bg(color(fill));
+    if !facts.locked {
+        card = card
+            .on_drag(drag_payload, |dragged, _, _, cx| {
+                let label = dragged.label.clone();
+                cx.new(|_| DragGhost::new(label))
+            })
+            .drag_over::<DraggedTitle>(move |style, _, _, _| style.border_color(focus_border))
+            .on_drop(cx.listener(move |view, dragged: &DraggedTitle, _, cx| {
+                view.reorder_title(dragged.title_id.clone(), index, cx);
+            }));
+    }
+    card.child(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .child(select)
+            .children(audio_badge(scene, title, &facts, theme, cx))
+            .child(controls(&facts, theme, cx)),
+    )
+    .children(title_extras::render(view, scene, title, index, theme, cx))
+    .children(panel)
+    .into_any_element()
 }
 
 pub fn rows(

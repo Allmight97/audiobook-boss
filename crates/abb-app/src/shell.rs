@@ -26,7 +26,15 @@ actions!(
         SelectAll,
         SaveMetadata,
         OpenSettings,
-        SelectAllTitles
+        SelectAllTitles,
+        SelectNextTitle,
+        SelectPrevTitle,
+        ExtendSelectNextTitle,
+        ExtendSelectPrevTitle,
+        SelectFirstTitle,
+        SelectLastTitle,
+        RemoveSelectedTitle,
+        ClearTitleSelection
     ]
 );
 
@@ -129,6 +137,51 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(
             PRIMARY.select_all,
             SelectAllTitles,
+            Some(crate::workspace::FILE_LIST_CONTEXT),
+        ),
+        KeyBinding::new(
+            "down",
+            SelectNextTitle,
+            Some(crate::workspace::FILE_LIST_CONTEXT),
+        ),
+        KeyBinding::new(
+            "up",
+            SelectPrevTitle,
+            Some(crate::workspace::FILE_LIST_CONTEXT),
+        ),
+        KeyBinding::new(
+            "shift-down",
+            ExtendSelectNextTitle,
+            Some(crate::workspace::FILE_LIST_CONTEXT),
+        ),
+        KeyBinding::new(
+            "shift-up",
+            ExtendSelectPrevTitle,
+            Some(crate::workspace::FILE_LIST_CONTEXT),
+        ),
+        KeyBinding::new(
+            "home",
+            SelectFirstTitle,
+            Some(crate::workspace::FILE_LIST_CONTEXT),
+        ),
+        KeyBinding::new(
+            "end",
+            SelectLastTitle,
+            Some(crate::workspace::FILE_LIST_CONTEXT),
+        ),
+        KeyBinding::new(
+            "backspace",
+            RemoveSelectedTitle,
+            Some(crate::workspace::FILE_LIST_CONTEXT),
+        ),
+        KeyBinding::new(
+            "delete",
+            RemoveSelectedTitle,
+            Some(crate::workspace::FILE_LIST_CONTEXT),
+        ),
+        KeyBinding::new(
+            "escape",
+            ClearTitleSelection,
             Some(crate::workspace::FILE_LIST_CONTEXT),
         ),
     ]);
