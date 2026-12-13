@@ -84,6 +84,7 @@ impl Lane {
                 "crates/**",
                 "clippy.toml",
                 ".github/workflows/**",
+                ".github/actionlint.yaml",
                 ".github/zizmor.yml",
                 ".gitattributes",
                 "scripts/*.sh",
@@ -308,7 +309,7 @@ pub fn outputs(lanes: &[Lane]) -> String {
         mac.push(Apple);
     }
     if !mac.is_empty() {
-        jobs.push(job("macos-26", &mac, native || mac.contains(&Apple)));
+        jobs.push(job("xcode-27", &mac, native || mac.contains(&Apple)));
     }
     let rust = jobs.join(",");
     let needed = !jobs.is_empty();

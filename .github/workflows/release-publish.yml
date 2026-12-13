@@ -75,7 +75,7 @@ jobs:
     name: Publish GitHub release
     needs: [plan, ci-gate]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.publish == 'true' && needs.ci-gate.result == 'success'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 180
     permissions:
       contents: write

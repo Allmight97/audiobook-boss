@@ -127,7 +127,7 @@ fn check_job(job: &[&str], pr: bool) -> Result<()> {
     let matrix = field(field(job, "strategy").1, "matrix").0;
     let planned =
         runner == "${{ matrix.os }}" && matrix == "${{ fromJSON(needs.changes.outputs.matrix) }}";
-    if !planned && !matches!(runner, "ubuntu-24.04" | "macos-26") {
+    if !planned && !matches!(runner, "ubuntu-24.04" | "xcode-27") {
         return Err(format!("unpinned runs-on: {runner}").into());
     }
     if field(job, "timeout-minutes")

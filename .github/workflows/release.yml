@@ -65,7 +65,7 @@ jobs:
     name: Dry run DMG
     needs: select
     if: github.event.pull_request.draft != true && ((github.event_name == 'workflow_dispatch' && inputs.dry-run == true) || (github.event_name == 'pull_request' && needs.select.outputs.build == 'true')) && (success() || needs.select.result == 'skipped')
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 180
     permissions:
       contents: read

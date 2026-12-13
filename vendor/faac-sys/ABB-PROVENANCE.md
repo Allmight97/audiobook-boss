@@ -22,6 +22,6 @@ Each ABB release's source archive on
 [GitHub Releases](https://github.com/Allmight97/audiobook-boss/releases)
 contains this source and ABB's build scripts. To use a modified FAAC or FAAD3,
 edit `vendor/faac-sys/upstream/` in that source. On an Apple Silicon Mac
-running macOS 26 or later, run `bash scripts/setup.sh` and
+running macOS 27 or later, run `bash scripts/setup.sh` and
 `cargo xtask bundle --release --dmg`. The rebuilt app and DMG land in
 `target/release/bundle/`.

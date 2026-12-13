@@ -109,20 +109,20 @@ fn jobs_follow_platform_and_native_requirements() -> crate::Result<()> {
         (vec![SupplyChain], json!([])),
         (
             vec![Core],
-            json!([{"os":"macos-26","lanes":["core"],"native":false}]),
+            json!([{"os":"xcode-27","lanes":["core"],"native":false}]),
         ),
         (
             vec![Engine, Media],
             json!([
                 {"os":"ubuntu-24.04","lanes":["engine","media"],"native":true},
-                {"os":"macos-26","lanes":["engine","media","apple"],"native":true}
+                {"os":"xcode-27","lanes":["engine","media","apple"],"native":true}
             ]),
         ),
         (
             vec![Host],
             json!([
                 {"os":"ubuntu-24.04","lanes":["host"],"native":true},
-                {"os":"macos-26","lanes":["host"],"native":true}
+                {"os":"xcode-27","lanes":["host"],"native":true}
             ]),
         ),
     ] {
