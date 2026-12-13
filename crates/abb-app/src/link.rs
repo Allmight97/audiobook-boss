@@ -60,16 +60,25 @@ impl SessionLink {
     }
 
     pub fn dispatch_session(&self, intent: SessionIntent, cx: &mut App) -> Task<()> {
-        let run = self.bridge.begin_session(intent);
-        let reply = self.bridge.spawn(run.finish());
-        let link = self.clone();
-        cx.spawn(async move |cx| {
-            let reply = reply.await;
-            cx.update(|cx| match reply {
-                Ok(reply) => link.apply_reply(reply, cx),
-                Err(error) => link.refuse(format!("That change couldn't be applied: {error}"), cx),
-            });
-        })
+        match self.bridge.begin_session(intent).try_finish() {
+            Ok(reply) => {
+                self.apply_reply(reply, cx);
+                Task::ready(())
+            }
+            Err(run) => {
+                let reply = self.bridge.spawn(run.finish());
+                let link = self.clone();
+                cx.spawn(async move |cx| {
+                    let reply = reply.await;
+                    cx.update(|cx| match reply {
+                        Ok(reply) => link.apply_reply(reply, cx),
+                        Err(error) => {
+                            link.refuse(format!("That change couldn't be applied: {error}"), cx)
+                        }
+                    });
+                })
+            }
+        }
     }
 
     pub fn apply_reply(&self, reply: SessionReply, cx: &mut App) {

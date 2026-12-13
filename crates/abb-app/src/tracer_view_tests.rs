@@ -210,7 +210,7 @@ fn a_first_quit_press_shows_the_reminder(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn encode_without_an_output_folder_shows_the_submission_refusal(cx: &mut TestAppContext) {
+fn encode_without_an_output_folder_shows_the_submission_refusal(cx: &mut TestAppContext) {
     let rig = rig(cx);
     let book = rig.wav("book");
     let (_view, mut cx) = open_view(&rig, cx);
@@ -222,9 +222,6 @@ async fn encode_without_an_output_folder_shows_the_submission_refusal(cx: &mut T
         .debug_bounds("encode-enabled")
         .expect("an enabled encode button");
     cx.simulate_click(encode.center(), Modifiers::none());
-    rig.settle();
-    cx.update(|_, cx| rig.link.drain_events(cx));
-    cx.run_until_parked();
 
     let status = cx.read(|cx| rig.link.parts.output.read(cx).value.submission.clone());
     assert_eq!(

@@ -151,8 +151,44 @@ enum Rest {
 }
 
 impl SessionRun {
+    fn build_reply(
+        session: Session,
+        since: u64,
+        remote_since: RemoteRevisions,
+        outcome: SessionOutcome,
+    ) -> SessionReply {
+        let mut update = session.lock().update_since(Some(since));
+        session
+            .inner
+            .deps
+            .remote
+            .add_ui_parts(&mut update, Some(remote_since));
+        SessionReply { outcome, update }
+    }
+
+    pub fn try_finish(mut self) -> std::result::Result<SessionReply, Self> {
+        match self.reply.try_recv() {
+            Ok(outcome) => Ok(Self::build_reply(
+                self.session,
+                self.since,
+                self.remote_since,
+                outcome,
+            )),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty) => Err(self),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed) => Ok(Self::build_reply(
+                self.session,
+                self.since,
+                self.remote_since,
+                SessionOutcome::Rejected {
+                    error: AppErrorEnvelope::from(&AppError::General(
+                        "Session work failed: channel closed".to_string(),
+                    )),
+                },
+            )),
+        }
+    }
+
     pub async fn finish(self) -> SessionReply {
-        let session = self.session;
         let outcome = self
             .reply
             .await
@@ -161,13 +197,7 @@ impl SessionRun {
                     "Session work failed: {error}"
                 ))),
             });
-        let mut update = session.lock().update_since(Some(self.since));
-        session
-            .inner
-            .deps
-            .remote
-            .add_ui_parts(&mut update, Some(self.remote_since));
-        SessionReply { outcome, update }
+        Self::build_reply(self.session, self.since, self.remote_since, outcome)
     }
 }
 
