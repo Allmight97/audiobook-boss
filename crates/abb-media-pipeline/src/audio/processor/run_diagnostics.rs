@@ -1,10 +1,9 @@
 use crate::audio::settings_encoder::EncoderSettings;
 use std::fmt::Write as _;
-use std::fs::OpenOptions;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub(crate) const ENCODING_RUN_TARGET: &str = "encoding_run";
 
 pub(crate) struct RunTiming {
     monotonic: Instant,
@@ -35,11 +34,6 @@ pub(super) fn write_run_header(
     status_detail: Option<&str>,
 ) {
     let _ = writeln!(output, "--- {adapter} run {} ---", unix_timestamp_seconds());
-    let _ = writeln!(
-        output,
-        "run_id={}",
-        std::env::var("ABB_RUN_ID").unwrap_or_else(|_| "unscoped".to_string())
-    );
     let _ = writeln!(output, "status={status}");
     if let Some(detail) = status_detail {
         let _ = writeln!(output, "status_detail={detail}");
@@ -112,20 +106,17 @@ pub(crate) fn write_common_run_fields(
 }
 
 pub(super) fn log_output_observation(context: &crate::execution::ProcessingContext, path: &Path) {
-    if !encoding_log_enabled() && !log::log_enabled!(log::Level::Info) {
-        return;
-    }
-    let identity = format!(
-        "job_id={} output_path={:?}",
-        context.identity.job_id.as_deref().unwrap_or("unscoped"),
-        context.output.final_path()
-    );
-    let record = match observe_output(path) {
-        Ok(properties) => format!("audio_output {identity} status=observed {properties}"),
-        Err(error) => format!("audio_output {identity} status=unavailable error={error:?}"),
-    };
-    log::info!("{record}");
-    append_run_record(|| format!("{record}\n"));
+    append_run_record(|| {
+        let identity = format!(
+            "job_id={} output_path={:?}",
+            context.identity.job_id.as_deref().unwrap_or("unscoped"),
+            context.output.final_path()
+        );
+        match observe_output(path) {
+            Ok(properties) => format!("audio_output {identity} status=observed {properties}"),
+            Err(error) => format!("audio_output {identity} status=unavailable error={error:?}"),
+        }
+    });
 }
 
 fn profile_label(codec: abb_ffmpeg::CodecId, profile: i32) -> &'static str {
@@ -165,48 +156,14 @@ fn observe_output(path: &Path) -> Result<String, abb_ffmpeg::Error> {
         (input.bit_rate() > 0).then_some(input.bit_rate())))
 }
 
-static LOG_TARGET: OnceLock<Option<PathBuf>> = OnceLock::new();
-static ENCODING_LOG_WRITE: Mutex<()> = Mutex::new(());
-
 pub(super) fn encoding_log_enabled() -> bool {
-    encoding_log_target().is_some()
+    log::log_enabled!(target: ENCODING_RUN_TARGET, log::Level::Info)
 }
 
 pub(super) fn append_run_record(format: impl FnOnce() -> String) {
-    if !encoding_log_enabled() {
-        return;
+    if encoding_log_enabled() {
+        log::info!(target: ENCODING_RUN_TARGET, "{}", format());
     }
-    let record = format();
-    if let Err(error) = with_encoding_log_file(|file| file.write_all(record.as_bytes())) {
-        log::warn!("Failed to append encoding diagnostics: {error}");
-    }
-}
-
-fn encoding_log_target() -> Option<&'static Path> {
-    LOG_TARGET
-        .get_or_init(|| {
-            std::env::var_os("ABB_ENCODING_LOG")
-                .filter(|path| !path.is_empty())
-                .map(PathBuf::from)
-        })
-        .as_deref()
-}
-
-pub(super) fn with_encoding_log_file(
-    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    let Some(target) = encoding_log_target() else {
-        return Ok(());
-    };
-    if let Some(parent) = target
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        std::fs::create_dir_all(parent)?;
-    }
-    let _guard = ENCODING_LOG_WRITE.lock().ok();
-    let mut file = OpenOptions::new().create(true).append(true).open(target)?;
-    write(&mut file)
 }
 
 fn unix_timestamp_seconds() -> u64 {

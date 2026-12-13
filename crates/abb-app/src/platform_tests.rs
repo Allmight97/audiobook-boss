@@ -4,9 +4,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::{
-    app_paths_for, collect_launch_paths, dev_identifier_for_root, launch_identity,
-    monitor_fit_window_size, open_command, open_log, open_url, paths_from_urls,
-    refuses_production_identity, window_title, AppPaths, HeldFiles, OpenAction, PathOs,
+    app_paths_for, collect_launch_paths, debug_log_dir, dev_identifier_for_root, launch_identity,
+    launch_run_id, monitor_fit_window_size, open_command, open_log, open_url, paths_from_urls,
+    refuses_production_identity, window_title, AppPaths, HeldFiles, OpenAction, PathOs, Rotation,
     StderrAndFile, CURRENT_LOG, MAX_LOG_BYTES, PREVIOUS_LOG, PRODUCTION_IDENTIFIER,
 };
 
@@ -186,33 +186,73 @@ fn scratch_dir() -> tempfile::TempDir {
     tempfile::TempDir::new().expect("temp dir")
 }
 
-#[test]
-fn a_second_copy_adds_to_the_log_the_first_copy_is_writing() {
-    let dir = scratch_dir();
-    let mut first = open_log(dir.path()).expect("open first log");
-    first.write_all(b"first copy\n").expect("write log");
-    let mut second = open_log(dir.path()).expect("open second log");
-    second.write_all(b"second copy\n").expect("write log");
-    first.write_all(b"first again\n").expect("write log");
-    assert_eq!(
-        fs::read_to_string(dir.path().join(CURRENT_LOG)).expect("test io"),
-        "first copy\nsecond copy\nfirst again\n"
-    );
-    assert!(!dir.path().join(PREVIOUS_LOG).exists());
+fn read(dir: &Path, name: &str) -> String {
+    fs::read_to_string(dir.join(name)).expect("test io")
 }
 
 #[test]
-fn a_log_over_the_limit_moves_aside_at_launch() {
+fn a_second_copy_adds_to_the_log_the_first_copy_is_writing() {
+    for rotation in [Rotation::EveryPrimaryLaunch, Rotation::OverLimit] {
+        let dir = scratch_dir();
+        let mut first = open_log(dir.path(), rotation).expect("open first log");
+        first.write_all(b"first copy\n").expect("write log");
+        let mut second = open_log(dir.path(), rotation).expect("open second log");
+        second.write_all(b"second copy\n").expect("write log");
+        first.write_all(b"first again\n").expect("write log");
+        assert_eq!(
+            read(dir.path(), CURRENT_LOG),
+            "first copy\nsecond copy\nfirst again\n",
+            "{rotation:?}"
+        );
+        assert!(!dir.path().join(PREVIOUS_LOG).exists(), "{rotation:?}");
+    }
+}
+
+#[test]
+fn every_primary_debug_launch_starts_a_fresh_log() {
     let dir = scratch_dir();
+    fs::write(dir.path().join(CURRENT_LOG), "older run\n").expect("test io");
+    let mut first = open_log(dir.path(), Rotation::EveryPrimaryLaunch).expect("open log");
+    first.write_all(b"run one\n").expect("write log");
+    assert_eq!(read(dir.path(), PREVIOUS_LOG), "older run\n");
+    drop(first);
+
+    let mut second = open_log(dir.path(), Rotation::EveryPrimaryLaunch).expect("open log");
+    second.write_all(b"run two\n").expect("write log");
+    assert_eq!(read(dir.path(), PREVIOUS_LOG), "run one\n");
+    assert_eq!(read(dir.path(), CURRENT_LOG), "run two\n");
+}
+
+#[test]
+fn a_second_debug_launch_never_moves_the_running_copy_log() {
+    let dir = scratch_dir();
+    fs::write(dir.path().join(CURRENT_LOG), "older run\n").expect("test io");
+    let mut primary = open_log(dir.path(), Rotation::EveryPrimaryLaunch).expect("open log");
+    primary.write_all(b"primary\n").expect("write log");
+    let mut second = open_log(dir.path(), Rotation::EveryPrimaryLaunch).expect("open log");
+    second.write_all(b"second\n").expect("write log");
+    primary.write_all(b"primary again\n").expect("write log");
+    assert_eq!(read(dir.path(), PREVIOUS_LOG), "older run\n");
+    assert_eq!(
+        read(dir.path(), CURRENT_LOG),
+        "primary\nsecond\nprimary again\n"
+    );
+}
+
+#[test]
+fn a_release_log_moves_aside_only_over_the_limit() {
+    let dir = scratch_dir();
+    fs::write(dir.path().join(CURRENT_LOG), "small\n").expect("test io");
+    drop(open_log(dir.path(), Rotation::OverLimit).expect("open log"));
+    assert_eq!(read(dir.path(), CURRENT_LOG), "small\n");
+    assert!(!dir.path().join(PREVIOUS_LOG).exists());
+
     let big = fs::File::create(dir.path().join(CURRENT_LOG)).expect("test io");
     big.set_len(MAX_LOG_BYTES + 1).expect("test io");
     drop(big);
-    let mut file = open_log(dir.path()).expect("open log");
+    let mut file = open_log(dir.path(), Rotation::OverLimit).expect("open log");
     file.write_all(b"new launch\n").expect("write log");
-    assert_eq!(
-        fs::read_to_string(dir.path().join(CURRENT_LOG)).expect("test io"),
-        "new launch\n"
-    );
+    assert_eq!(read(dir.path(), CURRENT_LOG), "new launch\n");
     assert_eq!(
         fs::metadata(dir.path().join(PREVIOUS_LOG))
             .expect("test io")
@@ -222,17 +262,39 @@ fn a_log_over_the_limit_moves_aside_at_launch() {
 }
 
 #[test]
+fn debug_logs_live_in_the_checkout_unless_overridden() {
+    let root = Path::new("/tmp/abb-checkout");
+    assert_eq!(
+        debug_log_dir(root, None),
+        PathBuf::from("/tmp/abb-checkout/.logs/app")
+    );
+    assert_eq!(
+        debug_log_dir(root, Some(PathBuf::new())),
+        PathBuf::from("/tmp/abb-checkout/.logs/app")
+    );
+    assert_eq!(
+        debug_log_dir(root, Some(PathBuf::from("/tmp/smoke-logs"))),
+        PathBuf::from("/tmp/smoke-logs")
+    );
+}
+
+#[test]
+fn the_launch_run_id_names_the_start_time_and_process() {
+    assert_eq!(launch_run_id(1_765_000_000, 4242), "1765000000-4242");
+}
+
+#[test]
 fn a_log_folder_that_cannot_be_made_is_an_error() {
     let dir = scratch_dir();
     let blocker = dir.path().join("file");
     fs::write(&blocker, "x").expect("test io");
-    assert!(open_log(&blocker.join("logs")).is_err());
+    assert!(open_log(&blocker.join("logs"), Rotation::CURRENT).is_err());
 }
 
 #[test]
 fn the_tee_writer_puts_every_byte_in_the_file() {
     let dir = scratch_dir();
-    let mut writer = StderrAndFile::new(open_log(dir.path()).expect("open log"));
+    let mut writer = StderrAndFile::new(open_log(dir.path(), Rotation::CURRENT).expect("open log"));
     writer.write_all(b"one line\n").expect("test io");
     writer.flush().expect("test io");
     assert_eq!(

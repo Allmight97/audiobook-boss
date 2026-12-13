@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
@@ -8,10 +9,7 @@ const IDENTIFIER_OVERRIDE: &str = "ABB_APP_IDENTIFIER";
 const CHECKOUT_ID_LEN: usize = 12;
 const DEV_NAME_ID_LEN: usize = 6;
 
-pub const BUILD_REVISION: &str = match option_env!("ABB_BUILD_REVISION") {
-    Some(revision) => revision,
-    None => "unknown",
-};
+pub const BUILD_REVISION: &str = env!("ABB_BUILD_REVISION");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchIdentity {
@@ -75,17 +73,31 @@ pub fn launch_identity(
     }
 }
 
-pub fn current_launch_identity() -> LaunchIdentity {
+pub fn checkout_root() -> PathBuf {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let root = manifest
+    manifest
         .join("../..")
         .canonicalize()
-        .unwrap_or_else(|_| manifest.to_path_buf());
+        .unwrap_or_else(|_| manifest.to_path_buf())
+}
+
+pub fn current_launch_identity() -> LaunchIdentity {
     launch_identity(
         cfg!(debug_assertions),
-        &root,
+        &checkout_root(),
         std::env::var(IDENTIFIER_OVERRIDE).ok(),
     )
+}
+
+pub fn launch_run_id(unix_seconds: u64, pid: u32) -> String {
+    format!("{unix_seconds}-{pid}")
+}
+
+pub fn current_run_id() -> String {
+    let unix_seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    launch_run_id(unix_seconds, std::process::id())
 }
 
 pub fn window_title(identifier: &str, product_name: &str, revision: &str) -> Option<String> {

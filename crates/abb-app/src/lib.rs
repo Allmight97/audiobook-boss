@@ -17,7 +17,7 @@ use std::sync::Arc;
 use gpui::Application;
 
 use platform::{
-    current_app_paths, current_launch_identity, init_logger, paths_from_urls,
+    current_app_paths, current_launch_identity, current_run_id, init_logger, paths_from_urls,
     production_identity_refusal, refuses_production_identity, HeldFiles,
 };
 
@@ -31,7 +31,8 @@ pub fn run() {
         init_logger(paths.as_ref().map(|paths| paths.log_dir.as_path()));
     }
     log::info!(
-        "build_identity app_id={} app_version={} revision={} pid={} {}",
+        "build_identity run_id={} app_id={} app_version={} revision={} pid={} {}",
+        current_run_id(),
         identity.identifier,
         env!("CARGO_PKG_VERSION"),
         platform::BUILD_REVISION,
