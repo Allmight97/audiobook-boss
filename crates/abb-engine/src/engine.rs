@@ -353,6 +353,13 @@ impl Engine {
             .await
     }
 
+    pub async fn cover_by_address(&self, address: &str) -> Result<Option<std::sync::Arc<[u8]>>> {
+        self.inner
+            .tasks
+            .until_closing(self.inner.session.cover_by_address(address))
+            .await
+    }
+
     pub async fn open_audio_files(&self, paths: Vec<PathBuf>) -> Result<()> {
         self.inner.session.import_opened(paths)
     }

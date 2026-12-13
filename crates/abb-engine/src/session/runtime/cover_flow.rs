@@ -80,6 +80,18 @@ impl Session {
         })
     }
 
+    pub(crate) async fn cover_by_address(&self, address: &str) -> Result<Option<Cover>> {
+        let request = CoverRequest::parse_address(address).inspect_err(|_| {
+            log::warn!("cover_load outcome=refused reason=malformed_address");
+        })?;
+        self.serve_cover(&request).await.inspect_err(|error| {
+            log::info!(
+                "cover_load kind={} outcome=failed reason={error}",
+                request.describe()
+            );
+        })
+    }
+
     async fn serve_cover(&self, request: &CoverRequest) -> Result<Option<Cover>> {
         let covers = &self.inner.network.covers;
         match request {

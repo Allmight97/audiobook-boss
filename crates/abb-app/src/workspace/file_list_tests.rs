@@ -1,0 +1,198 @@
+use abb_engine::audio::AudioIntent;
+use abb_engine::session::SortDirection;
+use gpui::{Modifiers, TestAppContext, VisualTestContext};
+
+use crate::test_support::{click, click_with, open_workspace, primary, rig, shows, Rig};
+use crate::workspace::{inspector_view, InspectorContext};
+
+fn labels(rig: &Rig, cx: &VisualTestContext) -> Vec<String> {
+    cx.read(|cx| {
+        rig.link
+            .parts
+            .titles
+            .read(cx)
+            .value
+            .titles
+            .iter()
+            .map(|title| title.anchor.label.clone())
+            .collect()
+    })
+}
+
+fn selected(rig: &Rig, cx: &VisualTestContext) -> Vec<usize> {
+    cx.read(|cx| {
+        rig.link
+            .parts
+            .selection
+            .read(cx)
+            .value
+            .selected_indices
+            .clone()
+    })
+}
+
+fn context(rig: &Rig, cx: &VisualTestContext) -> InspectorContext {
+    cx.read(|cx| {
+        inspector_view(
+            &rig.link.parts.titles.read(cx).value,
+            &rig.link.parts.selection.read(cx).value,
+        )
+        .context
+    })
+}
+
+fn imported(names: &[&str], cx: &mut TestAppContext) -> (Rig, VisualTestContext) {
+    let rig = rig(cx);
+    let paths: Vec<_> = names.iter().map(|name| rig.wav(name)).collect();
+    let (_view, mut cx) = open_workspace(&rig, cx);
+    let reply = rig.import(&paths);
+    cx.update(|_, cx| rig.link.apply_reply(reply, cx));
+    assert!(shows(&mut cx, "title-row"));
+    (rig, cx)
+}
+
+fn command() -> Modifiers {
+    Modifiers {
+        platform: true,
+        ..Modifiers::default()
+    }
+}
+
+#[gpui::test]
+fn clicks_select_titles_and_the_inspector_follows(cx: &mut TestAppContext) {
+    let (rig, mut cx) = imported(&["alpha", "beta"], cx);
+    assert!(shows(&mut cx, "cover-fallback"));
+
+    click(&rig, &mut cx, "title-row-1");
+    assert_eq!(selected(&rig, &cx), vec![1]);
+    assert_eq!(
+        context(&rig, &cx),
+        InspectorContext::Single {
+            name: "beta.wav".into(),
+            position: "2 of 2".into()
+        }
+    );
+
+    click_with(&rig, &mut cx, "title-row-0", command());
+    assert_eq!(selected(&rig, &cx), vec![0, 1]);
+    assert_eq!(context(&rig, &cx), InspectorContext::Multi { count: 2 });
+    assert!(shows(&mut cx, "group-enabled"));
+    assert!(shows(&mut cx, "selection-audio"));
+}
+
+#[gpui::test]
+fn select_all_in_the_list_then_group_and_ungroup(cx: &mut TestAppContext) {
+    let (rig, mut cx) = imported(&["alpha", "beta"], cx);
+    click(&rig, &mut cx, "title-row-0");
+    cx.simulate_keystrokes(&primary("a"));
+    crate::test_support::settle_view(&rig, &mut cx);
+    assert_eq!(selected(&rig, &cx), vec![0, 1]);
+
+    click(&rig, &mut cx, "group-enabled");
+    let titles = cx.read(|cx| rig.link.parts.titles.read(cx).value.titles.clone());
+    assert_eq!(titles.len(), 1);
+    assert_eq!(titles[0].sources.len(), 2);
+
+    assert!(!shows(&mut cx, "title-source"));
+    click(&rig, &mut cx, "sources-toggle-0");
+    assert!(shows(&mut cx, "title-source"));
+    click(&rig, &mut cx, "source-down-0");
+    let order = cx.read(|cx| {
+        rig.link.parts.titles.read(cx).value.titles[0]
+            .sources
+            .iter()
+            .map(|source| source.file.label.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(order, ["beta", "alpha"]);
+
+    click(&rig, &mut cx, "ungroup");
+    assert_eq!(labels(&rig, &cx).len(), 2);
+}
+
+#[gpui::test]
+fn move_sort_and_restore_reorder_the_list(cx: &mut TestAppContext) {
+    let (rig, mut cx) = imported(&["alpha", "beta"], cx);
+    let initial = labels(&rig, &cx);
+    let mut reversed = initial.clone();
+    reversed.reverse();
+    assert!(!shows(&mut cx, "restore-order"));
+
+    click(&rig, &mut cx, "move-down-0");
+    assert_eq!(labels(&rig, &cx), reversed);
+    click(&rig, &mut cx, "move-up-1");
+    assert_eq!(labels(&rig, &cx), initial);
+
+    click(&rig, &mut cx, "sort-ascending");
+    assert_eq!(labels(&rig, &cx), ["alpha", "beta"]);
+    click(&rig, &mut cx, "sort-descending");
+    assert_eq!(labels(&rig, &cx), ["beta", "alpha"]);
+    let direction = cx.read(|cx| rig.link.parts.titles.read(cx).value.sort_direction);
+    assert_eq!(direction, SortDirection::Descending);
+
+    let differs = |cx: &VisualTestContext| {
+        cx.read(|cx| {
+            rig.link
+                .parts
+                .titles
+                .read(cx)
+                .value
+                .order_differs_from_import
+        })
+    };
+    if differs(&cx) {
+        click(&rig, &mut cx, "restore-order");
+    }
+    assert!(!differs(&cx));
+    assert!(!shows(&mut cx, "restore-order"));
+
+    assert_eq!(labels(&rig, &cx), initial);
+    click(&rig, &mut cx, "remove-0");
+    assert_eq!(labels(&rig, &cx).len(), 1);
+    click(&rig, &mut cx, "clear-all");
+    assert!(labels(&rig, &cx).is_empty());
+    assert!(shows(&mut cx, "empty-list"));
+}
+
+#[gpui::test]
+fn a_title_audio_override_reaches_the_engine(cx: &mut TestAppContext) {
+    let (rig, mut cx) = imported(&["alpha"], cx);
+    let id = cx.read(|cx| {
+        rig.link.parts.titles.read(cx).value.titles[0]
+            .anchor
+            .input_id
+            .clone()
+    });
+    assert!(shows(&mut cx, "audio-badge"));
+    click(&rig, &mut cx, "audio-badge");
+    assert!(shows(&mut cx, "audio-panel"));
+
+    let options = cx.read(|cx| {
+        rig.link.parts.audio.read(cx).value.titles[&id]
+            .facts
+            .intent_options
+            .clone()
+    });
+    let preserve = options
+        .iter()
+        .position(|intent| *intent == AudioIntent::Preserve)
+        .expect("keeping the original audio is offered");
+    click(&rig, &mut cx, "dropdown-audio-0-intent");
+    let option: &'static str =
+        Box::leak(format!("dropdown-audio-0-intent-option-{preserve}").into_boxed_str());
+    click(&rig, &mut cx, option);
+    let intent = cx.read(|cx| {
+        rig.link.parts.audio.read(cx).value.titles[&id]
+            .request
+            .intent
+    });
+    assert_eq!(intent, AudioIntent::Preserve);
+
+    click(&rig, &mut cx, "audio-apply-defaults");
+    let intent = cx.read(|cx| {
+        rig.link.parts.audio.read(cx).value.titles[&id]
+            .request
+            .intent
+    });
+    assert_ne!(intent, AudioIntent::Preserve);
+}

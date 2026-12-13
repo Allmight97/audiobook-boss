@@ -6,7 +6,7 @@ use gpui::{TestAppContext, VisualTestContext};
 use super::{ask_to_quit, install, Shell};
 use crate::quit::{Quit, QuitAction, QuitInput};
 use crate::test_support::rig;
-use crate::tracer_view::TracerView;
+use crate::workspace::WorkspaceView;
 
 #[gpui::test]
 fn quit_prompt_opens_even_when_requested_inside_a_window_lease(cx: &mut TestAppContext) {
@@ -18,7 +18,7 @@ fn quit_prompt_opens_even_when_requested_inside_a_window_lease(cx: &mut TestAppC
     };
     cx.update(|cx| install(shell.clone(), "AudioBook Boss", cx));
     let link = rig.link.clone();
-    let window = cx.add_window(|window, cx| TracerView::new(link, window, cx));
+    let window = cx.add_window(|window, cx| WorkspaceView::new(link, window, cx));
     let mut cx = VisualTestContext::from_window(window.into(), cx);
     cx.run_until_parked();
 

@@ -87,3 +87,80 @@ pub fn notifications<T: 'static>(
     });
     count
 }
+
+pub fn settled_cover(
+    cache: &Entity<crate::ui::cover_cache::CoverCache>,
+    address: &str,
+    cx: &mut TestAppContext,
+) -> Option<crate::ui::cover_cache::CoverEntry> {
+    use crate::ui::cover_cache::CoverEntry;
+    for _ in 0..500 {
+        cx.run_until_parked();
+        let entry = cache.read_with(cx, |cache, _| cache.entry(address).cloned());
+        if entry != Some(CoverEntry::Loading) {
+            return entry;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    Some(CoverEntry::Loading)
+}
+
+pub fn open_workspace(
+    rig: &Rig,
+    cx: &mut TestAppContext,
+) -> (
+    Entity<crate::workspace::WorkspaceView>,
+    gpui::VisualTestContext,
+) {
+    cx.update(|cx| {
+        gpui_base::init(cx);
+        crate::shell::bind_keys(cx);
+    });
+    let link = rig.link.clone();
+    let window = cx.add_window(|window, cx| crate::workspace::WorkspaceView::new(link, window, cx));
+    let view = window.root(cx).expect("the workspace view");
+    let cx = gpui::VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    (view, cx)
+}
+
+pub fn settle_view(rig: &Rig, cx: &mut gpui::VisualTestContext) {
+    for _ in 0..4 {
+        cx.run_until_parked();
+        rig.settle();
+        cx.update(|_, cx| rig.link.drain_events(cx));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    cx.run_until_parked();
+}
+
+pub fn shows(cx: &mut gpui::VisualTestContext, selector: &'static str) -> bool {
+    cx.run_until_parked();
+    cx.debug_bounds(selector).is_some()
+}
+
+pub fn click_with(
+    rig: &Rig,
+    cx: &mut gpui::VisualTestContext,
+    selector: &'static str,
+    modifiers: gpui::Modifiers,
+) {
+    cx.run_until_parked();
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is not shown"));
+    cx.simulate_click(bounds.center(), modifiers);
+    settle_view(rig, cx);
+}
+
+pub fn click(rig: &Rig, cx: &mut gpui::VisualTestContext, selector: &'static str) {
+    click_with(rig, cx, selector, gpui::Modifiers::none());
+}
+
+pub fn primary(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("cmd-{key}")
+    } else {
+        format!("ctrl-{key}")
+    }
+}

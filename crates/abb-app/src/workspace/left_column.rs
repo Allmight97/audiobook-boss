@@ -1,0 +1,207 @@
+use abb_engine::app_settings::{ConcurrencyPreference, SettingsIntent};
+use abb_engine::session::{SessionIntent, SortDirection};
+use gpui::{div, prelude::*, px, relative, Context, ExternalPaths, IntoElement, SharedString};
+
+use super::inspector::{inspector_view, render as inspector};
+use super::text::{list_counts, sort_label};
+use super::FILE_LIST_CONTEXT;
+use super::{file_list, import, select_all_listener, selection_audio, Scene, WorkspaceView};
+use crate::theme::{color, Theme};
+use crate::ui::dropdown::Dropdown;
+use crate::ui::{action_button, button, muted, section_header, Tone};
+
+pub const CONCURRENCY_MENU: &str = "concurrency";
+
+pub fn concurrency_options(scene: &Scene) -> (Vec<SharedString>, Vec<ConcurrencyPreference>) {
+    let concurrency = &scene.settings.concurrency;
+    let auto = concurrency.capabilities.auto_effective;
+    let mut labels = vec![SharedString::from(format!("Auto · {auto} jobs"))];
+    let mut values = vec![ConcurrencyPreference::Auto];
+    for fixed in &concurrency.capabilities.fixed_options {
+        labels.push(SharedString::from(fixed.to_string()));
+        values.push(ConcurrencyPreference::Fixed(*fixed));
+    }
+    (labels, values)
+}
+
+fn concurrency(
+    view: &WorkspaceView,
+    scene: &Scene,
+    theme: &Theme,
+    cx: &Context<WorkspaceView>,
+) -> impl IntoElement {
+    let (labels, values) = concurrency_options(scene);
+    let current = scene.settings.concurrency.preference;
+    let selected = values.iter().position(|value| *value == current);
+    let choose = cx.listener(move |view, index: &usize, _, cx| {
+        if let Some(preference) = values.get(*index).copied() {
+            view.dispatch_settings(SettingsIntent::SetConcurrency { preference }, cx);
+        }
+    });
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .child(muted("Number of Jobs:", theme))
+        .child(
+            Dropdown::new(CONCURRENCY_MENU, "Number of Jobs", labels, theme)
+                .selected(selected)
+                .open(view.is_menu_open(CONCURRENCY_MENU))
+                .disabled(scene.work.concurrency_locked)
+                .on_toggle(view.menu_toggle(CONCURRENCY_MENU, cx))
+                .on_choose(move |index, window, cx| choose(&index, window, cx)),
+        )
+}
+
+fn heading(
+    view: &WorkspaceView,
+    scene: &Scene,
+    theme: &Theme,
+    cx: &Context<WorkspaceView>,
+) -> impl IntoElement {
+    let can_group = scene.selection.can_group;
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .child(section_header("Input and File Order"))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .child(action_button(
+                    button("group-titles", "Group as one title", Tone::Secondary, theme)
+                        .debug_selector(move || {
+                            if can_group {
+                                "group-enabled".into()
+                            } else {
+                                "group-disabled".into()
+                            }
+                        }),
+                    can_group,
+                    cx.listener(|view, _, _, cx| view.dispatch(SessionIntent::GroupSelected, cx)),
+                ))
+                .children(selection_audio::selection_trigger(view, scene, theme, cx))
+                .child(concurrency(view, scene, theme, cx)),
+        )
+}
+
+fn list_toolbar(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> impl IntoElement {
+    let titles = &scene.titles;
+    let locked = titles.order_locked;
+    let count = titles.titles.len();
+    let sort = (count > 1).then(|| {
+        let label = sort_label(titles.sort_direction);
+        let next = match titles.sort_direction {
+            SortDirection::Ascending => "sort-descending",
+            SortDirection::None | SortDirection::Descending => "sort-ascending",
+        };
+        action_button(
+            button("sort-toggle", label, Tone::Secondary, theme)
+                .debug_selector(move || next.into()),
+            !locked,
+            cx.listener(|view, _, _, cx| view.dispatch(SessionIntent::ToggleSort, cx)),
+        )
+    });
+    let restore = (titles.order_differs_from_import && !locked).then(|| {
+        action_button(
+            button(
+                "restore-order",
+                "Restore import order",
+                Tone::Secondary,
+                theme,
+            )
+            .debug_selector(|| "restore-order".into()),
+            true,
+            cx.listener(|view, _, _, cx| view.dispatch(SessionIntent::RestoreImportOrder, cx)),
+        )
+    });
+    let clear = (count > 0).then(|| {
+        action_button(
+            button("clear-all", "Clear", Tone::Danger, theme).debug_selector(|| "clear-all".into()),
+            !locked,
+            cx.listener(|view, _, _, cx| view.dispatch(SessionIntent::ClearAll, cx)),
+        )
+    });
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_row()
+                .gap(px(8.0))
+                .child(muted(list_counts(&titles.titles), theme))
+                .children(locked.then(|| muted("Order locked while processing", theme))),
+        )
+        .children(sort)
+        .children(restore)
+        .children(clear)
+}
+
+pub fn render(
+    view: &WorkspaceView,
+    scene: &Scene,
+    theme: &Theme,
+    cx: &mut Context<WorkspaceView>,
+) -> impl IntoElement {
+    let rows = file_list::rows(view, scene, theme, cx);
+    let inspector_view = inspector_view(&scene.titles, &scene.selection);
+    div()
+        .id("left-column")
+        .debug_selector(|| "left-column".into())
+        .w(relative(0.4))
+        .min_w(px(340.0))
+        .h_full()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(color(theme.border_primary))
+        .bg(color(theme.bg_panel))
+        .overflow_hidden()
+        .on_drop(cx.listener(|view, paths: &ExternalPaths, _, cx| {
+            view.import_paths(paths.paths(), cx);
+        }))
+        .child(
+            div()
+                .flex_1()
+                .min_h(px(0.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .p(px(12.0))
+                .child(heading(view, scene, theme, cx))
+                .child(import::actions(scene, theme, cx))
+                .children(import::notice(scene, theme))
+                .child(list_toolbar(scene, theme, cx))
+                .child(import::drop_zone(scene, theme, cx))
+                .child(
+                    div()
+                        .id("file-list")
+                        .key_context(FILE_LIST_CONTEXT)
+                        .track_focus(&view.list_focus)
+                        .on_action(select_all_listener(cx))
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .children(rows),
+                ),
+        )
+        .child(inspector(&inspector_view, theme))
+}

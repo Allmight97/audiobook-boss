@@ -59,33 +59,47 @@ impl SessionLink {
         })
     }
 
-    pub fn dispatch_session(&self, intent: SessionIntent, cx: &mut App) -> Task<()> {
+    pub fn dispatch_session(
+        &self,
+        intent: SessionIntent,
+        cx: &mut App,
+    ) -> Task<Option<SessionOutcome>> {
         match self.bridge.begin_session(intent).try_finish() {
-            Ok(reply) => {
-                self.apply_reply(reply, cx);
-                Task::ready(())
-            }
+            Ok(reply) => Task::ready(Some(self.apply_reply(reply, cx))),
             Err(run) => {
                 let reply = self.bridge.spawn(run.finish());
                 let link = self.clone();
                 cx.spawn(async move |cx| {
                     let reply = reply.await;
                     cx.update(|cx| match reply {
-                        Ok(reply) => link.apply_reply(reply, cx),
+                        Ok(reply) => Some(link.apply_reply(reply, cx)),
                         Err(error) => {
-                            link.refuse(format!("That change couldn't be applied: {error}"), cx)
+                            link.refuse(format!("That change couldn't be applied: {error}"), cx);
+                            None
                         }
-                    });
+                    })
                 })
             }
         }
     }
 
-    pub fn apply_reply(&self, reply: SessionReply, cx: &mut App) {
+    pub fn take_preview_output(&self, run_id: String, cx: &mut App) -> Task<Option<String>> {
+        let outcome = self.dispatch_session(SessionIntent::TakePreviewOutput { run_id }, cx);
+        cx.spawn(async move |_| {
+            if let Some(SessionOutcome::PreviewOutput { path }) = outcome.await {
+                path
+            } else {
+                None
+            }
+        })
+    }
+
+    pub fn apply_reply(&self, reply: SessionReply, cx: &mut App) -> SessionOutcome {
         self.parts.apply_session_update(reply.update, cx);
         if let Some(notice) = refusal_notice(&reply.outcome) {
             self.refuse(notice, cx);
         }
+        reply.outcome
     }
 
     pub fn dispatch_settings(&self, intent: SettingsIntent, cx: &mut App) -> Task<()> {
@@ -153,10 +167,25 @@ impl SessionLink {
         })
     }
 
-    pub fn cancel_work_operation(&self, operation_id: OperationId, cx: &mut App) {
-        if let Err(error) = self.bridge.cancel_work_operation(operation_id, None) {
+    pub fn cancel_work_operation(
+        &self,
+        operation_id: OperationId,
+        child_job_id: Option<String>,
+        cx: &mut App,
+    ) {
+        if let Err(error) = self
+            .bridge
+            .cancel_work_operation(operation_id, child_job_id)
+        {
             self.refuse(error.to_string(), cx);
         }
+    }
+
+    pub fn cover_by_address(
+        &self,
+        address: String,
+    ) -> tokio::task::JoinHandle<abb_engine::Result<Option<std::sync::Arc<[u8]>>>> {
+        self.bridge.cover_by_address(address)
     }
 
     pub fn open_audio_files(&self, paths: Vec<PathBuf>, cx: &mut App) -> Task<()> {

@@ -1,0 +1,124 @@
+use std::rc::Rc;
+
+use gpui::{
+    div, prelude::*, px, AnyElement, App, Entity, Focusable, IntoElement, SharedString,
+    Subscription, Window,
+};
+use gpui_base::input::{
+    Input, InputBaseState, InputEvent, InputMode, InputModeKind, InputState, Textarea,
+    TextareaMode, TextareaState,
+};
+
+use crate::theme::{color, Theme};
+
+pub type ChangeHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
+
+pub struct Field<M: InputModeKind> {
+    state: Entity<InputBaseState<M>>,
+    _subscription: Subscription,
+}
+
+pub type TextField = Field<InputMode>;
+pub type TextArea = Field<TextareaMode>;
+
+impl<M: InputModeKind> Field<M> {
+    fn watch(
+        state: Entity<InputBaseState<M>>,
+        on_change: ChangeHandler,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let subscription = window.subscribe(&state, cx, move |state, event, window, cx| {
+            if matches!(event, InputEvent::Change) {
+                let value = state.read(cx).value();
+                on_change(value, window, cx);
+            }
+        });
+        Self {
+            state,
+            _subscription: subscription,
+        }
+    }
+
+    pub fn state(&self) -> &Entity<InputBaseState<M>> {
+        &self.state
+    }
+
+    pub fn value(&self, cx: &App) -> SharedString {
+        self.state.read(cx).value()
+    }
+
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.state.read(cx).focus_handle(cx).is_focused(window)
+    }
+
+    pub fn sync(&self, external: &str, window: &mut Window, cx: &mut App) -> bool {
+        if self.is_focused(window, cx) || self.value(cx).as_ref() == external {
+            return false;
+        }
+        let external = SharedString::from(external.to_string());
+        self.state
+            .update(cx, |state, cx| state.set_value(external, window, cx));
+        true
+    }
+}
+
+impl TextField {
+    pub fn new(
+        placeholder: impl Into<SharedString>,
+        on_change: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let placeholder = placeholder.into();
+        let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        Self::watch(state, Rc::new(on_change), window, cx)
+    }
+
+    pub fn render(&self, theme: &Theme) -> AnyElement {
+        frame(theme)
+            .child(Input::new(&self.state))
+            .into_any_element()
+    }
+}
+
+impl TextArea {
+    pub fn new(
+        placeholder: impl Into<SharedString>,
+        rows: usize,
+        on_change: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let placeholder = placeholder.into();
+        let state = cx.new(|cx| {
+            let mut state = TextareaState::new(window, cx).placeholder(placeholder);
+            state.set_auto_grow(rows, rows.max(1) * 4, cx);
+            state
+        });
+        Self::watch(state, Rc::new(on_change), window, cx)
+    }
+
+    pub fn render(&self, theme: &Theme) -> AnyElement {
+        frame(theme)
+            .child(Textarea::new(&self.state))
+            .into_any_element()
+    }
+}
+
+fn frame(theme: &Theme) -> gpui::Div {
+    div()
+        .w_full()
+        .px(px(8.0))
+        .py(px(4.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(color(theme.border_secondary))
+        .bg(color(theme.bg_panel))
+        .text_sm()
+        .text_color(color(theme.text_primary))
+}
+
+#[cfg(test)]
+#[path = "text_field_tests.rs"]
+mod tests;

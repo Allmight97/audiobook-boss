@@ -13,7 +13,7 @@ use crate::platform::{
     LaunchIdentity, BUILD_REVISION, MIN_HEIGHT, MIN_WIDTH,
 };
 use crate::shell::{self, Shell};
-use crate::tracer_view::TracerView;
+use crate::workspace::WorkspaceView;
 
 pub struct StartupFailure {
     pub title: &'static str,
@@ -150,7 +150,7 @@ fn open_main(identity: &LaunchIdentity, link: SessionLink, held: Arc<HeldFiles>,
     let view_link = link.clone();
     let opened = cx.open_window(options, |window, cx| {
         window.on_window_should_close(cx, |_, cx| !shell::hold_quit(cx));
-        cx.new(|cx| TracerView::new(view_link, window, cx))
+        cx.new(|cx| WorkspaceView::new(view_link, window, cx))
     });
     cx.spawn(async move |cx| {
         if let Err(error) = opened.await {

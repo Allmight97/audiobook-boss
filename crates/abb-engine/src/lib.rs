@@ -26,7 +26,9 @@ pub mod app_settings;
 pub mod audio {
     pub use abb_media_pipeline::audio::{
         supported_audio_import_extensions, supported_audio_import_support_text, AacDecoder,
-        AudioIntent, AudiobookFormat, ALLOWED_IMAGE_EXTENSIONS,
+        AudioFile, AudioHandling, AudioIntent, AudioStatus, AudiobookFormat, ChannelConfig,
+        CodecFamily, EncoderType, FaacProfile, ProbedAudio, SampleRateConfig,
+        ALLOWED_IMAGE_EXTENSIONS,
     };
 }
 mod cover_service;
@@ -39,6 +41,7 @@ pub mod metadata_lookup;
 mod metadata_save;
 pub mod output_artifact {
     pub use abb_media_pipeline::output_artifact::{CollisionPolicy, NamingPreset};
+    pub use abb_output_artifact_core::{ChoiceAvailability, RenameRefusal};
 }
 pub mod processing {
     pub use abb_media_pipeline::processing::RunTerminalClass;

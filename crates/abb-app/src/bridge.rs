@@ -128,6 +128,15 @@ impl EngineBridge {
             .cancel_work_operation(operation_id, child_job_id)
     }
 
+    pub fn cover_by_address(
+        &self,
+        address: String,
+    ) -> JoinHandle<abb_engine::Result<Option<Arc<[u8]>>>> {
+        let engine = self.engine.clone();
+        self.runtime
+            .spawn(async move { engine.cover_by_address(&address).await })
+    }
+
     pub fn open_audio_files(&self, paths: Vec<PathBuf>) -> JoinHandle<abb_engine::Result<()>> {
         let engine = self.engine.clone();
         self.runtime

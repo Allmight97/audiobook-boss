@@ -1,0 +1,298 @@
+use abb_engine::audio::AudioFile;
+use abb_engine::session::{CueChoice, CueStatus, RestartOffer, SessionIntent, TitleSnapshot};
+use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
+
+use super::text::{audio_properties, basename, file_details};
+use super::{Scene, WorkspaceView};
+use crate::theme::{color, Theme};
+use crate::ui::{action_button, button, muted, Tone};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CueNotice {
+    pub summary: Option<String>,
+    pub message: String,
+    pub note: Option<&'static str>,
+    pub actions: Vec<(CueChoice, &'static str)>,
+}
+
+fn cue_label(choice: CueChoice) -> &'static str {
+    match choice {
+        CueChoice::ConfirmHundredths => "Use hundredths",
+        CueChoice::Ignore => "Ignore CUE",
+    }
+}
+
+fn cue_note(status: CueStatus) -> Option<&'static str> {
+    match status {
+        CueStatus::NeedsConfirmation => Some(
+            "This CUE uses nonstandard timestamps. Interpret the final field as hundredths of a \
+             second?",
+        ),
+        CueStatus::Ignored => Some("CUE ignored. Converting without its chapters."),
+        CueStatus::Ready => Some("CUE chapters accepted."),
+        CueStatus::Invalid | CueStatus::EmbeddedPreferred => None,
+    }
+}
+
+pub fn cue_notice(file: &AudioFile) -> Option<CueNotice> {
+    let probed = file.probed()?;
+    let cue = probed.cue_source.as_ref()?;
+    let chapters = probed.chapter_plan.chapters.len();
+    let source = match cue.status {
+        CueStatus::EmbeddedPreferred => "embedded audio",
+        CueStatus::Ready
+        | CueStatus::NeedsConfirmation
+        | CueStatus::Invalid
+        | CueStatus::Ignored => cue.file_name.as_str(),
+    };
+    let shown = !matches!(cue.status, CueStatus::Ignored | CueStatus::Invalid);
+    Some(CueNotice {
+        summary: shown.then(|| {
+            let plural = if chapters == 1 { "" } else { "s" };
+            format!("{chapters} chapter{plural} from {source}")
+        }),
+        message: cue.message.clone(),
+        note: cue_note(cue.status),
+        actions: cue
+            .actions
+            .iter()
+            .map(|choice| (*choice, cue_label(*choice)))
+            .collect(),
+    })
+}
+
+fn cue(
+    title: &TitleSnapshot,
+    index: usize,
+    locked: bool,
+    theme: &Theme,
+    cx: &Context<WorkspaceView>,
+) -> Option<AnyElement> {
+    let notice = cue_notice(&title.anchor)?;
+    let input_id = title.anchor.input_id.clone();
+    let buttons = notice
+        .actions
+        .iter()
+        .enumerate()
+        .map(|(slot, (choice, label))| {
+            let (choice, input_id) = (*choice, input_id.clone());
+            action_button(
+                button(("cue", index * 4 + slot), *label, Tone::Secondary, theme)
+                    .debug_selector(move || format!("cue-{index}-{slot}")),
+                !locked,
+                cx.listener(move |view, _, _, cx| {
+                    let input_id = input_id.clone();
+                    view.dispatch(SessionIntent::ChooseCue { input_id, choice }, cx);
+                }),
+            )
+        });
+    Some(
+        div()
+            .debug_selector(|| "cue-notice".into())
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .children(notice.summary.map(|text| muted(text, theme)))
+            .children((!notice.message.is_empty()).then(|| muted(notice.message.clone(), theme)))
+            .children(notice.note.map(|text| muted(text, theme)))
+            .child(div().flex().flex_row().gap(px(6.0)).children(buttons))
+            .into_any_element(),
+    )
+}
+
+fn restart(
+    offer: &RestartOffer,
+    index: usize,
+    theme: &Theme,
+    cx: &Context<WorkspaceView>,
+) -> AnyElement {
+    let (title_id, revision) = (offer.title_id.clone(), offer.revision);
+    let keep_id = title_id.clone();
+    div()
+        .debug_selector(|| "restart-offer".into())
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(muted(
+            format!(
+                "This Save moves the export from {} to {}.",
+                offer.from, offer.to
+            ),
+            theme,
+        ))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(6.0))
+                .child(action_button(
+                    button(("restart-title", index), "Restart", Tone::Primary, theme),
+                    true,
+                    cx.listener(move |view, _, _, cx| {
+                        let title_id = title_id.clone();
+                        view.dispatch(SessionIntent::RestartTitle { title_id, revision }, cx);
+                    }),
+                ))
+                .child(action_button(
+                    button(
+                        ("keep-location", index),
+                        "Keep Location",
+                        Tone::Secondary,
+                        theme,
+                    ),
+                    true,
+                    cx.listener(move |view, _, _, cx| {
+                        let title_id = keep_id.clone();
+                        view.dispatch(SessionIntent::KeepTitleLocation { title_id, revision }, cx);
+                    }),
+                )),
+        )
+        .into_any_element()
+}
+
+fn source_row(
+    title_id: &str,
+    position: usize,
+    count: usize,
+    file: &AudioFile,
+    locked: bool,
+    theme: &Theme,
+    cx: &Context<WorkspaceView>,
+) -> AnyElement {
+    let mover = |to: usize| {
+        let title_id = title_id.to_string();
+        cx.listener(
+            move |view: &mut WorkspaceView, _: &gpui::ClickEvent, _, cx| {
+                let title_id = title_id.clone();
+                view.dispatch(
+                    SessionIntent::ReorderSources {
+                        title_id,
+                        from: position,
+                        to,
+                    },
+                    cx,
+                );
+            },
+        )
+    };
+    div()
+        .debug_selector(|| "title-source".into())
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .child(muted((position + 1).to_string(), theme))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .child(div().text_sm().child(SharedString::from(basename(file))))
+                .child(
+                    muted(
+                        format!("{} · {}", file_details(file), audio_properties(file)),
+                        theme,
+                    )
+                    .text_xs(),
+                ),
+        )
+        .child(action_button(
+            button(("source-up", position), "↑", Tone::Ghost, theme)
+                .debug_selector(move || format!("source-up-{position}")),
+            !locked && position > 0,
+            mover(position.saturating_sub(1)),
+        ))
+        .child(action_button(
+            button(("source-down", position), "↓", Tone::Ghost, theme)
+                .debug_selector(move || format!("source-down-{position}")),
+            !locked && position + 1 < count,
+            mover(position + 1),
+        ))
+        .into_any_element()
+}
+
+fn sources(
+    view: &WorkspaceView,
+    title: &TitleSnapshot,
+    index: usize,
+    locked: bool,
+    theme: &Theme,
+    cx: &Context<WorkspaceView>,
+) -> Option<AnyElement> {
+    let count = title.sources.len();
+    if count < 2 {
+        return None;
+    }
+    let title_id = title.anchor.input_id.clone();
+    let expanded = view.expanded.contains(&title_id);
+    let (toggle_id, ungroup_id) = (title_id.clone(), title_id.clone());
+    let toggle = action_button(
+        button(
+            ("sources-toggle", index),
+            format!("{} {count} files", if expanded { "⌄" } else { "›" }),
+            Tone::Ghost,
+            theme,
+        )
+        .debug_selector(move || format!("sources-toggle-{index}")),
+        true,
+        cx.listener(move |view, _, _, cx| view.toggle_expanded(&toggle_id, cx)),
+    );
+    let list = expanded.then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .pl(px(12.0))
+            .border_l_1()
+            .border_color(color(theme.border_secondary))
+            .children(title.sources.iter().enumerate().map(|(position, source)| {
+                source_row(&title_id, position, count, &source.file, locked, theme, cx)
+            }))
+            .child(action_button(
+                button(
+                    ("ungroup", index),
+                    "Separate into individual titles",
+                    Tone::Secondary,
+                    theme,
+                )
+                .debug_selector(|| "ungroup".into()),
+                !locked,
+                cx.listener(move |view, _, _, cx| {
+                    let title_id = ungroup_id.clone();
+                    view.dispatch(SessionIntent::Ungroup { title_id }, cx);
+                }),
+            ))
+    });
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(toggle)
+            .children(list)
+            .into_any_element(),
+    )
+}
+
+pub fn render(
+    view: &WorkspaceView,
+    scene: &Scene,
+    title: &TitleSnapshot,
+    index: usize,
+    theme: &Theme,
+    cx: &Context<WorkspaceView>,
+) -> Vec<AnyElement> {
+    let locked = scene.titles.order_locked;
+    let offers = scene
+        .output
+        .restart_offers
+        .iter()
+        .filter(|offer| offer.title_id == title.anchor.input_id)
+        .map(|offer| restart(offer, index, theme, cx));
+    sources(view, title, index, locked, theme, cx)
+        .into_iter()
+        .chain(cue(title, index, locked, theme, cx))
+        .chain(offers)
+        .collect()
+}

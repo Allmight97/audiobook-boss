@@ -6,7 +6,8 @@ pub mod quit;
 mod shell;
 pub mod store;
 pub mod theme;
-pub mod tracer_view;
+pub mod ui;
+pub mod workspace;
 
 #[cfg(test)]
 mod test_support;

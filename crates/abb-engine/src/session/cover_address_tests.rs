@@ -35,6 +35,11 @@ fn every_offered_cover_path_parses_back_to_its_request() {
             request,
             "{address}"
         );
+        assert_eq!(
+            CoverRequest::parse_address(&address).expect("parses raw address"),
+            request,
+            "{address}"
+        );
     }
 }
 

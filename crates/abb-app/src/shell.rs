@@ -11,7 +11,23 @@ use crate::quit::{quit_prompt, quit_when_saved, Quit, QuitAction, QuitInput};
 
 actions!(
     abb,
-    [QuitApp, Hide, HideOthers, ShowAll, Minimize, Zoom, Undo, Redo, Cut, Copy, Paste, SelectAll]
+    [
+        QuitApp,
+        Hide,
+        HideOthers,
+        ShowAll,
+        Minimize,
+        Zoom,
+        Undo,
+        Redo,
+        Cut,
+        Copy,
+        Paste,
+        SelectAll,
+        SaveMetadata,
+        OpenSettings,
+        SelectAllTitles
+    ]
 );
 
 #[derive(Clone)]
@@ -58,43 +74,70 @@ fn with_active_window(cx: &mut App, act: impl FnOnce(&mut gpui::Window)) {
     }
 }
 
+struct Primary {
+    quit: &'static str,
+    undo: &'static str,
+    redo: &'static str,
+    cut: &'static str,
+    copy: &'static str,
+    paste: &'static str,
+    select_all: &'static str,
+    save: &'static str,
+    settings: &'static str,
+}
+
 #[cfg(target_os = "macos")]
-const PRIMARY_BINDINGS: (&str, &str, &str, &str, &str, &str, &str) = (
-    "cmd-q",
-    "cmd-z",
-    "cmd-shift-z",
-    "cmd-x",
-    "cmd-c",
-    "cmd-v",
-    "cmd-a",
-);
+const PRIMARY: Primary = Primary {
+    quit: "cmd-q",
+    undo: "cmd-z",
+    redo: "cmd-shift-z",
+    cut: "cmd-x",
+    copy: "cmd-c",
+    paste: "cmd-v",
+    select_all: "cmd-a",
+    save: "cmd-s",
+    settings: "cmd-,",
+};
 
 #[cfg(not(target_os = "macos"))]
-const PRIMARY_BINDINGS: (&str, &str, &str, &str, &str, &str, &str) = (
-    "ctrl-q",
-    "ctrl-z",
-    "ctrl-shift-z",
-    "ctrl-x",
-    "ctrl-c",
-    "ctrl-v",
-    "ctrl-a",
-);
+const PRIMARY: Primary = Primary {
+    quit: "ctrl-q",
+    undo: "ctrl-z",
+    redo: "ctrl-shift-z",
+    cut: "ctrl-x",
+    copy: "ctrl-c",
+    paste: "ctrl-v",
+    select_all: "ctrl-a",
+    save: "ctrl-s",
+    settings: "ctrl-,",
+};
 
-pub fn install(shell: Shell, product_name: &str, cx: &mut App) {
-    cx.set_global(shell);
-    let (quit, undo, redo, cut, copy, paste, select_all) = PRIMARY_BINDINGS;
+pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new(quit, QuitApp, None),
+        KeyBinding::new(PRIMARY.quit, QuitApp, None),
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
         KeyBinding::new("cmd-m", Minimize, None),
-        KeyBinding::new(undo, Undo, None),
-        KeyBinding::new(redo, Redo, None),
-        KeyBinding::new(cut, Cut, None),
-        KeyBinding::new(copy, Copy, None),
-        KeyBinding::new(paste, Paste, None),
-        KeyBinding::new(select_all, SelectAll, None),
+        KeyBinding::new(PRIMARY.undo, Undo, None),
+        KeyBinding::new(PRIMARY.redo, Redo, None),
+        KeyBinding::new(PRIMARY.cut, Cut, None),
+        KeyBinding::new(PRIMARY.copy, Copy, None),
+        KeyBinding::new(PRIMARY.paste, Paste, None),
+        KeyBinding::new(PRIMARY.select_all, SelectAll, None),
+        KeyBinding::new(PRIMARY.save, SaveMetadata, None),
+        KeyBinding::new(PRIMARY.settings, OpenSettings, None),
+        KeyBinding::new(
+            PRIMARY.select_all,
+            SelectAllTitles,
+            Some(crate::workspace::FILE_LIST_CONTEXT),
+        ),
     ]);
+    crate::ui::dialog::bind_keys(cx);
+}
+
+pub fn install(shell: Shell, product_name: &str, cx: &mut App) {
+    cx.set_global(shell);
+    bind_keys(cx);
     cx.on_action(|_: &QuitApp, cx| quit_pressed(cx));
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());

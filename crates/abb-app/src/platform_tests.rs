@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use super::{
     app_paths_for, collect_launch_paths, dev_identifier_for_root, launch_identity,
-    monitor_fit_window_size, open_log, paths_from_urls, refuses_production_identity, window_title,
-    AppPaths, HeldFiles, PathOs, StderrAndFile, CURRENT_LOG, MAX_LOG_BYTES, PREVIOUS_LOG,
-    PRODUCTION_IDENTIFIER,
+    monitor_fit_window_size, open_command, open_log, open_url, paths_from_urls,
+    refuses_production_identity, window_title, AppPaths, HeldFiles, OpenAction, PathOs,
+    StderrAndFile, CURRENT_LOG, MAX_LOG_BYTES, PREVIOUS_LOG, PRODUCTION_IDENTIFIER,
 };
 
 #[test]
@@ -283,4 +283,53 @@ fn opened_urls_keep_only_file_urls_and_wait_until_taken() {
     held.hold(Vec::new());
     assert_eq!(held.take(), vec![book]);
     assert!(held.take().is_empty());
+}
+
+fn command_line(action: OpenAction) -> (String, Vec<String>) {
+    let command = open_command(std::ffi::OsStr::new("/books/a b/book.m4b"), action);
+    let program = command.get_program().to_string_lossy().into_owned();
+    let args = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    (program, args)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn open_and_reveal_use_the_finder() {
+    assert_eq!(
+        command_line(OpenAction::Open),
+        ("open".to_string(), vec!["/books/a b/book.m4b".to_string()])
+    );
+    assert_eq!(
+        command_line(OpenAction::Reveal),
+        (
+            "open".to_string(),
+            vec!["-R".to_string(), "/books/a b/book.m4b".to_string()]
+        )
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn open_and_reveal_use_the_desktop_opener() {
+    assert_eq!(
+        command_line(OpenAction::Open),
+        (
+            "xdg-open".to_string(),
+            vec!["/books/a b/book.m4b".to_string()]
+        )
+    );
+    assert_eq!(
+        command_line(OpenAction::Reveal),
+        ("xdg-open".to_string(), vec!["/books/a b".to_string()])
+    );
+}
+
+#[test]
+fn only_web_links_open_as_urls() {
+    for url in ["file:///etc/passwd", "not a url", "javascript:alert(1)"] {
+        assert!(open_url(url).is_err(), "{url} opened");
+    }
 }
