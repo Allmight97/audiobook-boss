@@ -334,7 +334,12 @@ if [[ "$*" == 'run lint:check' ]]; then exit "\${VERIFY_TEST_EXIT:-0}"; fi
 				],
 				{ cwd: root },
 			);
-			const env = { ...process.env, REAL_BUN: realBun, PATH: `${root}/bin:${process.env.PATH}` };
+			const env: NodeJS.ProcessEnv = {
+				...process.env,
+				REAL_BUN: realBun,
+				PATH: `${root}/bin:${process.env.PATH}`,
+			};
+			delete env.ABB_FILE_SIZE_BASE;
 			const run = (code: string) =>
 				spawnSync('bash', ['scripts/verify.sh', 'tooling'], {
 					cwd: root,
