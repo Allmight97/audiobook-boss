@@ -152,16 +152,16 @@ pub fn drop_zone(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> i
         .rounded(px(8.0))
         .border_2()
         .border_dashed()
-        .border_color(color(if empty {
-            theme.accent
-        } else {
-            theme.border_secondary
-        }))
+        .border_color(color(theme.border_secondary))
         .bg(color(theme.bg_drag_area))
         .text_size(px(BODY_TEXT))
         .text_center()
         .text_color(color(theme.text_secondary))
-        .hover(|style| style.border_color(color(theme.accent)))
+        .hover(|style| {
+            style
+                .border_color(color(theme.accent))
+                .bg(color(theme.bg_hover))
+        })
         .child("Drop files or folders here, click to choose files, or use Add Folder")
         .child(
             div()
