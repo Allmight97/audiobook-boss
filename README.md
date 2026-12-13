@@ -93,7 +93,7 @@ cargo xtask bundle --install --skip-build  # install the already-built bundle
 ```
 
 `cargo xtask bundle --debug` packages a checkout-specific app. To build a
-release DMG on Apple Silicon with macOS 27 or later, run
+release DMG on Apple Silicon with macOS 26 or later, run
 `cargo xtask bundle --release --dmg`. The output is in `target/release/bundle/`.
 
 ### Rebuilding bundled codecs

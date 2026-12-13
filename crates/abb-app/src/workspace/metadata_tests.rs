@@ -1,5 +1,5 @@
 use abb_engine::session::{MetadataField, SelectionModifiers, SessionIntent};
-use gpui::{AppContext, Entity, Focusable, TestAppContext, VisualTestContext};
+use gpui::{AppContext, Entity, EntityInputHandler, Focusable, TestAppContext, VisualTestContext};
 
 use super::MetadataPanel;
 use crate::test_support::rig;
@@ -224,4 +224,47 @@ fn a_cover_file_load_and_clear_update_the_metadata_snapshot(cx: &mut TestAppCont
     visual.simulate_click(clear.center(), gpui::Modifiers::none());
     visual.run_until_parked();
     assert!(cx.read(|cx| rig.link.parts.metadata.read(cx).value.cover.image.is_none()));
+}
+
+#[gpui::test]
+fn a_keystroke_before_render_uses_the_displayed_binding_not_the_new_one(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (first, second) = (rig.wav("first"), rig.wav("second"));
+    rig.import(&[first, second]);
+    rig.drain(cx);
+    select(&rig, cx, 0);
+    let (panel, mut visual) = open(&rig, cx);
+
+    visual.update(|window, cx| {
+        let handle = panel.read(cx).fields[0].1.state().read(cx).focus_handle(cx);
+        handle.focus(window, cx);
+    });
+    let before = visual.read(|cx| rig.link.parts.metadata.read(cx).value.binding);
+    let second_id = visual.read(|cx| {
+        rig.link.parts.titles.read(cx).value.titles[1]
+            .anchor
+            .input_id
+            .clone()
+    });
+    let reply = rig.reply(SessionIntent::SelectFile {
+        title_id: second_id,
+        modifiers: SelectionModifiers::default(),
+    });
+    visual.update(|window, cx| {
+        rig.link.apply_reply(reply, cx);
+        let after = rig.link.parts.metadata.read(cx).value.binding;
+        assert_ne!(before, after);
+        assert_eq!(panel.read(cx).displayed_binding.get(), before);
+        let state = panel.read(cx).fields[0].1.state().clone();
+        state.update(cx, |state, cx| {
+            state.replace_text_in_range(None, "!", window, cx);
+        });
+    });
+    visual.run_until_parked();
+    let second_title = visual.read(|cx| {
+        rig.link.parts.metadata.read(cx).value.form.fields[0]
+            .value
+            .clone()
+    });
+    assert_eq!(second_title, "second");
 }

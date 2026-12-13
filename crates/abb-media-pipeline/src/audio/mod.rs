@@ -215,7 +215,7 @@ pub use settings_capabilities::{
     EncoderAvailability, EncoderConfigurationCapability, EncoderSettingsCapabilities,
     FaacProfileCapability,
 };
-pub use settings_encoder::{validate_encoder_settings, DEFAULT_FAAC_QUALITY};
+pub use settings_encoder::{validate_encoder_settings, DEFAULT_FAAC_QUALITY, FAAC_QUALITY_PRESETS};
 pub use settings_encoder::{
     BitrateMode, BitrateModeKind, ChannelConfig, EncoderSettings, EncoderType, FaacProfile,
 };

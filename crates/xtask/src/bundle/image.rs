@@ -73,6 +73,7 @@ pub(super) fn create(app: &App, path: &Path, dir: &Path) -> Result<()> {
     )?;
     execute(Command::new("hdiutil").arg("verify").arg(&image))?;
     let mount = temp.path().join("mount");
+    fs::create_dir_all(&mount)?;
     output(
         Command::new("diskutil")
             .args([

@@ -1,6 +1,6 @@
 use std::ffi::OsStr;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenAction {
@@ -31,11 +31,24 @@ pub fn open_command(target: &OsStr, action: OpenAction) -> Command {
 
 fn run(mut command: Command) -> Result<(), String> {
     let program = command.get_program().to_string_lossy().into_owned();
-    match command.status() {
-        Ok(status) if status.success() => Ok(()),
-        Ok(status) => Err(format!("{program} exited with {status}")),
-        Err(error) => Err(format!("{program} did not start: {error}")),
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("{program} did not start: {error}"))?;
+    let label = program.clone();
+    if let Err(error) = std::thread::Builder::new()
+        .name("abb-open-reaper".into())
+        .spawn(move || match child.wait() {
+            Ok(status) if status.success() => {}
+            Ok(status) => log::warn!("{label} exited with {status}"),
+            Err(error) => log::warn!("Failed waiting for {label}: {error}"),
+        })
+    {
+        log::warn!("Could not spawn reaper for {program}: {error}");
     }
+    Ok(())
 }
 
 pub fn open_path(path: &Path) -> Result<(), String> {

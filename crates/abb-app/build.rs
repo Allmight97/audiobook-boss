@@ -30,7 +30,7 @@ fn checkout_revision() -> String {
     watch_git_state(&dot_git);
     match (
         git(&root, &["rev-parse", "HEAD"]),
-        git(&root, &["status", "--porcelain"]),
+        git(&root, &["--no-optional-locks", "status", "--porcelain"]),
     ) {
         (Some(head), Some(status)) => {
             let sha: String = head.trim().chars().take(SHORT_SHA_LEN).collect();

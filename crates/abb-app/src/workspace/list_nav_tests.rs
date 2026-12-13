@@ -36,6 +36,7 @@ fn target_index_handles_empty_unselected_and_bounds() {
         revision: 0,
         selected_indices: Vec::new(),
         selected_anchor: None,
+        selected_lead: None,
         can_group: false,
     };
     assert_eq!(target_index(0, &empty, NavTarget::Next), None);
@@ -48,6 +49,7 @@ fn target_index_handles_empty_unselected_and_bounds() {
         revision: 1,
         selected_indices: vec![1],
         selected_anchor: Some(1),
+        selected_lead: Some(1),
         can_group: false,
     };
     assert_eq!(target_index(3, &middle, NavTarget::Next), Some(2));
@@ -57,6 +59,7 @@ fn target_index_handles_empty_unselected_and_bounds() {
         revision: 2,
         selected_indices: vec![2],
         selected_anchor: Some(2),
+        selected_lead: Some(2),
         can_group: false,
     };
     assert_eq!(target_index(3, &end, NavTarget::Next), Some(2));
@@ -74,23 +77,31 @@ fn keyboard_navigation_selects_extends_clears_and_removes_titles(cx: &mut TestAp
     click(&rig, &mut cx, "title-row-0");
     assert_eq!(selected(&rig, &cx), vec![0]);
 
-    cx.simulate_keystrokes("down");
+    cx.simulate_keystrokes("shift-down");
     settle_view(&rig, &mut cx);
-    assert_eq!(selected(&rig, &cx), vec![1]);
+    assert_eq!(selected(&rig, &cx), vec![0, 1]);
 
     cx.simulate_keystrokes("shift-down");
     settle_view(&rig, &mut cx);
-    assert_eq!(selected(&rig, &cx), vec![1, 2]);
-
-    cx.simulate_keystrokes("home");
-    settle_view(&rig, &mut cx);
-    assert_eq!(selected(&rig, &cx), vec![0]);
+    assert_eq!(selected(&rig, &cx), vec![0, 1, 2]);
 
     cx.simulate_keystrokes("end");
     settle_view(&rig, &mut cx);
     assert_eq!(selected(&rig, &cx), vec![2]);
 
-    cx.simulate_keystrokes("up");
+    cx.simulate_keystrokes("shift-up");
+    settle_view(&rig, &mut cx);
+    assert_eq!(selected(&rig, &cx), vec![1, 2]);
+
+    cx.simulate_keystrokes("shift-up");
+    settle_view(&rig, &mut cx);
+    assert_eq!(selected(&rig, &cx), vec![0, 1, 2]);
+
+    cx.simulate_keystrokes("home");
+    settle_view(&rig, &mut cx);
+    assert_eq!(selected(&rig, &cx), vec![0]);
+
+    cx.simulate_keystrokes("down");
     settle_view(&rig, &mut cx);
     assert_eq!(selected(&rig, &cx), vec![1]);
 

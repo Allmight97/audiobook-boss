@@ -20,7 +20,7 @@ pub struct MetadataPanel {
     description: TextArea,
     cover_url: TextField,
     syncing: Rc<Cell<bool>>,
-    last_binding: u64,
+    displayed_binding: Rc<Cell<u64>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -32,19 +32,21 @@ impl MetadataPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let syncing = Rc::new(Cell::new(false));
+        let displayed_binding = Rc::new(Cell::new(0));
         let fields = MetadataField::ALL
             .into_iter()
             .filter(|field| *field != MetadataField::Description)
             .map(|field| {
                 let link = link.clone();
                 let syncing = Rc::clone(&syncing);
+                let displayed_binding = Rc::clone(&displayed_binding);
                 let state = TextField::new(
                     placeholder(field),
                     move |value, _, cx| {
                         if syncing.get() {
                             return;
                         }
-                        let binding = link.parts.metadata.read(cx).value.binding;
+                        let binding = displayed_binding.get();
                         link.dispatch_session(
                             SessionIntent::SetField {
                                 binding,
@@ -63,6 +65,7 @@ impl MetadataPanel {
             .collect();
         let link_for_description = link.clone();
         let description_syncing = Rc::clone(&syncing);
+        let description_binding = Rc::clone(&displayed_binding);
         let description = TextArea::new(
             "Description",
             2,
@@ -70,7 +73,7 @@ impl MetadataPanel {
                 if description_syncing.get() {
                     return;
                 }
-                let binding = link_for_description.parts.metadata.read(cx).value.binding;
+                let binding = description_binding.get();
                 link_for_description
                     .dispatch_session(
                         SessionIntent::SetField {
@@ -96,7 +99,7 @@ impl MetadataPanel {
             description,
             cover_url,
             syncing,
-            last_binding: 0,
+            displayed_binding,
             _subscriptions: vec![
                 cx.observe(&metadata, |_, _, cx| cx.notify()),
                 covers_subscription,
@@ -109,7 +112,7 @@ impl MetadataPanel {
 
     fn sync_fields(&mut self, window: &mut Window, cx: &mut Context<Self>, force: bool) {
         let snapshot = self.link.parts.metadata.read(cx).value.clone();
-        let binding_changed = snapshot.binding != self.last_binding;
+        let binding_changed = snapshot.binding != self.displayed_binding.get();
         if !force && !binding_changed {
             self.syncing.set(true);
             for field in &snapshot.form.fields {
@@ -137,7 +140,7 @@ impl MetadataPanel {
             }
         }
         self.syncing.set(false);
-        self.last_binding = snapshot.binding;
+        self.displayed_binding.set(snapshot.binding);
     }
 }
 

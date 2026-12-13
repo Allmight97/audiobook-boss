@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use abb_engine::output_artifact::{ChoiceAvailability, CollisionPolicy, RenameRefusal};
+use abb_engine::output_artifact::{
+    ChoiceAvailability, CollisionPolicy, OutputCollisionKind, PlannedOutput, RenameRefusal,
+};
 use abb_engine::session::{CollisionReview, SessionIntent};
 use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 
@@ -13,14 +15,23 @@ pub const TITLE: &str = "Resolve Existing File Conflicts";
 
 pub fn body_text(count: usize) -> String {
     if count == 1 {
-        "1 file with the same name already exists in the target output folder. How do you want \
-         to resolve the conflict?"
+        "1 output conflict needs a decision before processing. How do you want to resolve it?"
             .to_string()
     } else {
         format!(
-            "{count} files with the same name already exist in the target output folders. How \
-             do you want to resolve the conflicts?"
+            "{count} output conflicts need a decision before processing. How do you want to \
+             resolve them?"
         )
+    }
+}
+
+fn collision_kind_label(kind: OutputCollisionKind) -> &'static str {
+    match kind {
+        OutputCollisionKind::ExistingFile => "Already exists in the output folder",
+        OutputCollisionKind::BatchDuplicate => "Duplicate output path in this batch",
+        OutputCollisionKind::SourceDestinationOverlap => "Matches a source audio file path",
+        OutputCollisionKind::CanonicalPathOverlap => "Resolves to the same file on disk",
+        OutputCollisionKind::CaseInsensitiveMatch => "Matches an existing file with different case",
     }
 }
 
@@ -37,7 +48,8 @@ fn refusal(choice: ChoiceAvailability, label: &str) -> Option<String> {
     }
 }
 
-fn output_row(path: &str, theme: &Theme) -> AnyElement {
+fn output_row(output: &PlannedOutput, theme: &Theme) -> AnyElement {
+    let path = output.resolved_path.as_str();
     let as_path = Path::new(path);
     let name = as_path
         .file_name()
@@ -47,6 +59,10 @@ fn output_row(path: &str, theme: &Theme) -> AnyElement {
         .parent()
         .map(|parent| parent.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let reason = output
+        .collision
+        .as_ref()
+        .map(|info| collision_kind_label(info.kind));
     div()
         .debug_selector(|| "collision-item".into())
         .flex()
@@ -60,6 +76,7 @@ fn output_row(path: &str, theme: &Theme) -> AnyElement {
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(SharedString::from(name)),
         )
+        .children(reason.map(|text| muted(text, theme)))
         .child(muted(parent, theme))
         .into_any_element()
 }
@@ -145,7 +162,7 @@ pub fn render(
             review
                 .outputs
                 .iter()
-                .map(|output| output_row(&output.resolved_path, theme)),
+                .map(|output| output_row(output, theme)),
         )
         .children(
             refusals

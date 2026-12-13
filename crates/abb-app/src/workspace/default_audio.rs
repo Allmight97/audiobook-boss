@@ -1,4 +1,7 @@
-use abb_engine::audio::{AudioIntent, ChannelConfig, EncoderType, FaacProfile, SampleRateConfig};
+use abb_engine::audio::{
+    AudioIntent, BitrateModeKind, ChannelConfig, EncoderType, FaacProfile, SampleRateConfig,
+    FAAC_QUALITY_PRESETS,
+};
 use abb_engine::session::{AudioEdit, AudioRefusal, AudioSnapshot, FaacRateControl, SessionIntent};
 use gpui::{div, prelude::*, px, AnyElement, Div, SharedString};
 
@@ -7,8 +10,6 @@ use super::MenuToggle;
 use crate::link::SessionLink;
 use crate::theme::Theme;
 use crate::ui::dropdown::Dropdown;
-
-const FAAC_QUALITIES: [u16; 3] = [50, 100, 200];
 
 pub(super) fn encoder_label(encoder: EncoderType) -> &'static str {
     match encoder {
@@ -26,6 +27,17 @@ fn faac_profile_label(profile: FaacProfile) -> &'static str {
         FaacProfile::AacLc => "AAC-LC",
         FaacProfile::HeAacV1 => "HE-AAC v1",
     }
+}
+
+fn faac_rate_modes(allowed: &[BitrateModeKind]) -> Vec<FaacRateControl> {
+    allowed
+        .iter()
+        .filter_map(|mode| match mode {
+            BitrateModeKind::Abr => Some(FaacRateControl::Abr),
+            BitrateModeKind::Vbr => Some(FaacRateControl::Vbr),
+            BitrateModeKind::Cbr | BitrateModeKind::Cvbr => None,
+        })
+        .collect()
 }
 
 fn rate_control_label(control: FaacRateControl) -> &'static str {
@@ -173,19 +185,22 @@ impl Editor<'_> {
                 |profile| faac_profile_label(profile).into(),
                 false,
             ));
-            rows.push(self.row(
-                ("faac-rate-control", "Rate control"),
-                [FaacRateControl::Abr, FaacRateControl::Vbr],
-                choice.faac_rate_control,
-                AudioEdit::RateControl,
-                |control| rate_control_label(control).into(),
-                false,
-            ));
+            let rate_modes = faac_rate_modes(&facts.allowed_modes);
+            if !rate_modes.is_empty() {
+                rows.push(self.row(
+                    ("faac-rate-control", "Rate control"),
+                    rate_modes,
+                    choice.faac_rate_control,
+                    AudioEdit::RateControl,
+                    |control| rate_control_label(control).into(),
+                    false,
+                ));
+            }
         }
         if faac && choice.faac_rate_control == FaacRateControl::Vbr {
             rows.push(self.row(
                 ("faac-quality", "Quality"),
-                FAAC_QUALITIES,
+                FAAC_QUALITY_PRESETS.iter().copied(),
                 choice.faac_quality,
                 AudioEdit::Quality,
                 |q| format!("Q{q}"),

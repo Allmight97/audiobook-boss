@@ -20,10 +20,9 @@ pub fn target_index(
         return None;
     }
     let current = selection
-        .selected_indices
-        .last()
-        .copied()
-        .or(selection.selected_anchor);
+        .selected_lead
+        .or(selection.selected_anchor)
+        .or_else(|| selection.selected_indices.last().copied());
     let index = match target {
         NavTarget::First => 0,
         NavTarget::Last => count - 1,

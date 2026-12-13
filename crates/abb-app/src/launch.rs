@@ -178,3 +178,7 @@ pub fn launch(
         Err(failure) => show_failure(failure, cx),
     }
 }
+
+#[cfg(test)]
+#[path = "launch_tests.rs"]
+mod tests;
