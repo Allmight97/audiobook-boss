@@ -128,13 +128,6 @@ fn list_toolbar(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> im
             cx.listener(|view, _, _, cx| view.dispatch(SessionIntent::RestoreImportOrder, cx)),
         )
     });
-    let clear = (count > 0).then(|| {
-        action_button(
-            button("clear-all", "Clear", Tone::Danger, theme).debug_selector(|| "clear-all".into()),
-            !locked,
-            cx.listener(|view, _, _, cx| view.dispatch(SessionIntent::ClearAll, cx)),
-        )
-    });
     div()
         .flex()
         .flex_row()
@@ -152,7 +145,6 @@ fn list_toolbar(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> im
         )
         .children(sort)
         .children(restore)
-        .children(clear)
 }
 
 pub fn render(

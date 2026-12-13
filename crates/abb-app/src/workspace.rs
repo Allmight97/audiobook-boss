@@ -166,7 +166,8 @@ impl WorkspaceView {
         ];
         subscriptions.push(
             cx.observe_in(&parts.output, window, |view, output, window, cx| {
-                let open = output.read(cx).value.collision_review.is_some();
+                let value = &output.read(cx).value;
+                let open = value.collision_review.is_some() || value.restart_prompt.is_some();
                 if open && !view.dialog_open {
                     view.dialog_focus.focus(window, cx);
                 } else if !open && view.dialog_open {
@@ -348,7 +349,8 @@ impl Render for WorkspaceView {
         if self.file_list_state.item_count() != title_count {
             self.file_list_state.reset(title_count);
         }
-        let dialog = collision_dialog::render(self, &scene, theme, cx);
+        let dialog = collision_dialog::render(self, &scene, theme, cx)
+            .or_else(|| collision_dialog::render_restart(self, &scene, theme, cx));
         div()
             .id("workspace")
             .key_context("Workspace")

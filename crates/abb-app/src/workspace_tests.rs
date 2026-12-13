@@ -226,7 +226,13 @@ fn workspace_opens_and_closes_settings_remote_and_lookup_modals(cx: &mut TestApp
     click(&rig, &mut cx, "remote-source-close");
     assert!(!shows(&mut cx, "remote-source-modal"));
 
+    click(&rig, &mut cx, "add-split-caret");
+    assert!(shows(&mut cx, "add-split-dropdown"));
+    assert!(shows(&mut cx, "add-folder"));
+    assert!(shows(&mut cx, "add-files"));
+
     click(&rig, &mut cx, "import-split-caret");
+    assert!(!shows(&mut cx, "add-split-dropdown"));
     assert!(shows(&mut cx, "import-split-dropdown"));
     click(&rig, &mut cx, "import-lane-indexer");
     assert!(!shows(&mut cx, "import-split-dropdown"));
@@ -243,4 +249,26 @@ fn workspace_opens_and_closes_settings_remote_and_lookup_modals(cx: &mut TestApp
     assert!(shows(&mut cx, "metadata-lookup-modal"));
     click(&rig, &mut cx, "metadata-lookup-close");
     assert!(!shows(&mut cx, "metadata-lookup-modal"));
+}
+
+#[gpui::test]
+fn restart_prompt_opens_modal_with_restart_and_keep_actions(cx: &mut TestAppContext) {
+    use crate::store::offer;
+    use abb_engine::session::RestartOffer;
+    use abb_engine::work_runtime::OperationId;
+
+    let rig = rig(cx);
+    let (_view, mut cx) = open_workspace(&rig, cx);
+    let mut output = cx.read(|cx| rig.link.parts.output.read(cx).value.clone());
+    output.revision += 1;
+    output.restart_prompt = Some(RestartOffer {
+        title_id: "t1".into(),
+        operation_id: OperationId("op-1".into()),
+        revision: 3,
+        from: "/out/Old.m4b".into(),
+        to: "/out/New.m4b".into(),
+    });
+    cx.update(|_, cx| offer(&rig.link.parts.output, output, cx));
+    assert!(shows(&mut cx, "restart-dialog-accept"));
+    assert!(shows(&mut cx, "restart-dialog-keep"));
 }

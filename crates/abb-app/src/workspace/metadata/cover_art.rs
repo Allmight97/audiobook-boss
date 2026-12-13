@@ -49,6 +49,30 @@ fn cover_box(
             }))
             .into_any_element(),
     };
+    let has_cover = metadata.cover.image.is_some();
+    let clear = has_cover.then(|| {
+        div()
+            .id("cover-clear")
+            .debug_selector(|| "cover-clear".into())
+            .absolute()
+            .top(px(6.0))
+            .right(px(6.0))
+            .size(px(26.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(gpui::rgba(0x000000a0))
+            .text_color(color(theme.text_inverse))
+            .text_xs()
+            .cursor_pointer()
+            .hover(|style| style.bg(gpui::rgba(0x000000d0)))
+            .on_click(cx.listener(|panel, _, _, cx| {
+                cx.stop_propagation();
+                panel.dispatch(SessionIntent::ClearCover, cx);
+            }))
+            .child("✕")
+    });
     let area = div()
         .id("cover-art-area")
         .debug_selector(|| "cover-art-area".into())
@@ -75,7 +99,8 @@ fn cover_box(
                 cx,
             );
         }))
-        .child(content);
+        .child(content)
+        .children(clear);
     action_button(
         area,
         !loading,
@@ -89,7 +114,6 @@ pub(super) fn render(
     theme: &Theme,
     cx: &mut gpui::Context<MetadataPanel>,
 ) -> impl IntoElement {
-    let has_cover = metadata.cover.image.is_some();
     let loading = metadata.cover.loading;
     let area = cover_box(panel, metadata, theme, cx);
     div()
@@ -122,25 +146,11 @@ pub(super) fn render(
                     }),
                 )),
         )
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_row()
-                .justify_center()
-                .gap(px(6.0))
-                .child(action_button(
-                    compact(button("cover-paste", "Paste", Tone::Ghost, theme)),
-                    !loading,
-                    cx.listener(|panel, _, _, cx| panel.paste_cover(cx)),
-                ))
-                .child(action_button(
-                    compact(button("cover-clear", "Clear", Tone::Ghost, theme))
-                        .debug_selector(|| "cover-clear".into()),
-                    has_cover,
-                    cx.listener(|panel, _, _, cx| panel.dispatch(SessionIntent::ClearCover, cx)),
-                )),
-        )
+        .child(action_button(
+            compact(button("cover-paste", "Paste URL", Tone::Ghost, theme)),
+            !loading,
+            cx.listener(|panel, _, _, cx| panel.paste_cover(cx)),
+        ))
         .children(
             metadata
                 .cover

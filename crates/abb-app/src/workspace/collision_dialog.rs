@@ -9,7 +9,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 use super::{Scene, WorkspaceView};
 use crate::theme::{color, Theme};
 use crate::ui::dialog::{dialog, DialogSlots};
-use crate::ui::{action_button, button, muted, Tone};
+use crate::ui::{action_button, button, inset, muted, selectable_text, Tone};
 
 pub const TITLE: &str = "Resolve Existing File Conflicts";
 
@@ -176,6 +176,126 @@ pub fn render(
                 title: TITLE.into(),
                 body,
                 footer: footer(review, theme, cx),
+            },
+            theme,
+            move |window, cx| dismiss(&(), window, cx),
+        )
+        .into_any_element(),
+    )
+}
+
+fn restart_footer(
+    title_id: &str,
+    revision: u64,
+    theme: &Theme,
+    cx: &Context<WorkspaceView>,
+) -> AnyElement {
+    let restart_id = title_id.to_string();
+    let keep_id = title_id.to_string();
+    div()
+        .flex()
+        .flex_row()
+        .gap(px(8.0))
+        .child(action_button(
+            button("restart-dialog-accept", "Restart", Tone::Primary, theme)
+                .debug_selector(|| "restart-dialog-accept".into()),
+            true,
+            cx.listener(move |view, _, _, cx| {
+                view.dispatch(
+                    SessionIntent::RestartTitle {
+                        title_id: restart_id.clone(),
+                        revision,
+                    },
+                    cx,
+                );
+            }),
+        ))
+        .child(action_button(
+            button(
+                "restart-dialog-keep",
+                "Keep Location",
+                Tone::Secondary,
+                theme,
+            )
+            .debug_selector(|| "restart-dialog-keep".into()),
+            true,
+            cx.listener(move |view, _, _, cx| {
+                view.dispatch(
+                    SessionIntent::KeepTitleLocation {
+                        title_id: keep_id.clone(),
+                        revision,
+                    },
+                    cx,
+                );
+            }),
+        ))
+        .into_any_element()
+}
+
+pub fn render_restart(
+    view: &WorkspaceView,
+    scene: &Scene,
+    theme: &Theme,
+    cx: &Context<WorkspaceView>,
+) -> Option<AnyElement> {
+    let offer = scene.output.restart_prompt.as_ref()?;
+    let (title_id, revision) = (offer.title_id.clone(), offer.revision);
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(muted("This Save changes where the audiobook goes.", theme))
+        .child(
+            inset(theme)
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(6.0))
+                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("From:"))
+                        .child(selectable_text(
+                            "restart-from-path",
+                            offer.from.clone(),
+                            theme.text_primary,
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(6.0))
+                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("To:"))
+                        .child(selectable_text(
+                            "restart-to-path",
+                            offer.to.clone(),
+                            theme.text_primary,
+                        )),
+                ),
+        )
+        .child(muted(
+            "Restart it at the new location? Its unfinished output and any empty folders made for \
+             it are removed. Keep Location lets the export finish where it is.",
+            theme,
+        ))
+        .into_any_element();
+    let footer = restart_footer(&title_id, revision, theme, cx);
+    let dismiss = cx.listener(move |view, _: &(), _, cx| {
+        view.dispatch(
+            SessionIntent::KeepTitleLocation {
+                title_id: title_id.clone(),
+                revision,
+            },
+            cx,
+        );
+    });
+    Some(
+        dialog(
+            "restart-dialog",
+            &view.dialog_focus,
+            DialogSlots {
+                title: "Restart this export?".into(),
+                body,
+                footer,
             },
             theme,
             move |window, cx| dismiss(&(), window, cx),

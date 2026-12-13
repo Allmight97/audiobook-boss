@@ -9,6 +9,7 @@ use gpui::{
     div, prelude::*, px, App, Context, Entity, IntoElement, Render, SharedString, Subscription,
     Window,
 };
+use gpui_base::input::InputEvent;
 
 use crate::link::SessionLink;
 use crate::theme::Theme;
@@ -69,6 +70,13 @@ impl MetadataPanel {
             cx,
         );
         let cover_url = TextField::new("Paste image URL (https://...)", |_, _, _| {}, window, cx);
+        let cover_url_enter =
+            cx.subscribe(cover_url.state(), |panel, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    let url = panel.cover_url.value(cx).to_string();
+                    panel.dispatch(SessionIntent::LoadCoverFromUrl { url }, cx);
+                }
+            });
         let metadata = link.parts.metadata.clone();
         let covers_subscription = cx.observe(&covers, |_, _, cx| cx.notify());
         let appearance = cx.observe_window_appearance(window, |_, _, cx| cx.notify());
@@ -84,6 +92,7 @@ impl MetadataPanel {
                 cx.observe(&metadata, |_, _, cx| cx.notify()),
                 covers_subscription,
                 appearance,
+                cover_url_enter,
             ],
         };
         panel.sync_fields(window, cx, true);

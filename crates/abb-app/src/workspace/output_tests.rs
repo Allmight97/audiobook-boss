@@ -136,4 +136,8 @@ async fn encoder_edits_and_all_twelve_tag_preview_rows_reflect_engine_state(
         cx.read(|cx| rig.link.parts.audio.read(cx).value.defaults.choice.intent),
         AudioIntent::Preserve
     );
+
+    assert!(cx.debug_bounds("naming-preset-info-popover").is_none());
+    click(&rig, &mut cx, "naming-preset-info");
+    assert!(cx.debug_bounds("naming-preset-info-popover").is_some());
 }
