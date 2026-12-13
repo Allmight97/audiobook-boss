@@ -1,4 +1,4 @@
-use abb_engine::session::{InputNotice, TitlesSnapshot};
+use abb_engine::session::{InputNotice, SubmissionStatus, SubmitRefusal, TitlesSnapshot};
 use abb_engine::work_runtime::{OperationId, WorkOperationsSnapshot, WorkProgressStage};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -83,6 +83,55 @@ fn stage_label(stage: WorkProgressStage) -> &'static str {
         WorkProgressStage::Complete => "Complete",
         WorkProgressStage::Failed => "Failed",
         WorkProgressStage::Cancelled => "Cancelled",
+    }
+}
+
+pub fn refusal_text(reason: &SubmitRefusal) -> String {
+    match reason {
+        SubmitRefusal::NoTitles => "Import at least one audio file before encoding.".to_string(),
+        SubmitRefusal::NoValidTitles => "No readable audio files are ready to encode.".to_string(),
+        SubmitRefusal::NoOutputDirectory => "Choose an output folder before encoding.".to_string(),
+        SubmitRefusal::InvalidSource => "One or more source files are not readable.".to_string(),
+        SubmitRefusal::AudioChoiceRequired => {
+            "Choose an audio format for grouped titles before encoding.".to_string()
+        }
+        SubmitRefusal::ChapterReview { message } | SubmitRefusal::DraftInvalid { message } => {
+            message.clone()
+        }
+        SubmitRefusal::NoTarget => "No export target is selected.".to_string(),
+        SubmitRefusal::SaveInProgress => {
+            "Wait for metadata Save to finish before encoding.".to_string()
+        }
+        SubmitRefusal::Busy => "An export is already preparing.".to_string(),
+        SubmitRefusal::MissingTitle { label, .. } => {
+            format!("'{label}' is no longer in the list.")
+        }
+        SubmitRefusal::SourceRemoved => "A source file was removed before encoding.".to_string(),
+        SubmitRefusal::Closing => "ABB is shutting down.".to_string(),
+        SubmitRefusal::RestartStale => "This restart offer is no longer current.".to_string(),
+    }
+}
+
+pub fn submission_text(status: &SubmissionStatus) -> String {
+    match status {
+        SubmissionStatus::Preparing { preview: true } => "Preparing preview...".to_string(),
+        SubmissionStatus::Preparing { preview: false } => "Preparing export...".to_string(),
+        SubmissionStatus::Refused { reason } => refusal_text(reason),
+        SubmissionStatus::ReviewRequired => {
+            "Existing output files need a decision before encoding.".to_string()
+        }
+        SubmissionStatus::Blocked { message } => message.clone(),
+        SubmissionStatus::Failed { error } => error.message.clone(),
+        SubmissionStatus::Submitted {
+            title, left_out, ..
+        } if *left_out > 0 => format!("Started {title} ({left_out} left out)."),
+        SubmissionStatus::Submitted { title, .. } => format!("Started {title}."),
+        SubmissionStatus::Previewing => "Rendering preview...".to_string(),
+        SubmissionStatus::PreviewFinished { .. } => "Preview finished.".to_string(),
+        SubmissionStatus::Cancelled => "Export cancelled.".to_string(),
+        SubmissionStatus::FinishedBeforeRestart { .. } => {
+            "This title finished before restarting.".to_string()
+        }
     }
 }
 

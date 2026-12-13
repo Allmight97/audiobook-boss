@@ -192,8 +192,10 @@ function readSurface(repoRoot: string, file: string): string | null {
 	const parsed = Bun.TOML.parse(content) as {
 		package?: Array<{ name?: unknown; version?: unknown }>;
 	};
-	const match = (parsed.package ?? []).find((pkg) => pkg.name === 'audiobook-boss');
-	return typeof match?.version === 'string' ? match.version : null;
+	const tauriPkg = (parsed.package ?? []).find((pkg) => pkg.name === 'audiobook-boss');
+	const gpuiPkg = (parsed.package ?? []).find((pkg) => pkg.name === 'abb-app');
+	if (typeof tauriPkg?.version !== 'string' || typeof gpuiPkg?.version !== 'string') return null;
+	return tauriPkg.version === gpuiPkg.version ? tauriPkg.version : null;
 }
 
 function localTags(repoRoot: string): string[] {

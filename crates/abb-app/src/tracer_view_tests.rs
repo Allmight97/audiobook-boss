@@ -1,11 +1,11 @@
-use abb_engine::session::InputNotice;
+use abb_engine::session::{InputNotice, SessionIntent, SubmissionStatus, SubmitRefusal};
 use abb_engine::work_runtime::{
     ActiveStatus, ChildCounts, FinishedStatus, OperationId, OperationSnapshot, OperationState,
     ProgressSnapshot, WorkOperationsSnapshot, WorkProgressStage,
 };
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 
-use super::{format_duration, notice_text, title_rows, work_rows, TracerView};
+use super::{format_duration, notice_text, submission_text, title_rows, work_rows, TracerView};
 use crate::store::offer;
 use crate::test_support::{rig, Rig};
 
@@ -207,4 +207,70 @@ fn a_first_quit_press_shows_the_reminder(cx: &mut TestAppContext) {
     let (_view, mut cx) = open_view(&rig, cx);
     cx.update(|_, cx| crate::store::remind_of_quit(&rig.link.notices, 1500, cx));
     assert!(shows(&mut cx, "quit-reminder"));
+}
+
+#[gpui::test]
+async fn encode_without_an_output_folder_shows_the_submission_refusal(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let book = rig.wav("book");
+    let (_view, mut cx) = open_view(&rig, cx);
+    let imported = rig.import(&[book]);
+    cx.update(|_, cx| rig.link.apply_reply(imported, cx));
+
+    assert!(!shows(&mut cx, "submission-status"));
+    let encode = cx
+        .debug_bounds("encode-enabled")
+        .expect("an enabled encode button");
+    cx.simulate_click(encode.center(), Modifiers::none());
+    rig.settle();
+    cx.update(|_, cx| rig.link.drain_events(cx));
+    cx.run_until_parked();
+
+    let status = cx.read(|cx| rig.link.parts.output.read(cx).value.submission.clone());
+    assert_eq!(
+        status,
+        Some(SubmissionStatus::Refused {
+            reason: SubmitRefusal::NoOutputDirectory,
+        })
+    );
+    assert_eq!(
+        submission_text(&status.expect("submission status")),
+        "Choose an output folder before encoding."
+    );
+    assert!(shows(&mut cx, "submission-status"));
+}
+
+#[gpui::test]
+async fn encode_with_an_existing_output_shows_the_collision_review(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let book = rig.wav("book");
+    let out_dir = rig.folder.path().join("out");
+    std::fs::create_dir_all(&out_dir).expect("output dir");
+    let (_view, mut cx) = open_view(&rig, cx);
+    let imported = rig.import(&[book]);
+    cx.update(|_, cx| rig.link.apply_reply(imported, cx));
+
+    let set_dir = cx.update(|_, cx| {
+        rig.link.dispatch_session(
+            SessionIntent::SetOutputDirectory {
+                directory: out_dir.to_string_lossy().into_owned(),
+            },
+            cx,
+        )
+    });
+    set_dir.await;
+    rig.settle();
+    cx.update(|_, cx| rig.link.drain_events(cx));
+
+    let first = cx.update(|_, cx| rig.link.dispatch_session(SessionIntent::Submit, cx));
+    first.await;
+    rig.settle();
+    cx.update(|_, cx| rig.link.drain_events(cx));
+
+    let second = cx.update(|_, cx| rig.link.dispatch_session(SessionIntent::Submit, cx));
+    second.await;
+    rig.settle();
+    cx.update(|_, cx| rig.link.drain_events(cx));
+
+    assert!(shows(&mut cx, "collision-review"));
 }

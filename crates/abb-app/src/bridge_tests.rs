@@ -388,3 +388,56 @@ fn the_bridge_blocks_on_its_runtime_while_the_main_thread_has_entered_it() {
     assert!(settings.save_error.is_none());
     assert_eq!(settled, Some(abb_engine::ShutdownOutcome::Settled));
 }
+
+fn find_m4b(dir: &Path) -> Option<std::path::PathBuf> {
+    for entry in std::fs::read_dir(dir).ok()? {
+        let path = entry.ok()?.path();
+        if path.is_dir() {
+            if let Some(found) = find_m4b(&path) {
+                return Some(found);
+            }
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("m4b") {
+            return Some(path);
+        }
+    }
+    None
+}
+
+#[gpui::test]
+async fn encode_with_an_output_folder_produces_an_m4b_file(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let book = rig.wav("book");
+    let out_dir = rig.folder.path().join("exported");
+    std::fs::create_dir_all(&out_dir).expect("output dir");
+
+    let imported = rig.import(&[book]);
+    cx.update(|cx| rig.link.apply_reply(imported, cx));
+
+    cx.update(|cx| {
+        rig.link.dispatch_session(
+            SessionIntent::SetOutputDirectory {
+                directory: out_dir.to_string_lossy().into_owned(),
+            },
+            cx,
+        )
+    })
+    .await;
+    rig.settle();
+    rig.drain(cx);
+
+    cx.update(|cx| rig.link.dispatch_session(SessionIntent::Submit, cx))
+        .await;
+    rig.settle();
+    rig.drain(cx);
+
+    let output = find_m4b(&out_dir).expect("an exported .m4b file in the output folder");
+    let bytes = std::fs::metadata(&output).expect("output metadata").len();
+    assert!(bytes > 0, "exported file {} is empty", output.display());
+    assert!(
+        matches!(
+            cx.read(|cx| rig.link.parts.output.read(cx).value.submission.clone()),
+            Some(abb_engine::session::SubmissionStatus::Submitted { .. })
+        ),
+        "submission status should record Submitted"
+    );
+}

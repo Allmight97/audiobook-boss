@@ -19,7 +19,6 @@ pub struct AppPaths {
     pub config_dir: PathBuf,
     pub cache_dir: PathBuf,
     pub log_dir: PathBuf,
-    pub keychain_service: String,
 }
 
 fn xdg_or(xdg: Option<PathBuf>, home: &std::path::Path, fallback: &[&str]) -> PathBuf {
@@ -60,7 +59,6 @@ pub fn app_paths_for(
         config_dir: config.join(identifier),
         cache_dir: cache.join(identifier),
         log_dir,
-        keychain_service: format!("{identifier}.remote-source"),
     })
 }
 

@@ -1,6 +1,7 @@
 mod rows;
 mod sections;
 
+use abb_engine::output_artifact::CollisionPolicy;
 use abb_engine::session::SessionIntent;
 use gpui::{
     div, prelude::*, px, Context, ExternalPaths, IntoElement, PathPromptOptions, Render,
@@ -10,9 +11,12 @@ use gpui::{
 use crate::link::SessionLink;
 use crate::theme::{color, Theme};
 
-pub use rows::{format_duration, notice_text, title_rows, work_rows, TitleRow, WorkRow};
+pub use rows::{
+    format_duration, notice_text, submission_text, title_rows, work_rows, TitleRow, WorkRow,
+};
 
 pub const IMPORT_PROMPT: &str = "Import Audio Files or Folders";
+pub const OUTPUT_PROMPT: &str = "Choose Output Folder";
 
 pub struct TracerView {
     link: SessionLink,
@@ -30,6 +34,7 @@ impl TracerView {
     pub fn new(link: SessionLink, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let subscriptions = vec![
             cx.observe(&link.parts.titles, |_, _, cx| cx.notify()),
+            cx.observe(&link.parts.output, |_, _, cx| cx.notify()),
             cx.observe(&link.work, |_, _, cx| cx.notify()),
             cx.observe(&link.notices, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
@@ -80,6 +85,63 @@ impl TracerView {
         .detach();
     }
 
+    fn pick_output_directory(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(OUTPUT_PROMPT.into()),
+        });
+        cx.spawn(async move |view, cx| {
+            let Some(directory) = (match picked.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(error)) => {
+                    let refused = view.update(cx, |view, cx| {
+                        view.link
+                            .refuse(format!("The folder picker did not open: {error}"), cx);
+                    });
+                    if refused.is_err() {
+                        log::warn!("The folder picker did not open: {error}");
+                    }
+                    return;
+                }
+            }) else {
+                return;
+            };
+            let directory = directory.to_string_lossy().into_owned();
+            let applied = view.update(cx, |view, cx| {
+                view.link
+                    .dispatch_session(SessionIntent::SetOutputDirectory { directory }, cx)
+                    .detach();
+            });
+            if applied.is_err() {
+                log::warn!("Picked output folder arrived after the window closed");
+            }
+        })
+        .detach();
+    }
+
+    fn resolve_collision(
+        &mut self,
+        review_id: u64,
+        policy: CollisionPolicy,
+        cx: &mut Context<Self>,
+    ) {
+        self.link
+            .dispatch_session(
+                SessionIntent::ChooseCollisionPolicy { review_id, policy },
+                cx,
+            )
+            .detach();
+    }
+
+    fn cancel_collision(&mut self, review_id: u64, cx: &mut Context<Self>) {
+        self.link
+            .dispatch_session(SessionIntent::CancelCollisionReview { review_id }, cx)
+            .detach();
+    }
+
     fn encode(&mut self, cx: &mut Context<Self>) {
         self.link
             .dispatch_session(SessionIntent::Submit, cx)
@@ -93,6 +155,10 @@ impl Render for TracerView {
         let titles = &self.link.parts.titles.read(cx).value;
         let rows = title_rows(titles);
         let notice = titles.notice.as_ref().map(notice_text);
+        let output = &self.link.parts.output.read(cx).value;
+        let output_dir = output.directory.clone();
+        let submission = output.submission.as_ref().map(submission_text);
+        let collision = output.collision_review.clone();
         let work = work_rows(&self.link.work.read(cx).value);
         let notices = self.link.notices.read(cx).clone();
         div()
@@ -109,7 +175,14 @@ impl Render for TracerView {
             }))
             .children(sections::quit_reminder(theme, notices.quit_reminder))
             .children(sections::refusal(theme, notices.refusal, cx))
-            .child(sections::toolbar(theme, !rows.is_empty(), cx))
+            .child(sections::toolbar(
+                theme,
+                !rows.is_empty(),
+                output_dir.as_deref(),
+                cx,
+            ))
+            .children(submission.map(|text| sections::submission_status(theme, text)))
+            .children(sections::collision_review(theme, collision, cx))
             .children(notice.map(|text| sections::input_notice(theme, text)))
             .child(sections::title_list(theme, rows))
             .child(sections::work_center(theme, work, cx))

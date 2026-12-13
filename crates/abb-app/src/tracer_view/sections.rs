@@ -1,3 +1,5 @@
+use abb_engine::output_artifact::CollisionPolicy;
+use abb_engine::session::CollisionReview;
 use gpui::{
     div, prelude::*, px, relative, AnyElement, Context, Div, ElementId, IntoElement, SharedString,
     Stateful,
@@ -69,7 +71,12 @@ pub fn refusal(
     })
 }
 
-pub fn toolbar(theme: &Theme, can_encode: bool, cx: &Context<TracerView>) -> impl IntoElement {
+pub fn toolbar(
+    theme: &Theme,
+    can_encode: bool,
+    output_dir: Option<&str>,
+    cx: &Context<TracerView>,
+) -> impl IntoElement {
     let encode = button("encode", "Encode", theme);
     let encode = if can_encode {
         encode
@@ -81,15 +88,86 @@ pub fn toolbar(theme: &Theme, can_encode: bool, cx: &Context<TracerView>) -> imp
             .opacity(0.5)
             .cursor_default()
     };
+    let folder = output_dir.unwrap_or("No output folder chosen").to_string();
     div()
         .flex()
         .flex_row()
+        .items_center()
         .gap(px(8.0))
         .child(
             button("import", "Import", theme)
                 .on_click(cx.listener(|view, _, _, cx| view.pick_imports(cx))),
         )
+        .child(
+            button("choose-output", "Output Folder", theme)
+                .debug_selector(|| "choose-output".into())
+                .on_click(cx.listener(|view, _, _, cx| view.pick_output_directory(cx))),
+        )
         .child(encode)
+        .child(
+            div()
+                .flex_1()
+                .text_color(color(theme.text_secondary))
+                .child(folder),
+        )
+}
+
+pub fn submission_status(theme: &Theme, text: String) -> impl IntoElement {
+    panel(theme)
+        .debug_selector(|| "submission-status".into())
+        .border_color(color(theme.border_secondary))
+        .child(text)
+}
+
+pub fn collision_review(
+    theme: &Theme,
+    review: Option<CollisionReview>,
+    cx: &Context<TracerView>,
+) -> Option<AnyElement> {
+    review.map(|review| {
+        let review_id = review.review_id;
+        let count = review.outputs.len();
+        let prompt = format!(
+            "{count} existing output {} found. Choose how to continue:",
+            if count == 1 { "file" } else { "files" }
+        );
+        panel(theme)
+            .debug_selector(|| "collision-review".into())
+            .border_color(color(theme.border_focus))
+            .child(div().child(prompt))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .child(
+                        button("collision-overwrite", "Overwrite", theme).on_click(cx.listener(
+                            move |view, _, _, cx| {
+                                view.resolve_collision(
+                                    review_id,
+                                    CollisionPolicy::ReplaceExisting,
+                                    cx,
+                                );
+                            },
+                        )),
+                    )
+                    .child(
+                        button("collision-skip", "Skip", theme).on_click(cx.listener(
+                            move |view, _, _, cx| {
+                                view.resolve_collision(
+                                    review_id,
+                                    CollisionPolicy::SkipExisting,
+                                    cx,
+                                );
+                            },
+                        )),
+                    )
+                    .child(button("collision-cancel", "Cancel", theme).on_click(
+                        cx.listener(move |view, _, _, cx| view.cancel_collision(review_id, cx)),
+                    )),
+            )
+            .into_any_element()
+    })
 }
 
 pub fn input_notice(theme: &Theme, text: String) -> impl IntoElement {

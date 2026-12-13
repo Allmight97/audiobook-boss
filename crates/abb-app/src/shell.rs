@@ -58,19 +58,42 @@ fn with_active_window(cx: &mut App, act: impl FnOnce(&mut gpui::Window)) {
     }
 }
 
+#[cfg(target_os = "macos")]
+const PRIMARY_BINDINGS: (&str, &str, &str, &str, &str, &str, &str) = (
+    "cmd-q",
+    "cmd-z",
+    "cmd-shift-z",
+    "cmd-x",
+    "cmd-c",
+    "cmd-v",
+    "cmd-a",
+);
+
+#[cfg(not(target_os = "macos"))]
+const PRIMARY_BINDINGS: (&str, &str, &str, &str, &str, &str, &str) = (
+    "ctrl-q",
+    "ctrl-z",
+    "ctrl-shift-z",
+    "ctrl-x",
+    "ctrl-c",
+    "ctrl-v",
+    "ctrl-a",
+);
+
 pub fn install(shell: Shell, product_name: &str, cx: &mut App) {
     cx.set_global(shell);
+    let (quit, undo, redo, cut, copy, paste, select_all) = PRIMARY_BINDINGS;
     cx.bind_keys([
-        KeyBinding::new("secondary-q", QuitApp, None),
+        KeyBinding::new(quit, QuitApp, None),
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
         KeyBinding::new("cmd-m", Minimize, None),
-        KeyBinding::new("secondary-z", Undo, None),
-        KeyBinding::new("secondary-shift-z", Redo, None),
-        KeyBinding::new("secondary-x", Cut, None),
-        KeyBinding::new("secondary-c", Copy, None),
-        KeyBinding::new("secondary-v", Paste, None),
-        KeyBinding::new("secondary-a", SelectAll, None),
+        KeyBinding::new(undo, Undo, None),
+        KeyBinding::new(redo, Redo, None),
+        KeyBinding::new(cut, Cut, None),
+        KeyBinding::new(copy, Copy, None),
+        KeyBinding::new(paste, Paste, None),
+        KeyBinding::new(select_all, SelectAll, None),
     ]);
     cx.on_action(|_: &QuitApp, cx| quit_pressed(cx));
     cx.on_action(|_: &Hide, cx| cx.hide());
@@ -142,15 +165,17 @@ pub fn ask(
 fn ask_to_quit(shell: &Shell, running: &RunningWork, cx: &mut App) {
     let prompt = quit_prompt(running);
     let consent = running.consent.clone();
-    let answer = ask(
-        prompt.title,
-        &prompt.message,
-        "Quit Anyway",
-        "Keep Open",
-        cx,
-    );
     let quit = Rc::clone(&shell.quit);
     cx.spawn(async move |cx| {
+        let answer = cx.update(|cx| {
+            ask(
+                prompt.title,
+                &prompt.message,
+                "Quit Anyway",
+                "Keep Open",
+                cx,
+            )
+        });
         if answer.await {
             cx.update(|cx| advance_quit(QuitInput::QuitAnyway(consent), cx));
         } else {
@@ -193,3 +218,7 @@ fn shut_down_then_exit(shell: Shell, cx: &mut App) {
     })
     .detach();
 }
+
+#[cfg(test)]
+#[path = "shell_tests.rs"]
+mod tests;

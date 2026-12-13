@@ -100,7 +100,6 @@ fn paths(config: &str, cache: &str, log: &str) -> Option<AppPaths> {
         config_dir: PathBuf::from(config),
         cache_dir: PathBuf::from(cache),
         log_dir: PathBuf::from(log),
-        keychain_service: format!("{PRODUCTION_IDENTIFIER}.remote-source"),
     })
 }
 
