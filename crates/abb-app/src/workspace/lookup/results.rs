@@ -101,7 +101,7 @@ fn result_card(
     cx: &mut Context<MetadataLookupModal>,
 ) -> AnyElement {
     let thumb = cover_thumb(
-        modal.covers(),
+        &modal.covers,
         result.cover.as_deref(),
         COVER_THUMB_SIZE,
         theme,

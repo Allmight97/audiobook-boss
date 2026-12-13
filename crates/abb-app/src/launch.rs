@@ -102,9 +102,8 @@ fn window_options(identity: &LaunchIdentity, cx: &App) -> WindowOptions {
     let fitted = cx.primary_display().and_then(|display| {
         let area = display.visible_bounds().size;
         monitor_fit_window_size(
-            f32::from(area.width) as u32,
-            f32::from(area.height) as u32,
-            1.0,
+            f64::from(f32::from(area.width)),
+            f64::from(f32::from(area.height)),
         )
     });
     let (width, height) = fitted.unwrap_or((MIN_WIDTH, MIN_HEIGHT));

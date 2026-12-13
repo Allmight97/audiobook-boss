@@ -2,12 +2,10 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::checks::regex;
+
 use super::scan::Span;
 use super::{comment_body, decide, ends_sentence, Decision, Verdict};
-
-fn regex(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("license regex")
-}
 
 static LICENSE: LazyLock<Regex> = LazyLock::new(|| {
     regex(

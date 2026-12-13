@@ -2,7 +2,6 @@ use abb_engine::remote_source::{ProviderId, RemoteUiIntent, RemoteUiSnapshot};
 use gpui::{deferred, div, prelude::*, px, rgba, AnyElement, Context, SharedString};
 use gpui_base::FocusTrapElement;
 
-use super::model::LaneControls;
 use super::{RemoteSourceModal, PROVIDER_MENU};
 use crate::theme::{color, Theme};
 use crate::ui::dialog::{DismissDialog, DIALOG_CONTEXT};
@@ -10,7 +9,7 @@ use crate::ui::dropdown::Dropdown;
 use crate::ui::{action_button, button, muted, section_header, Tone};
 
 pub struct ModalContent {
-    pub controls: LaneControls,
+    pub connected: bool,
     pub status: String,
     pub lane_toolbar: Option<AnyElement>,
     pub lane_body: AnyElement,
@@ -42,7 +41,7 @@ pub fn render_modal(
         .bg(color(theme.bg_panel))
         .text_color(color(theme.text_primary))
         .shadow_lg()
-        .child(render_header(remote, content.controls, theme, cx))
+        .child(render_header(remote, content.connected, theme, cx))
         .child(
             div()
                 .flex()
@@ -97,11 +96,11 @@ pub fn render_modal(
 
 fn render_header(
     remote: &RemoteUiSnapshot,
-    controls: LaneControls,
+    connected: bool,
     theme: &Theme,
     cx: &Context<RemoteSourceModal>,
 ) -> AnyElement {
-    let logout = controls.logout.then(|| {
+    let logout = (connected && remote.lane == ProviderId::Audible).then(|| {
         action_button(
             button("remote-source-logout", "Logout", Tone::Secondary, theme)
                 .debug_selector(|| "remote-source-logout".into()),
@@ -163,7 +162,6 @@ fn render_provider_dropdown(
         .position(|(provider_id, _)| *provider_id == remote.lane);
     let options: Vec<SharedString> = providers.iter().map(|(_, label)| label.clone()).collect();
     let ids: Vec<ProviderId> = providers.iter().map(|(id, _)| *id).collect();
-    let on_toggle = view.menu_toggle(PROVIDER_MENU, cx);
     let on_choose = cx.listener(move |view, index: &usize, _, cx| {
         if let Some(&lane) = ids.get(*index) {
             view.select_lane(lane, cx);
@@ -179,7 +177,7 @@ fn render_provider_dropdown(
                 .selected(selected)
                 .open(view.is_menu_open(PROVIDER_MENU))
                 .disabled(remote.busy)
-                .on_toggle(move |open, window, cx| on_toggle(open, window, cx))
+                .on_toggle(view.menu_toggle(PROVIDER_MENU, cx))
                 .on_choose(move |index, window, cx| on_choose(&index, window, cx)),
         )
         .into_any_element()

@@ -146,27 +146,21 @@ pub fn format_duration_hours(duration_seconds: Option<u32>) -> String {
 }
 
 pub fn format_series_summary(result: &OnlineMetadataResult) -> String {
-    let mut parts = Vec::new();
-    if let Some(series) = result.series.as_deref().filter(|text| !text.is_empty()) {
-        match result
-            .series_part
-            .as_deref()
-            .filter(|text| !text.is_empty())
-        {
-            Some(part) => parts.push(format!("Series: {series} #{part}")),
-            None => parts.push(format!("Series: {series}")),
-        }
-    }
-    if let Some(subseries) = result.subseries.as_deref().filter(|text| !text.is_empty()) {
-        match result
-            .subseries_part
-            .as_deref()
-            .filter(|text| !text.is_empty())
-        {
-            Some(part) => parts.push(format!("Sub-series: {subseries} #{part}")),
-            None => parts.push(format!("Sub-series: {subseries}")),
-        }
-    }
+    let present = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
+    let entry = |label: &str, name: &Option<String>, part: &Option<String>| {
+        let name = present(name)?;
+        Some(match present(part) {
+            Some(part) => format!("{label}: {name} #{part}"),
+            None => format!("{label}: {name}"),
+        })
+    };
+    let parts: Vec<String> = [
+        entry("Series", &result.series, &result.series_part),
+        entry("Sub-series", &result.subseries, &result.subseries_part),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     if parts.is_empty() {
         "Series: —".to_string()
     } else {

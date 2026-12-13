@@ -3,30 +3,34 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use super::{
-    app_paths_for, collect_launch_paths, debug_log_dir, dev_identifier_for_root, launch_identity,
-    launch_run_id, monitor_fit_window_size, open_command, open_log, open_url, paths_from_urls,
-    refuses_production_identity, window_title, AppPaths, HeldFiles, OpenAction, PathOs, Rotation,
-    StderrAndFile, CURRENT_LOG, MAX_LOG_BYTES, PREVIOUS_LOG, PRODUCTION_IDENTIFIER,
+use super::identity::{
+    dev_identifier_for_root, launch_identity, refuses_production_identity, window_title,
+    PRODUCTION_IDENTIFIER,
 };
+use super::log_file::{
+    open_log, Rotation, StderrAndFile, CURRENT_LOG, MAX_LOG_BYTES, PREVIOUS_LOG,
+};
+use super::open::{open_command, open_url, OpenAction};
+use super::opened_files::{collect_launch_paths, paths_from_urls, HeldFiles};
+use super::paths::{app_paths_for, debug_log_dir, AppPaths, PathOs};
+use super::window_size::monitor_fit_window_size;
 
 #[test]
 fn monitor_fit_window_size_fits_each_monitor() {
     let none = None;
     let full = Some((1600.0, 1000.0));
     let rows = [
-        (0, 1080, 1.0, none),
-        (1920, 0, 1.0, none),
-        (1920, 1080, 0.0, none),
-        (2560, 1600, 1.0, full),
-        (3456, 2234, 2.0, full),
-        (1024, 640, 1.0, Some((962.0, 601.0))),
+        (0.0, 1080.0, none),
+        (1920.0, 0.0, none),
+        (2560.0, 1600.0, full),
+        (1728.0, 1117.0, full),
+        (1024.0, 640.0, Some((962.0, 601.0))),
     ];
-    for (width, height, scale, expected) in rows {
+    for (width, height, expected) in rows {
         assert_eq!(
-            monitor_fit_window_size(width, height, scale),
+            monitor_fit_window_size(width, height),
             expected,
-            "{width}x{height}@{scale}"
+            "{width}x{height}"
         );
     }
 }
@@ -276,11 +280,6 @@ fn debug_logs_live_in_the_checkout_unless_overridden() {
         debug_log_dir(root, Some(PathBuf::from("/tmp/smoke-logs"))),
         PathBuf::from("/tmp/smoke-logs")
     );
-}
-
-#[test]
-fn the_launch_run_id_names_the_start_time_and_process() {
-    assert_eq!(launch_run_id(1_765_000_000, 4242), "1765000000-4242");
 }
 
 #[test]

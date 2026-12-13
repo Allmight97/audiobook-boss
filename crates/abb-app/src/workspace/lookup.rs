@@ -17,13 +17,12 @@ use crate::link::SessionLink;
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::CoverCache;
 use crate::ui::dialog::{dialog, DialogSlots};
+use crate::ui::dropdown::{menu_toggle, MenuToggle};
 use crate::ui::text_field::TextField;
 use crate::ui::{action_button, button, muted, Tone};
 use formatting::{queue_context, status_message, StatusTone};
 
 const MODAL_ID: &str = "metadata-lookup-modal";
-
-pub(super) type MenuToggle = Box<dyn Fn(bool, &mut Window, &mut App)>;
 
 pub struct MetadataLookupModal {
     link: SessionLink,
@@ -97,18 +96,6 @@ impl MetadataLookupModal {
         modal
     }
 
-    pub(super) fn covers(&self) -> &Entity<CoverCache> {
-        &self.covers
-    }
-
-    pub(super) fn title_query(&self) -> &TextField {
-        &self.title_query
-    }
-
-    pub(super) fn author_query(&self) -> &TextField {
-        &self.author_query
-    }
-
     pub(super) fn dispatch(&self, intent: SessionIntent, cx: &mut Context<Self>) {
         self.link.dispatch_session(intent, cx).detach();
     }
@@ -122,20 +109,7 @@ impl MetadataLookupModal {
         id: impl Into<SharedString>,
         cx: &Context<Self>,
     ) -> MenuToggle {
-        let id = id.into();
-        let listener = cx.listener(move |view: &mut Self, open: &bool, _, cx| {
-            view.set_menu(id.clone(), *open, cx);
-        });
-        Box::new(move |open, window, cx| listener(&open, window, cx))
-    }
-
-    fn set_menu(&mut self, id: SharedString, open: bool, cx: &mut Context<Self>) {
-        if open {
-            self.open_menu = Some(id);
-        } else if self.open_menu.as_ref() == Some(&id) {
-            self.open_menu = None;
-        }
-        cx.notify();
+        menu_toggle(id, |view: &mut Self| &mut view.open_menu, cx)
     }
 
     fn on_snapshot(&mut self, snapshot: &LookupSnapshot, window: &mut Window, cx: &mut App) {
@@ -147,8 +121,8 @@ impl MetadataLookupModal {
         let path_changed = current_path != self.last_path;
         if opened {
             self.focus.focus(window, cx);
-            self.open_menu = None;
-        } else if !snapshot.open && self.was_open {
+        }
+        if snapshot.open != self.was_open {
             self.open_menu = None;
         }
         self.was_open = snapshot.open;
@@ -165,12 +139,8 @@ impl MetadataLookupModal {
     ) {
         self.syncing.set(true);
         if force {
-            self.title_query.state().update(cx, |state, cx| {
-                state.set_value(snapshot.title_query.clone(), window, cx);
-            });
-            self.author_query.state().update(cx, |state, cx| {
-                state.set_value(snapshot.author_query.clone(), window, cx);
-            });
+            self.title_query.set(&snapshot.title_query, window, cx);
+            self.author_query.set(&snapshot.author_query, window, cx);
         } else {
             self.title_query.sync(&snapshot.title_query, window, cx);
             self.author_query.sync(&snapshot.author_query, window, cx);

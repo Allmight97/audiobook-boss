@@ -10,6 +10,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::checks::regex;
+
 use super::Finding;
 use scan::Span;
 
@@ -33,10 +35,6 @@ const SKIP_PREFIX: &[&str] = &[
 const PLAIN: &str = "is a comment, and a comment does not hold a constraint. Fix: delete it. If it names a constraint, encode that constraint in the API, a type, a lint rule, or a test, and put the fix in the failure text. Root cause: prose in code goes stale and gets copied as an excuse.";
 const BARE: &str = "is a directive with no reason. Fix: add the reason its form requires (text after `// SAFETY:`, `# shellcheck disable=SC<id> # why`), or delete it and satisfy the check. Root cause: a suppression without a reason hides the constraint.";
 const UNLISTED: &str = "Fix: satisfy the rule, or add it to ALLOWED_SUPPRESSIONS in crates/xtask/src/checks/comments/mod.rs with a reason, and only if the rule is style-only or faulty. Root cause: a suppression of a correctness rule hides a bug the rule would catch.";
-
-fn regex(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("comment policy regex")
-}
 
 static SAFETY: LazyLock<Regex> =
     LazyLock::new(|| regex(r"(?:^|\s)//\s*SAFETY:\s+\S|/\*\s*SAFETY:\s+\S"));

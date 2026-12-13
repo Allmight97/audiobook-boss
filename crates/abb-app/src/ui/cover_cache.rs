@@ -56,25 +56,6 @@ impl CoverCache {
         }
     }
 
-    pub fn entry(&self, address: &str) -> Option<&CoverEntry> {
-        self.entries.get(address)
-    }
-
-    pub fn loading_count(&self) -> usize {
-        self.entries
-            .values()
-            .filter(|entry| matches!(entry, CoverEntry::Loading))
-            .count()
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
     pub fn request(&mut self, address: &str, cx: &mut Context<Self>) -> CoverEntry {
         if let Some(entry) = self.entries.get(address).cloned() {
             self.touch(address);
@@ -190,6 +171,24 @@ pub fn cover_image(
         .text_color(color(theme.text_muted))
         .child(SharedString::from(placeholder))
         .into_any_element()
+}
+
+#[cfg(test)]
+impl CoverCache {
+    pub(crate) fn entry(&self, address: &str) -> Option<&CoverEntry> {
+        self.entries.get(address)
+    }
+
+    pub(crate) fn loading_count(&self) -> usize {
+        self.entries
+            .values()
+            .filter(|entry| matches!(entry, CoverEntry::Loading))
+            .count()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
 }
 
 #[cfg(test)]

@@ -2,13 +2,11 @@ use std::{collections::BTreeSet, path::Path, sync::LazyLock};
 
 use regex::Regex;
 
+use crate::checks::regex;
+
 use super::super::Finding;
 use super::records::CARGO_EXACT_PIN_REASONS;
 use super::rules::owned_rust_source;
-
-fn regex(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("structure regex")
-}
 
 static MOD_TESTS: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s*mod tests;"));
 static PATH_ATTR: LazyLock<Regex> = LazyLock::new(|| regex(r#"#\[path = "([^"]+)"\]"#));

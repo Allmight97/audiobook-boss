@@ -36,20 +36,11 @@ use crate::shell::{OpenSettings, SaveMetadata, SelectAllTitles};
 use crate::store::NoticeStore;
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::CoverCache;
+use crate::ui::dropdown::{menu_toggle, MenuToggle};
 
-pub use inspector::{inspector_view, InspectorContext, InspectorView};
-pub use text::{
-    audio_properties, format_bitrate, format_duration, format_file_size, notice_text,
-    recovery_text, submission_text, title_details,
-};
-
-type MenuToggle = Box<dyn Fn(bool, &mut Window, &mut App)>;
 type SelectAllHandler = Box<dyn Fn(&SelectAllTitles, &mut Window, &mut App)>;
 
 pub const FILE_LIST_CONTEXT: &str = "FileList";
-pub const IMPORT_FILES_PROMPT: &str = "Add Audio Files";
-pub const IMPORT_FOLDER_PROMPT: &str = "Add Folder";
-pub const OUTPUT_PROMPT: &str = "Choose Output Folder";
 
 pub(crate) struct Scene {
     pub titles: TitlesSnapshot,
@@ -211,18 +202,6 @@ impl WorkspaceView {
         }
     }
 
-    pub fn link(&self) -> &SessionLink {
-        &self.link
-    }
-
-    pub fn covers(&self) -> &Entity<CoverCache> {
-        &self.covers
-    }
-
-    pub fn settings_open(&self) -> bool {
-        self.settings_open
-    }
-
     pub fn dispatch(&self, intent: SessionIntent, cx: &mut App) {
         self.link.dispatch_session(intent, cx).detach();
     }
@@ -297,21 +276,8 @@ impl WorkspaceView {
         self.open_menu.as_deref() == Some(id)
     }
 
-    pub fn set_menu(&mut self, id: SharedString, open: bool, cx: &mut Context<Self>) {
-        if open {
-            self.open_menu = Some(id);
-        } else if self.open_menu.as_ref() == Some(&id) {
-            self.open_menu = None;
-        }
-        cx.notify();
-    }
-
     fn menu_toggle(&self, id: impl Into<SharedString>, cx: &Context<Self>) -> MenuToggle {
-        let id = id.into();
-        let listener = cx.listener(move |view: &mut Self, open: &bool, _, cx| {
-            view.set_menu(id.clone(), *open, cx);
-        });
-        Box::new(move |open, window, cx| listener(&open, window, cx))
+        menu_toggle(id, |view: &mut Self| &mut view.open_menu, cx)
     }
 
     pub fn toggle_expanded(&mut self, title_id: &str, cx: &mut Context<Self>) {

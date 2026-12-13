@@ -85,12 +85,12 @@ fn query_fields(modal: &MetadataLookupModal, theme: &Theme) -> AnyElement {
         .gap(px(8.0))
         .child(labeled_field(
             "Title",
-            modal.title_query().render(theme),
+            modal.title_query.render(theme),
             theme,
         ))
         .child(labeled_field(
             "Author",
-            modal.author_query().render(theme),
+            modal.author_query.render(theme),
             theme,
         ))
         .into_any_element()

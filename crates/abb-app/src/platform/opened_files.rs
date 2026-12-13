@@ -1,4 +1,3 @@
-use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
@@ -43,9 +42,10 @@ pub fn paths_from_urls(urls: Vec<String>) -> Vec<PathBuf> {
         .collect()
 }
 
+#[cfg(any(test, not(target_os = "macos")))]
 pub fn collect_launch_paths<I>(args: I) -> Vec<PathBuf>
 where
-    I: IntoIterator<Item = OsString>,
+    I: IntoIterator<Item = std::ffi::OsString>,
 {
     let mut paths = Vec::new();
     let mut literal_only = false;

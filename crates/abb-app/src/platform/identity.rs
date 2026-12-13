@@ -89,15 +89,11 @@ pub fn current_launch_identity() -> LaunchIdentity {
     )
 }
 
-pub fn launch_run_id(unix_seconds: u64, pid: u32) -> String {
-    format!("{unix_seconds}-{pid}")
-}
-
 pub fn current_run_id() -> String {
     let unix_seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
-    launch_run_id(unix_seconds, std::process::id())
+    format!("{unix_seconds}-{}", std::process::id())
 }
 
 pub fn window_title(identifier: &str, product_name: &str, revision: &str) -> Option<String> {

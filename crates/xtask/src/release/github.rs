@@ -2,7 +2,7 @@ use super::{
     publish::{Asset, Plan, Release, Remote, State},
     version, PRODUCT_NAME,
 };
-use crate::{execute, output, Result};
+use crate::{execute, git, output, Result};
 use serde::Deserialize;
 use std::{
     env,
@@ -142,11 +142,7 @@ pub(super) fn run(root: &Path, dir: Option<&Path>) -> Result<()> {
         return Err("Refusing to publish outside a push to main".into());
     }
     let repo = env::var("GITHUB_REPOSITORY").map_err(|_| "Missing GITHUB_REPOSITORY")?;
-    let head = output(
-        Command::new("git")
-            .current_dir(root)
-            .args(["rev-parse", "HEAD"]),
-    )?;
+    let head = git(root, &["rev-parse", "HEAD"])?;
     if head.len() != 40
         || !head.bytes().all(|b| b.is_ascii_hexdigit())
         || env::var("GITHUB_SHA").is_ok_and(|sha| sha != head)

@@ -18,11 +18,16 @@ mod setup_tests;
 use std::path::Path;
 
 use clap::{arg, ArgMatches, Command};
+use regex::Regex;
 
 use crate::Result;
 
 pub use git::default_base;
 pub use tools::apply_setup_env;
+
+pub(crate) fn regex(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("static pattern compiles")
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finding {

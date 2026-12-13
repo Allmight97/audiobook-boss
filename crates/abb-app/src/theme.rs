@@ -83,24 +83,6 @@ pub fn color(hex: u32) -> Rgba {
     gpui::rgb(hex)
 }
 
-fn channel(hex: u32, shift: u32) -> f64 {
-    let value = f64::from((hex >> shift) & 0xff) / 255.0;
-    if value <= 0.04045 {
-        value / 12.92
-    } else {
-        ((value + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-pub fn relative_luminance(hex: u32) -> f64 {
-    0.2126 * channel(hex, 16) + 0.7152 * channel(hex, 8) + 0.0722 * channel(hex, 0)
-}
-
-pub fn contrast_ratio(a: u32, b: u32) -> f64 {
-    let (a, b) = (relative_luminance(a), relative_luminance(b));
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
-}
-
 #[cfg(test)]
 #[path = "theme_tests.rs"]
 mod tests;

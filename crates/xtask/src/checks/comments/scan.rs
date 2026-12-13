@@ -2,6 +2,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::checks::regex;
+
 use super::shell::ShellLexer;
 
 #[derive(Clone, Debug)]
@@ -201,7 +203,7 @@ fn hash_index(line: &str, toml: bool) -> Option<usize> {
     None
 }
 
-static TRIPLE_QUOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""""|'''"#).expect("regex"));
+static TRIPLE_QUOTE: LazyLock<Regex> = LazyLock::new(|| regex(r#""""|'''"#));
 
 pub fn extract_toml(source: &str) -> Vec<Span> {
     let mut spans = Vec::new();
@@ -221,9 +223,8 @@ pub fn extract_toml(source: &str) -> Vec<Span> {
     spans
 }
 
-static BLOCK_SCALAR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(\s*)(-\s+)?(?:([\w.-]+)\s*:\s*)?[|>][-+\d]*\s*(?:#.*)?$").expect("regex")
-});
+static BLOCK_SCALAR: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"^(\s*)(-\s+)?(?:([\w.-]+)\s*:\s*)?[|>][-+\d]*\s*(?:#.*)?$"));
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum YamlMode {

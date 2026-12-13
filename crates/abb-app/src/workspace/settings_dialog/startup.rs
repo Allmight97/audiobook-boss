@@ -67,22 +67,10 @@ pub(super) fn startup(
 ) -> AnyElement {
     let pinned = settings.settings.pinned_defaults.as_ref();
     let behavior = settings.settings.startup_behavior;
-    let choose_last = cx.listener(|view, _: &(), _, cx| {
-        view.dispatch_settings(
-            SettingsIntent::SetStartupBehavior {
-                behavior: StartupBehavior::RememberLastState,
-            },
-            cx,
-        );
-    });
-    let choose_pinned = cx.listener(|view, _: &(), _, cx| {
-        view.dispatch_settings(
-            SettingsIntent::SetStartupBehavior {
-                behavior: StartupBehavior::PinnedDefaults,
-            },
-            cx,
-        );
-    });
+    let option = |id, label: SharedString, choice, disabled| {
+        let intent = SettingsIntent::SetStartupBehavior { behavior: choice };
+        radio_option(id, label, behavior == choice, disabled, intent, theme, cx)
+    };
     let pinned_label: SharedString = if pinned.is_some() {
         "Use my pinned defaults".into()
     } else {
@@ -99,23 +87,17 @@ pub(super) fn startup(
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .child(radio_option(
+                .child(option(
                     "app-settings-startup-last",
-                    "app-settings-startup-last",
-                    "Remember my last settings",
-                    behavior == StartupBehavior::RememberLastState,
+                    "Remember my last settings".into(),
+                    StartupBehavior::RememberLastState,
                     false,
-                    theme,
-                    move |window, cx| choose_last(&(), window, cx),
                 ))
-                .child(radio_option(
-                    "app-settings-startup-pinned",
+                .child(option(
                     "app-settings-startup-pinned",
                     pinned_label,
-                    behavior == StartupBehavior::PinnedDefaults,
+                    StartupBehavior::PinnedDefaults,
                     pinned.is_none(),
-                    theme,
-                    move |window, cx| choose_pinned(&(), window, cx),
                 )),
         )
         .child(
@@ -142,7 +124,7 @@ pub(super) fn reset(
     theme: &Theme,
     cx: &Context<AppSettingsModal>,
 ) -> AnyElement {
-    let row = if view.reset_confirming {
+    let row = if view.reset_timer.is_some() {
         div()
             .flex()
             .flex_row()

@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use abb_engine::session::{CoverNotice, MetadataSnapshot, SessionIntent};
-use gpui::{div, prelude::*, px, App, ExternalPaths, IntoElement, PathPromptOptions, Window};
+use gpui::{div, prelude::*, px, App, ExternalPaths, IntoElement, PathPromptOptions};
 
 use crate::theme::Theme;
 use crate::ui::cover_cache::cover_image;
@@ -13,7 +13,6 @@ pub(super) fn render(
     panel: &MetadataPanel,
     metadata: &MetadataSnapshot,
     theme: &Theme,
-    _window: &mut Window,
     cx: &mut gpui::Context<MetadataPanel>,
 ) -> impl IntoElement {
     let has_cover = metadata.cover.image.is_some();
@@ -156,25 +155,17 @@ impl MetadataPanel {
                 gpui::ClipboardEntry::Image(_) | gpui::ClipboardEntry::ExternalPaths(_) => None,
             })
         });
-        let Some(text) = text
-            .map(|text| text.trim().to_string())
-            .filter(|text| !text.is_empty())
-        else {
-            self.link.refuse(
+        match text.map(|text| text.trim().to_string()) {
+            Some(url) if url.starts_with("http://") || url.starts_with("https://") => {
+                self.dispatch(SessionIntent::LoadCoverFromUrl { url }, cx);
+            }
+            Some(path) if !path.is_empty() && Path::new(&path).is_file() => {
+                self.dispatch(SessionIntent::LoadCoverFromFile { path }, cx);
+            }
+            _ => self.link.refuse(
                 "Clipboard does not contain a cover URL or image path.".into(),
                 cx,
-            );
-            return;
-        };
-        if text.starts_with("http://") || text.starts_with("https://") {
-            self.dispatch(SessionIntent::LoadCoverFromUrl { url: text }, cx);
-        } else if Path::new(&text).is_file() {
-            self.dispatch(SessionIntent::LoadCoverFromFile { path: text }, cx);
-        } else {
-            self.link.refuse(
-                "Clipboard does not contain a cover URL or image path.".into(),
-                cx,
-            );
+            ),
         }
     }
 }

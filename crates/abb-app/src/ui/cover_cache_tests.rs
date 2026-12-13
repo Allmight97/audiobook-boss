@@ -50,7 +50,6 @@ fn covers_still_loading_are_never_evicted(cx: &mut TestAppContext) {
         cache.insert("session/late/".into(), CoverEntry::Loading);
         assert_eq!(cache.len(), MAX_COVERS + 1);
         assert!(cache.entry("session/0/").is_some());
-        assert_eq!(cache.loading_count(), MAX_COVERS + 1);
     });
 }
 

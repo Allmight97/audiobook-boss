@@ -154,7 +154,7 @@ fn editing_queries_and_toggling_controls_updates_lookup_snapshot(cx: &mut TestAp
         &rig,
         &mut visual,
         &modal,
-        MetadataLookupModal::title_query,
+        |modal| &modal.title_query,
         "Project Hail Mary",
     );
     assert_eq!(
@@ -165,7 +165,7 @@ fn editing_queries_and_toggling_controls_updates_lookup_snapshot(cx: &mut TestAp
         &rig,
         &mut visual,
         &modal,
-        MetadataLookupModal::author_query,
+        |modal| &modal.author_query,
         "Andy Weir",
     );
     assert_eq!(

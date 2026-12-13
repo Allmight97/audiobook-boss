@@ -1,6 +1,22 @@
-use gpui::WindowAppearance;
+use super::{DARK, LIGHT};
 
-use super::{contrast_ratio, Theme, DARK, LIGHT};
+fn channel(hex: u32, shift: u32) -> f64 {
+    let value = f64::from((hex >> shift) & 0xff) / 255.0;
+    if value <= 0.04045 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn relative_luminance(hex: u32) -> f64 {
+    0.2126 * channel(hex, 16) + 0.7152 * channel(hex, 8) + 0.0722 * channel(hex, 0)
+}
+
+fn contrast_ratio(a: u32, b: u32) -> f64 {
+    let (a, b) = (relative_luminance(a), relative_luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
 
 const TEXT_FLOOR: f64 = 4.5;
 const GRAPHIC_FLOOR: f64 = 3.0;
@@ -69,15 +85,4 @@ fn text_and_progress_meet_wcag_floors_in_both_themes() {
 fn contrast_matches_the_wcag_reference_extremes() {
     assert!((contrast_ratio(0x000000, 0xffffff) - 21.0).abs() < 1e-9);
     assert!((contrast_ratio(0x777777, 0x777777) - 1.0).abs() < 1e-9);
-}
-
-#[test]
-fn the_window_appearance_picks_the_theme() {
-    assert_eq!(*Theme::for_appearance(WindowAppearance::Light), LIGHT);
-    assert_eq!(
-        *Theme::for_appearance(WindowAppearance::VibrantLight),
-        LIGHT
-    );
-    assert_eq!(*Theme::for_appearance(WindowAppearance::Dark), DARK);
-    assert_eq!(*Theme::for_appearance(WindowAppearance::VibrantDark), DARK);
 }

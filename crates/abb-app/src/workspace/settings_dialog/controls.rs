@@ -1,6 +1,8 @@
-use gpui::{div, prelude::*, px, AnyElement, App, ElementId, SharedString, Window};
+use abb_engine::app_settings::SettingsIntent;
+use gpui::{div, prelude::*, px, AnyElement, App, Context, ElementId, SharedString, Window};
 use gpui_base::{Checkbox, CheckboxState};
 
+use super::AppSettingsModal;
 use crate::theme::{color, Theme};
 use crate::ui::section_header;
 
@@ -55,15 +57,14 @@ pub(super) fn checkbox_option(
 }
 
 pub(super) fn radio_option(
-    id: impl Into<ElementId>,
-    selector: impl Into<SharedString>,
+    id: &'static str,
     label: impl Into<SharedString>,
     selected: bool,
     disabled: bool,
+    intent: SettingsIntent,
     theme: &Theme,
-    on_select: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &Context<AppSettingsModal>,
 ) -> AnyElement {
-    let selector = selector.into();
     let label = label.into();
     let ring_color = if selected {
         theme.button_fill
@@ -77,8 +78,8 @@ pub(super) fn radio_option(
             .bg(color(theme.button_fill))
     });
     let row = div()
-        .id(id.into())
-        .debug_selector(move || selector.to_string())
+        .id(id)
+        .debug_selector(move || id.into())
         .flex()
         .flex_row()
         .items_center()
@@ -99,7 +100,9 @@ pub(super) fn radio_option(
         row.opacity(0.5).cursor_default().into_any_element()
     } else {
         row.cursor_pointer()
-            .on_click(move |_, window, cx| on_select(window, cx))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.dispatch_settings(intent.clone(), cx);
+            }))
             .into_any_element()
     }
 }

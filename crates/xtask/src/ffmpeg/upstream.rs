@@ -1,7 +1,7 @@
 use std::{collections::HashSet, fs, path::Path, process::Command};
 
 use super::{pinned, used_files::parse_used_files, SYS_CRATE};
-use crate::{output, Result};
+use crate::{git, output, Result};
 
 const UPSTREAM_URL: &str = "https://github.com/FFmpeg/FFmpeg.git";
 const CACHE_DIRECTORY: &str = "target/abb-ffmpeg-upstream";
@@ -91,10 +91,6 @@ pub(super) fn render_report(report: &Report) -> String {
         }));
     }
     lines.join("\n")
-}
-
-fn git(cache: &Path, args: &[&str]) -> Result<String> {
-    output(Command::new("git").current_dir(cache).args(args))
 }
 
 fn ensure_clone(cache: &Path) -> Result<()> {

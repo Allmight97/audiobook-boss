@@ -9,7 +9,7 @@ use gpui::{div, prelude::*, px, uniform_list, AnyElement, Context};
 
 use super::audible_progress::render_progress_card;
 use super::audible_row::{render_title_row, TitleRowState, TITLE_LIST_MAX_HEIGHT, TITLE_ROW_PITCH};
-use super::model::{selected_title_summary, visible_title_indices, LaneControls, TitleFilter};
+use super::model::{selected_title_summary, visible_title_indices, TitleFilter};
 use super::RemoteSourceModal;
 use crate::theme::Theme;
 use crate::ui::{action_button, button, checkbox_row, muted, Tone};
@@ -17,11 +17,11 @@ use crate::ui::{action_button, button, checkbox_row, muted, Tone};
 pub fn toolbar(
     view: &RemoteSourceModal,
     remote: &RemoteUiSnapshot,
-    controls: LaneControls,
+    connected: bool,
     theme: &Theme,
     cx: &Context<RemoteSourceModal>,
 ) -> AnyElement {
-    if controls.library {
+    if connected {
         signed_in_toolbar(view, remote, theme, cx)
     } else {
         signed_out_toolbar(view, remote, theme, cx)
@@ -158,7 +158,7 @@ pub fn body(
     view: &RemoteSourceModal,
     remote: &RemoteUiSnapshot,
     acquisition: &RemoteAcquisitionSnapshot,
-    controls: LaneControls,
+    connected: bool,
     theme: &Theme,
     cx: &mut Context<RemoteSourceModal>,
 ) -> AnyElement {
@@ -177,9 +177,7 @@ pub fn body(
             .iter()
             .map(|&index| &library.titles[index])
             .collect();
-        let summary = controls
-            .library
-            .then(|| selection_summary(remote, &visible, theme, cx));
+        let summary = connected.then(|| selection_summary(remote, &visible, theme, cx));
         let progress_card = acquisition
             .job
             .as_deref()
@@ -209,17 +207,14 @@ pub fn body(
             .collect();
         (summary, progress_card, rows)
     };
-    let mut container = div().flex().flex_col().gap(px(8.0));
-    if let Some(summary) = summary {
-        container = container.child(summary);
-    }
-    if let Some(card) = progress_card {
-        container = container.child(card);
-    }
-    if controls.library {
-        container = container.child(title_list(rows, theme, cx));
-    }
-    container.into_any_element()
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .children(summary)
+        .children(progress_card)
+        .children(connected.then(|| title_list(rows, theme, cx)))
+        .into_any_element()
 }
 
 fn title_list(

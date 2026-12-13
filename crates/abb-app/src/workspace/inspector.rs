@@ -26,7 +26,6 @@ pub struct InspectorView {
     pub decoder: String,
     pub file_size: String,
     pub companions: String,
-    pub companions_title: String,
     pub combined_size: String,
 }
 
@@ -41,7 +40,6 @@ impl InspectorView {
             decoder: UNKNOWN.into(),
             file_size: UNKNOWN.into(),
             companions: UNKNOWN.into(),
-            companions_title: String::new(),
             combined_size,
         }
     }
@@ -60,28 +58,23 @@ impl InspectorView {
     }
 }
 
-fn companion_summary(sources: &[&SourceSnapshot]) -> (String, String) {
-    let pdfs: usize = sources.iter().map(|source| source.companions.len()).sum();
-    let names: BTreeSet<&str> = sources
+fn companion_summary(sources: &[&SourceSnapshot]) -> String {
+    let names: Vec<&str> = sources
         .iter()
         .flat_map(|source| source.companions.iter().map(String::as_str))
         .collect();
-    let title = names.into_iter().collect::<Vec<_>>().join(", ");
-    let text = match (sources.len(), pdfs) {
+    match (sources.len(), names.as_slice()) {
         (0, _) => UNKNOWN.to_string(),
-        (_, 0) => "None".to_string(),
-        (1, 1) if title.is_empty() => "PDF attached".to_string(),
-        (1, 1) => title.clone(),
-        (1, many) => format!("{many} PDFs attached"),
-        (files, count) => {
-            let text = format!(
-                "{count} {} across {files} selected files",
-                if count == 1 { "PDF" } else { "PDFs" }
-            );
-            return (text.clone(), text);
-        }
-    };
-    (text, title)
+        (_, []) => "None".to_string(),
+        (1, [""]) => "PDF attached".to_string(),
+        (1, [name]) => (*name).to_string(),
+        (1, many) => format!("{} PDFs attached", many.len()),
+        (files, many) => format!(
+            "{} {} across {files} selected files",
+            many.len(),
+            if many.len() == 1 { "PDF" } else { "PDFs" }
+        ),
+    }
 }
 
 fn optional_text(value: Option<&str>) -> String {
@@ -150,7 +143,7 @@ pub fn inspector_view(titles: &TitlesSnapshot, selection: &SelectionSnapshot) ->
         .map(|(position, (_, source))| (position, *source))
         .collect();
     let sources: Vec<&SourceSnapshot> = chosen.iter().map(|(_, source)| *source).collect();
-    let (companions, companions_title) = companion_summary(&sources);
+    let companions = companion_summary(&sources);
     let mut view = match chosen.as_slice() {
         [] => return InspectorView::blank(InspectorContext::Empty, combined),
         [(position, source)] => single(
@@ -173,7 +166,6 @@ pub fn inspector_view(titles: &TitlesSnapshot, selection: &SelectionSnapshot) ->
         }
     };
     view.companions = companions;
-    view.companions_title = companions_title;
     view
 }
 

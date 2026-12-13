@@ -113,7 +113,7 @@ pub type SettingsStore = Part<SettingsSnapshot>;
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct NoticeStore {
     pub refusal: Option<String>,
-    pub quit_reminder: Option<u32>,
+    pub quit_reminder: bool,
     reminder_serial: u64,
 }
 
@@ -126,16 +126,16 @@ impl NoticeStore {
         self.refusal = None;
     }
 
-    pub fn remind_of_quit(&mut self, window_ms: u32) -> u64 {
-        self.quit_reminder = Some(window_ms);
+    pub fn remind_of_quit(&mut self) -> u64 {
+        self.quit_reminder = true;
         self.reminder_serial += 1;
         self.reminder_serial
     }
 
     pub fn end_quit_reminder(&mut self, serial: u64) -> bool {
-        let current = serial == self.reminder_serial && self.quit_reminder.is_some();
+        let current = serial == self.reminder_serial && self.quit_reminder;
         if current {
-            self.quit_reminder = None;
+            self.quit_reminder = false;
         }
         current
     }
@@ -144,7 +144,7 @@ impl NoticeStore {
 pub fn remind_of_quit(notices: &Entity<NoticeStore>, window_ms: u32, cx: &mut App) {
     let serial = notices.update(cx, |notices, cx| {
         cx.notify();
-        notices.remind_of_quit(window_ms)
+        notices.remind_of_quit()
     });
     let notices = notices.downgrade();
     let timer = cx

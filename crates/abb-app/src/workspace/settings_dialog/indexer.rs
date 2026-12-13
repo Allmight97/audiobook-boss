@@ -1,7 +1,6 @@
 use abb_engine::remote_source::{
     ConnectionTest, IndexerDraftSnapshot, RemoteDraftStatus, RemoteUiIntent,
 };
-use abb_engine::session::SessionIntent;
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
 
 use super::{checkbox_option, AppSettingsModal};
@@ -76,13 +75,11 @@ fn category_picker(
         let current = selected.clone();
         let on_toggle = cx.listener(move |view, _: &bool, _, cx| {
             let next = toggled_categories(&current, id);
-            view.dispatch_session(
-                SessionIntent::Remote {
-                    intent: RemoteUiIntent::EditConnection {
-                        base_url: None,
-                        category_ids: Some(next),
-                        api_key: None,
-                    },
+            view.dispatch_remote(
+                RemoteUiIntent::EditConnection {
+                    base_url: None,
+                    category_ids: Some(next),
+                    api_key: None,
                 },
                 cx,
             );
@@ -128,56 +125,43 @@ fn category_picker(
 }
 
 fn status_lines(connection: &IndexerDraftSnapshot, theme: &Theme) -> Vec<AnyElement> {
-    let mut lines = Vec::new();
-    if let Some(error) = &connection.draft_error {
-        lines.push(
-            div()
-                .debug_selector(|| "app-settings-indexer-draft-error".into())
-                .text_sm()
-                .text_color(color(theme.text_error))
-                .child(SharedString::from(error.message.clone()))
-                .into_any_element(),
-        );
-    }
-    if let RemoteDraftStatus::Failed { error } = &connection.save {
-        lines.push(
-            div()
-                .debug_selector(|| "app-settings-indexer-save-error".into())
-                .text_sm()
-                .text_color(color(theme.text_error))
-                .child(SharedString::from(error.message.clone()))
-                .into_any_element(),
-        );
-    }
-    match &connection.test {
-        ConnectionTest::Idle | ConnectionTest::Running => {}
-        ConnectionTest::Answered { ok, message } => {
-            let text_color = if *ok {
-                theme.text_secondary
-            } else {
-                theme.text_error
-            };
-            lines.push(
-                div()
-                    .debug_selector(|| "app-settings-indexer-test-status".into())
-                    .text_sm()
-                    .text_color(color(text_color))
-                    .child(SharedString::from(message.clone()))
-                    .into_any_element(),
-            );
+    let error = |message: &String| (message.clone(), theme.text_error);
+    let save = match &connection.save {
+        RemoteDraftStatus::Failed { error: failure } => Some(error(&failure.message)),
+        RemoteDraftStatus::Idle | RemoteDraftStatus::Running | RemoteDraftStatus::Succeeded => None,
+    };
+    let test = match &connection.test {
+        ConnectionTest::Idle | ConnectionTest::Running => None,
+        ConnectionTest::Answered { ok: true, message } => {
+            Some((message.clone(), theme.text_secondary))
         }
-        ConnectionTest::Failed { error } => {
-            lines.push(
-                div()
-                    .debug_selector(|| "app-settings-indexer-test-status".into())
-                    .text_sm()
-                    .text_color(color(theme.text_error))
-                    .child(SharedString::from(error.message.clone()))
-                    .into_any_element(),
-            );
-        }
-    }
-    lines
+        ConnectionTest::Answered { ok: false, message } => Some(error(message)),
+        ConnectionTest::Failed { error: failure } => Some(error(&failure.message)),
+    };
+    [
+        (
+            "app-settings-indexer-draft-error",
+            connection
+                .draft_error
+                .as_ref()
+                .map(|failure| error(&failure.message)),
+        ),
+        ("app-settings-indexer-save-error", save),
+        ("app-settings-indexer-test-status", test),
+    ]
+    .into_iter()
+    .filter_map(|(selector, line)| {
+        let (message, text_color) = line?;
+        Some(
+            div()
+                .debug_selector(move || selector.into())
+                .text_sm()
+                .text_color(color(text_color))
+                .child(SharedString::from(message))
+                .into_any_element(),
+        )
+    })
+    .collect()
 }
 
 fn field_row(label: &'static str, field: AnyElement, theme: &Theme) -> AnyElement {
@@ -241,12 +225,7 @@ pub(super) fn render(
             .debug_selector(|| "app-settings-indexer-save".into()),
             !saving,
             cx.listener(|view, _, _, cx| {
-                view.dispatch_session(
-                    SessionIntent::Remote {
-                        intent: RemoteUiIntent::SaveConnection,
-                    },
-                    cx,
-                );
+                view.dispatch_remote(RemoteUiIntent::SaveConnection, cx);
             }),
         ))
         .child(action_button(
@@ -259,12 +238,7 @@ pub(super) fn render(
             .debug_selector(|| "app-settings-indexer-test".into()),
             !testing,
             cx.listener(|view, _, _, cx| {
-                view.dispatch_session(
-                    SessionIntent::Remote {
-                        intent: RemoteUiIntent::TestConnection,
-                    },
-                    cx,
-                );
+                view.dispatch_remote(RemoteUiIntent::TestConnection, cx);
             }),
         ));
     div()

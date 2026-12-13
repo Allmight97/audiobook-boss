@@ -1,15 +1,15 @@
 #![deny(unsafe_code)]
 
-pub mod bridge;
+mod bridge;
 mod launch;
-pub mod link;
-pub mod platform;
-pub mod quit;
+mod link;
+mod platform;
+mod quit;
 mod shell;
-pub mod store;
-pub mod theme;
-pub mod ui;
-pub mod workspace;
+mod store;
+mod theme;
+mod ui;
+mod workspace;
 
 #[cfg(test)]
 mod test_support;

@@ -130,22 +130,10 @@ pub(super) fn decoding(
     cx: &Context<AppSettingsModal>,
 ) -> AnyElement {
     let current = settings.settings.aac_decoder;
-    let choose_auto = cx.listener(|view, _: &(), _, cx| {
-        view.dispatch_settings(
-            SettingsIntent::SetAacDecoder {
-                decoder: AacDecoder::Auto,
-            },
-            cx,
-        );
-    });
-    let choose_faad = cx.listener(|view, _: &(), _, cx| {
-        view.dispatch_settings(
-            SettingsIntent::SetAacDecoder {
-                decoder: AacDecoder::Faad,
-            },
-            cx,
-        );
-    });
+    let option = |id, label, decoder| {
+        let intent = SettingsIntent::SetAacDecoder { decoder };
+        radio_option(id, label, current == decoder, false, intent, theme, cx)
+    };
     section("Decoding")
         .child(muted(
             "Which decoder reads AAC audio (M4B, M4A, AAC) when titles are imported, previewed, \
@@ -160,23 +148,15 @@ pub(super) fn decoding(
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .child(radio_option(
-                    "app-settings-aac-decoder-auto",
+                .child(option(
                     "app-settings-aac-decoder-auto",
                     "Auto (FFmpeg)",
-                    current == AacDecoder::Auto,
-                    false,
-                    theme,
-                    move |window, cx| choose_auto(&(), window, cx),
+                    AacDecoder::Auto,
                 ))
-                .child(radio_option(
-                    "app-settings-aac-decoder-faad",
+                .child(option(
                     "app-settings-aac-decoder-faad",
                     "FAAD3 (bundled)",
-                    current == AacDecoder::Faad,
-                    false,
-                    theme,
-                    move |window, cx| choose_faad(&(), window, cx),
+                    AacDecoder::Faad,
                 )),
         )
         .into_any_element()
@@ -188,22 +168,10 @@ pub(super) fn import_lane(
     cx: &Context<AppSettingsModal>,
 ) -> AnyElement {
     let current = settings.settings.default_acquisition_lane;
-    let choose_audible = cx.listener(|view, _: &(), _, cx| {
-        view.dispatch_settings(
-            SettingsIntent::SetDefaultAcquisitionLane {
-                lane: AcquisitionLane::Audible,
-            },
-            cx,
-        );
-    });
-    let choose_indexer = cx.listener(|view, _: &(), _, cx| {
-        view.dispatch_settings(
-            SettingsIntent::SetDefaultAcquisitionLane {
-                lane: AcquisitionLane::Indexer,
-            },
-            cx,
-        );
-    });
+    let option = |id, label, lane| {
+        let intent = SettingsIntent::SetDefaultAcquisitionLane { lane };
+        radio_option(id, label, current == lane, false, intent, theme, cx)
+    };
     section("Import")
         .child(muted(
             "Choose which source the Import button opens by default. \
@@ -215,23 +183,15 @@ pub(super) fn import_lane(
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .child(radio_option(
-                    "app-settings-default-lane-audible",
+                .child(option(
                     "app-settings-default-lane-audible",
                     "Audible",
-                    current == AcquisitionLane::Audible,
-                    false,
-                    theme,
-                    move |window, cx| choose_audible(&(), window, cx),
+                    AcquisitionLane::Audible,
                 ))
-                .child(radio_option(
-                    "app-settings-default-lane-indexer",
+                .child(option(
                     "app-settings-default-lane-indexer",
                     "Indexer",
-                    current == AcquisitionLane::Indexer,
-                    false,
-                    theme,
-                    move |window, cx| choose_indexer(&(), window, cx),
+                    AcquisitionLane::Indexer,
                 )),
         )
         .into_any_element()

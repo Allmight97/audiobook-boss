@@ -35,33 +35,24 @@ fn active_chip_label(op: &OperationSnapshot) -> Option<String> {
     if running == 0 {
         return None;
     }
-    let mut single_stage: Option<WorkProgressStage> = None;
-    let mut mixed = false;
-    for child in &op.children {
-        if matches!(child.status, ChildJobStatus::Running { .. }) {
-            match single_stage {
-                None => single_stage = Some(child.progress.stage),
-                Some(prev) if prev != child.progress.stage => mixed = true,
-                Some(_) => {}
-            }
+    let mut stages = op
+        .children
+        .iter()
+        .filter(|child| matches!(child.status, ChildJobStatus::Running { .. }))
+        .map(|child| child.progress.stage);
+    let activity = match stages.next() {
+        Some(stage)
+            if stages.all(|other| other == stage)
+                && !matches!(
+                    stage,
+                    WorkProgressStage::Complete
+                        | WorkProgressStage::Failed
+                        | WorkProgressStage::Cancelled
+                ) =>
+        {
+            stage_label(stage).to_lowercase()
         }
-    }
-    let activity = if mixed {
-        "running"
-    } else {
-        match single_stage {
-            Some(stage) => match stage {
-                WorkProgressStage::Pending => "waiting",
-                WorkProgressStage::Analyzing => "analyzing",
-                WorkProgressStage::Converting => "converting",
-                WorkProgressStage::Writing => "writing",
-                WorkProgressStage::Cleaning => "cleaning up",
-                WorkProgressStage::Complete
-                | WorkProgressStage::Failed
-                | WorkProgressStage::Cancelled => "running",
-            },
-            None => "running",
-        }
+        Some(_) | None => "running".to_string(),
     };
     Some(format!("{running} {activity}"))
 }
@@ -162,14 +153,12 @@ fn child_row(
         .into_any_element()
 }
 
-fn step_is_error(submission: Option<&SubmissionStatus>) -> bool {
+fn step_is_error(submission: &SubmissionStatus) -> bool {
     matches!(
         submission,
-        Some(
-            SubmissionStatus::Refused { .. }
-                | SubmissionStatus::Blocked { .. }
-                | SubmissionStatus::Failed { .. }
-        )
+        SubmissionStatus::Refused { .. }
+            | SubmissionStatus::Blocked { .. }
+            | SubmissionStatus::Failed { .. }
     )
 }
 
@@ -365,7 +354,7 @@ pub(super) fn render(
             .child(action_buttons(can_start, cancel_target, theme, cx)),
     );
     if let Some(submission) = output.submission.as_ref() {
-        let tone = if step_is_error(Some(submission)) {
+        let tone = if step_is_error(submission) {
             theme.text_error
         } else {
             theme.text_secondary

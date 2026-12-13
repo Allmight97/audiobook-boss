@@ -5,7 +5,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use abb_engine::session::{MetadataField, SessionIntent};
-use gpui::{div, prelude::*, px, Context, Entity, IntoElement, Render, Subscription, Window};
+use gpui::{
+    div, prelude::*, px, App, Context, Entity, IntoElement, Render, SharedString, Subscription,
+    Window,
+};
 
 use crate::link::SessionLink;
 use crate::theme::Theme;
@@ -33,58 +36,35 @@ impl MetadataPanel {
     ) -> Self {
         let syncing = Rc::new(Cell::new(false));
         let displayed_binding = Rc::new(Cell::new(0));
+        let edit = |field: MetadataField| {
+            let (link, syncing) = (link.clone(), Rc::clone(&syncing));
+            let displayed_binding = Rc::clone(&displayed_binding);
+            move |value: SharedString, _: &mut Window, cx: &mut App| {
+                if syncing.get() {
+                    return;
+                }
+                let intent = SessionIntent::SetField {
+                    binding: displayed_binding.get(),
+                    field,
+                    value: value.to_string(),
+                };
+                link.dispatch_session(intent, cx).detach();
+            }
+        };
         let fields = MetadataField::ALL
             .into_iter()
             .filter(|field| *field != MetadataField::Description)
             .map(|field| {
-                let link = link.clone();
-                let syncing = Rc::clone(&syncing);
-                let displayed_binding = Rc::clone(&displayed_binding);
-                let state = TextField::new(
-                    placeholder(field),
-                    move |value, _, cx| {
-                        if syncing.get() {
-                            return;
-                        }
-                        let binding = displayed_binding.get();
-                        link.dispatch_session(
-                            SessionIntent::SetField {
-                                binding,
-                                field,
-                                value: value.to_string(),
-                            },
-                            cx,
-                        )
-                        .detach();
-                    },
-                    window,
-                    cx,
-                );
-                (field, state)
+                (
+                    field,
+                    TextField::new(placeholder(field), edit(field), window, cx),
+                )
             })
             .collect();
-        let link_for_description = link.clone();
-        let description_syncing = Rc::clone(&syncing);
-        let description_binding = Rc::clone(&displayed_binding);
         let description = TextArea::new(
             "Description",
             2,
-            move |value, _, cx| {
-                if description_syncing.get() {
-                    return;
-                }
-                let binding = description_binding.get();
-                link_for_description
-                    .dispatch_session(
-                        SessionIntent::SetField {
-                            binding,
-                            field: MetadataField::Description,
-                            value: value.to_string(),
-                        },
-                        cx,
-                    )
-                    .detach();
-            },
+            edit(MetadataField::Description),
             window,
             cx,
         );
@@ -112,31 +92,23 @@ impl MetadataPanel {
 
     fn sync_fields(&mut self, window: &mut Window, cx: &mut Context<Self>, force: bool) {
         let snapshot = self.link.parts.metadata.read(cx).value.clone();
-        let binding_changed = snapshot.binding != self.displayed_binding.get();
-        if !force && !binding_changed {
-            self.syncing.set(true);
-            for field in &snapshot.form.fields {
-                if let Some((_, state)) = self.fields.iter().find(|(key, _)| *key == field.field) {
-                    state.sync(&field.value, window, cx);
-                }
-                if field.field == MetadataField::Description {
-                    self.description.sync(&field.value, window, cx);
-                }
-            }
-            self.syncing.set(false);
-            return;
-        }
+        let rebind = force || snapshot.binding != self.displayed_binding.get();
         self.syncing.set(true);
         for field in &snapshot.form.fields {
-            if let Some((_, state)) = self.fields.iter().find(|(key, _)| *key == field.field) {
-                state.state().update(cx, |state, cx| {
-                    state.set_value(field.value.clone(), window, cx)
-                });
-            }
+            let value = field.value.as_str();
             if field.field == MetadataField::Description {
-                self.description.state().update(cx, |state, cx| {
-                    state.set_value(field.value.clone(), window, cx)
-                });
+                if rebind {
+                    self.description.set(value, window, cx);
+                } else {
+                    self.description.sync(value, window, cx);
+                }
+            } else if let Some((_, input)) = self.fields.iter().find(|(key, _)| *key == field.field)
+            {
+                if rebind {
+                    input.set(value, window, cx);
+                } else {
+                    input.sync(value, window, cx);
+                }
             }
         }
         self.syncing.set(false);
@@ -163,7 +135,7 @@ impl Render for MetadataPanel {
                         div()
                             .w(px(COVER_COLUMN))
                             .flex_none()
-                            .child(cover_art::render(self, &snapshot, theme, window, cx)),
+                            .child(cover_art::render(self, &snapshot, theme, cx)),
                     )
                     .child(
                         div()

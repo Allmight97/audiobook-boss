@@ -90,20 +90,20 @@ fn a_first_snapshot_missing_a_part_is_refused(cx: &mut TestAppContext) {
 #[test]
 fn only_the_latest_quit_reminder_ends_it() {
     let mut notices = NoticeStore::default();
-    let first = notices.remind_of_quit(1500);
-    let second = notices.remind_of_quit(1500);
+    let first = notices.remind_of_quit();
+    let second = notices.remind_of_quit();
     assert!(!notices.end_quit_reminder(first));
-    assert_eq!(notices.quit_reminder, Some(1500));
+    assert!(notices.quit_reminder);
     assert!(notices.end_quit_reminder(second));
-    assert_eq!(notices.quit_reminder, None);
+    assert!(!notices.quit_reminder);
 }
 
 #[gpui::test]
 fn a_quit_reminder_clears_after_its_window(cx: &mut TestAppContext) {
     let notices = cx.new(|_| NoticeStore::default());
     cx.update(|cx| super::remind_of_quit(&notices, 1500, cx));
-    cx.read(|cx| assert_eq!(notices.read(cx).quit_reminder, Some(1500)));
+    cx.read(|cx| assert!(notices.read(cx).quit_reminder));
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(1500));
-    cx.read(|cx| assert_eq!(notices.read(cx).quit_reminder, None));
+    cx.read(|cx| assert!(!notices.read(cx).quit_reminder));
 }

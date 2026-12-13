@@ -24,29 +24,6 @@ impl ReleaseSort {
             Self::Size => "Largest first",
         }
     }
-
-    pub fn index(self) -> usize {
-        match self {
-            Self::Seeders => 0,
-            Self::Size => 1,
-        }
-    }
-
-    pub fn from_index(index: usize) -> Self {
-        match index {
-            0 => Self::Seeders,
-            _ => Self::Size,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LaneControls {
-    pub logout: bool,
-    pub connect: bool,
-    pub library: bool,
-    pub search: bool,
-    pub setup_hint: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -63,27 +40,11 @@ pub fn provider_from_lane(lane: AcquisitionLane) -> ProviderId {
     }
 }
 
-pub fn lane_controls(remote: &RemoteUiSnapshot) -> LaneControls {
-    let connected = remote
+pub fn is_connected(remote: &RemoteUiSnapshot) -> bool {
+    remote
         .account
         .as_ref()
-        .is_some_and(|account| account.status == RemoteAccountStatus::Connected);
-    match remote.lane {
-        ProviderId::Audible => LaneControls {
-            logout: connected,
-            connect: !connected,
-            library: connected,
-            search: false,
-            setup_hint: false,
-        },
-        ProviderId::Indexer => LaneControls {
-            logout: false,
-            connect: false,
-            library: false,
-            search: connected,
-            setup_hint: !connected,
-        },
-    }
+        .is_some_and(|account| account.status == RemoteAccountStatus::Connected)
 }
 
 pub fn status_message(

@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use super::text::notice_text;
-use super::{Scene, WorkspaceView, IMPORT_FILES_PROMPT, IMPORT_FOLDER_PROMPT};
+use super::{Scene, WorkspaceView};
 use crate::theme::{color, Theme};
 use crate::ui::{action_button, button, Tone, BODY_TEXT};
 
@@ -31,8 +31,8 @@ impl WorkspaceView {
 
     pub fn pick_imports(&mut self, kind: PickKind, cx: &mut Context<Self>) {
         let (files, prompt) = match kind {
-            PickKind::Files => (true, IMPORT_FILES_PROMPT),
-            PickKind::Folder => (false, IMPORT_FOLDER_PROMPT),
+            PickKind::Files => (true, "Add Audio Files"),
+            PickKind::Folder => (false, "Add Folder"),
         };
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files,

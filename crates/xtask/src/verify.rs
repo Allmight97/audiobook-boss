@@ -12,7 +12,7 @@ use clap::{arg, builder::PossibleValuesParser, ArgMatches, Command as Cli};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{checks, clean, output, plan, Result};
+use crate::{checks, clean, git, plan, Result};
 
 #[cfg(test)]
 #[path = "verify_tests.rs"]
@@ -285,10 +285,6 @@ pub fn fingerprint_files(root: &Path, files: &[String], context: &str) -> String
         hash.update(body.unwrap_or_else(|_| b"unreadable".to_vec()));
     }
     hex::encode(hash.finalize())
-}
-
-fn git(root: &Path, args: &[&str]) -> Result<String> {
-    output(Command::new("git").current_dir(root).args(args))
 }
 
 fn ratchet_identity(root: &Path) -> serde_json::Value {

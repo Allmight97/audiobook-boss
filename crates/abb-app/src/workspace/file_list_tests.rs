@@ -3,7 +3,7 @@ use abb_engine::session::SortDirection;
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
 use crate::test_support::{click, click_with, open_workspace, primary, rig, shows, Rig};
-use crate::workspace::{inspector_view, InspectorContext};
+use crate::workspace::inspector::{inspector_view, InspectorContext};
 
 fn labels(rig: &Rig, cx: &VisualTestContext) -> Vec<String> {
     cx.read(|cx| {
@@ -228,7 +228,7 @@ fn large_local_lists_virtualize_cover_requests_below_cache_cap(cx: &mut TestAppC
         offer(&rig.link.parts.titles, titles, cx);
     });
     cx.run_until_parked();
-    let cached = cx.read(|cx| view.read(cx).covers().read(cx).len());
+    let cached = cx.read(|cx| view.read(cx).covers.read(cx).len());
     assert!(
         cached < 100,
         "expected virtualized local list to request only visible covers, got {cached} of {total}"

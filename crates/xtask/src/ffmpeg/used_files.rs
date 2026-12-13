@@ -9,7 +9,7 @@ use regex::Regex;
 use walkdir::WalkDir;
 
 use super::{pinned, SYS_CRATE};
-use crate::{output, Result};
+use crate::{git, output, Result};
 
 const USED_FILES: &str = "vendor/ffmpeg-sys-next-9.0.1/ffmpeg-used-files.txt";
 
@@ -193,11 +193,10 @@ fn current_trees(root: &Path, pin: &str) -> Result<BTreeSet<PathBuf>> {
 
 fn compiled_files(tree: &Path) -> Result<(BTreeSet<String>, HashSet<String>)> {
     let source = tree.join("ffmpeg-9.0");
-    let tracked: HashSet<String> =
-        output(Command::new("git").current_dir(&source).arg("ls-files"))?
-            .lines()
-            .map(str::to_owned)
-            .collect();
+    let tracked: HashSet<String> = git(&source, &["ls-files"])?
+        .lines()
+        .map(str::to_owned)
+        .collect();
     let mut used = BTreeSet::new();
     for entry in WalkDir::new(&source) {
         let entry = entry?;

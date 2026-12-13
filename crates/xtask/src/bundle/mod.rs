@@ -3,7 +3,7 @@ mod bundle_tests;
 mod image;
 mod metadata;
 
-use crate::{execute, output, Result};
+use crate::{execute, git, Result};
 use clap::{arg, ArgMatches};
 use metadata::{licenses, App};
 use std::{fs, path::Path, process::Command};
@@ -37,16 +37,8 @@ fn revision(root: &Path) -> Result<String> {
     if !root.join(".git").try_exists()? {
         return Ok("archive".into());
     }
-    let head = output(
-        Command::new("git")
-            .current_dir(root)
-            .args(["rev-parse", "HEAD"]),
-    )?;
-    let status = output(
-        Command::new("git")
-            .current_dir(root)
-            .args(["status", "--porcelain"]),
-    )?;
+    let head = git(root, &["rev-parse", "HEAD"])?;
+    let status = git(root, &["status", "--porcelain"])?;
     Ok(format!(
         "{}{}",
         head.get(..12).ok_or("invalid HEAD")?,

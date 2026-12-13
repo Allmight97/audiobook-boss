@@ -1,7 +1,7 @@
 use crate::workspace::audio::{format_label, intent_label};
 use crate::workspace::default_audio::encoder_label;
 use abb_engine::app_settings::{ConcurrencyPreference, EncoderDefaults, OutputDefaults};
-use abb_engine::audio::AudioIntent;
+use abb_engine::audio::{AudioIntent, BitrateMode};
 
 pub(super) fn format_concurrency(preference: ConcurrencyPreference) -> String {
     match preference {
@@ -10,23 +10,13 @@ pub(super) fn format_concurrency(preference: ConcurrencyPreference) -> String {
     }
 }
 
-fn bitrate_mode_label(mode: impl std::fmt::Debug) -> String {
-    let raw = format!("{mode:?}");
-    match raw.as_str() {
-        "Cbr" => "CBR".into(),
-        "Cvbr" => "CVBR".into(),
-        "Abr" => "ABR".into(),
-        "VbrTarget" => "VBR".into(),
-        _ => {
-            if let Some(value) = raw
-                .strip_prefix("Vbr(")
-                .and_then(|rest| rest.strip_suffix(')'))
-            {
-                format!("VBR {value}")
-            } else {
-                raw
-            }
-        }
+fn bitrate_mode_label(mode: BitrateMode) -> String {
+    match mode {
+        BitrateMode::Cbr => "CBR".into(),
+        BitrateMode::Cvbr => "CVBR".into(),
+        BitrateMode::Abr => "ABR".into(),
+        BitrateMode::VbrTarget => "VBR".into(),
+        BitrateMode::Vbr(quality) => format!("VBR {quality}"),
     }
 }
 

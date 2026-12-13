@@ -5,7 +5,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 
 use super::format::multi_select_hint;
 use super::indexer_row::{render_release_row, ReleaseRowState};
-use super::model::{hidden_release_selection_count, visible_releases, LaneControls, ReleaseSort};
+use super::model::{hidden_release_selection_count, visible_releases, ReleaseSort};
 use super::{RemoteSourceModal, SORT_MENU};
 use crate::theme::{color, Theme};
 use crate::ui::dropdown::Dropdown;
@@ -14,21 +14,22 @@ use crate::ui::{action_button, button, muted, Tone};
 pub fn toolbar(
     view: &RemoteSourceModal,
     remote: &RemoteUiSnapshot,
-    controls: LaneControls,
+    connected: bool,
     theme: &Theme,
     cx: &Context<RemoteSourceModal>,
 ) -> Option<AnyElement> {
-    if !controls.search {
+    if !connected {
         return None;
     }
     let sort_options: Vec<SharedString> = ReleaseSort::ALL
         .into_iter()
         .map(|sort| SharedString::from(sort.label()))
         .collect();
-    let on_toggle_sort = view.menu_toggle(SORT_MENU, cx);
     let on_choose_sort = cx.listener(|view, index: &usize, _, cx| {
-        view.release_sort = ReleaseSort::from_index(*index);
-        cx.notify();
+        if let Some(sort) = ReleaseSort::ALL.get(*index).copied() {
+            view.release_sort = sort;
+            cx.notify();
+        }
     });
     let grab_label = if remote.indexer.selected_release_keys.len() > 1 {
         "Grab All"
@@ -75,9 +76,13 @@ pub fn toolbar(
                     .child(muted("Sort by", theme))
                     .child(
                         Dropdown::new(SORT_MENU, "Sort by", sort_options, theme)
-                            .selected(Some(view.release_sort.index()))
+                            .selected(
+                                ReleaseSort::ALL
+                                    .iter()
+                                    .position(|sort| *sort == view.release_sort),
+                            )
                             .open(view.is_menu_open(SORT_MENU))
-                            .on_toggle(move |open, window, cx| on_toggle_sort(open, window, cx))
+                            .on_toggle(view.menu_toggle(SORT_MENU, cx))
                             .on_choose(move |index, window, cx| {
                                 on_choose_sort(&index, window, cx);
                             }),
@@ -110,15 +115,12 @@ fn field_box(label: &'static str, field: AnyElement, min_width: f32, theme: &The
 pub fn body(
     view: &RemoteSourceModal,
     remote: &RemoteUiSnapshot,
-    controls: LaneControls,
+    connected: bool,
     theme: &Theme,
     cx: &Context<RemoteSourceModal>,
 ) -> AnyElement {
-    if controls.setup_hint {
+    if !connected {
         return setup_hint(remote, theme, cx);
-    }
-    if !controls.search {
-        return div().into_any_element();
     }
     let query = view.release_filter_field.value(cx);
     let visible = visible_releases(&remote.indexer.releases, query.as_ref(), view.release_sort);

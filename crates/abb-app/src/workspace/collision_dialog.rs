@@ -81,55 +81,49 @@ fn output_row(output: &PlannedOutput, theme: &Theme) -> AnyElement {
         .into_any_element()
 }
 
-fn choose(
-    view: &mut WorkspaceView,
-    review_id: u64,
-    policy: CollisionPolicy,
-    cx: &mut Context<WorkspaceView>,
-) {
-    view.dispatch(
-        SessionIntent::ChooseCollisionPolicy { review_id, policy },
-        cx,
-    );
-}
-
 fn footer(review: &CollisionReview, theme: &Theme, cx: &Context<WorkspaceView>) -> AnyElement {
     let review_id = review.review_id;
-    let replace_ok = review.choices.replace == ChoiceAvailability::Available;
-    let rename_ok = review.choices.rename == ChoiceAvailability::Available;
+    let available = |choice| choice == ChoiceAvailability::Available;
+    let policies = [
+        (
+            "collision-overwrite",
+            "Overwrite Existing",
+            Tone::Primary,
+            available(review.choices.replace),
+            CollisionPolicy::ReplaceExisting,
+        ),
+        (
+            "collision-skip",
+            "Skip Existing",
+            Tone::Secondary,
+            true,
+            CollisionPolicy::SkipExisting,
+        ),
+        (
+            "collision-rename",
+            "Keep Existing",
+            Tone::Secondary,
+            available(review.choices.rename),
+            CollisionPolicy::RenameNew,
+        ),
+    ]
+    .map(|(id, label, tone, enabled, policy)| {
+        action_button(
+            button(id, label, tone, theme).debug_selector(move || id.into()),
+            enabled,
+            cx.listener(move |view, _, _, cx| {
+                view.dispatch(
+                    SessionIntent::ChooseCollisionPolicy { review_id, policy },
+                    cx,
+                );
+            }),
+        )
+    });
     div()
         .flex()
         .flex_row()
         .gap(px(8.0))
-        .child(action_button(
-            button(
-                "collision-overwrite",
-                "Overwrite Existing",
-                Tone::Primary,
-                theme,
-            )
-            .debug_selector(|| "collision-overwrite".into()),
-            replace_ok,
-            cx.listener(move |view, _, _, cx| {
-                choose(view, review_id, CollisionPolicy::ReplaceExisting, cx);
-            }),
-        ))
-        .child(action_button(
-            button("collision-skip", "Skip Existing", Tone::Secondary, theme)
-                .debug_selector(|| "collision-skip".into()),
-            true,
-            cx.listener(move |view, _, _, cx| {
-                choose(view, review_id, CollisionPolicy::SkipExisting, cx);
-            }),
-        ))
-        .child(action_button(
-            button("collision-rename", "Keep Existing", Tone::Secondary, theme)
-                .debug_selector(|| "collision-rename".into()),
-            rename_ok,
-            cx.listener(move |view, _, _, cx| {
-                choose(view, review_id, CollisionPolicy::RenameNew, cx);
-            }),
-        ))
+        .children(policies)
         .child(action_button(
             button("collision-cancel", "Cancel", Tone::Ghost, theme)
                 .debug_selector(|| "collision-cancel".into()),

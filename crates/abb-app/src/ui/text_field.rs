@@ -52,13 +52,17 @@ impl<M: InputModeKind> Field<M> {
         self.state.read(cx).focus_handle(cx).is_focused(window)
     }
 
+    pub fn set(&self, value: &str, window: &mut Window, cx: &mut App) {
+        let value = SharedString::from(value.to_string());
+        self.state
+            .update(cx, |state, cx| state.set_value(value, window, cx));
+    }
+
     pub fn sync(&self, external: &str, window: &mut Window, cx: &mut App) -> bool {
         if self.is_focused(window, cx) || self.value(cx).as_ref() == external {
             return false;
         }
-        let external = SharedString::from(external.to_string());
-        self.state
-            .update(cx, |state, cx| state.set_value(external, window, cx));
+        self.set(external, window, cx);
         true
     }
 }

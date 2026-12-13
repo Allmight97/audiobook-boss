@@ -124,7 +124,7 @@ fn a_failed_settings_save_offers_retry_until_settings_open(cx: &mut TestAppConte
     assert!(shows(&mut cx, "retry-settings-save"));
 
     cx.simulate_keystrokes(&primary(","));
-    assert!(cx.read(|cx| view.read(cx).settings_open()));
+    assert!(cx.read(|cx| view.read(cx).settings_open));
     assert!(!shows(&mut cx, "settings-notice"));
     cx.simulate_keystrokes(&primary(","));
     assert!(shows(&mut cx, "settings-notice"));
@@ -205,7 +205,7 @@ async fn an_existing_output_opens_the_collision_dialog_and_escape_cancels_it(
     });
     assert_eq!(review, None);
     cx.simulate_keystrokes(&primary(","));
-    assert!(cx.read(|cx| view.read(cx).settings_open()));
+    assert!(cx.read(|cx| view.read(cx).settings_open));
 }
 
 #[gpui::test]

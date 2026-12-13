@@ -105,7 +105,7 @@ pub fn refusal(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> Opt
 }
 
 pub fn quit_reminder(scene: &Scene, theme: &Theme) -> Option<AnyElement> {
-    scene.notices.quit_reminder.map(|_| {
+    scene.notices.quit_reminder.then(|| {
         panel(theme)
             .debug_selector(|| "quit-reminder".into())
             .border_color(color(theme.border_focus))

@@ -97,11 +97,6 @@ fn field(
         return div().into_any_element();
     };
     let label = label(key);
-    let value = if snapshot.mixed {
-        "Multiple values".into()
-    } else {
-        String::new()
-    };
     let input = if key == MetadataField::Description {
         Some(panel.description.render(theme))
     } else {
@@ -120,60 +115,31 @@ fn field(
         .child(field_label(label, theme));
     if metadata.form.mode == FormMode::Multi {
         let binding = metadata.binding;
-        let keep_link = panel.link.clone();
-        let clear_link = panel.link.clone();
-        let keep_tone = if snapshot.action == FieldAction::Keep {
-            Tone::Primary
-        } else {
-            Tone::Secondary
-        };
-        let clear_tone = if snapshot.action == FieldAction::Blank {
-            Tone::Primary
-        } else {
-            Tone::Secondary
-        };
-        block = block.child(
-            div()
-                .flex()
-                .flex_row()
-                .gap(px(3.0))
-                .child(action_button(
-                    compact(button(format!("{key:?}-keep"), "Keep", keep_tone, theme)),
+        let choices =
+            [(FieldAction::Keep, "Keep"), (FieldAction::Blank, "Clear")].map(|(action, text)| {
+                let tone = if snapshot.action == action {
+                    Tone::Primary
+                } else {
+                    Tone::Secondary
+                };
+                action_button(
+                    compact(button(format!("{key:?}-{text}"), text, tone, theme)),
                     true,
-                    cx.listener(move |_, _, _, cx| {
-                        keep_link
-                            .dispatch_session(
-                                SessionIntent::SetFieldAction {
-                                    binding,
-                                    field: key,
-                                    action: FieldAction::Keep,
-                                },
-                                cx,
-                            )
-                            .detach();
+                    cx.listener(move |panel, _, _, cx| {
+                        let intent = SessionIntent::SetFieldAction {
+                            binding,
+                            field: key,
+                            action,
+                        };
+                        panel.dispatch(intent, cx);
                     }),
-                ))
-                .child(action_button(
-                    compact(button(format!("{key:?}-clear"), "Clear", clear_tone, theme)),
-                    true,
-                    cx.listener(move |_, _, _, cx| {
-                        clear_link
-                            .dispatch_session(
-                                SessionIntent::SetFieldAction {
-                                    binding,
-                                    field: key,
-                                    action: FieldAction::Blank,
-                                },
-                                cx,
-                            )
-                            .detach();
-                    }),
-                )),
-        );
+                )
+            });
+        block = block.child(div().flex().flex_row().gap(px(3.0)).children(choices));
     }
     block
         .children(input)
-        .children(snapshot.mixed.then(|| muted(value, theme)))
+        .children(snapshot.mixed.then(|| muted("Multiple values", theme)))
         .into_any_element()
 }
 

@@ -1,9 +1,7 @@
-use std::rc::Rc;
-
-use abb_engine::session::{AudioEdit, SessionIntent};
+use abb_engine::session::SessionIntent;
 use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 
-use super::audio::{editor, Apply};
+use super::audio::editor;
 use super::{Scene, WorkspaceView};
 use crate::theme::Theme;
 use crate::ui::{action_button, button, muted, panel, Tone};
@@ -52,17 +50,6 @@ fn selection_panel(
 ) -> Option<AnyElement> {
     let selection = scene.audio.selection.as_ref()?;
     let ids = scene.selected_ids();
-    let edit_ids = ids.clone();
-    let apply: Apply = Rc::new(cx.listener(move |view, edit: &AudioEdit, _, cx| {
-        let title_ids = edit_ids.clone();
-        view.dispatch(
-            SessionIntent::SetTitleAudio {
-                title_ids,
-                edit: *edit,
-            },
-            cx,
-        );
-    }));
     Some(
         gpui::deferred(
             gpui::anchored().child(
@@ -103,9 +90,9 @@ fn selection_panel(
                     .child(editor(
                         view,
                         "selection-audio",
+                        scene.selected_ids(),
                         &selection.choice,
                         &selection.facts,
-                        apply,
                         theme,
                         cx,
                     )),

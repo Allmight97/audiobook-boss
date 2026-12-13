@@ -31,6 +31,10 @@ fn output(cmd: &mut Command) -> Result<String> {
     Ok(String::from_utf8(out.stdout)?.trim().to_owned())
 }
 
+fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    output(Command::new("git").current_dir(dir).args(args))
+}
+
 fn execute(cmd: &mut Command) -> Result<()> {
     let status = cmd.status()?;
     if !status.success() {

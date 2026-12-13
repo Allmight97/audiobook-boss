@@ -20,7 +20,6 @@ fn checkout() -> tempfile::TempDir {
         ".logs/verification/receipts/macos-aarch64-core.json",
         ".logs/verification/run-1/core.log",
         ".logs/verify/a/log",
-        ".logs/runs/x.log",
         ".logs/app/native.log",
         ".logs/debug.log",
     ] {
@@ -56,7 +55,6 @@ fn removes_build_output_and_machine_logs_but_keeps_ffmpeg_and_receipts() {
         "target/release",
         ".logs/verification/run-1",
         ".logs/verify/a",
-        ".logs/runs",
         ".logs/debug.log",
     ] {
         assert!(!exists(root, gone), "{gone}");

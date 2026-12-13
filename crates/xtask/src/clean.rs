@@ -175,7 +175,6 @@ fn remove_logs(root: &Path) -> Result<()> {
             remove(&entry.path())?;
         }
     }
-    remove(&logs.join("runs"))?;
     for run in runs_oldest_first(root).iter().flatten() {
         remove(run)?;
     }

@@ -69,11 +69,7 @@ fn ready_details(
         .as_deref()
         .map(|artist| format!("{artist} • "))
         .unwrap_or_default();
-    let length = if duration > 0.0 {
-        format_duration(duration)
-    } else {
-        "---".to_string()
-    };
+    let length = format_duration(duration);
     let bytes = if size > 0.0 {
         format_file_size(size)
     } else {

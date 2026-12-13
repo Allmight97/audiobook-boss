@@ -5,11 +5,10 @@ use abb_engine::audio::{
 use abb_engine::session::{AudioEdit, AudioRefusal, AudioSnapshot, FaacRateControl, SessionIntent};
 use gpui::{div, prelude::*, px, AnyElement, Div, SharedString};
 
-use super::audio::{bitrate_options, codec_label, format_label, intent_label};
-use super::MenuToggle;
+use super::audio::{bitrate_options, format_with_codec, intent_label};
 use crate::link::SessionLink;
 use crate::theme::Theme;
-use crate::ui::dropdown::Dropdown;
+use crate::ui::dropdown::{Dropdown, MenuToggle};
 
 pub(super) fn encoder_label(encoder: EncoderType) -> &'static str {
     match encoder {
@@ -129,7 +128,7 @@ impl Editor<'_> {
                 facts.format_options.iter().map(|opt| opt.format),
                 choice.format,
                 AudioEdit::Format,
-                |format| format_with_codec(audio, format),
+                |format| format_with_codec(&facts.format_options, format),
                 false,
             ),
             self.row(
@@ -244,22 +243,11 @@ impl Editor<'_> {
     }
 }
 
-fn format_with_codec(audio: &AudioSnapshot, format: abb_engine::audio::AudiobookFormat) -> String {
-    let codec = audio
-        .defaults
-        .facts
-        .format_options
-        .iter()
-        .find(|option| option.format == format)
-        .map_or("", |option| codec_label(option.codec_family));
-    format!("{} · {codec}", format_label(format))
-}
-
 pub(super) fn summary_text(audio: &AudioSnapshot) -> String {
     let choice = &audio.defaults.choice;
     format!(
         "{} · {}",
-        format_with_codec(audio, choice.format),
+        format_with_codec(&audio.defaults.facts.format_options, choice.format),
         intent_label(choice.intent)
     )
 }

@@ -2,7 +2,8 @@ use std::rc::Rc;
 
 use abb_engine::audio::{AudioHandling, AudioIntent, AudiobookFormat, CodecFamily};
 use abb_engine::session::{
-    AudioChoice, AudioChoiceFacts, AudioEdit, SessionIntent, SizeEstimate, TitleAudio, TitlePlan,
+    AudioChoice, AudioChoiceFacts, AudioEdit, FormatOption, SessionIntent, SizeEstimate,
+    TitleAudio, TitlePlan,
 };
 use gpui::{div, prelude::*, px, AnyElement, App, Context, SharedString, Window};
 
@@ -17,7 +18,6 @@ const BITRATES: [u16; 10] = [32, 48, 64, 80, 96, 128, 160, 192, 256, 320];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioCopy {
     pub needs_choice: bool,
-    pub kept: bool,
     pub glyph: &'static str,
     pub summary: String,
     pub heading: String,
@@ -39,6 +39,14 @@ pub fn codec_label(family: CodecFamily) -> &'static str {
     }
 }
 
+pub(super) fn format_with_codec(options: &[FormatOption], format: AudiobookFormat) -> String {
+    let codec = options
+        .iter()
+        .find(|option| option.format == format)
+        .map_or("", |option| codec_label(option.codec_family));
+    format!("{} · {codec}", format_label(format))
+}
+
 pub fn intent_label(intent: AudioIntent) -> &'static str {
     match intent {
         AudioIntent::Auto => "Default",
@@ -50,7 +58,6 @@ pub fn intent_label(intent: AudioIntent) -> &'static str {
 fn choose_copy(heading: &str, body: String) -> AudioCopy {
     AudioCopy {
         needs_choice: true,
-        kept: false,
         glyph: "i",
         summary: "Choose audio".into(),
         heading: heading.into(),
@@ -69,7 +76,6 @@ pub fn audio_copy(title: &TitleAudio) -> AudioCopy {
     };
     let info = |heading: String, body: String| AudioCopy {
         needs_choice: false,
-        kept: false,
         glyph: "i",
         summary: target.clone(),
         heading,
@@ -87,7 +93,6 @@ pub fn audio_copy(title: &TitleAudio) -> AudioCopy {
         TitlePlan::Resolved { plan } => match plan.handling {
             AudioHandling::Preserve => AudioCopy {
                 needs_choice: false,
-                kept: true,
                 glyph: "✓",
                 summary: format!("Pass-through · {format}"),
                 heading: "Keeping original audio".into(),
@@ -125,7 +130,7 @@ pub fn bitrate_options(facts: &AudioChoiceFacts) -> Vec<u16> {
     options
 }
 
-pub(super) type Apply = Rc<dyn Fn(&AudioEdit, &mut Window, &mut App)>;
+type Apply = Rc<dyn Fn(&AudioEdit, &mut Window, &mut App)>;
 
 struct Picker<T> {
     id: String,
@@ -180,12 +185,21 @@ fn field<T: Copy + PartialEq + 'static>(
 pub fn editor(
     view: &WorkspaceView,
     prefix: &str,
+    title_ids: Vec<String>,
     choice: &AudioChoice,
     facts: &AudioChoiceFacts,
-    apply: Apply,
     theme: &Theme,
     cx: &Context<WorkspaceView>,
 ) -> AnyElement {
+    let apply: Apply = Rc::new(cx.listener(move |view, edit: &AudioEdit, _, cx| {
+        view.dispatch(
+            SessionIntent::SetTitleAudio {
+                title_ids: title_ids.clone(),
+                edit: *edit,
+            },
+            cx,
+        );
+    }));
     let options = facts.format_options.clone();
     let format = field(
         view,
@@ -194,13 +208,7 @@ pub fn editor(
             label: "Format",
             values: options.iter().map(|option| option.format).collect(),
             current: choice.format,
-            name: Box::new(move |format| {
-                let codec = options
-                    .iter()
-                    .find(|option| option.format == format)
-                    .map_or("", |option| codec_label(option.codec_family));
-                format!("{} · {codec}", format_label(format))
-            }),
+            name: Box::new(move |format| format_with_codec(&options, format)),
             edit: AudioEdit::Format,
         },
         &apply,
@@ -281,17 +289,6 @@ pub fn title_panel(
 ) -> AnyElement {
     let copy = audio_copy(title);
     let ids = vec![title_id.to_string()];
-    let apply_ids = ids.clone();
-    let apply: Apply = Rc::new(cx.listener(move |view, edit: &AudioEdit, _, cx| {
-        let title_ids = apply_ids.clone();
-        view.dispatch(
-            SessionIntent::SetTitleAudio {
-                title_ids,
-                edit: *edit,
-            },
-            cx,
-        );
-    }));
     panel(theme)
         .debug_selector(|| "audio-panel".into())
         .border_color(color(if copy.needs_choice {
@@ -326,9 +323,9 @@ pub fn title_panel(
         .child(editor(
             view,
             &format!("audio-{index}"),
+            vec![title_id.to_string()],
             &title.choice,
             &title.facts,
-            apply,
             theme,
             cx,
         ))

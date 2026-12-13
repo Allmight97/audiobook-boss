@@ -2,6 +2,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::checks::regex;
+
 use super::records;
 
 pub struct Rule {
@@ -10,10 +12,6 @@ pub struct Rule {
     pub recorded: Option<fn(&str, &str) -> bool>,
     pub find: fn(&str, bool) -> Option<String>,
     pub message: &'static str,
-}
-
-fn regex(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("known-mistakes regex")
 }
 
 pub fn owned_shell(file: &str) -> bool {

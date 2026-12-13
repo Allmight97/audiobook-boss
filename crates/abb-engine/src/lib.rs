@@ -28,9 +28,9 @@ pub mod app_settings;
 pub mod audio {
     pub use abb_media_pipeline::audio::{
         supported_audio_import_extensions, supported_audio_import_support_text, AacDecoder,
-        AudioFile, AudioHandling, AudioIntent, AudioStatus, AudiobookFormat, BitrateModeKind,
-        ChannelConfig, CodecFamily, EncoderType, FaacProfile, ProbedAudio, SampleRateConfig,
-        ALLOWED_IMAGE_EXTENSIONS, FAAC_QUALITY_PRESETS,
+        AudioFile, AudioHandling, AudioIntent, AudioStatus, AudiobookFormat, BitrateMode,
+        BitrateModeKind, ChannelConfig, CodecFamily, EncoderType, FaacProfile, ProbedAudio,
+        SampleRateConfig, ALLOWED_IMAGE_EXTENSIONS, FAAC_QUALITY_PRESETS,
     };
 }
 mod cover_service;

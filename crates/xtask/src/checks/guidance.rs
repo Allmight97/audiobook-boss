@@ -2,12 +2,10 @@ use std::{collections::HashSet, fs, path::Path, sync::LazyLock};
 
 use regex::Regex;
 
+use crate::checks::regex;
+
 use super::{git, report, Finding};
 use crate::Result;
-
-fn regex(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("guidance regex")
-}
 
 static GUIDANCE_FILE: LazyLock<Regex> = LazyLock::new(|| {
     regex(

@@ -10,14 +10,12 @@ use gpui::{
 use super::{encoder, tags};
 use crate::link::SessionLink;
 use crate::theme::{color, Theme};
-use crate::ui::dropdown::Dropdown;
+use crate::ui::dropdown::{menu_toggle, Dropdown, MenuToggle};
 use crate::ui::text_field::TextField;
 use crate::ui::{
     action_button, button, checkbox_row, compact, field_label, inset, muted, panel,
     selectable_text, Tone, LABEL_TEXT,
 };
-
-use crate::workspace::MenuToggle;
 
 pub struct OutputAndTagsPanel {
     pub(super) link: SessionLink,
@@ -78,25 +76,12 @@ impl OutputAndTagsPanel {
         self.open_menu.as_deref() == Some(id)
     }
 
-    pub(super) fn set_menu(&mut self, id: SharedString, open: bool, cx: &mut Context<Self>) {
-        if open {
-            self.open_menu = Some(id);
-        } else if self.open_menu.as_ref() == Some(&id) {
-            self.open_menu = None;
-        }
-        cx.notify();
-    }
-
     pub(super) fn menu_toggle(
         &self,
         id: impl Into<SharedString>,
         cx: &Context<Self>,
     ) -> MenuToggle {
-        let id = id.into();
-        let listener = cx.listener(move |view: &mut Self, open: &bool, _, cx| {
-            view.set_menu(id.clone(), *open, cx);
-        });
-        Box::new(move |open, window, cx| listener(&open, window, cx))
+        menu_toggle(id, |view: &mut Self| &mut view.open_menu, cx)
     }
 
     #[cfg(test)]
@@ -168,16 +153,13 @@ fn folder_row(
         .directory
         .clone()
         .unwrap_or_else(|| "No output folder chosen".into());
-    let reveal_path = output.directory.clone();
-    let reveal = reveal_path.is_some().then(|| {
+    let reveal = output.directory.clone().map(|path| {
         action_button(
             compact(button("reveal-output", "Reveal", Tone::Secondary, theme)),
             true,
             cx.listener(move |view, _, _, cx| {
-                if let Some(path) = &reveal_path {
-                    if let Err(error) = crate::platform::reveal_path(Path::new(path)) {
-                        view.link.refuse(error, cx);
-                    }
+                if let Err(error) = crate::platform::reveal_path(Path::new(&path)) {
+                    view.link.refuse(error, cx);
                 }
             }),
         )

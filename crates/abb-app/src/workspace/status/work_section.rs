@@ -170,6 +170,16 @@ pub(super) fn render(
         .iter()
         .filter_map(|id| work.operations.iter().find(|op| &op.operation_id == id))
         .collect();
+    if ordered.is_empty() {
+        return panel(theme)
+            .debug_selector(|| "work-center".into())
+            .flex_row()
+            .items_baseline()
+            .gap(px(10.0))
+            .child(section_header("Work Center"))
+            .child(muted("No background work.", theme))
+            .into_any_element();
+    }
     let count = ordered.len();
     let card = panel(theme).debug_selector(|| "work-center".into()).child(
         div()
@@ -183,16 +193,6 @@ pub(super) fn render(
                 theme,
             )),
     );
-    if ordered.is_empty() {
-        return panel(theme)
-            .debug_selector(|| "work-center".into())
-            .flex_row()
-            .items_baseline()
-            .gap(px(10.0))
-            .child(section_header("Work Center"))
-            .child(muted("No background work.", theme))
-            .into_any_element();
-    }
     card.children(
         ordered
             .into_iter()

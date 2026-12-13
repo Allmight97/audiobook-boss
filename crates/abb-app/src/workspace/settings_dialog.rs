@@ -21,13 +21,13 @@ use controls::{checkbox_option, radio_option, rule, section};
 use crate::link::SessionLink;
 use crate::theme::Theme;
 use crate::ui::dialog::{dialog, DialogSlots};
+use crate::ui::dropdown::{menu_toggle, MenuToggle};
 use crate::ui::text_field::TextField;
 use crate::ui::{action_button, button, Tone};
 
 const RESET_CONFIRM_MS: u64 = 4000;
 
 type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
-use super::MenuToggle;
 
 pub struct AppSettingsModal {
     link: SessionLink,
@@ -36,7 +36,6 @@ pub struct AppSettingsModal {
     open: bool,
     open_menu: Option<SharedString>,
     indexer_help_open: bool,
-    reset_confirming: bool,
     reset_timer: Option<Task<()>>,
     indexer_url_field: TextField,
     indexer_api_key_field: TextField,
@@ -50,43 +49,31 @@ impl AppSettingsModal {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let url_link = link.clone();
+        let edit = |connection: fn(String) -> RemoteUiIntent| {
+            let link = link.clone();
+            move |value: SharedString, _: &mut Window, cx: &mut App| {
+                let intent = connection(value.to_string());
+                link.dispatch_session(SessionIntent::Remote { intent }, cx)
+                    .detach();
+            }
+        };
         let indexer_url_field = TextField::new(
             "https://prowlarr.example.com",
-            move |value, _, cx| {
-                url_link
-                    .dispatch_session(
-                        SessionIntent::Remote {
-                            intent: RemoteUiIntent::EditConnection {
-                                base_url: Some(value.to_string()),
-                                category_ids: None,
-                                api_key: None,
-                            },
-                        },
-                        cx,
-                    )
-                    .detach();
-            },
+            edit(|base_url| RemoteUiIntent::EditConnection {
+                base_url: Some(base_url),
+                category_ids: None,
+                api_key: None,
+            }),
             window,
             cx,
         );
-        let key_link = link.clone();
         let indexer_api_key_field = TextField::password(
             "Enter API key",
-            move |value, _, cx| {
-                key_link
-                    .dispatch_session(
-                        SessionIntent::Remote {
-                            intent: RemoteUiIntent::EditConnection {
-                                base_url: None,
-                                category_ids: None,
-                                api_key: Some(value.to_string()),
-                            },
-                        },
-                        cx,
-                    )
-                    .detach();
-            },
+            edit(|api_key| RemoteUiIntent::EditConnection {
+                base_url: None,
+                category_ids: None,
+                api_key: Some(api_key),
+            }),
             window,
             cx,
         );
@@ -103,7 +90,6 @@ impl AppSettingsModal {
             open: false,
             open_menu: None,
             indexer_help_open: false,
-            reset_confirming: false,
             reset_timer: None,
             indexer_url_field,
             indexer_api_key_field,
@@ -117,12 +103,7 @@ impl AppSettingsModal {
         if open {
             self.focus.focus(window, cx);
             if changed {
-                self.dispatch_session(
-                    SessionIntent::Remote {
-                        intent: RemoteUiIntent::LoadConnection,
-                    },
-                    cx,
-                );
+                self.dispatch_remote(RemoteUiIntent::LoadConnection, cx);
             }
         } else {
             self.open_menu = None;
@@ -137,21 +118,14 @@ impl AppSettingsModal {
         self.open
     }
 
-    pub(super) fn dispatch_session(&self, intent: SessionIntent, cx: &mut Context<Self>) {
-        self.link.dispatch_session(intent, cx).detach();
+    pub(super) fn dispatch_remote(&self, intent: RemoteUiIntent, cx: &mut Context<Self>) {
+        self.link
+            .dispatch_session(SessionIntent::Remote { intent }, cx)
+            .detach();
     }
 
     pub(super) fn dispatch_settings(&self, intent: SettingsIntent, cx: &mut Context<Self>) {
         self.link.dispatch_settings(intent, cx).detach();
-    }
-
-    pub(super) fn set_menu(&mut self, id: SharedString, open: bool, cx: &mut Context<Self>) {
-        if open {
-            self.open_menu = Some(id);
-        } else if self.open_menu.as_ref() == Some(&id) {
-            self.open_menu = None;
-        }
-        cx.notify();
     }
 
     pub(super) fn menu_toggle(
@@ -159,11 +133,7 @@ impl AppSettingsModal {
         id: impl Into<SharedString>,
         cx: &Context<Self>,
     ) -> MenuToggle {
-        let id = id.into();
-        let listener = cx.listener(move |view: &mut Self, open: &bool, _, cx| {
-            view.set_menu(id.clone(), *open, cx);
-        });
-        Box::new(move |open, window, cx| listener(&open, window, cx))
+        menu_toggle(id, |view: &mut Self| &mut view.open_menu, cx)
     }
 
     pub(super) fn toggle_indexer_help(&mut self, cx: &mut Context<Self>) {
@@ -172,14 +142,12 @@ impl AppSettingsModal {
     }
 
     pub(super) fn request_reset_confirm(&mut self, cx: &mut Context<Self>) {
-        self.reset_confirming = true;
         let timer = cx
             .background_executor()
             .timer(Duration::from_millis(RESET_CONFIRM_MS));
         self.reset_timer = Some(cx.spawn(async move |view, cx| {
             timer.await;
             let cleared = view.update(cx, |view, cx| {
-                view.reset_confirming = false;
                 view.reset_timer = None;
                 cx.notify();
             });
@@ -191,7 +159,6 @@ impl AppSettingsModal {
     }
 
     pub(super) fn cancel_reset_confirm(&mut self, cx: &mut Context<Self>) {
-        self.reset_confirming = false;
         self.reset_timer = None;
         cx.notify();
     }

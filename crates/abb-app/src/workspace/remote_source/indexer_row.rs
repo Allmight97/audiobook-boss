@@ -44,15 +44,7 @@ pub fn render_release_row(
         .border_color(color(border))
         .bg(color(bg))
         .child(release_main(state.index, release, theme, cx))
-        .child(release_actions(
-            state.index,
-            release,
-            state.grab,
-            state.detail_error,
-            state.busy,
-            theme,
-            cx,
-        ))
+        .child(release_actions(release, state, theme, cx))
         .into_any_element()
 }
 
@@ -117,14 +109,18 @@ fn release_main(
 }
 
 fn release_actions(
-    index: usize,
     release: &RemoteRelease,
-    grab: Option<&ReleaseGrabSnapshot>,
-    detail_error: Option<&str>,
-    busy: bool,
+    state: ReleaseRowState<'_>,
     theme: &Theme,
     cx: &Context<RemoteSourceModal>,
 ) -> AnyElement {
+    let ReleaseRowState {
+        index,
+        grab,
+        detail_error,
+        busy,
+        ..
+    } = state;
     let sent = matches!(grab.map(|item| &item.status), Some(ReleaseGrabStatus::Sent));
     let grab_key = release.key.clone();
     let grab_btn = action_button(

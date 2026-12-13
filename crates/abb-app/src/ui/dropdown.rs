@@ -1,7 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    anchored, deferred, div, prelude::*, px, App, IntoElement, RenderOnce, SharedString, Window,
+    anchored, deferred, div, prelude::*, px, App, Context, IntoElement, RenderOnce, SharedString,
+    Window,
 };
 use gpui_base::Select;
 
@@ -9,6 +10,25 @@ use crate::theme::{color, Theme};
 
 type Toggle = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type Choose = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+pub type MenuToggle = Box<dyn Fn(bool, &mut Window, &mut App)>;
+
+pub fn menu_toggle<V: 'static>(
+    id: impl Into<SharedString>,
+    open_menu: fn(&mut V) -> &mut Option<SharedString>,
+    cx: &Context<V>,
+) -> MenuToggle {
+    let id = id.into();
+    let listener = cx.listener(move |view: &mut V, open: &bool, _, cx| {
+        let menu = open_menu(view);
+        if *open {
+            *menu = Some(id.clone());
+        } else if menu.as_ref() == Some(&id) {
+            *menu = None;
+        }
+        cx.notify();
+    });
+    Box::new(move |open, window, cx| listener(&open, window, cx))
+}
 
 #[derive(IntoElement)]
 pub struct Dropdown {

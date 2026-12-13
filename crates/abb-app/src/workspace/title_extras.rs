@@ -8,14 +8,6 @@ use super::{Scene, WorkspaceView};
 use crate::theme::{color, Theme};
 use crate::ui::{action_button, button, muted, Tone};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CueNotice {
-    pub summary: Option<String>,
-    pub message: String,
-    pub note: Option<&'static str>,
-    pub actions: Vec<(CueChoice, &'static str)>,
-}
-
 fn cue_label(choice: CueChoice) -> &'static str {
     match choice {
         CueChoice::ConfirmHundredths => "Use hundredths",
@@ -35,8 +27,14 @@ fn cue_note(status: CueStatus) -> Option<&'static str> {
     }
 }
 
-pub fn cue_notice(file: &AudioFile) -> Option<CueNotice> {
-    let probed = file.probed()?;
+fn cue(
+    title: &TitleSnapshot,
+    index: usize,
+    locked: bool,
+    theme: &Theme,
+    cx: &Context<WorkspaceView>,
+) -> Option<AnyElement> {
+    let probed = title.anchor.probed()?;
     let cue = probed.cue_source.as_ref()?;
     let chapters = probed.chapter_plan.chapters.len();
     let source = match cue.status {
@@ -47,55 +45,37 @@ pub fn cue_notice(file: &AudioFile) -> Option<CueNotice> {
         | CueStatus::Ignored => cue.file_name.as_str(),
     };
     let shown = !matches!(cue.status, CueStatus::Ignored | CueStatus::Invalid);
-    Some(CueNotice {
-        summary: shown.then(|| {
-            let plural = if chapters == 1 { "" } else { "s" };
-            format!("{chapters} chapter{plural} from {source}")
-        }),
-        message: cue.message.clone(),
-        note: cue_note(cue.status),
-        actions: cue
-            .actions
-            .iter()
-            .map(|choice| (*choice, cue_label(*choice)))
-            .collect(),
-    })
-}
-
-fn cue(
-    title: &TitleSnapshot,
-    index: usize,
-    locked: bool,
-    theme: &Theme,
-    cx: &Context<WorkspaceView>,
-) -> Option<AnyElement> {
-    let notice = cue_notice(&title.anchor)?;
+    let summary = shown.then(|| {
+        let plural = if chapters == 1 { "" } else { "s" };
+        format!("{chapters} chapter{plural} from {source}")
+    });
     let input_id = title.anchor.input_id.clone();
-    let buttons = notice
-        .actions
-        .iter()
-        .enumerate()
-        .map(|(slot, (choice, label))| {
-            let (choice, input_id) = (*choice, input_id.clone());
-            action_button(
-                button(("cue", index * 4 + slot), *label, Tone::Secondary, theme)
-                    .debug_selector(move || format!("cue-{index}-{slot}")),
-                !locked,
-                cx.listener(move |view, _, _, cx| {
-                    let input_id = input_id.clone();
-                    view.dispatch(SessionIntent::ChooseCue { input_id, choice }, cx);
-                }),
+    let buttons = cue.actions.iter().enumerate().map(|(slot, choice)| {
+        let (choice, input_id) = (*choice, input_id.clone());
+        action_button(
+            button(
+                ("cue", index * 4 + slot),
+                cue_label(choice),
+                Tone::Secondary,
+                theme,
             )
-        });
+            .debug_selector(move || format!("cue-{index}-{slot}")),
+            !locked,
+            cx.listener(move |view, _, _, cx| {
+                let input_id = input_id.clone();
+                view.dispatch(SessionIntent::ChooseCue { input_id, choice }, cx);
+            }),
+        )
+    });
     Some(
         div()
             .debug_selector(|| "cue-notice".into())
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .children(notice.summary.map(|text| muted(text, theme)))
-            .children((!notice.message.is_empty()).then(|| muted(notice.message.clone(), theme)))
-            .children(notice.note.map(|text| muted(text, theme)))
+            .children(summary.map(|text| muted(text, theme)))
+            .children((!cue.message.is_empty()).then(|| muted(cue.message.clone(), theme)))
+            .children(cue_note(cue.status).map(|text| muted(text, theme)))
             .child(div().flex().flex_row().gap(px(6.0)).children(buttons))
             .into_any_element(),
     )

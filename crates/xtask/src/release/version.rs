@@ -1,5 +1,4 @@
-use crate::{output, Result};
-use std::process::Command;
+use crate::{git, Result};
 use std::{fs, path::Path};
 use toml_edit::{DocumentMut, Table};
 const MANIFEST: &str = "crates/abb-app/Cargo.toml";
@@ -121,11 +120,7 @@ pub(super) fn notes(root: &Path, version: &str) -> Result<String> {
 
 pub(super) fn check(root: &Path) -> Result<String> {
     let current = surfaces(root, None)?;
-    let tags = output(
-        Command::new("git")
-            .current_dir(root)
-            .args(["tag", "--list", "v*"]),
-    )?;
+    let tags = git(root, &["tag", "--list", "v*"])?;
     let latest = tags
         .lines()
         .filter_map(|tag| numbers(tag.strip_prefix('v')?))

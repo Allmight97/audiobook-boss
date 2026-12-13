@@ -21,12 +21,12 @@ use gpui_base::input::InputEvent;
 use crate::link::SessionLink;
 use crate::theme::Theme;
 use crate::ui::cover_cache::CoverCache;
+use crate::ui::dropdown::{menu_toggle, MenuToggle};
 use crate::ui::text_field::TextField;
 
 pub(super) const PROVIDER_MENU: &str = "remote-source-provider";
 pub(super) const SORT_MENU: &str = "remote-source-release-sort";
 
-pub(super) type MenuToggle = Box<dyn Fn(bool, &mut Window, &mut App)>;
 type OpenSettingsHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub struct RemoteSourceModal {
@@ -80,33 +80,23 @@ impl RemoteSourceModal {
             window,
             cx,
         );
-        let author_enter = cx.subscribe(
-            indexer_author_field.state(),
-            |view, _, event: &InputEvent, cx| {
+        let search_on_enter = [&indexer_author_field, &indexer_title_field].map(|field| {
+            cx.subscribe(field.state(), |view, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
                     view.search_releases(cx);
                 }
-            },
-        );
-        let title_enter = cx.subscribe(
-            indexer_title_field.state(),
-            |view, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    view.search_releases(cx);
-                }
-            },
-        );
+            })
+        });
         let parts = &link.parts;
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe(&parts.remote, |_, _, cx| cx.notify()),
             cx.observe(&parts.remote_library, |_, _, cx| cx.notify()),
             cx.observe(&parts.remote_acquisition, |_, _, cx| cx.notify()),
             cx.observe(&link.settings, |_, _, cx| cx.notify()),
             cx.observe(&covers, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
-            author_enter,
-            title_enter,
         ];
+        subscriptions.extend(search_on_enter);
         Self {
             link,
             covers,
@@ -169,16 +159,7 @@ impl RemoteSourceModal {
     }
 
     pub(super) fn menu_toggle(&self, id: &'static str, cx: &Context<Self>) -> MenuToggle {
-        let id = SharedString::from(id);
-        let listener = cx.listener(move |view: &mut Self, open: &bool, _, cx| {
-            if *open {
-                view.open_menu = Some(id.clone());
-            } else if view.open_menu.as_ref() == Some(&id) {
-                view.open_menu = None;
-            }
-            cx.notify();
-        });
-        Box::new(move |open, window, cx| listener(&open, window, cx))
+        menu_toggle(id, |view: &mut Self| &mut view.open_menu, cx)
     }
 }
 
@@ -190,21 +171,21 @@ impl Render for RemoteSourceModal {
         let theme = Theme::for_appearance(window.appearance());
         let remote = self.link.parts.remote.read(cx).value.clone();
         let acquisition = self.link.parts.remote_acquisition.read(cx).value.clone();
-        let controls = model::lane_controls(&remote);
+        let connected = model::is_connected(&remote);
         let status = model::status_message(&remote, &acquisition, self.lane_error(remote.lane));
         let lane_toolbar = match remote.lane {
-            ProviderId::Audible => Some(audible::toolbar(self, &remote, controls, theme, cx)),
-            ProviderId::Indexer => indexer::toolbar(self, &remote, controls, theme, cx),
+            ProviderId::Audible => Some(audible::toolbar(self, &remote, connected, theme, cx)),
+            ProviderId::Indexer => indexer::toolbar(self, &remote, connected, theme, cx),
         };
         let lane_body = match remote.lane {
-            ProviderId::Audible => audible::body(self, &remote, &acquisition, controls, theme, cx),
-            ProviderId::Indexer => indexer::body(self, &remote, controls, theme, cx),
+            ProviderId::Audible => audible::body(self, &remote, &acquisition, connected, theme, cx),
+            ProviderId::Indexer => indexer::body(self, &remote, connected, theme, cx),
         };
         chrome::render_modal(
             self,
             &remote,
             chrome::ModalContent {
-                controls,
+                connected,
                 status,
                 lane_toolbar,
                 lane_body,
