@@ -283,6 +283,11 @@ check_supply_chain() {
 	fi
 }
 
+owns_git_hooks() {
+	[[ -e "${repo_root}/.git" ]] &&
+		[[ "$(git -C "${repo_root}" rev-parse --show-toplevel)" == "$(cd "${repo_root}" && pwd -P)" ]]
+}
+
 git_hooks_installed() {
 	local root="${1:-${repo_root}}"
 	local hooks original
@@ -332,6 +337,7 @@ check_tooling() {
 	else
 		need "node_modules (run: bash scripts/setup.sh tooling)"
 	fi
+	owns_git_hooks || return 0
 	if git_hooks_installed "${repo_root}"; then
 		ok "git hooks"
 	else
@@ -810,6 +816,7 @@ ensure_ffmpeg_source() {
 }
 
 install_git_hooks() {
+	owns_git_hooks || return 0
 	if ! git_hooks_installed "${repo_root}"; then
 		log "Installing git hooks (core.hooksPath .githooks)"
 		git -C "${repo_root}" config core.hooksPath .githooks

@@ -43,7 +43,7 @@ jobs:
           git cat-file -e "$BASE^{commit}" || git fetch --no-tags --depth=1 origin "$BASE"
           git cat-file -e "$BASE^{commit}"
           changed="$(git diff --name-only "$BASE" HEAD)"
-          if grep -Eq '^(\.github/workflows/release(-publish)?\.yml|scripts/(app-bundle|build-app|check-bundled-licenses|resolve-release-dmg)\.ts|crates/abb-app/Info\.plist)$' <<<"$changed"; then
+          if grep -Eq '^(\.github/workflows/release(-publish)?\.yml|scripts/(app-bundle|build-app|check-bundled-licenses|resolve-release-dmg)\.ts|crates/xtask/.*|crates/abb-app/Info\.plist)$' <<<"$changed"; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "build=false" >> "$GITHUB_OUTPUT"
@@ -88,7 +88,7 @@ jobs:
           cache-workspace-crates: false
           cache-on-failure: true
       - run: bash scripts/setup.sh tooling
-      - run: bun scripts/version-files.ts
+      - run: cargo xtask release version-check
       - run: bash scripts/setup.sh rust
       - id: toolchain
         run: echo "id=$( (cc --version; xcrun --show-sdk-version; pkg-config --modversion opus) | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
@@ -101,13 +101,13 @@ jobs:
           restore-keys: |
             ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('vendor/ffmpeg-sys-next-*/**', 'vendor/opus/**') }}-
             ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-
-      - run: bun run app:build:dmg
-      - run: bun scripts/check-bundled-licenses.ts
+      - run: cargo xtask bundle --release --dmg
+      - run: cargo xtask bundle --check-licenses
       - id: dmg
         run: |
           dir="$RUNNER_TEMP/release-assets"
-          version="$(bun scripts/version-files.ts --print)"
-          bun scripts/resolve-release-dmg.ts --version "$version" --stage "$dir" > "$RUNNER_TEMP/release-stage.txt"
+          version="$(cargo xtask release version-check --print)"
+          cargo xtask release stage-dmg --version "$version" --stage "$dir" > "$RUNNER_TEMP/release-stage.txt"
           while IFS= read -r line; do
             printf '%s\n' "$line"
             printf '%s\n' "$line" >> "$GITHUB_OUTPUT"

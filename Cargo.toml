@@ -10,6 +10,7 @@ members = [
     "crates/abb-output-artifact-core",
     "crates/abb-remote-source-core",
     "crates/abb-test-fixtures",
+    "crates/xtask",
     "vendor/faac-sys",
 ]
 resolver = "2"

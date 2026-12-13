@@ -1,0 +1,57 @@
+mod bundle;
+mod release;
+
+use std::{
+    path::Path,
+    process::{Command, ExitCode},
+};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn output(cmd: &mut Command) -> Result<String> {
+    let out = cmd.output().map_err(|e| format!("{cmd:?}: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "{cmd:?} failed ({}): {}{}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr),
+            String::from_utf8_lossy(&out.stdout)
+        )
+        .into());
+    }
+    Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+}
+
+fn execute(cmd: &mut Command) -> Result<()> {
+    let status = cmd.status()?;
+    if !status.success() {
+        return Err(format!("{cmd:?} failed ({status})").into());
+    }
+    Ok(())
+}
+
+fn dispatch() -> Result<()> {
+    let args = clap::Command::new("xtask")
+        .subcommand_required(true)
+        .subcommand(bundle::cli())
+        .subcommand(release::cli())
+        .get_matches();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()?;
+    match args.subcommand() {
+        Some(("bundle", m)) => bundle::run(&root, m),
+        Some(("release", m)) => release::run(&root, m),
+        _ => Err("expected bundle or release".into()),
+    }
+}
+
+pub fn run() -> ExitCode {
+    match dispatch() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("xtask: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
