@@ -148,17 +148,7 @@ impl Render for MetadataPanel {
         let theme = Theme::for_appearance(window.appearance());
         panel(theme)
             .debug_selector(|| "metadata-section".into())
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .child(section_header("Metadata Manager"))
-                    .child(form::header_actions(&snapshot, theme, cx)),
-            )
+            .child(section_header("Metadata Manager"))
             .child(
                 div()
                     .debug_selector(|| "metadata-panel".into())
@@ -168,7 +158,7 @@ impl Render for MetadataPanel {
                     .items_start()
                     .child(
                         div()
-                            .w(px(196.0))
+                            .w(px(COVER_COLUMN))
                             .flex_none()
                             .child(cover_art::render(self, &snapshot, theme, window, cx)),
                     )
@@ -179,8 +169,11 @@ impl Render for MetadataPanel {
                             .child(form::render(self, &snapshot, theme, cx)),
                     ),
             )
+            .child(form::footer_actions(&snapshot, theme, cx))
     }
 }
+
+const COVER_COLUMN: f32 = 184.0;
 
 fn placeholder(field: MetadataField) -> &'static str {
     match field {

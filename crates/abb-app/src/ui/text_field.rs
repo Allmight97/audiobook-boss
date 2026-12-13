@@ -124,14 +124,16 @@ impl TextArea {
 fn frame(theme: &Theme) -> gpui::Div {
     div()
         .w_full()
-        .px(px(8.0))
-        .py(px(4.0))
-        .rounded(px(6.0))
+        .min_w(px(0.0))
+        .px(px(10.0))
+        .py(px(5.0))
+        .rounded(px(7.0))
         .border_1()
-        .border_color(color(theme.border_secondary))
-        .bg(color(theme.bg_panel))
-        .text_sm()
+        .border_color(color(theme.border_primary))
+        .bg(color(theme.bg_input))
+        .text_size(px(crate::ui::BODY_TEXT))
         .text_color(color(theme.text_primary))
+        .shadow_sm()
 }
 
 #[cfg(test)]

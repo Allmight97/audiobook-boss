@@ -13,7 +13,7 @@ use crate::shell::{
 };
 use crate::theme::{color, Theme};
 use crate::ui::dropdown::Dropdown;
-use crate::ui::{action_button, button, muted, section_header, Tone};
+use crate::ui::{action_button, button, field_label, muted, title_header, Tone};
 
 pub const CONCURRENCY_MENU: &str = "concurrency";
 
@@ -48,7 +48,7 @@ fn concurrency(
         .flex_row()
         .items_center()
         .gap(px(6.0))
-        .child(muted("Number of Jobs:", theme))
+        .child(field_label("Number of Jobs:", theme))
         .child(
             Dropdown::new(CONCURRENCY_MENU, "Number of Jobs", labels, theme)
                 .selected(selected)
@@ -73,7 +73,7 @@ fn heading(
         .items_center()
         .justify_between()
         .gap(px(8.0))
-        .child(section_header("Input and File Order"))
+        .child(title_header("Input and File Order"))
         .child(
             div()
                 .flex()
@@ -147,7 +147,7 @@ fn list_toolbar(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> im
                 .flex()
                 .flex_row()
                 .gap(px(8.0))
-                .child(muted(list_counts(&titles.titles), theme))
+                .child(muted(list_counts(&titles.titles), theme).italic())
                 .children(locked.then(|| muted("Order locked while processing", theme))),
         )
         .children(sort)
@@ -162,20 +162,22 @@ pub fn render(
     cx: &mut Context<WorkspaceView>,
 ) -> impl IntoElement {
     let rows = file_list::rows(view, scene, theme, cx);
+    let has_rows = !rows.is_empty();
     let inspector_view = inspector_view(&scene.titles, &scene.selection);
     div()
         .id("left-column")
         .debug_selector(|| "left-column".into())
         .w(relative(0.4))
-        .min_w(px(340.0))
+        .min_w(px(380.0))
         .h_full()
         .flex_none()
         .flex()
         .flex_col()
-        .rounded(px(8.0))
+        .rounded(px(10.0))
         .border_1()
         .border_color(color(theme.border_primary))
         .bg(color(theme.bg_panel))
+        .shadow_sm()
         .overflow_hidden()
         .on_drop(cx.listener(|view, paths: &ExternalPaths, _, cx| {
             view.import_paths(paths.paths(), cx);
@@ -186,8 +188,8 @@ pub fn render(
                 .min_h(px(0.0))
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
-                .p(px(12.0))
+                .gap(px(10.0))
+                .p(px(14.0))
                 .child(heading(view, scene, theme, cx))
                 .child(import::actions(scene, theme, cx))
                 .children(import::notice(scene, theme))
@@ -223,7 +225,7 @@ pub fn render(
                         .on_action(cx.listener(|view, _: &ClearTitleSelection, _, cx| {
                             view.clear_title_selection(cx);
                         }))
-                        .flex_1()
+                        .when(has_rows, |list| list.flex_1())
                         .min_h(px(0.0))
                         .overflow_y_scroll()
                         .flex()

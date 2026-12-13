@@ -13,12 +13,9 @@ use crate::theme::{color, Theme};
 use crate::ui::dropdown::Dropdown;
 use crate::ui::text_field::TextField;
 use crate::ui::{
-    action_button, button, checkbox_row, muted, panel, section_header, selectable_text, Tone,
+    action_button, button, checkbox_row, compact, field_label, inset, muted, panel,
+    selectable_text, Tone, LABEL_TEXT,
 };
-
-fn rule(theme: &Theme) -> gpui::Div {
-    div().w_full().h(px(1.0)).bg(color(theme.border_secondary))
-}
 
 type MenuToggle = Box<dyn Fn(bool, &mut Window, &mut App)>;
 
@@ -27,6 +24,8 @@ pub struct OutputAndTagsPanel {
     open_menu: Option<SharedString>,
     template_field: TextField,
     claiming_preview: Option<String>,
+    pub(super) show_all_tags: bool,
+    pub(super) encoder_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -65,6 +64,8 @@ impl OutputAndTagsPanel {
             open_menu: None,
             template_field,
             claiming_preview: None,
+            show_all_tags: false,
+            encoder_open: false,
             _subscriptions: subscriptions,
         }
     }
@@ -162,36 +163,16 @@ fn folder_row(
     theme: &Theme,
     cx: &Context<OutputAndTagsPanel>,
 ) -> AnyElement {
+    let chosen = output.directory.is_some();
     let folder = output
         .directory
         .clone()
         .unwrap_or_else(|| "No output folder chosen".into());
     let reveal_path = output.directory.clone();
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .child(action_button(
-            button("choose-output", "Output Folder", Tone::Secondary, theme)
-                .debug_selector(|| "choose-output".into()),
+    let reveal = reveal_path.is_some().then(|| {
+        action_button(
+            compact(button("reveal-output", "Reveal", Tone::Secondary, theme)),
             true,
-            cx.listener(|view, _, _, cx| view.pick_output_directory(cx)),
-        ))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .child(selectable_text(
-                    "output-folder-path",
-                    folder,
-                    theme.text_secondary,
-                )),
-        )
-        .child(action_button(
-            button("reveal-output", "Reveal", Tone::Secondary, theme),
-            reveal_path.is_some(),
             cx.listener(move |view, _, _, cx| {
                 if let Some(path) = &reveal_path {
                     if let Err(error) = crate::platform::reveal_path(Path::new(path)) {
@@ -199,6 +180,41 @@ fn folder_row(
                     }
                 }
             }),
+        )
+    });
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .pl(px(10.0))
+        .pr(px(4.0))
+        .py(px(4.0))
+        .rounded(px(8.0))
+        .bg(color(theme.bg_input))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(selectable_text(
+                    "output-folder-path",
+                    folder,
+                    if chosen {
+                        theme.text_primary
+                    } else {
+                        theme.text_muted
+                    },
+                )),
+        )
+        .children(reveal)
+        .child(action_button(
+            button("choose-output", "Browse...", Tone::Primary, theme)
+                .debug_selector(|| "choose-output".into()),
+            true,
+            cx.listener(|view, _, _, cx| view.pick_output_directory(cx)),
         ))
         .into_any_element()
 }
@@ -243,7 +259,7 @@ fn naming_section(
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(div().w(px(116.0)).child(muted("Naming preset", theme)))
+                .child(div().w(px(96.0)).child(field_label("Naming preset", theme)))
                 .child(preset),
         )
         .children((output.preset == NamingPreset::AbsDefault).then(|| {
@@ -270,11 +286,24 @@ fn naming_section(
                         .then(|| muted("Enter a naming template.", theme)),
                 )
         }))
-        .child(selectable_text(
-            "output-preview-path",
-            output_preview_text(&output.preview),
-            theme.text_secondary,
-        ))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(6.0))
+                .child(field_label("Example:", theme))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(LABEL_TEXT))
+                        .child(selectable_text(
+                            "output-preview-path",
+                            output_preview_text(&output.preview),
+                            theme.text_muted,
+                        )),
+                ),
+        )
         .into_any_element()
 }
 
@@ -295,14 +324,39 @@ impl Render for OutputAndTagsPanel {
         let metadata = self.link.parts.metadata.read(cx).value.clone();
         let has_titles = !self.link.parts.titles.read(cx).value.titles.is_empty();
         self.template_field.sync(&output.template, window, cx);
+        let summary = encoder::summary_text(&audio);
         panel(theme)
             .debug_selector(|| "output-section".into())
-            .child(section_header("Output"))
-            .child(folder_row(&output, theme, cx))
-            .child(naming_section(self, &output, theme, cx))
-            .child(rule(theme))
-            .child(encoder::render(self, &audio, theme, cx))
-            .child(rule(theme))
-            .child(tags::render(&metadata.tags, &output, has_titles, theme, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .gap(px(10.0))
+                    .child(
+                        inset(theme)
+                            .flex_grow(1.15)
+                            .flex_basis(px(0.0))
+                            .min_w(px(0.0))
+                            .gap(px(8.0))
+                            .child(folder_row(&output, theme, cx))
+                            .child(naming_section(self, &output, theme, cx))
+                            .child(encoder::render(self, &audio, summary, theme, cx)),
+                    )
+                    .child(
+                        inset(theme)
+                            .flex_grow(1.0)
+                            .flex_basis(px(0.0))
+                            .min_w(px(0.0))
+                            .child(tags::render(
+                                self,
+                                &metadata.tags,
+                                &output,
+                                has_titles,
+                                theme,
+                                cx,
+                            )),
+                    ),
+            )
     }
 }

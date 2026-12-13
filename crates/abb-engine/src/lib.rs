@@ -46,7 +46,7 @@ pub mod output_artifact {
     pub use abb_output_artifact_core::{ChoiceAvailability, RenameRefusal};
 }
 pub mod processing {
-    pub use abb_media_pipeline::processing::RunTerminalClass;
+    pub use abb_media_pipeline::processing::{OperationKind, RunTerminalClass};
 }
 mod quit_press;
 pub mod remote_source;

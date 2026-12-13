@@ -34,6 +34,17 @@ fn text_and_progress_meet_wcag_floors_in_both_themes() {
                 theme.text_inverse,
                 theme.button_fill,
             ),
+            (
+                "primary text in an input",
+                theme.text_primary,
+                theme.bg_input,
+            ),
+            (
+                "secondary button label",
+                theme.text_secondary,
+                theme.button_secondary,
+            ),
+            ("error text on panel", theme.text_error, theme.bg_panel),
         ] {
             assert_floor(name, pair, fore, back, TEXT_FLOOR);
         }

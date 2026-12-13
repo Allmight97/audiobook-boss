@@ -3,8 +3,9 @@ use std::rc::Rc;
 
 use abb_engine::app_settings::AcquisitionLane;
 use abb_engine::remote_source::{
-    ReleaseGrabSnapshot, ReleaseGrabStatus, RemoteRelease, RemoteReleaseCategory,
-    RemoteReleaseProtocol, RemoteTitle, RemoteTitleAvailability, RemoteTitleAvailabilityStatus,
+    ProviderId, ReleaseGrabSnapshot, ReleaseGrabStatus, RemoteAccountStatus, RemoteLibrarySnapshot,
+    RemoteRelease, RemoteReleaseCategory, RemoteReleaseProtocol, RemoteSourceAccountState,
+    RemoteTitle, RemoteTitleAvailability, RemoteTitleAvailabilityStatus,
 };
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 
@@ -16,8 +17,10 @@ use super::model::{
     ReleaseSort, TitleFilter,
 };
 use super::RemoteSourceModal;
+use crate::store::offer;
 use crate::test_support::{click, rig, settle_view, shows, Rig};
 use crate::ui::cover_cache::CoverCache;
+use crate::ui::cover_cache::CoverEntry;
 
 fn open_modal_window(
     rig: &Rig,
@@ -283,4 +286,73 @@ fn byte_size_progress_and_grab_labels_match_expected_format() {
         grab_button_label(Some(&snap(ReleaseGrabStatus::Error))),
         "Retry"
     );
+}
+
+#[gpui::test]
+async fn a_large_audible_library_renders_and_fetches_covers_only_for_visible_rows(
+    cx: &mut TestAppContext,
+) {
+    let rig = rig(cx);
+    let (view, _, mut cx) = open_modal_window(&rig, cx);
+    open_lane(&view, Some(AcquisitionLane::Audible), &rig, &mut cx);
+    cx.update(|_, cx| {
+        let parts = &rig.link.parts;
+        let mut remote = parts.remote.read(cx).value.clone();
+        remote.revision += 1_000;
+        remote.lane = ProviderId::Audible;
+        remote.account = Some(RemoteSourceAccountState {
+            provider_id: ProviderId::Audible,
+            status: RemoteAccountStatus::Connected,
+            message: None,
+        });
+        offer(&parts.remote, remote, cx);
+        let titles = (0..270)
+            .map(|index| {
+                let mut title = sample_title(
+                    &format!("t{index}"),
+                    &format!("Title {index}"),
+                    "Author",
+                    "Narrator",
+                    false,
+                    true,
+                );
+                title.cover = Some(format!("elsewhere/{index}/cover"));
+                title
+            })
+            .collect();
+        let revision = parts.remote_library.read(cx).value.revision + 1_000;
+        offer(
+            &parts.remote_library,
+            RemoteLibrarySnapshot {
+                revision,
+                titles,
+                diagnostics: Vec::new(),
+            },
+            cx,
+        );
+    });
+    settle_view(&rig, &mut cx);
+    assert!(shows(&mut cx, "remote-title-list"));
+    assert!(shows(&mut cx, "remote-title-row"));
+
+    let covers = cx.read(|cx| view.read(cx).covers.clone());
+    let requested = cx.read(|cx| covers.read(cx).len());
+    assert!(
+        (1..=24).contains(&requested),
+        "only visible rows fetch covers, but {requested} did"
+    );
+    for _ in 0..50 {
+        settle_view(&rig, &mut cx);
+        if cx.read(|cx| covers.read(cx).loading_count()) == 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    settle_view(&rig, &mut cx);
+    cx.read(|cx| {
+        let covers = covers.read(cx);
+        assert_eq!(covers.loading_count(), 0);
+        assert_eq!(covers.len(), requested);
+        assert_eq!(covers.entry("elsewhere/0/cover"), Some(&CoverEntry::Absent));
+    });
 }

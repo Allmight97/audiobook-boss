@@ -1,34 +1,33 @@
 use abb_engine::app_settings::SettingsSnapshot;
+use abb_engine::processing::OperationKind;
 use abb_engine::session::{OutputSnapshot, SessionIntent, SubmissionStatus};
 use abb_engine::work_runtime::{
-    ChildJobSnapshot, ChildJobStatus, OperationId, OperationSnapshot, WorkOperationsSnapshot,
-    WorkProgressStage,
+    ChildJobSnapshot, ChildJobStatus, OperationId, OperationSnapshot, TitleCancel,
+    WorkOperationsSnapshot, WorkProgressStage,
 };
 use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 
 use super::panel::StatusAndWorkPanel;
 use super::stage_label;
+use super::timing::{child_status_text, operation_eta};
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::cover_thumb;
-use crate::ui::{action_button, button, chip, muted, panel, progress_bar, Tone};
+use crate::ui::{
+    action_button, button, chip, compact, muted, panel, progress_bar, Tone, BODY_TEXT, LABEL_TEXT,
+};
 use crate::workspace::text::submission_text;
 
-pub(super) fn child_status_label(status: &ChildJobStatus) -> &'static str {
-    match status {
-        ChildJobStatus::Queued { .. } => "Queued",
-        ChildJobStatus::Running { .. } => "Running",
-        ChildJobStatus::Completed { .. } => "Complete",
-        ChildJobStatus::Skipped(_) => "Skipped",
-        ChildJobStatus::Cancelled(_) => "Cancelled",
-        ChildJobStatus::Failed(_) => "Failed",
-    }
-}
-
-fn child_cancellable(status: &ChildJobStatus) -> bool {
+pub(super) fn child_cancellable(status: &ChildJobStatus) -> bool {
     matches!(
         status,
-        ChildJobStatus::Queued { .. } | ChildJobStatus::Running { .. }
-    ) && !status.cancel_requested()
+        ChildJobStatus::Queued {
+            cancel: TitleCancel::Offered,
+            ..
+        } | ChildJobStatus::Running {
+            cancel: TitleCancel::Offered,
+            ..
+        }
+    )
 }
 
 fn active_chip_label(op: &OperationSnapshot) -> Option<String> {
@@ -149,16 +148,14 @@ fn child_row(
                 .text_sm()
                 .child(SharedString::from(child.label.clone())),
         )
-        .child(muted(
-            format!(
-                "{} ({:.1}%)",
-                child_status_label(&child.status),
-                child.progress.percentage
-            ),
-            theme,
-        ))
+        .child(muted(child_status_text(child), theme))
         .child(action_button(
-            button(("cancel-queue-child", index), "Cancel", Tone::Danger, theme),
+            compact(button(
+                ("cancel-queue-child", index),
+                "Cancel",
+                Tone::Danger,
+                theme,
+            )),
             can_cancel,
             cancel,
         ))
@@ -202,6 +199,18 @@ fn focused_operation<'a>(
     }
 }
 
+pub(super) fn is_processing(output: &OutputSnapshot, work: &WorkOperationsSnapshot) -> bool {
+    let preview_running = output
+        .preview_run
+        .as_ref()
+        .is_some_and(|run| !run.operation.state.is_finished());
+    let batch_running = work
+        .operations
+        .iter()
+        .any(|op| op.kind == OperationKind::ProcessingBatch && !op.state.is_finished());
+    output.submission_in_progress || preview_running || batch_running
+}
+
 fn action_buttons(
     can_start: bool,
     cancel_target: Option<(OperationId, bool)>,
@@ -219,9 +228,11 @@ fn action_buttons(
         }
     });
     div()
+        .flex_none()
         .flex()
-        .flex_col()
-        .gap(px(6.0))
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
         .child(action_button(
             button("start-processing", "Start Processing", Tone::Primary, theme).debug_selector(
                 move || {
@@ -243,6 +254,50 @@ fn action_buttons(
         .into_any_element()
 }
 
+fn progress_header(pct: f32, status_text: String, eta: Option<String>, theme: &Theme) -> gpui::Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .text_size(px(LABEL_TEXT))
+        .child(SharedString::from(format!("Progress: {pct:.1}%")))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(6.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(SharedString::from(status_text))
+                .children(eta.map(|eta| {
+                    div()
+                        .debug_selector(|| "status-eta".into())
+                        .text_color(color(theme.text_muted))
+                        .child(SharedString::from(format!("· {eta}")))
+                })),
+        )
+}
+
+fn step_line(step_text: String, concurrency: String, theme: &Theme) -> gpui::Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(px(BODY_TEXT))
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .child(SharedString::from(step_text)),
+        )
+        .child(muted(concurrency, theme).flex_none())
+}
+
 pub(super) fn render(
     view: &StatusAndWorkPanel,
     input: StatusInput<'_>,
@@ -262,6 +317,7 @@ pub(super) fn render(
         || "Ready".to_string(),
         |op| stage_label(op.progress.stage).to_string(),
     );
+    let eta = focused_op.and_then(operation_eta);
     let step_text = focused_op
         .map(|op| {
             if op.progress.message.is_empty() {
@@ -279,7 +335,7 @@ pub(super) fn render(
     } else {
         format!("{} concurrent jobs", settings.concurrency.effective)
     };
-    let can_start = has_titles && !output.submission_in_progress;
+    let can_start = has_titles && !is_processing(output, work);
     let cancel_target = focused_op
         .filter(|op| op.cancellable && !op.state.is_finished())
         .map(|op| (op.operation_id.clone(), is_preview));
@@ -295,7 +351,7 @@ pub(super) fn render(
             .flex_row()
             .items_center()
             .gap(px(12.0))
-            .child(cover_thumb(view.covers(), thumb_address, 56.0, theme, cx))
+            .child(cover_thumb(view.covers(), thumb_address, 44.0, theme, cx))
             .child(
                 div()
                     .flex_1()
@@ -303,23 +359,14 @@ pub(super) fn render(
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .justify_between()
-                            .text_sm()
-                            .child(SharedString::from(format!("Progress: {pct:.1}%")))
-                            .child(SharedString::from(status_text)),
-                    )
+                    .child(progress_header(pct, status_text, eta, theme))
                     .child(progress_bar(
                         "status-progress",
                         pct / 100.0,
                         "Progress",
                         theme,
                     ))
-                    .child(muted(step_text, theme))
-                    .child(muted(concurrency, theme)),
+                    .child(step_line(step_text, concurrency, theme)),
             )
             .child(action_buttons(can_start, cancel_target, theme, cx)),
     );

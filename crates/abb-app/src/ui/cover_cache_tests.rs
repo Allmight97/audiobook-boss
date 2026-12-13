@@ -23,16 +23,34 @@ fn image_formats_come_from_magic_bytes() {
 }
 
 #[gpui::test]
-fn the_cache_keeps_at_most_its_cap_and_drops_the_oldest(cx: &mut TestAppContext) {
+fn the_cache_drops_the_least_recently_used_settled_cover_past_its_cap(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let cache = cx.new(|_| CoverCache::new(rig.link.clone()));
+    cache.update(cx, |cache, cx| {
+        for index in 0..MAX_COVERS {
+            cache.insert(format!("session/{index}/"), CoverEntry::Absent);
+        }
+        assert_eq!(cache.request("session/0/", cx), CoverEntry::Absent);
+        cache.insert(format!("session/{MAX_COVERS}/"), CoverEntry::Absent);
+        assert_eq!(cache.len(), MAX_COVERS);
+        assert!(cache.entry("session/0/").is_some());
+        assert!(cache.entry("session/1/").is_none());
+        assert!(cache.entry(&format!("session/{MAX_COVERS}/")).is_some());
+    });
+}
+
+#[gpui::test]
+fn covers_still_loading_are_never_evicted(cx: &mut TestAppContext) {
     let rig = rig(cx);
     let cache = cx.new(|_| CoverCache::new(rig.link.clone()));
     cache.update(cx, |cache, _| {
-        for index in 0..=MAX_COVERS {
-            cache.insert(format!("session/{index}/"), CoverEntry::Absent);
+        for index in 0..MAX_COVERS {
+            cache.insert(format!("session/{index}/"), CoverEntry::Loading);
         }
-        assert_eq!(cache.len(), MAX_COVERS);
-        assert!(cache.entry("session/0/").is_none());
-        assert!(cache.entry(&format!("session/{MAX_COVERS}/")).is_some());
+        cache.insert("session/late/".into(), CoverEntry::Loading);
+        assert_eq!(cache.len(), MAX_COVERS + 1);
+        assert!(cache.entry("session/0/").is_some());
+        assert_eq!(cache.loading_count(), MAX_COVERS + 1);
     });
 }
 

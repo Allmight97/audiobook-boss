@@ -6,7 +6,6 @@ use abb_engine::work_runtime::{
 use abb_engine::{AppError, AppErrorEnvelope};
 use gpui::TestAppContext;
 
-use super::work_rows;
 use crate::store::offer;
 use crate::test_support::{click, open_workspace, primary, rig, settle_view, shows};
 
@@ -44,14 +43,6 @@ fn work(operations: Vec<OperationSnapshot>) -> WorkOperationsSnapshot {
         operations,
         concurrency_locked: false,
     }
-}
-
-#[test]
-fn work_rows_offer_cancel_only_while_running() {
-    let rows = work_rows(&work(vec![operation("a", 140.0)]));
-    assert_eq!(rows[0].message, "Converting");
-    assert!(rows[0].cancellable);
-    assert!((rows[0].fraction - 1.0).abs() < f32::EPSILON);
 }
 
 #[gpui::test]

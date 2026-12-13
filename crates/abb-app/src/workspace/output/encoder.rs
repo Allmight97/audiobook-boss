@@ -10,7 +10,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 use super::panel::OutputAndTagsPanel;
 use crate::theme::{color, Theme};
 use crate::ui::dropdown::Dropdown;
-use crate::ui::{muted, section_header};
+use crate::ui::{action_button, button, compact, field_label, muted, Tone, LABEL_TEXT};
 use crate::workspace::audio::{bitrate_options, codec_label, format_label, intent_label};
 
 const FAAC_QUALITIES: [u16; 3] = [50, 100, 200];
@@ -110,7 +110,7 @@ fn dropdown_row<T: Copy + PartialEq + 'static>(
         .flex_row()
         .items_center()
         .gap(px(8.0))
-        .child(div().w(px(116.0)).child(muted(label, theme)))
+        .child(div().w(px(116.0)).child(field_label(label, theme)))
         .child(dropdown)
         .into_any_element()
 }
@@ -276,9 +276,26 @@ fn conversion_rows(
     rows
 }
 
+pub(super) fn summary_text(audio: &AudioSnapshot) -> String {
+    let choice = &audio.defaults.choice;
+    let codec = audio
+        .defaults
+        .facts
+        .format_options
+        .iter()
+        .find(|option| option.format == choice.format)
+        .map_or("", |option| codec_label(option.codec_family));
+    format!(
+        "{} · {codec} · {}",
+        format_label(choice.format),
+        intent_label(choice.intent)
+    )
+}
+
 pub(super) fn render(
     view: &OutputAndTagsPanel,
     audio: &AudioSnapshot,
+    summary: String,
     theme: &Theme,
     cx: &Context<OutputAndTagsPanel>,
 ) -> AnyElement {
@@ -286,19 +303,55 @@ pub(super) fn render(
     let facts = &audio.defaults.facts;
     let format_options = facts.format_options.clone();
     let formats: Vec<AudiobookFormat> = format_options.iter().map(|opt| opt.format).collect();
-    let mut section = div()
+    let open = view.encoder_open;
+    let header = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .child(field_label("Default Audio / Encoder", theme))
+        .child(
+            muted(summary, theme)
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis(),
+        )
+        .child(action_button(
+            compact(button(
+                "encoder-toggle",
+                if open { "Done" } else { "Edit" },
+                Tone::Secondary,
+                theme,
+            ))
+            .debug_selector(|| "encoder-toggle".into()),
+            true,
+            cx.listener(|view, _, _, cx| {
+                view.encoder_open = !view.encoder_open;
+                cx.notify();
+            }),
+        ));
+    let section = div()
         .debug_selector(|| "encoder-settings-panel".into())
         .flex()
         .flex_col()
         .gap(px(6.0))
-        .child(section_header("Default Audio / Encoder"))
+        .pt(px(8.0))
+        .border_t_1()
+        .border_color(color(theme.border_primary))
+        .child(header)
         .children(audio.refusal.as_ref().map(|refusal| {
             div()
                 .debug_selector(|| "audio-edit-refusal".into())
-                .text_sm()
+                .text_size(px(LABEL_TEXT))
                 .text_color(color(theme.text_error))
                 .child(SharedString::from(refusal_text(refusal)))
-        }))
+        }));
+    if !open {
+        return section.into_any_element();
+    }
+    let mut section = section
         .child(dropdown_row(
             view,
             ChoiceSpec {

@@ -5,11 +5,11 @@ use abb_engine::session::{
 use gpui::{div, prelude::*, px, IntoElement};
 
 use crate::theme::Theme;
-use crate::ui::{action_button, button, muted, section_header, Tone};
+use crate::ui::{action_button, button, compact, field_label, muted, Tone};
 
 use super::MetadataPanel;
 
-pub(super) fn header_actions(
+pub(super) fn footer_actions(
     metadata: &MetadataSnapshot,
     theme: &Theme,
     cx: &mut gpui::Context<MetadataPanel>,
@@ -18,6 +18,7 @@ pub(super) fn header_actions(
         .flex()
         .flex_row()
         .flex_wrap()
+        .justify_end()
         .gap(px(8.0))
         .child(action_button(
             button("metadata-lookup", "Find Metadata", Tone::Secondary, theme)
@@ -40,11 +41,7 @@ pub(super) fn render(
     cx: &mut gpui::Context<MetadataPanel>,
 ) -> impl IntoElement {
     let count = metadata.form.selection_count;
-    let mut content = div()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .child(section_header("Metadata Form"));
+    let mut content = div().flex().flex_col().gap(px(6.0));
     if metadata.form.mode == FormMode::Multi {
         content = content.child(
             muted(format!("{count} titles selected"), theme)
@@ -57,52 +54,29 @@ pub(super) fn render(
     if let Some(message) = &metadata.form.validation_message {
         content = content.child(muted(message.clone(), theme));
     }
-    content = content.child(
+    let cell = |key: MetadataField, span: u16, cx: &mut gpui::Context<MetadataPanel>| {
         div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(row(
-                panel,
-                metadata,
-                theme,
-                cx,
-                MetadataField::Title,
-                MetadataField::Date,
-            ))
-            .child(row(
-                panel,
-                metadata,
-                theme,
-                cx,
-                MetadataField::Author,
-                MetadataField::Narrator,
-            ))
-            .child(row(
-                panel,
-                metadata,
-                theme,
-                cx,
-                MetadataField::Series,
-                MetadataField::SeriesPart,
-            ))
-            .child(row(
-                panel,
-                metadata,
-                theme,
-                cx,
-                MetadataField::Subseries,
-                MetadataField::SubseriesPart,
-            ))
-            .child(field(panel, metadata, theme, cx, MetadataField::Genre))
-            .child(field(
-                panel,
-                metadata,
-                theme,
-                cx,
-                MetadataField::Description,
-            )),
-    );
+            .col_span(span)
+            .min_w(px(0.0))
+            .child(field(panel, metadata, theme, cx, key))
+    };
+    let grid = div()
+        .grid()
+        .grid_cols(4)
+        .gap_x(px(12.0))
+        .gap_y(px(6.0))
+        .child(cell(MetadataField::Title, 3, cx))
+        .child(cell(MetadataField::Date, 1, cx))
+        .child(cell(MetadataField::Author, 2, cx))
+        .child(cell(MetadataField::Narrator, 2, cx))
+        .child(cell(MetadataField::Series, 2, cx))
+        .child(cell(MetadataField::SeriesPart, 1, cx))
+        .child(div().col_span(1))
+        .child(cell(MetadataField::Subseries, 2, cx))
+        .child(cell(MetadataField::SubseriesPart, 1, cx))
+        .child(cell(MetadataField::Genre, 1, cx))
+        .child(cell(MetadataField::Description, 4, cx));
+    content = content.child(grid);
     if let Some(warning) = metadata.form.series_part_warning.as_ref() {
         content = content.child(muted(series_warning(warning), theme));
     }
@@ -110,22 +84,6 @@ pub(super) fn render(
         content = content.child(muted(subseries_warning(warning), theme));
     }
     content
-}
-
-fn row(
-    panel: &MetadataPanel,
-    metadata: &MetadataSnapshot,
-    theme: &Theme,
-    cx: &mut gpui::Context<MetadataPanel>,
-    left: MetadataField,
-    right: MetadataField,
-) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_row()
-        .gap(px(8.0))
-        .child(field(panel, metadata, theme, cx, left))
-        .child(field(panel, metadata, theme, cx, right))
 }
 
 fn field(
@@ -154,18 +112,12 @@ fn field(
             .map(|(_, field)| field.render(theme))
     };
     let mut block = div()
-        .flex_1()
+        .w_full()
         .min_w(px(0.0))
         .flex()
         .flex_col()
         .gap(px(3.0))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .justify_between()
-                .child(muted(label, theme)),
-        );
+        .child(field_label(label, theme));
     if metadata.form.mode == FormMode::Multi {
         let binding = metadata.binding;
         let keep_link = panel.link.clone();
@@ -186,7 +138,7 @@ fn field(
                 .flex_row()
                 .gap(px(3.0))
                 .child(action_button(
-                    button(format!("{key:?}-keep"), "Keep", keep_tone, theme),
+                    compact(button(format!("{key:?}-keep"), "Keep", keep_tone, theme)),
                     true,
                     cx.listener(move |_, _, _, cx| {
                         keep_link
@@ -202,7 +154,7 @@ fn field(
                     }),
                 ))
                 .child(action_button(
-                    button(format!("{key:?}-clear"), "Clear", clear_tone, theme),
+                    compact(button(format!("{key:?}-clear"), "Clear", clear_tone, theme)),
                     true,
                     cx.listener(move |_, _, _, cx| {
                         clear_link
@@ -236,7 +188,7 @@ fn label(field: MetadataField) -> &'static str {
         MetadataField::Subseries => "Sub-series",
         MetadataField::SubseriesPart => "Sub-series #",
         MetadataField::Genre => "Genre",
-        MetadataField::Description => "Comments / Description",
+        MetadataField::Description => "Description",
     }
 }
 fn series_warning(warning: &SeriesPartWarning) -> String {

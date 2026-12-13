@@ -25,6 +25,10 @@ struct ToneColors {
     border: Option<u32>,
 }
 
+pub const BUTTON_TEXT: f32 = 13.0;
+pub const LABEL_TEXT: f32 = 12.0;
+pub const BODY_TEXT: f32 = 13.0;
+
 fn tone_colors(tone: Tone, theme: &Theme) -> ToneColors {
     match tone {
         Tone::Primary => ToneColors {
@@ -33,12 +37,12 @@ fn tone_colors(tone: Tone, theme: &Theme) -> ToneColors {
             border: Some(theme.button_fill),
         },
         Tone::Secondary => ToneColors {
-            fill: Some(theme.bg_panel),
-            text: theme.text_primary,
+            fill: Some(theme.button_secondary),
+            text: theme.text_secondary,
             border: Some(theme.border_secondary),
         },
         Tone::Danger => ToneColors {
-            fill: Some(theme.bg_panel),
+            fill: None,
             text: theme.text_error,
             border: Some(theme.text_error),
         },
@@ -57,13 +61,22 @@ pub fn button(
     theme: &Theme,
 ) -> Stateful<Div> {
     let colors = tone_colors(tone, theme);
+    let hover = match tone {
+        Tone::Primary => theme.accent,
+        Tone::Secondary | Tone::Danger | Tone::Ghost => theme.bg_hover,
+    };
     let base = div()
         .id(id.into())
         .flex_none()
-        .px(px(10.0))
-        .py(px(4.0))
-        .rounded(px(6.0))
-        .text_sm()
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(28.0))
+        .px(px(14.0))
+        .rounded_full()
+        .text_size(px(BUTTON_TEXT))
+        .font_weight(FontWeight::SEMIBOLD)
+        .whitespace_nowrap()
         .text_color(color(colors.text))
         .cursor_pointer()
         .child(label.into());
@@ -71,10 +84,19 @@ pub fn button(
         Some(fill) => base.bg(color(fill)),
         None => base,
     };
-    match colors.border {
+    let base = match tone {
+        Tone::Primary => base.shadow_sm(),
+        Tone::Secondary | Tone::Danger | Tone::Ghost => base,
+    };
+    let base = match colors.border {
         Some(border) => base.border_1().border_color(color(border)),
         None => base,
-    }
+    };
+    base.hover(move |style| style.bg(color(hover)))
+}
+
+pub fn compact(button: Stateful<Div>) -> Stateful<Div> {
+    button.h(px(24.0)).px(px(10.0)).text_size(px(LABEL_TEXT))
 }
 
 pub fn action_button(
@@ -85,7 +107,7 @@ pub fn action_button(
     if enabled {
         button.on_click(on_click)
     } else {
-        button.opacity(0.5).cursor_default()
+        button.opacity(0.4).cursor_default().shadow_none()
     }
 }
 
@@ -95,36 +117,66 @@ pub fn panel(theme: &Theme) -> Div {
         .flex_col()
         .gap(px(8.0))
         .p(px(12.0))
-        .rounded(px(8.0))
+        .rounded(px(10.0))
         .border_1()
         .border_color(color(theme.border_primary))
         .bg(color(theme.bg_panel))
+        .shadow_sm()
+}
+
+pub fn inset(theme: &Theme) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .p(px(10.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(color(theme.border_primary))
+        .bg(color(theme.bg_inset))
 }
 
 pub fn section_header(text: impl Into<SharedString>) -> Div {
     div()
         .font_weight(FontWeight::SEMIBOLD)
-        .text_base()
+        .text_size(px(15.0))
+        .child(text.into())
+}
+
+pub fn title_header(text: impl Into<SharedString>) -> Div {
+    div()
+        .font_weight(FontWeight::BOLD)
+        .text_size(px(18.0))
+        .whitespace_nowrap()
+        .child(text.into())
+}
+
+pub fn field_label(text: impl Into<SharedString>, theme: &Theme) -> Div {
+    div()
+        .text_size(px(LABEL_TEXT))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(color(theme.text_secondary))
+        .whitespace_nowrap()
         .child(text.into())
 }
 
 pub fn chip(text: impl Into<SharedString>, theme: &Theme) -> Div {
     div()
         .flex_none()
-        .px(px(6.0))
-        .py(px(1.0))
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(color(theme.border_secondary))
+        .px(px(8.0))
+        .py(px(2.0))
+        .rounded_full()
+        .bg(color(theme.bg_input))
         .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(color(theme.text_secondary))
         .child(text.into())
 }
 
 pub fn muted(text: impl Into<SharedString>, theme: &Theme) -> Div {
     div()
-        .text_sm()
-        .text_color(color(theme.text_secondary))
+        .text_size(px(LABEL_TEXT))
+        .text_color(color(theme.text_muted))
         .child(text.into())
 }
 
@@ -156,14 +208,14 @@ pub fn progress_bar(
         .debug_selector(|| "progress-track".into())
         .h(px(6.0))
         .w_full()
-        .rounded(px(3.0))
+        .rounded_full()
         .bg(color(theme.progress_track))
         .child(
             div()
                 .debug_selector(|| "progress-fill".into())
                 .h_full()
                 .w(relative(fraction))
-                .rounded(px(3.0))
+                .rounded_full()
                 .bg(color(theme.progress_fill)),
         )
 }
@@ -187,17 +239,27 @@ pub fn checkbox_row(
         .items_center()
         .gap(px(6.0))
         .cursor_pointer()
-        .child(
-            div()
-                .size(px(14.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(3.0))
-                .border_1()
-                .border_color(color(theme.border_secondary))
-                .text_xs()
-                .child(if checked { "✓" } else { "" }),
-        )
-        .child(div().text_sm().child(label))
+        .child(check_box(checked, theme))
+        .child(div().text_size(px(BODY_TEXT)).child(label))
+}
+
+pub fn check_box(checked: bool, theme: &Theme) -> Div {
+    let (fill, border) = if checked {
+        (theme.button_fill, theme.button_fill)
+    } else {
+        (theme.bg_input, theme.border_secondary)
+    };
+    div()
+        .size(px(15.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(color(border))
+        .bg(color(fill))
+        .text_xs()
+        .text_color(color(theme.text_inverse))
+        .child(if checked { "✓" } else { "" })
 }

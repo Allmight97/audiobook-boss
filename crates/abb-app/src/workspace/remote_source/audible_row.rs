@@ -5,8 +5,13 @@ use gpui_base::{Checkbox, CheckboxState};
 use super::RemoteSourceModal;
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::cover_thumb;
-use crate::ui::{action_button, button, muted, Tone};
+use crate::ui::{action_button, button, check_box, compact, Tone};
 
+pub const TITLE_ROW_PITCH: f32 = 70.0;
+pub const TITLE_LIST_MAX_HEIGHT: f32 = 420.0;
+const TITLE_ROW_GAP: f32 = 6.0;
+
+#[derive(Debug, Clone, Copy)]
 pub struct TitleRowState {
     pub index: usize,
     pub selected: bool,
@@ -22,9 +27,17 @@ pub fn render_title_row(
     cx: &mut Context<RemoteSourceModal>,
 ) -> AnyElement {
     let acquirable = title.availability.acquirable;
-    let cover = cover_thumb(&view.covers, title.cover.as_deref(), 44.0, theme, cx);
+    let cover = cover_thumb(&view.covers, title.cover.as_deref(), 48.0, theme, cx);
     let title_id = title.title_id.clone();
-    let mut main = div()
+    let availability = (!acquirable).then(|| {
+        let mut note = title.availability.label.clone();
+        if let Some(detail) = &title.availability.detail {
+            note.push_str(" · ");
+            note.push_str(detail);
+        }
+        one_line(note, theme.text_muted).text_xs()
+    });
+    let main = div()
         .id(("remote-title-toggle", state.index))
         .flex_1()
         .min_w(px(0.0))
@@ -32,28 +45,12 @@ pub fn render_title_row(
         .flex_col()
         .gap(px(2.0))
         .child(
-            div()
+            one_line(title.title.clone(), theme.text_primary)
                 .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(SharedString::from(title.title.clone())),
+                .font_weight(FontWeight::SEMIBOLD),
         )
-        .child(muted(title.authors.join(", "), theme));
-    if !acquirable {
-        main = main.child(
-            div()
-                .text_xs()
-                .text_color(color(theme.text_muted))
-                .child(SharedString::from(title.availability.label.clone())),
-        );
-        if let Some(detail) = &title.availability.detail {
-            main = main.child(
-                div()
-                    .text_xs()
-                    .text_color(color(theme.text_muted))
-                    .child(SharedString::from(detail.clone())),
-            );
-        }
-    }
+        .child(one_line(title.authors.join(", "), theme.text_secondary).text_xs())
+        .children(availability);
     let main = action_button(
         main.cursor_pointer(),
         acquirable,
@@ -83,24 +80,41 @@ pub fn render_title_row(
         theme.border_primary
     };
     let bg = if state.selected {
-        theme.bg_hover
+        theme.bg_selected
     } else {
-        theme.bg_panel
+        theme.bg_input
     };
     div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(10.0))
-        .p(px(8.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(color(border))
-        .bg(color(bg))
-        .child(cover)
-        .child(main)
-        .children(pdf_actions)
+        .h(px(TITLE_ROW_PITCH))
+        .pb(px(TITLE_ROW_GAP))
+        .child(
+            div()
+                .debug_selector(|| "remote-title-row".into())
+                .h_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(12.0))
+                .px(px(10.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(color(border))
+                .bg(color(bg))
+                .child(cover)
+                .child(main)
+                .children(pdf_actions),
+        )
         .into_any_element()
+}
+
+fn one_line(text: String, tone: u32) -> gpui::Div {
+    div()
+        .w_full()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .text_color(color(tone))
+        .child(SharedString::from(text))
 }
 
 fn pdf_controls(
@@ -133,18 +147,7 @@ fn pdf_controls(
         .gap(px(4.0))
         .when(acquirable, |el| el.cursor_pointer())
         .when(!acquirable, |el| el.opacity(0.5))
-        .child(
-            div()
-                .size(px(14.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(3.0))
-                .border_1()
-                .border_color(color(theme.border_secondary))
-                .text_xs()
-                .child(if include_pdf { "✓" } else { "" }),
-        )
+        .child(check_box(include_pdf, theme))
         .child(div().text_xs().child("PDF"));
     div()
         .flex_none()
@@ -154,12 +157,12 @@ fn pdf_controls(
         .gap(px(6.0))
         .child(pdf_checkbox)
         .child(action_button(
-            button(
+            compact(button(
                 ("remote-save-pdf", index),
                 "Save PDF",
                 Tone::Secondary,
                 theme,
-            ),
+            )),
             acquirable && !busy,
             cx.listener(move |view, _, _, cx| {
                 view.dispatch_remote(

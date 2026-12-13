@@ -9,7 +9,7 @@ use gpui::{
 use crate::link::SessionLink;
 use crate::theme::{color, Theme};
 
-pub const MAX_COVERS: usize = 128;
+pub const MAX_COVERS: usize = 512;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CoverEntry {
@@ -60,6 +60,13 @@ impl CoverCache {
         self.entries.get(address)
     }
 
+    pub fn loading_count(&self) -> usize {
+        self.entries
+            .values()
+            .filter(|entry| matches!(entry, CoverEntry::Loading))
+            .count()
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -69,8 +76,9 @@ impl CoverCache {
     }
 
     pub fn request(&mut self, address: &str, cx: &mut Context<Self>) -> CoverEntry {
-        if let Some(entry) = self.entries.get(address) {
-            return entry.clone();
+        if let Some(entry) = self.entries.get(address).cloned() {
+            self.touch(address);
+            return entry;
         }
         self.insert(address.to_string(), CoverEntry::Loading);
         let fetch = self.link.cover_by_address(address.to_string());
@@ -91,6 +99,7 @@ impl CoverCache {
             let settled = cache.update(cx, |cache, cx| {
                 if let Some(slot) = cache.entries.get_mut(&address) {
                     *slot = entry;
+                    cache.evict_settled();
                     cx.notify();
                 }
             });
@@ -102,14 +111,36 @@ impl CoverCache {
         CoverEntry::Loading
     }
 
-    fn insert(&mut self, address: String, entry: CoverEntry) {
-        while self.order.len() >= MAX_COVERS {
-            if let Some(oldest) = self.order.pop_front() {
-                self.entries.remove(&oldest);
+    fn touch(&mut self, address: &str) {
+        if let Some(position) = self.order.iter().position(|key| key == address) {
+            if let Some(key) = self.order.remove(position) {
+                self.order.push_back(key);
             }
         }
+    }
+
+    fn insert(&mut self, address: String, entry: CoverEntry) {
         self.order.push_back(address.clone());
         self.entries.insert(address, entry);
+        self.evict_settled();
+    }
+
+    fn evict_settled(&mut self) {
+        let mut index = 0;
+        while self.order.len() > MAX_COVERS && index < self.order.len() {
+            let settled = self
+                .order
+                .get(index)
+                .and_then(|key| self.entries.get(key))
+                .is_some_and(|entry| !matches!(entry, CoverEntry::Loading));
+            if !settled {
+                index += 1;
+                continue;
+            }
+            if let Some(key) = self.order.remove(index) {
+                self.entries.remove(&key);
+            }
+        }
     }
 }
 
@@ -120,13 +151,24 @@ pub fn cover_thumb(
     theme: &Theme,
     cx: &mut App,
 ) -> AnyElement {
+    cover_image(cache, address, size, "Art", theme, cx)
+}
+
+pub fn cover_image(
+    cache: &Entity<CoverCache>,
+    address: Option<&str>,
+    size: f32,
+    placeholder: &'static str,
+    theme: &Theme,
+    cx: &mut App,
+) -> AnyElement {
     let entry = address.map(|address| cache.update(cx, |cache, cx| cache.request(address, cx)));
     if let Some(CoverEntry::Ready(image)) = entry {
         return img(image)
             .debug_selector(|| "cover-image".into())
             .size(px(size))
             .flex_none()
-            .rounded(px(4.0))
+            .rounded(px(6.0))
             .object_fit(ObjectFit::Cover)
             .into_any_element();
     }
@@ -137,11 +179,16 @@ pub fn cover_thumb(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
-        .bg(color(theme.bg_hover))
+        .p(px(6.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_dashed()
+        .border_color(color(theme.border_secondary))
+        .bg(color(theme.bg_drag_area))
         .text_xs()
+        .text_center()
         .text_color(color(theme.text_muted))
-        .child(SharedString::from("Art"))
+        .child(SharedString::from(placeholder))
         .into_any_element()
 }
 

@@ -3,7 +3,7 @@ use abb_engine::output_artifact::NamingPreset;
 use abb_engine::session::{AudioEdit, MetadataField, SessionIntent};
 use gpui::{Entity, Focusable, TestAppContext, VisualTestContext};
 
-use super::tags::{left_tag_rows, right_tag_rows};
+use super::tags::{left_tag_rows, right_tag_rows, summary_tag_rows};
 use super::OutputAndTagsPanel;
 use crate::test_support::{rig, Rig};
 
@@ -120,6 +120,15 @@ async fn encoder_edits_and_all_twelve_tag_preview_rows_reflect_engine_state(
     assert_eq!(left.len() + right.len(), 12);
     assert_eq!(left[0].1, "Dune");
     assert_eq!(left[2].1, "Frank Herbert");
+    let summary = summary_tag_rows(&tags);
+    assert_eq!(summary[0], ("Title", "Dune"));
+    assert_eq!(summary[1], ("Author", "Frank Herbert"));
+    assert!(cx.debug_bounds("encoder-toggle").is_some());
+    assert!(cx.debug_bounds("dropdown-enc-format").is_none());
+    let encoder_toggle = cx.debug_bounds("encoder-toggle").expect("encoder toggle");
+    cx.simulate_click(encoder_toggle.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("dropdown-enc-format").is_some());
     assert_eq!(
         cx.read(|cx| rig.link.parts.audio.read(cx).value.defaults.choice.channels),
         ChannelConfig::Mono

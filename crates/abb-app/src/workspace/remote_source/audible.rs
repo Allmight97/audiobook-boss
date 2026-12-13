@@ -1,12 +1,14 @@
 use std::collections::HashSet;
+use std::ops::Range;
+use std::rc::Rc;
 
 use abb_engine::remote_source::{
     RemoteAcquisitionSnapshot, RemoteLibrarySnapshot, RemoteTitle, RemoteUiIntent, RemoteUiSnapshot,
 };
-use gpui::{div, prelude::*, px, AnyElement, Context};
+use gpui::{div, prelude::*, px, uniform_list, AnyElement, Context};
 
 use super::audible_progress::render_progress_card;
-use super::audible_row::{render_title_row, TitleRowState};
+use super::audible_row::{render_title_row, TitleRowState, TITLE_LIST_MAX_HEIGHT, TITLE_ROW_PITCH};
 use super::model::{selected_title_summary, visible_titles, LaneControls, TitleFilter};
 use super::RemoteSourceModal;
 use crate::theme::Theme;
@@ -170,11 +172,6 @@ pub fn body(
             hide_unavailable: view.hide_unavailable_titles,
         },
     );
-    let selected: HashSet<&str> = remote
-        .selected_title_ids
-        .iter()
-        .map(String::as_str)
-        .collect();
     let mut container = div().flex().flex_col().gap(px(8.0));
     if controls.library {
         container = container.child(selection_summary(remote, &visible, theme, cx));
@@ -183,7 +180,24 @@ pub fn body(
         container = container.child(render_progress_card(job, library, theme, cx));
     }
     if controls.library {
-        let rows: Vec<AnyElement> = visible
+        container = container.child(title_list(&visible, remote, theme, cx));
+    }
+    container.into_any_element()
+}
+
+fn title_list(
+    visible: &[&RemoteTitle],
+    remote: &RemoteUiSnapshot,
+    theme: &Theme,
+    cx: &mut Context<RemoteSourceModal>,
+) -> AnyElement {
+    let selected: HashSet<&str> = remote
+        .selected_title_ids
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let rows: Rc<Vec<(RemoteTitle, TitleRowState)>> = Rc::new(
+        visible
             .iter()
             .enumerate()
             .map(|(index, title)| {
@@ -197,22 +211,26 @@ pub fn body(
                         .unwrap_or(false),
                     busy: remote.busy,
                 };
-                render_title_row(view, title, state, theme, cx)
+                ((*title).clone(), state)
             })
-            .collect();
-        container = container.child(
-            div()
-                .id("remote-title-list")
-                .debug_selector(|| "remote-title-list".into())
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .max_h(px(360.0))
-                .overflow_y_scroll()
-                .children(rows),
-        );
-    }
-    container.into_any_element()
+            .collect(),
+    );
+    let count = rows.len();
+    let theme = *theme;
+    let height = (count as f32 * TITLE_ROW_PITCH).clamp(TITLE_ROW_PITCH, TITLE_LIST_MAX_HEIGHT);
+    uniform_list(
+        "remote-title-list",
+        count,
+        cx.processor(move |view, range: Range<usize>, _, cx| {
+            range
+                .filter_map(|index| rows.get(index))
+                .map(|(title, state)| render_title_row(view, title, *state, &theme, cx))
+                .collect::<Vec<_>>()
+        }),
+    )
+    .debug_selector(|| "remote-title-list".into())
+    .h(px(height))
+    .into_any_element()
 }
 
 fn selection_summary(

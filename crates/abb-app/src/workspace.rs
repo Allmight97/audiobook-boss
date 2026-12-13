@@ -37,7 +37,6 @@ use crate::theme::{color, Theme};
 use crate::ui::cover_cache::CoverCache;
 
 pub use inspector::{inspector_view, InspectorContext, InspectorView};
-pub use status::{work_rows, WorkRow};
 pub use text::{
     audio_properties, format_bitrate, format_duration, format_file_size, notice_text,
     recovery_text, submission_text, title_details,
@@ -383,13 +382,18 @@ impl Render for WorkspaceView {
             .relative()
             .size_full()
             .flex()
-            .flex_row()
-            .gap(px(12.0))
-            .p(px(12.0))
             .bg(color(theme.bg_main))
             .text_color(color(theme.text_primary))
-            .child(left_column::render(self, &scene, theme, cx))
-            .child(self.right_column(&scene, theme, cx))
+            .child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_row()
+                    .gap(px(12.0))
+                    .p(px(12.0))
+                    .child(left_column::render(self, &scene, theme, cx))
+                    .child(self.right_column(&scene, theme, cx)),
+            )
             .children(dialog)
             .child(self.lookup_modal.clone())
             .child(self.settings_modal.clone())

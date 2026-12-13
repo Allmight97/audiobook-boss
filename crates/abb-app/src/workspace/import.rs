@@ -9,7 +9,7 @@ use gpui::{
 use super::text::notice_text;
 use super::{Scene, WorkspaceView, IMPORT_FILES_PROMPT, IMPORT_FOLDER_PROMPT};
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, Tone};
+use crate::ui::{action_button, button, Tone, BODY_TEXT};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickKind {
@@ -73,7 +73,7 @@ pub fn remote_source_acquire(
 ) -> AnyElement {
     let unlocked = !scene.titles.order_locked;
     action_button(
-        button("open-remote-source", "Acquire", Tone::Secondary, theme)
+        button("open-remote-source", "Import", Tone::Primary, theme)
             .debug_selector(|| "open-remote-source".into()),
         unlocked,
         cx.listener(|view, _, window, cx| view.open_remote_source(None, window, cx)),
@@ -87,7 +87,15 @@ pub fn actions(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> imp
         .flex()
         .flex_row()
         .flex_wrap()
+        .items_center()
         .gap(px(8.0))
+        .child(action_button(
+            button("open-settings", "Settings", Tone::Secondary, theme)
+                .debug_selector(|| "open-settings".into()),
+            true,
+            cx.listener(|view, _, window, cx| view.set_settings_open(true, window, cx)),
+        ))
+        .child(div().flex_1())
         .child(action_button(
             button("add-folder", "Add Folder", Tone::Secondary, theme)
                 .debug_selector(|| "add-folder".into()),
@@ -95,18 +103,12 @@ pub fn actions(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> imp
             cx.listener(|view, _, _, cx| view.pick_imports(PickKind::Folder, cx)),
         ))
         .child(action_button(
-            button("add-files", "Add Files", Tone::Primary, theme)
+            button("add-files", "Add Files", Tone::Secondary, theme)
                 .debug_selector(|| "add-files".into()),
             unlocked,
             cx.listener(|view, _, _, cx| view.pick_imports(PickKind::Files, cx)),
         ))
         .child(remote_source_acquire(scene, theme, cx))
-        .child(action_button(
-            button("open-settings", "Settings", Tone::Secondary, theme)
-                .debug_selector(|| "open-settings".into()),
-            true,
-            cx.listener(|view, _, window, cx| view.set_settings_open(true, window, cx)),
-        ))
 }
 
 pub fn notice(scene: &Scene, theme: &Theme) -> Option<AnyElement> {
@@ -144,14 +146,22 @@ pub fn drop_zone(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> i
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(2.0))
+        .justify_center()
+        .gap(px(4.0))
         .p(px(if empty { 24.0 } else { 8.0 }))
-        .rounded(px(6.0))
-        .border_1()
+        .rounded(px(8.0))
+        .border_2()
         .border_dashed()
-        .border_color(color(theme.border_secondary))
-        .text_sm()
+        .border_color(color(if empty {
+            theme.accent
+        } else {
+            theme.border_secondary
+        }))
+        .bg(color(theme.bg_drag_area))
+        .text_size(px(BODY_TEXT))
+        .text_center()
         .text_color(color(theme.text_secondary))
+        .hover(|style| style.border_color(color(theme.accent)))
         .child("Drop files or folders here, click to choose files, or use Add Folder")
         .child(
             div()
@@ -159,6 +169,11 @@ pub fn drop_zone(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> i
                 .text_color(color(theme.text_muted))
                 .child(SharedString::from(supported_audio_import_support_text())),
         );
+    let zone = if empty {
+        zone.flex_1().min_h(px(120.0))
+    } else {
+        zone.flex_none()
+    };
     action_button(
         zone,
         !scene.titles.order_locked,

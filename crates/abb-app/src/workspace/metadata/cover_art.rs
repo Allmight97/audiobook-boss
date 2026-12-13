@@ -4,8 +4,8 @@ use abb_engine::session::{CoverNotice, MetadataSnapshot, SessionIntent};
 use gpui::{div, prelude::*, px, App, ExternalPaths, IntoElement, PathPromptOptions, Window};
 
 use crate::theme::Theme;
-use crate::ui::cover_cache::cover_thumb;
-use crate::ui::{action_button, button, muted, section_header, Tone};
+use crate::ui::cover_cache::cover_image;
+use crate::ui::{action_button, button, compact, field_label, muted, Tone};
 
 use super::MetadataPanel;
 
@@ -18,70 +18,66 @@ pub(super) fn render(
 ) -> impl IntoElement {
     let has_cover = metadata.cover.image.is_some();
     let loading = metadata.cover.loading;
+    let area = div()
+        .id("cover-art-area")
+        .debug_selector(|| "cover-art-area".into())
+        .relative()
+        .size(px(COVER_SIZE))
+        .rounded(px(8.0))
+        .cursor_pointer()
+        .hover(|style| style.opacity(0.9))
+        .on_drop(cx.listener(|panel, paths: &ExternalPaths, _, cx| {
+            panel.dispatch(
+                SessionIntent::LoadCoverFromDrop {
+                    paths: paths
+                        .paths()
+                        .iter()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .collect(),
+                },
+                cx,
+            );
+        }))
+        .child(cover_image(
+            &panel.covers,
+            metadata.cover.image.as_deref(),
+            COVER_SIZE,
+            if loading {
+                "Loading…"
+            } else {
+                "Click or Drag Image"
+            },
+            theme,
+            cx,
+        ));
+    let area = action_button(
+        area,
+        !loading,
+        cx.listener(|panel, _, _, cx| panel.pick_cover(cx)),
+    );
     div()
+        .w_full()
         .flex()
         .flex_col()
+        .items_center()
         .gap(px(6.0))
-        .child(section_header("Cover Art"))
+        .child(field_label("Cover Art", theme))
+        .child(area)
         .child(
             div()
-                .on_drop(cx.listener(|panel, paths: &ExternalPaths, _, cx| {
-                    panel.dispatch(
-                        SessionIntent::LoadCoverFromDrop {
-                            paths: paths
-                                .paths()
-                                .iter()
-                                .map(|path| path.to_string_lossy().into_owned())
-                                .collect(),
-                        },
-                        cx,
-                    );
-                }))
-                .child(cover_thumb(
-                    &panel.covers,
-                    metadata.cover.image.as_deref(),
-                    160.0,
-                    theme,
-                    cx,
-                )),
-        )
-        .children(
-            metadata
-                .cover
-                .image
-                .is_none()
-                .then(|| muted("No cover", theme)),
-        )
-        .child(
-            div()
+                .w_full()
                 .flex()
                 .flex_row()
+                .items_center()
                 .gap(px(6.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(panel.cover_url.render(theme)),
+                )
                 .child(action_button(
-                    button("cover-load", "Load Image", Tone::Secondary, theme),
-                    !loading,
-                    cx.listener(|panel, _, _, cx| panel.pick_cover(cx)),
-                ))
-                .child(action_button(
-                    button("cover-paste", "Paste", Tone::Secondary, theme),
-                    !loading,
-                    cx.listener(|panel, _, _, cx| panel.paste_cover(cx)),
-                ))
-                .child(action_button(
-                    button("cover-clear", "Clear", Tone::Danger, theme)
-                        .debug_selector(|| "cover-clear".into()),
-                    has_cover,
-                    cx.listener(|panel, _, _, cx| panel.dispatch(SessionIntent::ClearCover, cx)),
-                )),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .gap(px(6.0))
-                .child(panel.cover_url.render(theme))
-                .child(action_button(
-                    button("cover-load-url", "Load URL", Tone::Secondary, theme),
+                    compact(button("cover-load-url", "Load", Tone::Secondary, theme)),
                     !loading,
                     cx.listener(|panel, _, _, cx| {
                         let url = panel.cover_url.value(cx).to_string();
@@ -89,14 +85,35 @@ pub(super) fn render(
                     }),
                 )),
         )
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .justify_center()
+                .gap(px(6.0))
+                .child(action_button(
+                    compact(button("cover-paste", "Paste", Tone::Ghost, theme)),
+                    !loading,
+                    cx.listener(|panel, _, _, cx| panel.paste_cover(cx)),
+                ))
+                .child(action_button(
+                    compact(button("cover-clear", "Clear", Tone::Ghost, theme))
+                        .debug_selector(|| "cover-clear".into()),
+                    has_cover,
+                    cx.listener(|panel, _, _, cx| panel.dispatch(SessionIntent::ClearCover, cx)),
+                )),
+        )
         .children(
             metadata
                 .cover
                 .notice
                 .as_ref()
-                .map(|notice| muted(cover_notice(notice), theme)),
+                .map(|notice| muted(cover_notice(notice), theme).text_center()),
         )
 }
+
+const COVER_SIZE: f32 = 180.0;
 
 impl MetadataPanel {
     pub(super) fn dispatch(&self, intent: SessionIntent, cx: &mut App) {

@@ -3,7 +3,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 
 use super::panel::OutputAndTagsPanel;
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, muted, section_header, Tone};
+use crate::ui::{action_button, button, compact, muted, section_header, Tone, LABEL_TEXT};
 
 pub(super) fn left_tag_rows(tags: &TagPreview) -> [(&'static str, &str); 5] {
     [
@@ -27,31 +27,56 @@ pub(super) fn right_tag_rows(tags: &TagPreview) -> [(&'static str, &str); 7] {
     ]
 }
 
-fn tag_column(rows: &[(&'static str, &str)], theme: &Theme) -> AnyElement {
+pub(super) fn summary_tag_rows(tags: &TagPreview) -> [(&'static str, &str); 7] {
+    [
+        ("Title", tags.title.as_str()),
+        ("Author", tags.artist.as_str()),
+        ("Narrator", tags.composer.as_str()),
+        ("Series", tags.series.as_str()),
+        ("Book #", tags.series_part.as_str()),
+        ("Genre", tags.genre.as_str()),
+        ("Year", tags.year.as_str()),
+    ]
+}
+
+fn tag_table(rows: Vec<(&'static str, &str)>, label_width: f32, theme: &Theme) -> AnyElement {
     div()
-        .flex_1()
-        .min_w(px(0.0))
+        .debug_selector(|| "tag-table".into())
         .flex()
         .flex_col()
-        .gap(px(4.0))
-        .children(rows.iter().map(|(label, value)| {
+        .py(px(4.0))
+        .rounded(px(6.0))
+        .bg(color(theme.bg_input))
+        .children(rows.into_iter().map(|(label, value)| {
             div()
                 .flex()
                 .flex_row()
+                .items_center()
                 .gap(px(8.0))
-                .child(div().w(px(164.0)).child(muted(*label, theme)))
+                .px(px(10.0))
+                .py(px(2.0))
+                .child(
+                    div()
+                        .w(px(label_width))
+                        .flex_none()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(muted(label, theme)),
+                )
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.0))
                         .overflow_hidden()
+                        .whitespace_nowrap()
                         .text_ellipsis()
-                        .text_sm()
+                        .text_size(px(LABEL_TEXT))
                         .text_color(color(theme.text_primary))
                         .child(SharedString::from(if value.is_empty() {
                             "—".to_string()
                         } else {
-                            (*value).to_string()
+                            value.to_string()
                         })),
                 )
         }))
@@ -59,6 +84,7 @@ fn tag_column(rows: &[(&'static str, &str)], theme: &Theme) -> AnyElement {
 }
 
 pub(super) fn render(
+    view: &OutputAndTagsPanel,
     tags: &TagPreview,
     output: &OutputSnapshot,
     has_titles: bool,
@@ -77,12 +103,12 @@ pub(super) fn render(
     let cancel_preview = preview_active.then(|| {
         let run_id = preview_id.clone();
         action_button(
-            button(
+            compact(button(
                 "cancel-preview-inline",
                 "Cancel Preview",
                 Tone::Danger,
                 theme,
-            )
+            ))
             .debug_selector(|| "cancel-preview-inline".into()),
             true,
             cx.listener(move |view, _, _, cx| {
@@ -98,8 +124,14 @@ pub(super) fn render(
             }),
         )
     });
-    let left = left_tag_rows(tags);
-    let right = right_tag_rows(tags);
+    let show_all = view.show_all_tags;
+    let (rows, label_width): (Vec<(&'static str, &str)>, f32) = if show_all {
+        let mut rows = left_tag_rows(tags).to_vec();
+        rows.extend(right_tag_rows(tags));
+        (rows, 168.0)
+    } else {
+        (summary_tag_rows(tags).to_vec(), 96.0)
+    };
     div()
         .debug_selector(|| "tags-preview".into())
         .flex()
@@ -109,6 +141,7 @@ pub(super) fn render(
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap(px(8.0))
@@ -119,22 +152,40 @@ pub(super) fn render(
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
+                        .children(cancel_preview)
                         .child(action_button(
-                            button("preview-audio", "Preview Audio", Tone::Primary, theme)
-                                .debug_selector(|| "preview-audio".into()),
+                            compact(button(
+                                "preview-audio",
+                                "Preview Audio",
+                                Tone::Primary,
+                                theme,
+                            ))
+                            .debug_selector(|| "preview-audio".into()),
                             can_preview,
                             cx.listener(|view, _, _, cx| view.dispatch(SessionIntent::Preview, cx)),
-                        ))
-                        .children(cancel_preview),
+                        )),
                 ),
         )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .gap(px(16.0))
-                .child(tag_column(&left, theme))
-                .child(tag_column(&right, theme)),
-        )
+        .child(tag_table(rows, label_width, theme))
+        .child(action_button(
+            button(
+                "show-all-tags",
+                if show_all {
+                    "Show Fewer Tags"
+                } else {
+                    "Show All Tags"
+                },
+                Tone::Secondary,
+                theme,
+            )
+            .debug_selector(|| "show-all-tags".into())
+            .w_full()
+            .rounded(px(7.0)),
+            true,
+            cx.listener(|view, _, _, cx| {
+                view.show_all_tags = !view.show_all_tags;
+                cx.notify();
+            }),
+        ))
         .into_any_element()
 }
