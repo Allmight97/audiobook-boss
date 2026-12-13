@@ -21,6 +21,8 @@ use abb_engine::{Engine, EngineConfig, EngineEvent, EventSink};
 mod audible;
 #[path = "abb_dev/audible_outcome.rs"]
 mod audible_outcome;
+#[path = "abb_dev/bench_metadata.rs"]
+mod bench_metadata;
 #[path = "abb_dev/during_export.rs"]
 mod during_export;
 #[path = "abb_dev/parity.rs"]
@@ -31,9 +33,10 @@ const USAGE: &str = "\
 Usage: abb-dev <file-or-folder>... [options]
        abb-dev audible <sign-in|library|acquire|save-pdf> --state-dir <dir> [options]
        abb-dev parity <record|check> <file>... --reference <json> [--bytes]
+       abb-dev bench-metadata [<file>...] [--runs <n>] [--target-dir <dir>]
 
-Imports audio into an engine session and prints the session. The audible
-and parity commands are listed after these options.
+Imports audio into an engine session and prints the session. The audible,
+parity, and bench-metadata commands are listed after these options.
 
 Options:
   --merge                 Join every imported file into one title.
@@ -723,6 +726,7 @@ enum AbbDevStatus {
     Usage(String),
     AudibleUsage(String),
     ParityUsage(String),
+    BenchUsage(String),
     NothingImported,
     SaveFailed(String),
     PendingReview(String),
@@ -744,7 +748,12 @@ impl From<&str> for AbbDevStatus {
 fn exit_code(status: AbbDevStatus) -> ExitCode {
     match status {
         AbbDevStatus::Help => {
-            print!("{USAGE}\n{}\n{}", audible::USAGE, parity::USAGE);
+            print!(
+                "{USAGE}\n{}\n{}\n{}",
+                audible::USAGE,
+                parity::USAGE,
+                bench_metadata::USAGE
+            );
             ExitCode::SUCCESS
         }
         AbbDevStatus::Success => ExitCode::SUCCESS,
@@ -758,6 +767,10 @@ fn exit_code(status: AbbDevStatus) -> ExitCode {
         }
         AbbDevStatus::ParityUsage(message) => {
             eprintln!("abb-dev: {message}\n\n{}", parity::USAGE);
+            ExitCode::from(2)
+        }
+        AbbDevStatus::BenchUsage(message) => {
+            eprintln!("abb-dev: {message}\n\n{}", bench_metadata::USAGE);
             ExitCode::from(2)
         }
         AbbDevStatus::NothingImported => {
@@ -820,6 +833,16 @@ fn parity_command(args: Vec<String>) -> AbbDevStatus {
     }
 }
 
+fn bench_command(args: Vec<String>) -> AbbDevStatus {
+    match bench_metadata::parse(args.into_iter()) {
+        Err(message) => AbbDevStatus::BenchUsage(message),
+        Ok(options) => match bench_metadata::run(&options) {
+            Ok(()) => AbbDevStatus::Success,
+            Err(message) => AbbDevStatus::Failed(message),
+        },
+    }
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"))
@@ -832,6 +855,8 @@ async fn main() -> ExitCode {
         audible_command(args[1..].to_vec()).await
     } else if args.first().is_some_and(|arg| arg == "parity") {
         parity_command(args[1..].to_vec())
+    } else if args.first().is_some_and(|arg| arg == "bench-metadata") {
+        bench_command(args[1..].to_vec())
     } else {
         import_command(args).await
     };

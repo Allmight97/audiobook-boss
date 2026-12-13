@@ -22,6 +22,7 @@ mod journal;
 mod matroska_cover;
 mod metadata_sinks;
 pub(crate) mod mp4;
+pub use mp4::boxes::{digest_media_data, MediaDataDigest, TopLevelBox};
 mod passthrough;
 mod plan_log;
 mod remux;

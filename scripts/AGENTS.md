@@ -8,8 +8,8 @@
   checkout makes the index and HEAD the same commit.
 - A change to CI or validation speed quotes before/after numbers from
   `bun run ci:timing` in its commit message.
-- `bun scripts/bench-metadata.ts` measures local/SMB metadata save timings and
-  verifies `mdat` SHA-256 digests on temporary copies.
+- `bash scripts/abb-dev.sh bench-metadata` measures local/SMB metadata save timings and
+  verifies every `mdat` SHA-256 digest on temporary copies.
 - `bun run app:build:test` builds a debug bundle under this checkout's dev
   identity. Write its `settings.toml` before launching, never while running:
   the engine reads settings once at start and its next save replaces the file.
