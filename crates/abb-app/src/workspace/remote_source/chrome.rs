@@ -1,12 +1,12 @@
 use abb_engine::remote_source::{ProviderId, RemoteUiIntent, RemoteUiSnapshot};
-use gpui::{deferred, div, prelude::*, px, AnyElement, Context, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 use gpui_base::FocusTrapElement;
 
 use super::{RemoteSourceModal, PROVIDER_MENU};
 use crate::theme::{alpha_color, color, Theme};
 use crate::ui::dialog::{DismissDialog, DIALOG_CONTEXT};
 use crate::ui::dropdown::Dropdown;
-use crate::ui::{action_button, button, muted, section_header, Tone};
+use crate::ui::{action_button, button, muted, overlay, section_header, Tone};
 
 pub struct ModalContent {
     pub connected: bool,
@@ -75,7 +75,7 @@ pub fn render_modal(
                 .child(content.lane_body),
         )
         .focus_trap(("remote-source-modal", 2usize), &view.focus);
-    deferred(
+    overlay(
         div()
             .id(("remote-source-modal", 3usize))
             .debug_selector(|| "remote-source-modal".into())
@@ -89,6 +89,8 @@ pub fn render_modal(
             .bg(alpha_color(theme.modal_backdrop))
             .occlude()
             .child(card),
+        None,
+        theme,
     )
     .with_priority(0)
     .into_any_element()

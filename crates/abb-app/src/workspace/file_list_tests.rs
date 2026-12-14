@@ -1,6 +1,6 @@
 use abb_engine::audio::AudioIntent;
 use abb_engine::session::SortDirection;
-use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use gpui::{px, Modifiers, TestAppContext, VisualTestContext};
 
 use crate::test_support::{click, click_with, open_workspace, primary, rig, shows, Rig};
 use crate::workspace::inspector::{inspector_view, InspectorContext};
@@ -251,5 +251,29 @@ fn large_local_lists_virtualize_cover_requests_below_cache_cap(cx: &mut TestAppC
     assert!(
         cached < 100,
         "expected virtualized local list to request only visible covers, got {cached} of {total}"
+    );
+}
+
+#[gpui::test]
+fn title_rows_keep_one_line_text_at_the_app_line_height(cx: &mut TestAppContext) {
+    let long = "An Extremely Long Audiobook Title That Needs Several Lines To Show In Full Inside The File List Column";
+    let (_rig, mut cx) = imported(&[long], cx);
+
+    let label = cx
+        .debug_bounds("title-label-0")
+        .expect("title label bounds");
+    let details = cx
+        .debug_bounds("title-details-0")
+        .expect("title details bounds");
+
+    assert!(
+        label.size.height <= px(20.5),
+        "a long title should truncate to one 16px line at 1.25 line height, got {:?}",
+        label.size.height
+    );
+    assert!(
+        details.size.height <= px(15.5),
+        "the 12px details line should be one line at 1.25 line height, got {:?}",
+        details.size.height
     );
 }

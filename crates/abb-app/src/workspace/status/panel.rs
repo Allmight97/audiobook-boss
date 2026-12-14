@@ -7,6 +7,7 @@ use gpui::{div, prelude::*, px, Context, Entity, IntoElement, Render, Subscripti
 use super::{status_section, work_section};
 use crate::link::SessionLink;
 use crate::theme::Theme;
+use crate::ui::base_text;
 use crate::ui::cover_cache::CoverCache;
 
 pub struct StatusAndWorkPanel {
@@ -104,7 +105,7 @@ impl Render for StatusAndWorkPanel {
         let cover = self.link.parts.metadata.read(cx).value.cover.image.clone();
         let work = self.link.work.read(cx).value.clone();
         let settings = self.link.settings.read(cx).value.clone();
-        div()
+        base_text(div(), theme)
             .flex()
             .flex_col()
             .gap(px(12.0))

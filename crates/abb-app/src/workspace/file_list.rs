@@ -152,6 +152,7 @@ fn info(
         .iter()
         .any(|source| !source.companions.is_empty());
     let single_ready = files == 1 && anchor.probed().is_some();
+    let index = facts.index;
     let (badge, estimate) = match audio_inline(view, scene, title, facts, theme, cx) {
         Some((badge, estimate)) => (Some(badge), estimate),
         None => (None, None),
@@ -171,9 +172,9 @@ fn info(
                 .gap(px(6.0))
                 .child(
                     div()
+                        .debug_selector(move || format!("title-label-{index}"))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .overflow_hidden()
-                        .text_ellipsis()
+                        .truncate()
                         .child(SharedString::from(anchor.label.clone())),
                 )
                 .children((files > 1).then(|| chip(format!("{files} files"), theme)))
@@ -181,7 +182,12 @@ fn info(
                 .children(badge),
         )
         .children(estimate.map(|text| muted(text, theme).text_xs()))
-        .child(muted(title_details(title), theme).text_xs())
+        .child(
+            muted(title_details(title), theme)
+                .debug_selector(move || format!("title-details-{index}"))
+                .text_xs()
+                .truncate(),
+        )
         .children(single_ready.then(|| muted(audio_properties(anchor), theme).text_xs()))
         .into_any_element()
 }

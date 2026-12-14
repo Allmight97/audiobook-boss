@@ -24,9 +24,7 @@ fn title_and_status(op: &OperationSnapshot, theme: &Theme) -> gpui::Div {
             div()
                 .flex_1()
                 .min_w(px(0.0))
-                .overflow_hidden()
-                .text_ellipsis()
-                .whitespace_nowrap()
+                .truncate()
                 .text_size(px(BODY_TEXT))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(SharedString::from(op.title.clone())),
@@ -129,12 +127,7 @@ fn operation_row(
                 .children(cancel),
         )
         .child(progress_row(index, op, theme))
-        .child(
-            muted(message, theme)
-                .overflow_hidden()
-                .text_ellipsis()
-                .whitespace_nowrap(),
-        )
+        .child(muted(message, theme).truncate())
         .children(expanded.then(|| {
             div()
                 .debug_selector(|| "work-details-panel".into())

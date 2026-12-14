@@ -1,11 +1,11 @@
 use gpui::{
-    actions, deferred, div, prelude::*, px, AnyElement, App, FocusHandle, IntoElement, KeyBinding,
+    actions, div, prelude::*, px, AnyElement, App, FocusHandle, IntoElement, KeyBinding,
     SharedString, Window,
 };
 use gpui_base::FocusTrapElement;
 
 use crate::theme::{alpha_color, color, Theme};
-use crate::ui::section_header;
+use crate::ui::{overlay, section_header};
 
 actions!(abb_dialog, [DismissDialog]);
 
@@ -88,7 +88,7 @@ pub fn dialog(
         )
         .children(footer)
         .focus_trap((id, 2usize), focus);
-    deferred(
+    overlay(
         div()
             .id((id, 3usize))
             .debug_selector(move || id.to_string())
@@ -102,6 +102,8 @@ pub fn dialog(
             .bg(alpha_color(theme.modal_backdrop))
             .occlude()
             .child(card),
+        None,
+        theme,
     )
     .with_priority(2)
 }

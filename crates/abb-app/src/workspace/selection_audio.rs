@@ -1,11 +1,9 @@
-use gpui::{
-    anchored, deferred, div, point, prelude::*, px, AnyElement, Context, Edges, SharedString,
-};
+use gpui::{anchored, div, point, prelude::*, px, AnyElement, Context, Edges, SharedString};
 
 use super::audio::{apply_defaults_link, editor_rows};
 use super::{Scene, WorkspaceView};
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, compact, muted, panel, Tone};
+use crate::ui::{action_button, button, compact, muted, overlay, panel, Tone};
 
 pub fn selection_trigger(
     view: &WorkspaceView,
@@ -53,68 +51,62 @@ fn selection_panel(
     let selection = scene.audio.selection.as_ref()?;
     let ids = scene.selected_ids();
     Some(
-        deferred(
-            anchored()
-                .offset(point(px(0.0), px(34.0)))
-                .snap_to_window_with_margin(Edges::all(px(12.0)))
+        overlay(
+            panel(theme)
+                .id("selection-audio-panel")
+                .debug_selector(|| "selection-audio-panel".into())
+                .occlude()
+                .w(px(380.0))
+                .border_color(color(theme.border_secondary))
+                .shadow_md()
+                .on_mouse_down_out(cx.listener(|view, _, _, cx| {
+                    if view.open_menu.is_none() {
+                        view.close_selection_audio(cx);
+                    }
+                }))
                 .child(
-                    panel(theme)
-                        .id("selection-audio-panel")
-                        .debug_selector(|| "selection-audio-panel".into())
-                        .occlude()
-                        .w(px(380.0))
-                        .border_color(color(theme.border_secondary))
-                        .shadow_md()
-                        .on_mouse_down_out(cx.listener(|view, _, _, cx| {
-                            if view.open_menu.is_none() {
-                                view.close_selection_audio(cx);
-                            }
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(8.0))
-                                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(
-                                    SharedString::from(format!(
-                                        "Audio for {count} selected titles"
-                                    )),
-                                ))
-                                .child(action_button(
-                                    compact(button(
-                                        "selection-audio-close",
-                                        "×",
-                                        Tone::Ghost,
-                                        theme,
-                                    ))
-                                    .debug_selector(|| "selection-audio-close".into()),
-                                    true,
-                                    cx.listener(|view, _, _, cx| view.close_selection_audio(cx)),
-                                )),
-                        )
-                        .child(muted(
-                            "Changes apply to these titles. Other settings stay as they are.",
-                            theme,
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(
+                            SharedString::from(format!("Audio for {count} selected titles")),
                         ))
-                        .child(apply_defaults_link(
-                            "selection-apply-defaults",
-                            "selection-apply-defaults",
-                            ids,
-                            theme,
-                            cx,
-                        ))
-                        .children(editor_rows(
-                            view,
-                            "selection-audio",
-                            scene.selected_ids(),
-                            &selection.choice,
-                            &selection.facts,
-                            theme,
-                            cx,
+                        .child(action_button(
+                            compact(button("selection-audio-close", "×", Tone::Ghost, theme))
+                                .debug_selector(|| "selection-audio-close".into()),
+                            true,
+                            cx.listener(|view, _, _, cx| view.close_selection_audio(cx)),
                         )),
-                ),
+                )
+                .child(muted(
+                    "Changes apply to these titles. Other settings stay as they are.",
+                    theme,
+                ))
+                .child(apply_defaults_link(
+                    "selection-apply-defaults",
+                    "selection-apply-defaults",
+                    ids,
+                    theme,
+                    cx,
+                ))
+                .children(editor_rows(
+                    view,
+                    "selection-audio",
+                    scene.selected_ids(),
+                    &selection.choice,
+                    &selection.facts,
+                    theme,
+                    cx,
+                )),
+            Some(
+                anchored()
+                    .offset(point(px(0.0), px(34.0)))
+                    .snap_to_window_with_margin(Edges::all(px(12.0))),
+            ),
+            theme,
         )
         .with_priority(1)
         .into_any_element(),

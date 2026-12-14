@@ -78,7 +78,6 @@ fn empty_results(theme: &Theme, cx: &Context<MetadataLookupModal>) -> AnyElement
 fn meta_line(text: String, theme: &Theme) -> AnyElement {
     div()
         .text_size(px(LABEL_TEXT))
-        .line_height(px(15.0))
         .text_color(color(theme.text_secondary))
         .child(SharedString::from(text))
         .into_any_element()
@@ -98,7 +97,6 @@ fn source_badge(result: &OnlineMetadataResult, theme: &Theme) -> AnyElement {
         .border_1()
         .border_color(color(theme.border_secondary))
         .text_size(px(11.0))
-        .line_height(px(14.0))
         .text_color(color(text_color))
         .child(source_label(result))
         .into_any_element()
@@ -133,7 +131,6 @@ fn result_card(
             div()
                 .pb(px(2.0))
                 .text_size(px(13.5))
-                .line_height(px(17.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(SharedString::from(result.title.clone())),
         )

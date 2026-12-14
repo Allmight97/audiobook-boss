@@ -185,8 +185,7 @@ fn context_line(view: &InspectorView, theme: &Theme) -> gpui::Div {
                 div()
                     .flex_1()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .overflow_hidden()
-                    .text_ellipsis()
+                    .truncate()
                     .child(SharedString::from(name.clone())),
             )
             .child(
@@ -217,8 +216,7 @@ pub fn render(view: &InspectorView, theme: &Theme) -> impl IntoElement {
             .child(
                 div()
                     .flex_1()
-                    .overflow_hidden()
-                    .text_ellipsis()
+                    .truncate()
                     .child(SharedString::from(value.to_string())),
             )
     });

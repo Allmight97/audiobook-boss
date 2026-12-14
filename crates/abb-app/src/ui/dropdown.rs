@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
 use gpui::{
-    anchored, deferred, div, prelude::*, px, App, Context, IntoElement, RenderOnce, SharedString,
-    Window,
+    anchored, div, prelude::*, px, App, Context, IntoElement, RenderOnce, SharedString, Window,
 };
 use gpui_base::Select;
 
 use crate::theme::{color, Theme};
+use crate::ui::overlay;
 
 type Toggle = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type Choose = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -157,25 +157,25 @@ impl Dropdown {
                 row
             }
         });
-        deferred(
-            anchored().child(
-                div()
-                    .id(SharedString::from(format!("{}-menu", self.id)))
-                    .occlude()
-                    .mt(px(4.0))
-                    .min_w(px(140.0))
-                    .max_h(px(280.0))
-                    .overflow_y_scroll()
-                    .py(px(4.0))
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(color(theme.border_secondary))
-                    .bg(color(theme.bg_panel))
-                    .text_color(color(theme.text_primary))
-                    .shadow_md()
-                    .on_mouse_down_out(move |_, window, cx| close(false, window, cx))
-                    .children(rows),
-            ),
+        overlay(
+            div()
+                .id(SharedString::from(format!("{}-menu", self.id)))
+                .occlude()
+                .mt(px(4.0))
+                .min_w(px(140.0))
+                .max_h(px(280.0))
+                .overflow_y_scroll()
+                .py(px(4.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(color(theme.border_secondary))
+                .bg(color(theme.bg_panel))
+                .text_color(color(theme.text_primary))
+                .shadow_md()
+                .on_mouse_down_out(move |_, window, cx| close(false, window, cx))
+                .children(rows),
+            Some(anchored()),
+            theme,
         )
         .with_priority(3)
     }

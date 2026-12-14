@@ -135,8 +135,7 @@ fn child_row(
             div()
                 .flex_1()
                 .min_w(px(0.0))
-                .overflow_hidden()
-                .text_ellipsis()
+                .truncate()
                 .text_sm()
                 .child(SharedString::from(child.label.clone())),
         )
@@ -291,9 +290,7 @@ fn step_line(step_text: String, concurrency: String, theme: &Theme) -> gpui::Div
                 .flex_1()
                 .min_w(px(0.0))
                 .text_size(px(BODY_TEXT))
-                .overflow_hidden()
-                .text_ellipsis()
-                .whitespace_nowrap()
+                .truncate()
                 .child(SharedString::from(step_text)),
         )
         .child(muted(concurrency, theme).flex_none())

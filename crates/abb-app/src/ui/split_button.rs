@@ -1,10 +1,10 @@
 use gpui::{
-    anchored, deferred, div, prelude::*, px, AnyElement, App, Background, ClickEvent, FontWeight,
+    anchored, div, prelude::*, px, AnyElement, App, Background, ClickEvent, FontWeight,
     IntoElement, Rgba, Window,
 };
 
 use crate::theme::{alpha_color, color, Theme};
-use crate::ui::{primary_gradient, primary_hover_gradient, BODY_TEXT, BUTTON_TEXT};
+use crate::ui::{overlay, primary_gradient, primary_hover_gradient, BODY_TEXT, BUTTON_TEXT};
 
 pub type ClickAction = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub type MenuToggle = Box<dyn Fn(bool, &mut Window, &mut App)>;
@@ -102,24 +102,24 @@ fn split_menu(
             .on_click(option.on_click)
             .child(option.label)
     });
-    deferred(
-        anchored().child(
-            div()
-                .id(dropdown_id)
-                .debug_selector(move || dropdown_id.into())
-                .occlude()
-                .mt(px(4.0))
-                .min_w(px(136.0))
-                .py(px(4.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(color(theme.border_secondary))
-                .bg(color(theme.bg_panel))
-                .text_color(color(theme.text_primary))
-                .shadow_md()
-                .on_mouse_down_out(move |_, window, cx| on_close(false, window, cx))
-                .children(rows),
-        ),
+    overlay(
+        div()
+            .id(dropdown_id)
+            .debug_selector(move || dropdown_id.into())
+            .occlude()
+            .mt(px(4.0))
+            .min_w(px(136.0))
+            .py(px(4.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(color(theme.border_secondary))
+            .bg(color(theme.bg_panel))
+            .text_color(color(theme.text_primary))
+            .shadow_md()
+            .on_mouse_down_out(move |_, window, cx| on_close(false, window, cx))
+            .children(rows),
+        Some(anchored()),
+        theme,
     )
     .with_priority(1)
     .into_any_element()

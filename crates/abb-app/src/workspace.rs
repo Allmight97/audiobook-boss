@@ -35,6 +35,7 @@ use crate::link::SessionLink;
 use crate::shell::{OpenSettings, SaveMetadata, SelectAllTitles};
 use crate::store::NoticeStore;
 use crate::theme::{color, Theme};
+use crate::ui::base_text;
 use crate::ui::cover_cache::CoverCache;
 use crate::ui::dropdown::{menu_toggle, MenuToggle};
 
@@ -380,7 +381,7 @@ impl Render for WorkspaceView {
         }
         let dialog = collision_dialog::render(self, &scene, theme, cx)
             .or_else(|| collision_dialog::render_restart(self, &scene, theme, cx));
-        div()
+        base_text(div(), theme)
             .id("workspace")
             .key_context("Workspace")
             .track_focus(&self.focus)
@@ -392,7 +393,6 @@ impl Render for WorkspaceView {
             .size_full()
             .flex()
             .bg(color(theme.bg_main))
-            .text_color(color(theme.text_primary))
             .child(
                 div()
                     .size_full()

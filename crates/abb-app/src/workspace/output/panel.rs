@@ -3,14 +3,15 @@ use std::path::Path;
 use abb_engine::output_artifact::NamingPreset;
 use abb_engine::session::{OutputPreview, OutputSnapshot, SessionIntent};
 use gpui::{
-    anchored, deferred, div, prelude::*, px, AnyElement, Context, IntoElement, PathPromptOptions,
-    Render, SharedString, Subscription, Window,
+    anchored, div, prelude::*, px, AnyElement, Context, IntoElement, PathPromptOptions, Render,
+    SharedString, Subscription, Window,
 };
 
 use super::{encoder, tags};
 use crate::link::SessionLink;
 use crate::theme::{color, Theme};
 use crate::ui::dropdown::{menu_toggle, Dropdown, MenuToggle};
+use crate::ui::overlay;
 use crate::ui::text_field::TextField;
 use crate::ui::{
     action_button, button, checkbox_row, compact, field_label, inset, muted, panel,
@@ -178,9 +179,7 @@ fn folder_row(
             div()
                 .flex_1()
                 .min_w(px(0.0))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
+                .truncate()
                 .child(selectable_text(
                     "output-folder-path",
                     folder,
@@ -212,28 +211,28 @@ fn naming_preset_info(
     let toggle = view.menu_toggle(NAMING_INFO_MENU, cx);
     let close = view.menu_toggle(NAMING_INFO_MENU, cx);
     let popover = open.then(|| {
-        deferred(
-            anchored().child(
-                div()
-                    .id("naming-preset-info-popover")
-                    .debug_selector(|| "naming-preset-info-popover".into())
-                    .occlude()
-                    .mt(px(4.0))
-                    .w(px(260.0))
-                    .p(px(10.0))
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(color(theme.border_secondary))
-                    .bg(color(theme.bg_panel))
-                    .text_color(color(theme.text_secondary))
-                    .text_xs()
-                    .shadow_md()
-                    .on_mouse_down_out(move |_, window, cx| close(false, window, cx))
-                    .child(
-                        "ABS Default keeps Audiobookshelf-compatible paths. Custom Template \
+        overlay(
+            div()
+                .id("naming-preset-info-popover")
+                .debug_selector(|| "naming-preset-info-popover".into())
+                .occlude()
+                .mt(px(4.0))
+                .w(px(260.0))
+                .p(px(10.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(color(theme.border_secondary))
+                .bg(color(theme.bg_panel))
+                .text_color(color(theme.text_secondary))
+                .text_xs()
+                .shadow_md()
+                .on_mouse_down_out(move |_, window, cx| close(false, window, cx))
+                .child(
+                    "ABS Default keeps Audiobookshelf-compatible paths. Custom Template \
                          stores your draft template.",
-                    ),
-            ),
+                ),
+            Some(anchored()),
+            theme,
         )
         .with_priority(1)
     });

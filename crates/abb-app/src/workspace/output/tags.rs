@@ -61,18 +61,14 @@ fn tag_table<const N: usize>(
                     div()
                         .w(px(label_width))
                         .flex_none()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
+                        .truncate()
                         .child(muted(label, theme)),
                 )
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.0))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
+                        .truncate()
                         .text_size(px(LABEL_TEXT))
                         .text_color(color(theme.text_primary))
                         .child(SharedString::from(if value.is_empty() {

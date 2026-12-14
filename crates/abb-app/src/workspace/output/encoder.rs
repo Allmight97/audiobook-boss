@@ -23,9 +23,7 @@ pub(super) fn render(
             muted(summary_text(audio), theme)
                 .flex_1()
                 .min_w(px(0.0))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis(),
+                .truncate(),
         )
         .child(action_button(
             compact(button(

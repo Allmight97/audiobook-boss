@@ -14,7 +14,7 @@ use gpui::{
 use image::{imageops, Rgba, RgbaImage};
 
 use crate::link::SessionLink;
-use crate::test_support::{bridge, settle_view, Rig};
+use crate::test_support::{bridge, click, settle_view, Rig};
 use crate::theme::{Theme, DARK, LIGHT};
 use crate::workspace::WorkspaceView;
 
@@ -42,6 +42,15 @@ pub(super) fn measure_bounds_with(
     setup: impl FnOnce(&Rig),
     selectors: &[&'static str],
 ) -> Vec<Bounds<Pixels>> {
+    measure_bounds_after(theme, setup, |_, _| {}, selectors)
+}
+
+pub(super) fn measure_bounds_after(
+    theme: &'static Theme,
+    setup: impl FnOnce(&Rig),
+    act: impl FnOnce(&Rig, &mut VisualTestContext),
+    selectors: &[&'static str],
+) -> Vec<Bounds<Pixels>> {
     Theme::with_override(theme, || {
         let mut cx =
             TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system());
@@ -60,6 +69,7 @@ pub(super) fn measure_bounds_with(
         });
         let mut cx = VisualTestContext::from_window(window.into(), &cx);
         settle_view(&rig, &mut cx);
+        act(&rig, &mut cx);
         selectors
             .iter()
             .map(|selector| {
@@ -433,5 +443,45 @@ fn loaded_cover_art_paints_image_inside_rounded_frame() {
                 "{theme_name} cover-art {corner} corner bled outside rounded frame: pixel={actual:?}, expected panel={panel_rgb:?} (diff={diff})"
             );
         }
+    });
+}
+
+#[test]
+fn overlay_text_inputs_paint_their_text_centered() {
+    for_each_theme(|theme_name, theme| {
+        let measured = measure_bounds_after(
+            theme,
+            |_| {},
+            |rig, cx| click(rig, cx, "open-remote-source"),
+            &["open-remote-source", "remote-audible-handoff"],
+        );
+        let (open, field) = (measured[0], measured[1]);
+        let mut harness = VisualHarness::open(theme);
+        harness.click(open.center(), theme);
+        harness.settle(theme);
+        let shot = harness.capture(theme);
+
+        let input_rgb = rgb_hex(theme.bg_input);
+        let left = f32::from(field.left()) + 12.0;
+        let right = left + 240.0;
+        let ink_rows: Vec<f32> = (0..)
+            .map(|step| f32::from(field.top()) + 2.0 + step as f32 * 0.5)
+            .take_while(|y| *y < f32::from(field.bottom()) - 2.0)
+            .filter(|&y| {
+                (0..)
+                    .map(|step| left + step as f32 * 0.5)
+                    .take_while(|x| *x < right)
+                    .any(|x| max_channel_diff(pixel_at(&shot, x, y), input_rgb) > 40)
+            })
+            .collect();
+        let (Some(&ink_top), Some(&ink_bottom)) = (ink_rows.first(), ink_rows.last()) else {
+            panic!("{theme_name} handoff placeholder painted no text inside {field:?}");
+        };
+        let above = ink_top - f32::from(field.top());
+        let below = f32::from(field.bottom()) - ink_bottom;
+        assert!(
+            (above - below).abs() <= 3.5,
+            "{theme_name} handoff placeholder is off-center in its field: {above}px above the text, {below}px below"
+        );
     });
 }

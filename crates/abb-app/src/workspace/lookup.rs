@@ -170,14 +170,12 @@ impl Render for MetadataLookupModal {
             .gap(px(2.0))
             .child(
                 muted(queue_context(lookup.queue_position.as_ref()), theme)
-                    .line_height(px(15.0))
                     .debug_selector(|| "metadata-lookup-context".into()),
             )
             .children((!status.text.is_empty()).then(|| {
                 div()
                     .debug_selector(|| "metadata-lookup-status".into())
                     .text_size(px(LABEL_TEXT))
-                    .line_height(px(15.0))
                     .text_color(color(status_color))
                     .child(SharedString::from(status.text))
             }));

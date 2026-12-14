@@ -13,6 +13,8 @@ use crate::platform::{
     LaunchIdentity, BUILD_REVISION, MIN_HEIGHT, MIN_WIDTH,
 };
 use crate::shell::{self, Shell};
+use crate::theme::{color, Theme};
+use crate::ui::base_text;
 use crate::workspace::WorkspaceView;
 
 pub struct StartupFailure {
@@ -65,8 +67,13 @@ pub fn start_bridge(
 struct FailureView(String);
 
 impl Render for FailureView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().p(px(16.0)).child(self.0.clone())
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::for_appearance(window.appearance());
+        base_text(div(), theme)
+            .size_full()
+            .p(px(16.0))
+            .bg(color(theme.bg_main))
+            .child(self.0.clone())
     }
 }
 

@@ -1,6 +1,7 @@
 use gpui::{div, prelude::*, px, Context, IntoElement, Render, SharedString, Window};
 
 use crate::theme::{color, Theme};
+use crate::ui::base_text;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DraggedTitle {
@@ -30,7 +31,7 @@ impl DragGhost {
 impl Render for DragGhost {
     fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_appearance(window.appearance());
-        div()
+        base_text(div(), theme)
             .px(px(10.0))
             .py(px(6.0))
             .rounded(px(6.0))
@@ -38,7 +39,6 @@ impl Render for DragGhost {
             .border_color(color(theme.border_focus))
             .bg(color(theme.bg_panel))
             .text_sm()
-            .text_color(color(theme.text_primary))
             .shadow_md()
             .child(self.label.clone())
     }

@@ -61,7 +61,11 @@ fn signed_out_toolbar(
                 .flex_col()
                 .gap(px(2.0))
                 .child(muted("Auth Handoff", theme))
-                .child(view.handoff_field.render(theme)),
+                .child(
+                    div()
+                        .debug_selector(|| "remote-audible-handoff".into())
+                        .child(view.handoff_field.render(theme)),
+                ),
         )
         .child(action_button(
             button(

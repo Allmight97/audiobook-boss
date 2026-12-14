@@ -110,9 +110,7 @@ pub fn render_title_row(
 fn one_line(text: String, tone: u32) -> gpui::Div {
     div()
         .w_full()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_ellipsis()
+        .truncate()
         .text_color(color(tone))
         .child(SharedString::from(text))
 }
