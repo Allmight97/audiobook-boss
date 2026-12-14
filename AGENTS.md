@@ -16,13 +16,15 @@ releases. Report and retry failed saves without requiring file repair.
 
 - Preserve data-loss protections, path safety and real-world file variants.
   Pause for unresolved data-loss risks or consequential product choices.
-- GPUI sends intents and renders snapshots. The engine owns session and
-  settings truth. Product rules belong in the engine or media pipeline.
-  Keep provider protocol in its own core. Surface partial failures as typed
-  engine diagnostics and fail when the selected contract cannot be met.
-- For version-sensitive GPUI or gpui-base behavior use `library-research`.
-  Visually review UX that tests cannot prove with `abb-gpui`. Keep launch arguments for Linux
-  Open With. gpui_platform_linux 0.3.0 stores the URL callback but never calls it.
+- The GPUI frontend (`crates/abb-app`) sends intents and renders snapshots.
+  The engine owns session and settings truth. Product rules belong in the
+  engine or media pipeline. Keep provider protocol in its own core. Surface
+  partial failures as typed engine diagnostics and fail when the selected
+  contract cannot be met.
+- Load `abb-gpui` before changing or reviewing `crates/abb-app`. For
+  version-sensitive GPUI or gpui-base behavior use `library-research`. Keep
+  launch arguments for Linux Open With. gpui_platform_linux 0.3.0 stores the
+  URL callback but never calls it.
 - Use the owner's allowed imports and exports (Public API Strip). Core crates
   are package boundaries. Change internal contracts, callers and proof together.
 - Port or vendor MIT, Apache-2.0, BSD, ISC or Zlib source with a header naming

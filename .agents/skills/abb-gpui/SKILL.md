@@ -1,6 +1,6 @@
 ---
 name: abb-gpui
-description: "AudioBook Boss GPUI work in crates/abb-app: building or debugging views, controls, focus, and view state on raw gpui 0.3.0 and gpui-base, or running visual QA on headless screenshots before a visible change lands."
+description: "ABB frontend work in crates/abb-app on raw gpui and gpui-base: building or debugging views, dialogs, controls, focus, layout, and view state, or visual QA of headless screenshots before a visible change lands."
 ---
 
 # AudioBook Boss GPUI
