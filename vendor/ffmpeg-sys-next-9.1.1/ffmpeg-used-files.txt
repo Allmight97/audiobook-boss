@@ -336,6 +336,7 @@ libavcodec/pngdsp.h
 libavcodec/profiles.c
 libavcodec/profiles.h
 libavcodec/progressframe.h
+libavcodec/proresdata.h
 libavcodec/psymodel.c
 libavcodec/psymodel.h
 libavcodec/pthread.c

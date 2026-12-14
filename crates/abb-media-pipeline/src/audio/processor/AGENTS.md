@@ -23,9 +23,9 @@
 - Third-party HE/HE v2 files get a window only when `iTunSMPB` is present
   (Apple and upstream `faac` omit SBR delay from priming); files with only an
   edit list or no gapless metadata keep FFmpeg's trimming.
-- FFmpeg's native HE decoder leaves SBR delay untrimmed (+962 samples in its
-  window); FAAD3 trims its reported delay (`SbrDelayOwner`). Windowed inputs
-  set `ignore_editlist` so edit lists cannot drop the final delayed-tail unit.
+- The native HE decoder and FAAD3 both trim the 962-sample SBR delay, so the
+  window applies encoder priming only. Windowed inputs set `ignore_editlist`
+  so edit lists cannot drop the final delayed-tail unit.
 - `he_timing.rs` parses `iTunSMPB` per FFmpeg's MP4 reader (four <=16-digit
   hex fields, counts <=2^40, priming 1..16384, positive length). HE's half-rate
   timeline cannot express odd full-rate durations.

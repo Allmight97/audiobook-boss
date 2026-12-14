@@ -217,13 +217,13 @@ int WriteElement(BitStream *bs, AACElement *elem, CoderInfo *coder)
                 /* The quantizer can revert M/S bands (e.g. to PNS) after the
                  * stereo decision, so signal the mask only if a band still uses it. */
                 int n = coder[elem->channels[0]].groups.n * coder[elem->channels[0]].sfbn;
-                int first = 0;
-                while (first < n && !elem->msInfo.ms_used[first]) first++;
-                bool msPresent = first < n;
+                const uint8_t *flags = elem->msInfo.flags;
+                const CoderInfo *cl = &coder[elem->channels[0]], *cr = &coder[elem->channels[1]];
+                bool msPresent = MsMaskPresent(elem, n);
                 PutBit(bs, msPresent, LEN_MASK_PRES);
                 bits += LEN_MASK_PRES;
                 if (msPresent) {
-                    for (int i = 0; i < n; i++) PutBit(bs, elem->msInfo.ms_used[i], LEN_MASK);
+                    for (int i = 0; i < n; i++) PutBit(bs, (flags[i] & BAND_MS) || SharedNoise(elem, cl, cr, i), LEN_MASK);
                     bits += n * LEN_MASK;
                 }
             }

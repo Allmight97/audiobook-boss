@@ -271,7 +271,7 @@ async fn apple_he_aac_with_itunsmpb_reimports_aligned_and_full_length_with_both_
         let lag = best_signal_lag(&source, &decoded, 1200);
         assert!(
             lag.abs() <= 2,
-            "{aac_decoder:?}: audio shifted by {lag} samples (962 is the untrimmed SBR delay)"
+            "{aac_decoder:?}: audio shifted by {lag} samples"
         );
     }
 }

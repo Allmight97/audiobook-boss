@@ -63,7 +63,10 @@
   (setup reads the formula prefix). FFmpeg-Builds appends `-YYYYMMDD`, keeps
   dailies 14 days and month-ends 2 years. Uses `awk` because BSD `sed` reads
   `\?` literally. Fetches Bun from GitHub releases (some agent networks block
-  `bun.sh`). `setup.sh rust` mirrors pinned FFmpeg source for offline runs.
+  `bun.sh`). `setup.sh rust` mirrors pinned FFmpeg source for offline runs and builds
+  static libopus 1.6.1 beside the tools directory. `--print-env` exports
+  `PKG_CONFIG_PATH` so the bundled FFmpeg links that archive. The CI cache id
+  reads the same opus version.
   Cursor cloud wraps `core.hooksPath` in `.cursor-original-hooks-path`.
 - `check-file-size.mjs`: git resolves symlinks in repo root (macOS `/tmp` is
   `/private/tmp`).

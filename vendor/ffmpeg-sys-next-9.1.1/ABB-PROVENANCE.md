@@ -2,7 +2,7 @@
 
 AudioBook Boss statically links FFmpeg's libraries under the LGPL 2.1 or
 later (`COPYING.LGPLv2.1` here; no `build-license-*` feature is enabled),
-built from FFmpeg commit `62a7268eb615d27a9333c1c77fbdf2374063e312` with the
+built from FFmpeg commit `8e0b0ac187ffa664fd3e8dad25d4a1a69a2736bf` with the
 patches in `patches/` and the `configure` lists in `build.rs`. The app bundle
 ships this file and that license.
 
@@ -14,11 +14,13 @@ contains ABB's patch, `build.rs`, and build scripts. To use a modified FFmpeg,
 add your change to `patches/mov-chapter-start.patch`, the patch `build.rs`
 applies to the fetched source, and rebuild ABB as its README describes.
 
-Base: crates.io `ffmpeg-sys-next` 9.0.1 archive, SHA-256
-`c6f932d8c1cede016c65d4f1435f323369c99c74df55143b18676aa10e7603f9`.
-The upstream manifest declares WTFPL. 9.0.1 adds `-fno-builtin` to bindgen so
-the generated bindings do not declare libc runtime symbols, and it parses
-`libavutil/spherical.h`.
+Base: crates.io `ffmpeg-sys-next` 9.1.1 archive, SHA-256
+`226c264da7fce6bd034bfc0b20f87ce4ecc97b3294c407503557910c05e43588`.
+The upstream manifest declares WTFPL. 9.1.1 keeps 9.0.1's `-fno-builtin`
+bindgen flag and adds the `ffmpeg_9_1` cfg (libavcodec 63.22), an `lib/x64`
+prebuilt library search, channel-layout constants through libavutil 61, and
+`AV_PIX_FMT_XYZP12`. ABB's configure lists, chapter patch, and CUDA shim stay
+on that base.
 
 `ffmpeg-revision` holds the FFmpeg commit ABB builds: currently a `master`
 commit. `n9.1` carries Native AAC's NMR coder, but `release/9.1` branched
@@ -40,8 +42,8 @@ What ABB relies on in that source:
   not enabled.
 - No FFmpeg seek call: every input decodes from its first packet, so priming
   arrives as first-packet skip-samples side data.
-- The native HE-AAC decoder outputs its SBR delay untrimmed; ABB's HE window
-  trims it.
+- The native HE-AAC decoder compensates its 962-sample SBR delay, as FAAD3
+  does, so ABB's HE window applies encoder priming only.
 - `discard_samples()` in `libavcodec/decode.c`, which the FAAD3 adapter
   mirrors (`faad_decoder_tests.rs` holds upstream's `api-skip-samples` table).
 - `patches/mov-chapter-start.patch` (below).
@@ -160,8 +162,10 @@ output named a pruned tree rebuilds it instead of failing to link. The source cl
 `target/abb-ffmpeg-source/<revision>.git` when `scripts/setup.sh rust` has fetched
 it, so a build after setup needs no network, and from GitHub otherwise. The build names the
 static libopus archive's directory for the linker, since Linux pkg-config omits
-system library directories.
-Native and portable CPU mechanisms come from upstream sys 9.0.1; ABB's
+system library directories. It links libopus 1.6.1, the archive `scripts/setup.sh rust`
+builds, and refuses any other version. `configure` passes
+`--pkg-config-flags=--static` so that static archive pulls in libm.
+Native and portable CPU mechanisms come from upstream sys 9.1.1; ABB's
 `bundled-ffmpeg` feature always enables `build-portable`. Upstream lets
 `FFMPEG_MARCH`/`FFMPEG_MTUNE` override `build-portable`; ABB refuses either
 variable under `build-portable`, so an inherited `FFMPEG_MARCH=native` cannot

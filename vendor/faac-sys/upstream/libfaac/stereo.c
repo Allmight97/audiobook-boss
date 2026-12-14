@@ -54,6 +54,12 @@
 #define MS_SPLIT_LC_BITRATE       32000
 #define MS_SPLIT_HZ               2000
 
+/* Correlation of a band's left and right lines above which a band that is noise
+ * in both channels shares one noise vector (see SharedNoise in channels.h). The
+ * midpoint between the only two outcomes, independent noise (coherence near 0)
+ * and shared noise (near 1). */
+#define COHERENT_MIN_CORR 0.5f
+
 static int band_at(const int *sfbOffset, int sfbn, int hz, int n2, int sampleRate)
 {
     int off = (hz * n2 + sampleRate - 1) / sampleRate, sfb = 0;
@@ -187,28 +193,31 @@ static inline void apply_is(float * restrict sl0, float * restrict sr0,
  * decoder adds both into each channel, so M/S wins when Em*Es < El*Er/4. From
  * is_start a band takes intensity stereo. With M/S in the group, its L/R
  * energy before any transform goes to refTotal[g]. */
-static inline int process_cpe(CoderInfo * restrict cl, CoderInfo * restrict cr,
+static inline void process_cpe(CoderInfo * restrict cl, CoderInfo * restrict cr,
                                AACElement * restrict element,
                                float * restrict sl0, float * restrict sr0,
                                int * restrict sfcnt, int g, int wstart, int wend,
                                float inv_isthr, int is_start, int ms_end, float ms_test_factor)
 {
-    int sfb, msused = 0;
+    int sfb;
     const int * restrict sfb_offset = cl->sfb_offset;
     int sfmin = ms_end ? 0 : is_start;
     float tl = 0.0f, tr = 0.0f;
 
-    for (sfb = 0; sfb < sfmin; sfb++)
-        element->msInfo.ms_used[(*sfcnt)++] = 0;
+    for (sfb = 0; sfb < sfmin; sfb++) {
+        element->msInfo.flags[(*sfcnt)++] = 0;
+    }
 
     for (; sfb < cl->sfbn; sfb++, (*sfcnt)++) {
         int band = *sfcnt;
         int start = sfb_offset[sfb], len = sfb_offset[sfb+1] - start;
         float el, er, elr;
         calculate_energies(sl0, sr0, start, len, wstart, wend, &el, &er, &elr);
+        int both = el > 0.0f && er > 0.0f;
+        float geo = both ? sqrtf(el * er) : 0.0f;
+        element->msInfo.flags[band] = (both && elr > COHERENT_MIN_CORR * geo) ? BAND_COHERENT : 0;
         tl += el;
         tr += er;
-        element->msInfo.ms_used[band] = 0;
 
         float es   = el + er + 2.0f*elr;
         float ed   = el + er - 2.0f*elr;
@@ -221,20 +230,19 @@ static inline int process_cpe(CoderInfo * restrict cl, CoderInfo * restrict cr,
             /* es and ed are 4x the mid and side energies. */
             if (es * ed < ms_test_factor * el * er) {
                 apply_ms_full(sl0, sr0, start, len, wstart, wend);
-                element->msInfo.ms_used[band] = 1;
+                element->msInfo.flags[band] |= BAND_MS;
                 cl->msEl[band] = el;
                 cr->msEl[band] = er;
-                msused = 1;
 #ifdef FAAC_STATS
                 g_faacStats.msBands += 2;
 #endif
             }
             continue;
         }
-        if (sfb >= is_start && el > 0 && er > 0) {
+        if (sfb >= is_start && both) {
             /* The threshold (sqrt(L)+sqrt(R))^2 is expanded to L+R+2*sqrt(L*R)
              * to save a square root. */
-            float th = (el + er + 2.0f * sqrtf(el * er)) * inv_isthr;
+            float th = (el + er + 2.0f * geo) * inv_isthr;
             int hcb = (es >= th) ? HCB_INTENSITY : (ed >= th ? HCB_INTENSITY2 : HCB_NONE);
             /* A subnormal etot overflows inv_etot to inf, and lrintf of the
              * resulting log10f is undefined. */
@@ -265,7 +273,6 @@ static inline int process_cpe(CoderInfo * restrict cl, CoderInfo * restrict cr,
     }
     cl->refTotal[g] = tl;
     cr->refTotal[g] = tr;
-    return msused;
 }
 
 void AACstereo(CoderInfo *coder, AACElement *elements, int numElements, float *s[MAX_CHANNELS],
@@ -301,7 +308,6 @@ void AACstereo(CoderInfo *coder, AACElement *elements, int numElements, float *s
         int rch = elem->channels[1];
 
         elem->common_window = false;
-        elem->msInfo.is_present = false;
 
         /* frame.c assigns one group to non-short blocks and copies the
          * left short grouping to its CPE partner in BlocGroup. */
@@ -314,18 +320,17 @@ void AACstereo(CoderInfo *coder, AACElement *elements, int numElements, float *s
 
         elem->common_window  = true;
         coder[lch].partner = &coder[rch];
-        coder[lch].msUsed = elem->msInfo.ms_used;
+        coder[lch].bandFlags = elem->msInfo.flags;
         coder[lch].msPeer = coder[rch].msEl;
         coder[rch].msPeer = coder[lch].msEl;
 
-        int start = 0, sfcnt = 0, msused = 0;
+        int start = 0, sfcnt = 0;
         for (int g = 0; g < coder[lch].groups.n; g++) {
             int end = start + coder[lch].groups.len[g];
-            msused |= process_cpe(coder+lch, coder+rch, elem, s[lch], s[rch],
-                                  &sfcnt, g, start, end, inv_isthr, is_start, ms_end, cfg->msTestFactor);
+            process_cpe(coder+lch, coder+rch, elem, s[lch], s[rch],
+                        &sfcnt, g, start, end, inv_isthr, is_start, ms_end, cfg->msTestFactor);
             start = end;
         }
-        elem->msInfo.is_present = msused;
         /* Mid and side levels would skew each channel's allocation; keep the
          * group reference on the L/R energies. */
         coder[lch].useRef = coder[rch].useRef = ms_end > 0;

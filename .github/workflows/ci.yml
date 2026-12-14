@@ -139,6 +139,7 @@ jobs:
       - id: toolchain
         if: matrix.native
         run: |
+          eval "$(scripts/setup.sh --print-env)"
           if [ "${{ runner.os }}" = macOS ]; then
             echo "id=$( (cc --version; xcrun --show-sdk-version; pkg-config --modversion opus) | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
           else

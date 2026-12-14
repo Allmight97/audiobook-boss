@@ -24,7 +24,7 @@ Cursor wrapper already points .cursor-original-hooks-path at those hooks.
                                         # (no mode checks frontend and rust, not supply-chain)
   bash scripts/setup.sh --print-env     # eval-able PATH and toolchain exports
 
-rust installs nasm and static libopus for the engine's bundled FFmpeg
+rust installs nasm and builds static libopus 1.6.1 for the engine's bundled FFmpeg
 (cargo compiles the vendored revision on first use and caches it in target/),
 Tauri's GTK/WebKit packages on Linux, and the pinned FFmpeg command-line build
 for media-lane fixture readback.
@@ -340,7 +340,7 @@ check_frontend() {
 }
 
 linux_rust_packages=(
-	build-essential clang mold nasm pkg-config libopus-dev
+	build-essential clang mold nasm pkg-config
 	libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev librsvg2-dev
 	shellcheck
 )
@@ -389,10 +389,12 @@ check_rust() {
 	else
 		need "nasm (run: bash scripts/setup.sh rust)"
 	fi
-	if have pkg-config && pkg-config --exists opus; then
-		ok "libopus ($(pkg-config --modversion opus))"
+	if have pkg-config && PKG_CONFIG_PATH="$(opus_pkgconfig_path)" pkg-config --exists opus &&
+		[[ "$(PKG_CONFIG_PATH="$(opus_pkgconfig_path)" pkg-config --modversion opus)" == "${opus_version}" ]] &&
+		[[ -f "$(opus_prefix)/lib/libopus.a" ]]; then
+		ok "libopus ${opus_version}"
 	else
-		need "libopus / pkg-config opus (run: bash scripts/setup.sh rust)"
+		need "libopus ${opus_version} (run: bash scripts/setup.sh rust)"
 	fi
 	if ffmpeg_path="$(ffmpeg_bin)"; then
 		ok "ffmpeg readback (${ffmpeg_path})"
@@ -416,7 +418,16 @@ check_rust() {
 }
 
 print_env() {
-	local ffmpeg ffprobe ffmpeg_dir
+	local ffmpeg ffprobe ffmpeg_dir opus_pc
+	opus_pc="$(opus_pkgconfig_path)"
+	if [[ -d "${opus_pc}" && ":${PKG_CONFIG_PATH:-}:" != *":${opus_pc}:"* ]]; then
+		if [[ -n "${PKG_CONFIG_PATH:-}" ]]; then
+			PKG_CONFIG_PATH="${opus_pc}:${PKG_CONFIG_PATH}"
+		else
+			PKG_CONFIG_PATH="${opus_pc}"
+		fi
+		printf 'export PKG_CONFIG_PATH=%q\n' "${PKG_CONFIG_PATH}"
+	fi
 	if ffmpeg="$(ffmpeg_bin)"; then
 		printf 'export ABB_FFMPEG=%q\n' "${ffmpeg}"
 		ffmpeg_dir="$(dirname "${ffmpeg}")"
@@ -446,9 +457,49 @@ print_path_line() {
 	fi
 }
 
-ffmpeg_cli_release=autobuild-2026-10-31-12-59
-ffmpeg_cli_build=n9.0.2-39-g7adfbe40dc
-ffmpeg_cli_branch=9.0
+ffmpeg_cli_release=autobuild-2026-11-30-12-45
+ffmpeg_cli_build=n9.1-7-gb19b76de55
+ffmpeg_cli_branch=9.1
+opus_version=1.6.1
+opus_sha256=6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
+
+opus_prefix() {
+	printf '%s\n' "$(dirname "${tools_bin}")/opus-${opus_version}"
+}
+
+opus_pkgconfig_path() {
+	printf '%s\n' "$(opus_prefix)/lib/pkgconfig"
+}
+
+ensure_opus() {
+	local prefix actual tmp jobs
+	prefix="$(opus_prefix)"
+	if [[ -f "${prefix}/lib/libopus.a" ]] && have pkg-config &&
+		PKG_CONFIG_PATH="$(opus_pkgconfig_path)" pkg-config --exists opus &&
+		[[ "$(PKG_CONFIG_PATH="$(opus_pkgconfig_path)" pkg-config --modversion opus)" == "${opus_version}" ]]; then
+		log "Using libopus ${opus_version}"
+		return
+	fi
+	tmp="$(mktemp -d)"
+	log "Building libopus ${opus_version} into ${prefix}"
+	curl -fsSL --connect-timeout 20 --max-time 600 --retry 3 --retry-all-errors \
+		-o "${tmp}/opus.tar.gz" "https://downloads.xiph.org/releases/opus/opus-${opus_version}.tar.gz"
+	actual="$(sha256_of "${tmp}/opus.tar.gz")"
+	if [[ "${actual}" != "${opus_sha256}" ]]; then
+		printf 'error: checksum mismatch for libopus %s\n' "${opus_version}" >&2
+		exit 1
+	fi
+	tar -xzf "${tmp}/opus.tar.gz" -C "${tmp}"
+	jobs="$(getconf _NPROCESSORS_ONLN || printf 1)"
+	(
+		cd "${tmp}/opus-${opus_version}"
+		CFLAGS="-O2" ./configure --disable-shared --enable-static --disable-doc --prefix="${prefix}" --libdir="${prefix}/lib"
+		make -j"${jobs}"
+		make install
+	)
+	strip -S "${prefix}/lib/libopus.a"
+	rm -rf "${tmp}"
+}
 
 if [[ "${print_env_only}" -eq 1 ]]; then
 	print_env
@@ -596,11 +647,12 @@ install_rust_packages() {
 	if is_linux; then
 		install_linux_packages
 	elif is_darwin; then
-		brew_pkgs opus pkg-config nasm shellcheck actionlint
+		brew_pkgs pkg-config nasm shellcheck actionlint
 	else
 		printf 'error: setup.sh supports Linux and macOS\n' >&2
 		exit 1
 	fi
+	ensure_opus
 }
 
 pinned_readback_installed() {

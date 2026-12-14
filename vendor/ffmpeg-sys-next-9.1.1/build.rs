@@ -345,6 +345,12 @@ fn native_build_identity(sysroot: Option<&str>) -> io::Result<String> {
     if env::var_os("CARGO_FEATURE_BUILD_LIB_OPUS").is_some() {
         let opus = pkg_config::Config::new().cargo_metadata(false).statik(true)
             .probe("opus").map_err(io::Error::other)?;
+        if opus.version != "1.6.1" {
+            return Err(io::Error::other(format!(
+                "libopus {} is linked; ABB requires 1.6.1 (bash scripts/setup.sh rust)",
+                opus.version
+            )));
+        }
         let archive = opus.link_paths.iter().flat_map(|path| [path.join("libopus.a"), path.join("opus.lib")])
             .find(|path| path.is_file())
             .ok_or_else(|| io::Error::other("Opus static library is required; install the libopus development package"))?;
@@ -969,6 +975,7 @@ fn build(sysroot: Option<&str>) -> io::Result<()> {
     // make it static
     configure.arg("--enable-static");
     configure.arg("--disable-shared");
+    configure.arg("--pkg-config-flags=--static");
     // windows includes threading in the standard library
     #[cfg(not(target_env = "msvc"))]
     {
@@ -1450,6 +1457,7 @@ fn check_features(
         ("ffmpeg_8_0", 62, 8),
         ("ffmpeg_8_1", 62, 28),
         ("ffmpeg_9_0", 63, 1),
+        ("ffmpeg_9_1", 63, 22),
     ];
     for &(ffmpeg_version_flag, lavc_version_major, lavc_version_minor) in
         ffmpeg_lavc_versions.iter()
@@ -1639,6 +1647,13 @@ fn main() {
             println!(
                 "cargo:rustc-link-search=native={}",
                 ffmpeg_dir.join("lib/amd64").to_string_lossy()
+            );
+        } else if ffmpeg_dir.join("lib/x64").exists()
+            && env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64")
+        {
+            println!(
+                "cargo:rustc-link-search=native={}",
+                ffmpeg_dir.join("lib/x64").to_string_lossy()
             );
         } else if ffmpeg_dir.join("lib/armhf").exists()
             && env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("arm")

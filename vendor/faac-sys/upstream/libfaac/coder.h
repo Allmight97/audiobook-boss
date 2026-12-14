@@ -75,6 +75,12 @@ typedef struct {
     TnsWindowData windowData;   /* long-only: one window per frame, not per-short-window */
 } TnsInfo;
 
+/* Per-band stereo flags, kept in one byte per band. */
+enum {
+    BAND_MS = 1,       /* the band is coded as M/S */
+    BAND_COHERENT = 2  /* left and right correlate in phase (set by the stereo decision) */
+};
+
 typedef struct CoderInfo {
     int block_type;
     int desired_block_type;
@@ -109,7 +115,7 @@ typedef struct CoderInfo {
     float refTotal[MAX_SHORT_WINDOWS];    /* per group: L/R energy before M/S */
     float msEl[MAX_SCFAC_BANDS];          /* M/S band: this channel's L/R energy; 0 = not M/S */
     const float *msPeer;                  /* the other channel's msEl[] */
-    uint8_t *msUsed;                      /* the element's ms_used[], set on the left */
+    uint8_t *bandFlags;                   /* the element's msInfo.flags[], set on the left */
 
     /* worst case: one codeword with two escapes per two spectral lines */
 #define DATASIZE (3*FRAME_LEN/2)

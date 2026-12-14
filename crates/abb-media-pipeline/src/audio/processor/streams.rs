@@ -529,14 +529,8 @@ pub(super) fn open_best_audio_decoder(
     let inspect_ctx = open_input_context(path)?;
     let params = best_audio_stream(&inspect_ctx, path)?;
     let faad_forced = uses_faad(&params, aac_decoder);
-    let sbr_delay_owner = if faad_forced {
-        super::he_timing::SbrDelayOwner::Decoder
-    } else {
-        super::he_timing::SbrDelayOwner::Window
-    };
     let he = matches!(aac_object_type_from_parameters(&params), Some(5 | 29));
-    let decode_window =
-        super::he_timing::HeDecodeWindow::from_input(&inspect_ctx, he, sbr_delay_owner)?;
+    let decode_window = super::he_timing::HeDecodeWindow::from_input(&inspect_ctx, he)?;
     drop(inspect_ctx);
     let selected_candidate = if decode_window.is_some() {
         let candidate = if faad_forced {

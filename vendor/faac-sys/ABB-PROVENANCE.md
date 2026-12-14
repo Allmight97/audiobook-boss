@@ -3,8 +3,13 @@
 AudioBook Boss statically links the FAAC encoder (libfaac) and the FAAD3
 decoder (libfaad3) from
 [FreewareAdvancedAudio/faac](https://github.com/FreewareAdvancedAudio/faac),
-tag `faac-3.0.1` (commit `abe837f95ef10b4c51eb5b4c7723ab5530d3c4e0`,
-declaring version 3.0.1).
+commit `cbe4967a5946e9d144afa4a88706201981c3818f` on `master`. That commit's
+`meson.build` still declares version 3.0.1. It is the unreleased work after
+tag `faac-3.0.1` (`abe837f95ef10b4c51eb5b4c7723ab5530d3c4e0`). The encoder
+marks an in-phase noise band as correlated noise (ISO/IEC 14496-3 4.6.13.3);
+decoders that ignore that mark decode the band as before. The license is
+still LGPL-2.1-or-later (`upstream/COPYING`). Changelog:
+<https://github.com/FreewareAdvancedAudio/faac/blob/cbe4967a5946e9d144afa4a88706201981c3818f/ChangeLog>.
 
 `upstream/` holds that commit's portable library sources listed in
 `libfaac/meson.build`, `libfaad/meson.build`, and `common/meson.build`, their
