@@ -499,10 +499,17 @@ const ROUNDTRIP_RECORD: &str = include_str!(concat!(
     "/tests/support/codec-roundtrip.json"
 ));
 
-fn pcm_s16_sha256(path: &std::path::Path) -> String {
+fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
     use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn pcm_s16_sha256(path: &std::path::Path) -> String {
     let path = path.to_str().expect("fixture path");
-    let pcm = ffmpeg([
+    sha256_hex(ffmpeg([
         "-v",
         "error",
         "-i",
@@ -514,11 +521,7 @@ fn pcm_s16_sha256(path: &std::path::Path) -> String {
         "-acodec",
         "pcm_s16le",
         "-",
-    ]);
-    Sha256::digest(pcm)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    ]))
 }
 
 fn roundtrip_settings(encoder: EncoderType) -> EncoderSettings {
@@ -546,14 +549,20 @@ async fn committed_m4b_roundtrip_keeps_chapters_and_pcm() {
     let record: serde_json::Value =
         serde_json::from_str(ROUNDTRIP_RECORD).expect("round-trip record");
     let source = std::path::PathBuf::from(ROUNDTRIP_SOURCE);
-    let source_pcm = pcm_s16_sha256(&source);
     assert_eq!(
-        source_pcm,
-        record["lanes"]["source"]["pcm_sha256"]
-            .as_str()
-            .expect("source hash"),
-        "committed source PCM"
+        sha256_hex(fs::read(&source).expect("round-trip source")),
+        record["source_sha256"].as_str().expect("source file hash"),
+        "committed round-trip file"
     );
+    if cfg!(target_os = "linux") {
+        assert_eq!(
+            pcm_s16_sha256(&source),
+            record["lanes"]["source"]["pcm_sha256"]
+                .as_str()
+                .expect("source hash"),
+            "committed source PCM"
+        );
+    }
     let cases = [
         (
             "native_aac",

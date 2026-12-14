@@ -1,5 +1,6 @@
 {
 	"probe": "saved readback CLI n9.0.2-39, s16le pcm",
+	"source_sha256": "d7b0a78e86c66236ba22d62f2aaf1b9be1e690518c80a8bd4e4849a04c818cc5",
 	"audible_decrypt_seconds": {
 		"before": 0.27,
 		"after": 0.29
