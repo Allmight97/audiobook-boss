@@ -4,16 +4,15 @@ use abb_engine::app_settings::AcquisitionLane;
 use abb_engine::audio::supported_audio_import_support_text;
 use abb_engine::session::SessionIntent;
 use gpui::{
-    anchored, deferred, div, prelude::*, px, AnyElement, App, ClickEvent, Context, ExternalPaths,
-    FontWeight, IntoElement, PathPromptOptions, SharedString, Window,
+    div, prelude::*, px, AnyElement, Context, ExternalPaths, IntoElement, PathPromptOptions,
+    SharedString,
 };
 
 use super::text::notice_text;
 use super::{Scene, WorkspaceView};
 use crate::theme::{color, Theme};
-use crate::ui::{
-    action_button, button, primary_gradient, primary_hover_gradient, Tone, BODY_TEXT, BUTTON_TEXT,
-};
+use crate::ui::split_button::{self, SplitButton, SplitOption, SplitTone};
+use crate::ui::{action_button, button, Tone, BODY_TEXT};
 
 const ADD_MENU: &str = "add-local";
 const IMPORT_MENU: &str = "import-lanes";
@@ -83,202 +82,6 @@ impl WorkspaceView {
     }
 }
 
-type ClickAction = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-
-struct SplitOption {
-    label: &'static str,
-    selector: &'static str,
-    on_click: ClickAction,
-}
-
-struct SplitButton {
-    menu_key: &'static str,
-    main_id: &'static str,
-    caret_id: &'static str,
-    dropdown_id: &'static str,
-    label: &'static str,
-    tone: Tone,
-    unlocked: bool,
-    on_main: ClickAction,
-    options: Vec<SplitOption>,
-}
-
-fn split_menu(
-    view: &WorkspaceView,
-    menu_key: &'static str,
-    dropdown_id: &'static str,
-    options: Vec<SplitOption>,
-    theme: &Theme,
-    cx: &Context<WorkspaceView>,
-) -> AnyElement {
-    let close = view.menu_toggle(menu_key, cx);
-    let hover = color(theme.bg_hover);
-    let rows = options.into_iter().map(|option| {
-        let selector = option.selector;
-        div()
-            .id(selector)
-            .debug_selector(move || selector.into())
-            .px(px(12.0))
-            .py(px(6.0))
-            .text_size(px(BODY_TEXT))
-            .whitespace_nowrap()
-            .cursor_pointer()
-            .hover(move |style| style.bg(hover))
-            .on_click(option.on_click)
-            .child(option.label)
-    });
-    deferred(
-        anchored().child(
-            div()
-                .id(dropdown_id)
-                .debug_selector(move || dropdown_id.into())
-                .occlude()
-                .mt(px(4.0))
-                .min_w(px(136.0))
-                .py(px(4.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(color(theme.border_secondary))
-                .bg(color(theme.bg_panel))
-                .text_color(color(theme.text_primary))
-                .shadow_md()
-                .on_mouse_down_out(move |_, window, cx| close(false, window, cx))
-                .children(rows),
-        ),
-    )
-    .with_priority(1)
-    .into_any_element()
-}
-
-struct SplitPalette {
-    text: gpui::Rgba,
-    hover_text: gpui::Rgba,
-    border: gpui::Rgba,
-    divider: gpui::Rgba,
-    hover_bg: gpui::Background,
-}
-
-fn split_palette(tone: Tone, theme: &Theme) -> SplitPalette {
-    match tone {
-        Tone::Primary => SplitPalette {
-            text: color(theme.text_inverse),
-            hover_text: color(theme.text_inverse),
-            border: color(theme.button_fill),
-            divider: gpui::rgba(0xffffff40),
-            hover_bg: primary_hover_gradient(theme),
-        },
-        Tone::Secondary => SplitPalette {
-            text: color(theme.text_secondary),
-            hover_text: color(theme.text_primary),
-            border: color(theme.border_secondary),
-            divider: if theme.bg_main == crate::theme::DARK.bg_main {
-                gpui::rgba(0xffffff2c)
-            } else {
-                color(theme.border_secondary)
-            },
-            hover_bg: color(theme.button_secondary_hover).into(),
-        },
-        Tone::Danger | Tone::Ghost => SplitPalette {
-            text: color(theme.text_secondary),
-            hover_text: color(theme.text_primary),
-            border: color(theme.border_secondary),
-            divider: color(theme.border_secondary),
-            hover_bg: color(theme.bg_hover).into(),
-        },
-    }
-}
-
-fn split_button(
-    view: &WorkspaceView,
-    spec: SplitButton,
-    theme: &Theme,
-    cx: &Context<WorkspaceView>,
-) -> AnyElement {
-    let menu_open = view.is_menu_open(spec.menu_key);
-    let palette = split_palette(spec.tone, theme);
-    let main_id = spec.main_id;
-    let caret_id = spec.caret_id;
-    let hover_bg = palette.hover_bg;
-    let hover_text = palette.hover_text;
-    let main = action_button(
-        div()
-            .id(main_id)
-            .debug_selector(move || main_id.into())
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .h_full()
-            .rounded_l_full()
-            .pl(px(14.0))
-            .pr(px(10.0))
-            .text_size(px(BUTTON_TEXT))
-            .font_weight(FontWeight::SEMIBOLD)
-            .whitespace_nowrap()
-            .text_color(palette.text)
-            .cursor_pointer()
-            .hover(move |style| style.bg(hover_bg).text_color(hover_text))
-            .child(spec.label),
-        spec.unlocked,
-        spec.on_main,
-    );
-    let toggle = view.menu_toggle(spec.menu_key, cx);
-    let caret = action_button(
-        div()
-            .id(caret_id)
-            .debug_selector(move || caret_id.into())
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .h_full()
-            .rounded_r_full()
-            .pl(px(7.0))
-            .pr(px(10.0))
-            .text_size(px(11.0))
-            .text_color(palette.text)
-            .cursor_pointer()
-            .hover(move |style| style.bg(hover_bg).text_color(hover_text))
-            .child("▾"),
-        spec.unlocked,
-        move |_, window, cx| toggle(!menu_open, window, cx),
-    );
-    let mut pill = div()
-        .flex_none()
-        .flex()
-        .flex_row()
-        .items_center()
-        .h(px(28.0))
-        .rounded_full()
-        .border_1()
-        .border_color(palette.border)
-        .child(main)
-        .child(div().w(px(1.0)).h_full().bg(palette.divider))
-        .child(caret);
-    pill = match spec.tone {
-        Tone::Primary => pill.bg(primary_gradient(theme)).shadow_sm(),
-        Tone::Secondary | Tone::Danger | Tone::Ghost => pill.bg(color(theme.button_secondary)),
-    };
-    if !spec.unlocked {
-        pill = pill.opacity(0.4).shadow_none();
-    }
-    div()
-        .relative()
-        .flex_none()
-        .child(pill)
-        .children((menu_open && spec.unlocked).then(|| {
-            split_menu(
-                view,
-                spec.menu_key,
-                spec.dropdown_id,
-                spec.options,
-                theme,
-                cx,
-            )
-        }))
-        .into_any_element()
-}
-
 fn add_local_split(
     view: &WorkspaceView,
     unlocked: bool,
@@ -296,24 +99,24 @@ fn add_local_split(
             })),
         })
         .collect();
-    split_button(
-        view,
+    let toggle = view.menu_toggle(ADD_MENU, cx);
+    split_button::render(
         SplitButton {
-            menu_key: ADD_MENU,
             main_id: "add-local",
             caret_id: "add-split-caret",
             dropdown_id: "add-split-dropdown",
             label: "Add",
-            tone: Tone::Secondary,
-            unlocked,
+            tone: SplitTone::Secondary,
+            enabled: unlocked,
+            open: view.is_menu_open(ADD_MENU),
             on_main: Box::new(cx.listener(|view, _, _, cx| {
                 view.close_menus(cx);
                 view.pick_imports(PickKind::Folder, cx);
             })),
+            on_toggle: Box::new(move |open, window, cx| toggle(open, window, cx)),
             options,
         },
         theme,
-        cx,
     )
 }
 
@@ -335,24 +138,24 @@ pub fn remote_source_acquire(
             })),
         })
         .collect();
-    split_button(
-        view,
+    let toggle = view.menu_toggle(IMPORT_MENU, cx);
+    split_button::render(
         SplitButton {
-            menu_key: IMPORT_MENU,
             main_id: "open-remote-source",
             caret_id: "import-split-caret",
             dropdown_id: "import-split-dropdown",
             label: "Import",
-            tone: Tone::Primary,
-            unlocked,
+            tone: SplitTone::Primary,
+            enabled: unlocked,
+            open: view.is_menu_open(IMPORT_MENU),
             on_main: Box::new(cx.listener(|view, _, window, cx| {
                 view.close_menus(cx);
                 view.open_remote_source(None, window, cx);
             })),
+            on_toggle: Box::new(move |open, window, cx| toggle(open, window, cx)),
             options,
         },
         theme,
-        cx,
     )
 }
 

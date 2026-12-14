@@ -3,7 +3,10 @@ use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 
 use super::panel::OutputAndTagsPanel;
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, compact, muted, section_header, Tone, LABEL_TEXT};
+use crate::ui::{
+    action_button, bind_click, button, compact, muted, section_header, styled_button, Tone,
+    LABEL_TEXT,
+};
 
 pub(super) fn all_tag_rows(tags: &TagPreview) -> [(&'static str, &str); 12] {
     [
@@ -144,11 +147,12 @@ pub(super) fn render(
                         .items_center()
                         .gap(px(6.0))
                         .children(cancel_preview)
-                        .child(action_button(
-                            compact(button(
+                        .child(bind_click(
+                            compact(styled_button(
                                 "preview-audio",
                                 "Preview Audio",
                                 Tone::Primary,
+                                can_preview,
                                 theme,
                             ))
                             .debug_selector(|| "preview-audio".into()),

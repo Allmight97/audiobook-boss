@@ -1,6 +1,11 @@
+#[path = "visual_scenes_tests.rs"]
+mod scenes;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
+use abb_engine::session::SessionIntent;
 use gpui::{
     px, size, AppContext, Bounds, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Size, TestAppContext,
@@ -13,11 +18,11 @@ use crate::test_support::{bridge, settle_view, Rig};
 use crate::theme::{Theme, DARK, LIGHT};
 use crate::workspace::WorkspaceView;
 
-const WINDOW_W: f32 = 1280.0;
-const WINDOW_H: f32 = 860.0;
+pub(super) const WINDOW_W: f32 = 1280.0;
+pub(super) const WINDOW_H: f32 = 860.0;
 const SCALE: f32 = 2.0;
 
-fn window_size() -> Size<Pixels> {
+pub(super) fn window_size() -> Size<Pixels> {
     size(px(WINDOW_W), px(WINDOW_H))
 }
 
@@ -32,7 +37,11 @@ fn text_system() -> Arc<dyn gpui::PlatformTextSystem> {
     }
 }
 
-fn measure_bounds(theme: &'static Theme, selectors: &[&'static str]) -> Vec<Bounds<Pixels>> {
+pub(super) fn measure_bounds_with(
+    theme: &'static Theme,
+    setup: impl FnOnce(&Rig),
+    selectors: &[&'static str],
+) -> Vec<Bounds<Pixels>> {
     Theme::with_override(theme, || {
         let mut cx =
             TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system());
@@ -40,6 +49,7 @@ fn measure_bounds(theme: &'static Theme, selectors: &[&'static str]) -> Vec<Boun
         let folder = tempfile::TempDir::new().expect("temp dir");
         let link = cx.update(|cx| SessionLink::new(bridge(folder.path()), cx).expect("snapshot"));
         let rig = Rig { link, folder };
+        setup(&rig);
         cx.update(|cx| {
             gpui_base::init(cx);
             crate::shell::bind_keys(cx);
@@ -60,7 +70,14 @@ fn measure_bounds(theme: &'static Theme, selectors: &[&'static str]) -> Vec<Boun
     })
 }
 
-fn ensure_headless_renderer() -> bool {
+pub(super) fn measure_bounds(
+    theme: &'static Theme,
+    selectors: &[&'static str],
+) -> Vec<Bounds<Pixels>> {
+    measure_bounds_with(theme, |_| {}, selectors)
+}
+
+pub(super) fn ensure_headless_renderer() -> bool {
     if cfg!(target_os = "macos") {
         return true;
     }
@@ -75,7 +92,7 @@ fn ensure_headless_renderer() -> bool {
     false
 }
 
-fn for_each_theme(mut check: impl FnMut(&'static str, &'static Theme)) {
+pub(super) fn for_each_theme(mut check: impl FnMut(&'static str, &'static Theme)) {
     if !ensure_headless_renderer() {
         return;
     }
@@ -84,14 +101,14 @@ fn for_each_theme(mut check: impl FnMut(&'static str, &'static Theme)) {
     }
 }
 
-struct VisualHarness {
-    cx: HeadlessAppContext,
-    window: gpui::AnyWindowHandle,
-    rig: Rig,
+pub(super) struct VisualHarness {
+    pub(super) cx: HeadlessAppContext,
+    pub(super) window: gpui::AnyWindowHandle,
+    pub(super) rig: Rig,
 }
 
 impl VisualHarness {
-    fn open(theme: &'static Theme) -> Self {
+    pub(super) fn open_with(theme: &'static Theme, setup: impl FnOnce(&Rig)) -> Self {
         let mut cx = HeadlessAppContext::with_platform(
             text_system(),
             Arc::new(()),
@@ -101,6 +118,7 @@ impl VisualHarness {
         let folder = tempfile::TempDir::new().expect("temp dir");
         let link = cx.update(|cx| SessionLink::new(bridge(folder.path()), cx).expect("snapshot"));
         let rig = Rig { link, folder };
+        setup(&rig);
         cx.update(|cx| {
             gpui_base::init(cx);
             crate::shell::bind_keys(cx);
@@ -121,9 +139,13 @@ impl VisualHarness {
         harness
     }
 
-    fn settle(&mut self, theme: &'static Theme) {
+    pub(super) fn open(theme: &'static Theme) -> Self {
+        Self::open_with(theme, |_| {})
+    }
+
+    pub(super) fn settle(&mut self, theme: &'static Theme) {
         Theme::with_override(theme, || {
-            for _ in 0..3 {
+            for _ in 0..4 {
                 self.cx.run_until_parked();
                 self.rig.settle();
                 self.cx.update(|cx| self.rig.link.drain_events(cx));
@@ -132,7 +154,7 @@ impl VisualHarness {
         });
     }
 
-    fn hover(&mut self, position: Point<Pixels>, theme: &'static Theme) {
+    pub(super) fn hover(&mut self, position: Point<Pixels>, theme: &'static Theme) {
         Theme::with_override(theme, || {
             self.cx
                 .update_window(self.window, |_, window, cx| {
@@ -150,7 +172,7 @@ impl VisualHarness {
         });
     }
 
-    fn click(&mut self, position: Point<Pixels>, theme: &'static Theme) {
+    pub(super) fn click(&mut self, position: Point<Pixels>, theme: &'static Theme) {
         Theme::with_override(theme, || {
             self.cx
                 .update_window(self.window, |_, window, cx| {
@@ -179,7 +201,7 @@ impl VisualHarness {
         });
     }
 
-    fn capture(&mut self, theme: &'static Theme) -> RgbaImage {
+    pub(super) fn capture(&mut self, theme: &'static Theme) -> RgbaImage {
         Theme::with_override(theme, || {
             self.cx
                 .capture_screenshot(self.window)
@@ -188,13 +210,13 @@ impl VisualHarness {
     }
 }
 
-fn pixel_at(image: &RgbaImage, x: f32, y: f32) -> Rgba<u8> {
+pub(super) fn pixel_at(image: &RgbaImage, x: f32, y: f32) -> Rgba<u8> {
     let px_x = ((x * SCALE).round() as u32).min(image.width().saturating_sub(1));
     let px_y = ((y * SCALE).round() as u32).min(image.height().saturating_sub(1));
     *image.get_pixel(px_x, px_y)
 }
 
-fn rgb_hex(hex: u32) -> [u8; 3] {
+pub(super) fn rgb_hex(hex: u32) -> [u8; 3] {
     [
         ((hex >> 16) & 0xff) as u8,
         ((hex >> 8) & 0xff) as u8,
@@ -202,18 +224,18 @@ fn rgb_hex(hex: u32) -> [u8; 3] {
     ]
 }
 
-fn max_channel_diff(pixel: Rgba<u8>, target: [u8; 3]) -> u8 {
+pub(super) fn max_channel_diff(pixel: Rgba<u8>, target: [u8; 3]) -> u8 {
     pixel[0]
         .abs_diff(target[0])
         .max(pixel[1].abs_diff(target[1]))
         .max(pixel[2].abs_diff(target[2]))
 }
 
-fn dump_dir() -> Option<PathBuf> {
+pub(super) fn dump_dir() -> Option<PathBuf> {
     std::env::var_os("ABB_VISUAL_DUMP").map(PathBuf::from)
 }
 
-fn save_crop(
+pub(super) fn save_crop(
     dir: &Path,
     name: &str,
     image: &RgbaImage,
@@ -243,37 +265,40 @@ fn save_crop(
         .expect("save crop");
 }
 
-fn dump_captures(
-    dir: &Path,
-    theme_name: &str,
-    toolbar_union: Bounds<Pixels>,
-    add_origin: Point<Pixels>,
-    frames: [(&str, &RgbaImage); 5],
-    add_menu: &RgbaImage,
-) {
-    std::fs::create_dir_all(dir).expect("create dump dir");
-    frames[0]
-        .1
-        .save(dir.join(format!("{theme_name}_full.png")))
-        .expect("save full");
-    for (suffix, image) in frames {
-        save_crop(
-            dir,
-            &format!("{theme_name}_{suffix}"),
-            image,
-            toolbar_union,
-            16.0,
-            2,
-        );
+pub(super) fn write_magenta_cover(rig: &Rig) -> PathBuf {
+    let path = rig.folder.path().join("cover.png");
+    let img = RgbaImage::from_pixel(64, 64, Rgba([220, 40, 180, 255]));
+    img.save(&path).expect("write cover fixture");
+    path
+}
+
+pub(super) fn load_title_with_cover(rig: &Rig) {
+    let wav = rig.wav("Chapter One");
+    let _ = rig.import(&[wav]);
+    let cover = write_magenta_cover(rig);
+    let _ = rig.reply(SessionIntent::LoadCoverFromFile {
+        path: cover.to_string_lossy().into_owned(),
+    });
+    rig.settle();
+}
+
+pub(super) fn capture_loaded_cover(
+    harness: &mut VisualHarness,
+    theme: &'static Theme,
+    cover_area: Bounds<Pixels>,
+) -> RgbaImage {
+    let target = [220, 40, 180];
+    let center = cover_area.center();
+    for _ in 0..40 {
+        harness.settle(theme);
+        let shot = harness.capture(theme);
+        let px = pixel_at(&shot, f32::from(center.x), f32::from(center.y));
+        if max_channel_diff(px, target) <= 20 {
+            return shot;
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
-    save_crop(
-        dir,
-        &format!("{theme_name}_add_menu"),
-        add_menu,
-        Bounds::new(add_origin, size(px(220.0), px(120.0))),
-        12.0,
-        2,
-    );
+    panic!("loaded cover image never painted inside cover-art-area");
 }
 
 fn assert_pill_corners_stay_panel(
@@ -315,7 +340,6 @@ fn check_split_buttons_for_theme(theme_name: &str, theme: &'static Theme) {
     );
     let (add_main, add_caret, imp_main, imp_caret) =
         (measured[0], measured[1], measured[2], measured[3]);
-    let toolbar_union = add_main.union(&imp_caret);
     let panel_rgb = rgb_hex(theme.bg_panel);
 
     let mut harness = VisualHarness::open(theme);
@@ -332,25 +356,6 @@ fn check_split_buttons_for_theme(theme_name: &str, theme: &'static Theme) {
 
     harness.hover(imp_caret.center(), theme);
     let hover_imp_caret = harness.capture(theme);
-
-    if let Some(dir) = dump_dir() {
-        harness.click(add_caret.center(), theme);
-        let add_menu = harness.capture(theme);
-        dump_captures(
-            &dir,
-            theme_name,
-            toolbar_union,
-            Point::new(add_main.left(), add_main.top()),
-            [
-                ("toolbar_rest", &rest),
-                ("hover_add_main", &hover_add_main),
-                ("hover_add_caret", &hover_add_caret),
-                ("hover_import_main", &hover_imp_main),
-                ("hover_import_caret", &hover_imp_caret),
-            ],
-            &add_menu,
-        );
-    }
 
     assert_pill_corners_stay_panel(
         &format!("{theme_name} Add rest"),
@@ -401,4 +406,32 @@ fn check_split_buttons_for_theme(theme_name: &str, theme: &'static Theme) {
 #[test]
 fn split_buttons_keep_rounded_corners_on_hover() {
     for_each_theme(check_split_buttons_for_theme);
+}
+
+#[test]
+fn loaded_cover_art_paints_image_inside_rounded_frame() {
+    for_each_theme(|theme_name, theme| {
+        let measured = measure_bounds_with(theme, load_title_with_cover, &["cover-art-area"]);
+        let cover_area = measured[0];
+        let mut harness = VisualHarness::open_with(theme, load_title_with_cover);
+        let shot = capture_loaded_cover(&mut harness, theme, cover_area);
+        let panel_rgb = rgb_hex(theme.bg_panel);
+        let left = f32::from(cover_area.left());
+        let right = f32::from(cover_area.right());
+        let top = f32::from(cover_area.top());
+        let bottom = f32::from(cover_area.bottom());
+        for (corner, x, y) in [
+            ("top-left", left + 0.5, top + 0.5),
+            ("bottom-left", left + 0.5, bottom - 0.5),
+            ("top-right", right - 0.5, top + 0.5),
+            ("bottom-right", right - 0.5, bottom - 0.5),
+        ] {
+            let actual = pixel_at(&shot, x, y);
+            let diff = max_channel_diff(actual, panel_rgb);
+            assert!(
+                diff <= 14,
+                "{theme_name} cover-art {corner} corner bled outside rounded frame: pixel={actual:?}, expected panel={panel_rgb:?} (diff={diff})"
+            );
+        }
+    });
 }

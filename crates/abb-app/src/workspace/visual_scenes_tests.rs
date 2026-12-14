@@ -1,0 +1,196 @@
+use std::path::Path;
+
+use abb_engine::session::{OutputPreview, RestartOffer, SessionIntent};
+use abb_engine::work_runtime::OperationId;
+use gpui::{px, size, Bounds, Point};
+
+use super::{
+    capture_loaded_cover, dump_dir, for_each_theme, load_title_with_cover, measure_bounds,
+    measure_bounds_with, save_crop, VisualHarness,
+};
+use crate::store::offer;
+use crate::theme::Theme;
+
+fn dump_empty_and_toolbar(dir: &Path, theme_name: &str, theme: &'static Theme) {
+    let measured = measure_bounds(
+        theme,
+        &[
+            "add-local",
+            "add-split-caret",
+            "open-remote-source",
+            "import-split-caret",
+            "naming-preset-info",
+            "open-settings",
+        ],
+    );
+    let (add_main, add_caret, imp_main, imp_caret, naming_info, settings_btn) = (
+        measured[0],
+        measured[1],
+        measured[2],
+        measured[3],
+        measured[4],
+        measured[5],
+    );
+    let toolbar_union = add_main.union(&imp_caret);
+    let mut harness = VisualHarness::open(theme);
+
+    let rest = harness.capture(theme);
+    rest.save(dir.join(format!("{theme_name}_full.png")))
+        .expect("save full");
+    save_crop(
+        dir,
+        &format!("{theme_name}_toolbar_rest"),
+        &rest,
+        toolbar_union,
+        16.0,
+        2,
+    );
+
+    for (suffix, target) in [
+        ("hover_add_main", add_main.center()),
+        ("hover_add_caret", add_caret.center()),
+        ("hover_import_main", imp_main.center()),
+        ("hover_import_caret", imp_caret.center()),
+    ] {
+        harness.hover(target, theme);
+        let frame = harness.capture(theme);
+        save_crop(
+            dir,
+            &format!("{theme_name}_{suffix}"),
+            &frame,
+            toolbar_union,
+            16.0,
+            2,
+        );
+    }
+
+    harness.click(add_caret.center(), theme);
+    let add_menu = harness.capture(theme);
+    save_crop(
+        dir,
+        &format!("{theme_name}_add_menu"),
+        &add_menu,
+        Bounds::new(
+            Point::new(add_main.left(), add_main.top()),
+            size(px(220.0), px(120.0)),
+        ),
+        12.0,
+        2,
+    );
+
+    harness.click(imp_caret.center(), theme);
+    let import_menu = harness.capture(theme);
+    save_crop(
+        dir,
+        &format!("{theme_name}_import_menu"),
+        &import_menu,
+        Bounds::new(
+            Point::new(imp_main.left(), imp_main.top()),
+            size(px(220.0), px(120.0)),
+        ),
+        12.0,
+        2,
+    );
+
+    harness.click(naming_info.center(), theme);
+    harness
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_naming_info.png")))
+        .expect("save naming info");
+
+    harness.click(settings_btn.center(), theme);
+    harness
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_modal_settings.png")))
+        .expect("save settings modal");
+}
+
+fn dump_loaded_and_modals(dir: &Path, theme_name: &str, theme: &'static Theme) {
+    let empty_measured = measure_bounds(theme, &["open-remote-source"]);
+    let remote_btn = empty_measured[0];
+    let loaded_measured = measure_bounds_with(
+        theme,
+        load_title_with_cover,
+        &["cover-art-area", "metadata-lookup"],
+    );
+    let (cover_area, lookup_btn) = (loaded_measured[0], loaded_measured[1]);
+
+    let mut loaded = VisualHarness::open_with(theme, load_title_with_cover);
+    let cover_shot = capture_loaded_cover(&mut loaded, theme, cover_area);
+    cover_shot
+        .save(dir.join(format!("{theme_name}_loaded_cover.png")))
+        .expect("save loaded cover");
+
+    loaded.click(lookup_btn.center(), theme);
+    loaded.settle(theme);
+    loaded
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_modal_lookup.png")))
+        .expect("save lookup modal");
+
+    let mut remote = VisualHarness::open(theme);
+    remote.click(remote_btn.center(), theme);
+    remote.settle(theme);
+    remote
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_modal_remote.png")))
+        .expect("save remote modal");
+
+    let mut collision = VisualHarness::open_with(theme, |rig| {
+        let wav = rig.wav("Collision Book");
+        let _ = rig.import(&[wav]);
+        let out_dir = rig.folder.path().join("out");
+        std::fs::create_dir_all(&out_dir).expect("out dir");
+        let directory = out_dir.to_string_lossy().into_owned();
+        let reply = rig.reply(SessionIntent::SetOutputDirectory { directory });
+        if let Some(OutputPreview::Path { path }) = reply.update.output.as_ref().map(|o| &o.preview)
+        {
+            let target = Path::new(path);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).expect("target parent");
+            }
+            std::fs::write(target, b"existing").expect("existing output");
+        }
+        let _ = rig.reply(SessionIntent::Submit);
+        rig.settle();
+    });
+    collision
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_modal_collision.png")))
+        .expect("save collision modal");
+
+    let mut restart = VisualHarness::open(theme);
+    Theme::with_override(theme, || {
+        let mut output = restart
+            .cx
+            .update(|cx| restart.rig.link.parts.output.read(cx).value.clone());
+        output.revision += 1;
+        output.restart_prompt = Some(RestartOffer {
+            title_id: "t1".into(),
+            operation_id: OperationId("op-1".into()),
+            revision: 3,
+            from: "/out/Old.m4b".into(),
+            to: "/out/New.m4b".into(),
+        });
+        restart
+            .cx
+            .update(|cx| offer(&restart.rig.link.parts.output, output, cx));
+    });
+    restart.settle(theme);
+    restart
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_modal_restart.png")))
+        .expect("save restart modal");
+}
+
+#[test]
+fn capture_all_scenes() {
+    let Some(dir) = dump_dir() else {
+        return;
+    };
+    std::fs::create_dir_all(&dir).expect("create dump dir");
+    for_each_theme(|theme_name, theme| {
+        dump_empty_and_toolbar(&dir, theme_name, theme);
+        dump_loaded_and_modals(&dir, theme_name, theme);
+    });
+}

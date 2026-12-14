@@ -29,6 +29,24 @@ fn default_out_dir(root: &Path) -> PathBuf {
         .join(format!("run-{stamp}-{}", std::process::id()))
 }
 
+const REQUIRED_SCENES: &[&str] = &[
+    "full",
+    "toolbar_rest",
+    "hover_add_main",
+    "hover_add_caret",
+    "hover_import_main",
+    "hover_import_caret",
+    "add_menu",
+    "import_menu",
+    "loaded_cover",
+    "naming_info",
+    "modal_settings",
+    "modal_lookup",
+    "modal_remote",
+    "modal_collision",
+    "modal_restart",
+];
+
 pub fn run(root: &Path, matches: &ArgMatches) -> Result<()> {
     let out = matches
         .get_one::<String>("out")
@@ -53,8 +71,22 @@ pub fn run(root: &Path, matches: &ArgMatches) -> Result<()> {
         .filter(|path| path.extension().is_some_and(|ext| ext == "png"))
         .collect();
     pngs.sort();
-    if pngs.is_empty() {
-        return Err(format!("visual capture produced no PNGs in {}", out.display()).into());
+    let missing: Vec<String> = ["dark", "light"]
+        .into_iter()
+        .flat_map(|theme| {
+            REQUIRED_SCENES
+                .iter()
+                .map(move |scene| format!("{theme}_{scene}.png"))
+        })
+        .filter(|name| !out.join(name).is_file())
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "visual capture in {} is missing expected scenes: {}",
+            out.display(),
+            missing.join(", ")
+        )
+        .into());
     }
     println!("Visual captures: {}", out.display());
     for png in pngs {

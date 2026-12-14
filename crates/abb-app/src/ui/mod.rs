@@ -1,6 +1,7 @@
 pub mod cover_cache;
 pub mod dialog;
 pub mod dropdown;
+pub mod split_button;
 pub mod text_field;
 
 use gpui::{
@@ -66,8 +67,50 @@ pub fn primary_hover_gradient(theme: &Theme) -> Background {
     linear_gradient(
         135.0,
         linear_color_stop(color(theme.accent), 0.0),
-        linear_color_stop(color(0x60a5fa), 1.0),
+        linear_color_stop(color(theme.accent_hover), 1.0),
     )
+}
+
+pub fn styled_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    tone: Tone,
+    enabled: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    if !enabled {
+        return div()
+            .id(id.into())
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(28.0))
+            .px(px(14.0))
+            .rounded_full()
+            .text_size(px(BUTTON_TEXT))
+            .font_weight(FontWeight::SEMIBOLD)
+            .whitespace_nowrap()
+            .bg(color(theme.button_disabled_fill))
+            .border_1()
+            .border_color(color(theme.button_disabled_border))
+            .text_color(color(theme.button_disabled_text))
+            .cursor_default()
+            .child(label.into());
+    }
+    button(id, label, tone, theme)
+}
+
+pub fn bind_click(
+    button: Stateful<Div>,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    if enabled {
+        button.on_click(on_click)
+    } else {
+        button
+    }
 }
 
 pub fn button(

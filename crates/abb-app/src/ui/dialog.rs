@@ -1,10 +1,10 @@
 use gpui::{
-    actions, deferred, div, prelude::*, px, rgba, AnyElement, App, FocusHandle, IntoElement,
-    KeyBinding, SharedString, Window,
+    actions, deferred, div, prelude::*, px, AnyElement, App, FocusHandle, IntoElement, KeyBinding,
+    SharedString, Window,
 };
 use gpui_base::FocusTrapElement;
 
-use crate::theme::{color, Theme};
+use crate::theme::{alpha_color, color, Theme};
 use crate::ui::section_header;
 
 actions!(abb_dialog, [DismissDialog]);
@@ -81,7 +81,7 @@ pub fn dialog(
             .items_center()
             .justify_center()
             .p(px(16.0))
-            .bg(rgba(0x0000_0066))
+            .bg(alpha_color(theme.modal_backdrop))
             .occlude()
             .child(card),
     )

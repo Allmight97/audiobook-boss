@@ -6,7 +6,7 @@ use gpui::{
     SharedString, StyledImage,
 };
 
-use crate::theme::{color, Theme};
+use crate::theme::{alpha_color, color, Theme};
 use crate::ui::cover_cache::CoverEntry;
 use crate::ui::{action_button, button, compact, field_label, muted, Tone, BODY_TEXT};
 
@@ -28,7 +28,7 @@ fn cover_box(
     });
     let content = match entry {
         Some(CoverEntry::Ready(image)) => img(image)
-            .debug_selector(|| "cover-image".into())
+            .debug_selector(|| "metadata-cover-image".into())
             .size_full()
             .rounded(px(6.0))
             .object_fit(ObjectFit::Cover)
@@ -51,6 +51,8 @@ fn cover_box(
             .into_any_element(),
     };
     let has_cover = metadata.cover.image.is_some();
+    let scrim = alpha_color(theme.scrim_surface);
+    let scrim_hover = alpha_color(theme.scrim_hover);
     let clear = has_cover.then(|| {
         div()
             .id("cover-clear")
@@ -63,11 +65,11 @@ fn cover_box(
             .items_center()
             .justify_center()
             .rounded_full()
-            .bg(gpui::rgba(0x000000a0))
+            .bg(scrim)
             .text_color(color(theme.text_inverse))
             .text_xs()
             .cursor_pointer()
-            .hover(|style| style.bg(gpui::rgba(0x000000d0)))
+            .hover(move |style| style.bg(scrim_hover))
             .on_click(cx.listener(|panel, _, _, cx| {
                 cx.stop_propagation();
                 panel.dispatch(SessionIntent::ClearCover, cx);

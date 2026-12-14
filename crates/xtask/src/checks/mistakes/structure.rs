@@ -1,6 +1,10 @@
 use std::{collections::BTreeSet, path::Path, sync::LazyLock};
 
 use regex::Regex;
+use syn::{
+    visit::{self, Visit},
+    Expr, ExprCall, Lit,
+};
 
 use crate::checks::regex;
 
@@ -151,4 +155,69 @@ pub fn cargo_pin_findings(file: &str, text: &str) -> Vec<Finding> {
         }
     }
     findings
+}
+
+fn is_int_literal(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::Lit(syn::ExprLit {
+            lit: Lit::Int(_),
+            ..
+        })
+    )
+}
+
+fn call_name(expr: &Expr) -> Option<String> {
+    let Expr::Path(path) = expr else {
+        return None;
+    };
+    path.path
+        .segments
+        .last()
+        .map(|segment| segment.ident.to_string())
+}
+
+struct RawColorVisitor<'a> {
+    file: &'a str,
+    findings: Vec<Finding>,
+}
+
+impl<'ast> Visit<'ast> for RawColorVisitor<'_> {
+    fn visit_expr_call(&mut self, call: &'ast ExprCall) {
+        if let Some(name) = call_name(&call.func) {
+            let bad = match name.as_str() {
+                "rgb" | "rgba" | "hsla" | "black" | "white" | "RgbaHex" => true,
+                "color" | "alpha_color" => call.args.first().is_some_and(is_int_literal),
+                _ => false,
+            };
+            if bad {
+                self.findings.push(Finding::new(
+                    self.file,
+                    1,
+                    format!(
+                        "`{name}(...)` constructs a raw color outside crates/abb-app/src/theme.rs. Fix: add a semantic token on `Theme` in crates/abb-app/src/theme.rs and convert it via `color(...)` or `alpha_color(...)`."
+                    ),
+                ));
+            }
+        }
+        visit::visit_expr_call(self, call);
+    }
+}
+
+pub fn raw_color_findings(file: &str, text: &str) -> Vec<Finding> {
+    if !owned_rust_source(file)
+        || !file.starts_with("crates/abb-app/src/")
+        || file == "crates/abb-app/src/theme.rs"
+    {
+        return Vec::new();
+    }
+    let Ok(ast) = syn::parse_file(text) else {
+        return Vec::new();
+    };
+    let mut visitor = RawColorVisitor {
+        file,
+        findings: Vec::new(),
+    };
+    visitor.visit_file(&ast);
+    visitor.findings
 }

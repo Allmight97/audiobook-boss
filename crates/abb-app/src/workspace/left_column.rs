@@ -13,7 +13,9 @@ use crate::shell::{
 };
 use crate::theme::{color, Theme};
 use crate::ui::dropdown::Dropdown;
-use crate::ui::{action_button, button, field_label, muted, title_header, Tone};
+use crate::ui::{
+    action_button, bind_click, button, field_label, muted, styled_button, title_header, Tone,
+};
 
 pub const CONCURRENCY_MENU: &str = "concurrency";
 
@@ -81,15 +83,21 @@ fn heading(
                 .flex_wrap()
                 .items_center()
                 .gap(px(8.0))
-                .child(action_button(
-                    button("group-titles", "Group as one title", Tone::Secondary, theme)
-                        .debug_selector(move || {
-                            if can_group {
-                                "group-enabled".into()
-                            } else {
-                                "group-disabled".into()
-                            }
-                        }),
+                .child(bind_click(
+                    styled_button(
+                        "group-titles",
+                        "Group as one title",
+                        Tone::Secondary,
+                        can_group,
+                        theme,
+                    )
+                    .debug_selector(move || {
+                        if can_group {
+                            "group-enabled".into()
+                        } else {
+                            "group-disabled".into()
+                        }
+                    }),
                     can_group,
                     cx.listener(|view, _, _, cx| view.dispatch(SessionIntent::GroupSelected, cx)),
                 ))

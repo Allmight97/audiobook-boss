@@ -13,7 +13,8 @@ use super::{operation_message, stage_label};
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::cover_thumb;
 use crate::ui::{
-    action_button, button, chip, compact, muted, panel, progress_bar, Tone, BODY_TEXT, LABEL_TEXT,
+    action_button, bind_click, button, chip, compact, muted, panel, progress_bar, styled_button,
+    Tone, BODY_TEXT, LABEL_TEXT,
 };
 use crate::workspace::text::submission_text;
 
@@ -222,21 +223,32 @@ fn action_buttons(
         .flex_row()
         .items_center()
         .gap(px(8.0))
-        .child(action_button(
-            button("start-processing", "Start Processing", Tone::Primary, theme).debug_selector(
-                move || {
-                    if can_start {
-                        "encode-enabled".into()
-                    } else {
-                        "encode-disabled".into()
-                    }
-                },
-            ),
+        .child(bind_click(
+            styled_button(
+                "start-processing",
+                "Start Processing",
+                Tone::Primary,
+                can_start,
+                theme,
+            )
+            .debug_selector(move || {
+                if can_start {
+                    "encode-enabled".into()
+                } else {
+                    "encode-disabled".into()
+                }
+            }),
             can_start,
             cx.listener(|view, _, _, cx| view.dispatch(SessionIntent::Submit, cx)),
         ))
-        .child(action_button(
-            button("status-cancel", "Cancel", Tone::Secondary, theme),
+        .child(bind_click(
+            styled_button(
+                "status-cancel",
+                "Cancel",
+                Tone::Secondary,
+                cancel_enabled,
+                theme,
+            ),
             cancel_enabled,
             cancel_action,
         ))

@@ -20,6 +20,8 @@ fn contrast_ratio(a: u32, b: u32) -> f64 {
 
 const TEXT_FLOOR: f64 = 4.5;
 const GRAPHIC_FLOOR: f64 = 3.0;
+const DISABLED_TEXT_FLOOR: f64 = 3.0;
+const HOVER_DISTINCT_FLOOR: f64 = 1.1;
 
 fn assert_floor(theme: &str, pair: &str, fore: u32, back: u32, floor: f64) {
     let ratio = contrast_ratio(fore, back);
@@ -60,10 +62,55 @@ fn text_and_progress_meet_wcag_floors_in_both_themes() {
                 theme.text_secondary,
                 theme.button_secondary,
             ),
+            (
+                "secondary button hover label",
+                theme.text_primary,
+                theme.button_secondary_hover,
+            ),
             ("error text on panel", theme.text_error, theme.bg_panel),
         ] {
             assert_floor(name, pair, fore, back, TEXT_FLOOR);
         }
+        assert_ne!(
+            theme.button_disabled_fill, theme.button_secondary,
+            "{name} disabled fill must differ from enabled secondary fill"
+        );
+        assert_ne!(
+            theme.button_disabled_fill, theme.button_secondary_hover,
+            "{name} disabled fill must differ from enabled secondary hover fill"
+        );
+        assert_ne!(
+            theme.button_disabled_text, theme.text_secondary,
+            "{name} disabled text must differ from enabled secondary text"
+        );
+        assert_floor(
+            name,
+            "disabled button label",
+            theme.button_disabled_text,
+            theme.button_disabled_fill,
+            DISABLED_TEXT_FLOOR,
+        );
+        assert_floor(
+            name,
+            "secondary button rest vs hover",
+            theme.button_secondary,
+            theme.button_secondary_hover,
+            HOVER_DISTINCT_FLOOR,
+        );
+        assert_floor(
+            name,
+            "primary button rest vs hover start",
+            theme.button_fill,
+            theme.accent,
+            HOVER_DISTINCT_FLOOR,
+        );
+        assert_floor(
+            name,
+            "primary button rest vs hover end",
+            theme.accent,
+            theme.accent_hover,
+            HOVER_DISTINCT_FLOOR,
+        );
         assert_floor(
             name,
             "progress fill on track",

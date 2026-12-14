@@ -223,3 +223,25 @@ fn reports_stale_line_records() {
     assert_eq!(found.len(), records::GNU_ALLOWANCES.len());
     assert!(found[0].message.contains("no longer contains"));
 }
+
+#[test]
+fn rejects_raw_color_literals_outside_theme() {
+    let source = r#"
+fn paint(theme: &Theme) {
+    let _ok = color(theme.accent);
+    let _ok_alpha = alpha_color(theme.modal_backdrop);
+    let _comment = "gpui::rgba(0x0000_0066)";
+    let _a = gpui::rgba(
+        0x0000_0066,
+    );
+    let _b = rgb(0x60a5fa);
+    let _c = hsla(0.5, 0.5, 0.5, 1.0);
+    let _d = color(0x60a5fa);
+    let _e = RgbaHex(0xffff_ff40);
+}
+"#;
+    let found = check_file("crates/abb-app/src/ui/mod.rs", source);
+    assert_eq!(found.len(), 5);
+    assert!(check_file("crates/abb-app/src/theme.rs", source).is_empty());
+    assert!(check_file("crates/abb-app/src/ui/mod_tests.rs", source).is_empty());
+}

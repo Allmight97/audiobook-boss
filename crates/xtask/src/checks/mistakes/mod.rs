@@ -24,6 +24,7 @@ pub fn check_file(file: &str, text: &str) -> Vec<Finding> {
     findings.extend(structure::ffmpeg_pointer_findings(file, &lines));
     findings.extend(structure::processing_reexport_findings(file, text));
     findings.extend(structure::cargo_pin_findings(file, text));
+    findings.extend(structure::raw_color_findings(file, text));
     let active: Vec<&rules::Rule> = rules::RULES
         .iter()
         .filter(|rule| (rule.applies)(file))

@@ -1,6 +1,9 @@
 use gpui::{Rgba, WindowAppearance};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RgbaHex(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
     pub bg_main: u32,
     pub bg_panel: u32,
@@ -18,9 +21,18 @@ pub struct Theme {
     pub border_secondary: u32,
     pub border_focus: u32,
     pub accent: u32,
+    pub accent_hover: u32,
     pub button_fill: u32,
     pub button_secondary: u32,
     pub button_secondary_hover: u32,
+    pub button_disabled_fill: u32,
+    pub button_disabled_text: u32,
+    pub button_disabled_border: u32,
+    pub split_divider_primary: RgbaHex,
+    pub split_divider_secondary: RgbaHex,
+    pub modal_backdrop: RgbaHex,
+    pub scrim_surface: RgbaHex,
+    pub scrim_hover: RgbaHex,
     pub progress_track: u32,
     pub progress_fill: u32,
 }
@@ -42,9 +54,18 @@ pub const LIGHT: Theme = Theme {
     border_secondary: 0xd1d5db,
     border_focus: 0x6366f1,
     accent: 0x3b82f6,
+    accent_hover: 0x60a5fa,
     button_fill: 0x2563eb,
     button_secondary: 0xf3f4f6,
     button_secondary_hover: 0xe5e7eb,
+    button_disabled_fill: 0xf9fafb,
+    button_disabled_text: 0x6b7280,
+    button_disabled_border: 0xe5e7eb,
+    split_divider_primary: RgbaHex(0xffff_ff40),
+    split_divider_secondary: RgbaHex(0xd1d5_dbff),
+    modal_backdrop: RgbaHex(0x0000_0066),
+    scrim_surface: RgbaHex(0x0000_00a0),
+    scrim_hover: RgbaHex(0x0000_00d0),
     progress_track: 0xe5e7eb,
     progress_fill: 0x2563eb,
 };
@@ -66,9 +87,18 @@ pub const DARK: Theme = Theme {
     border_secondary: 0x4b5563,
     border_focus: 0x818cf8,
     accent: 0x3b82f6,
+    accent_hover: 0x60a5fa,
     button_fill: 0x2563eb,
     button_secondary: 0x4b5563,
     button_secondary_hover: 0x374151,
+    button_disabled_fill: 0x263142,
+    button_disabled_text: 0x9ca3af,
+    button_disabled_border: 0x374151,
+    split_divider_primary: RgbaHex(0xffff_ff40),
+    split_divider_secondary: RgbaHex(0xffff_ff2c),
+    modal_backdrop: RgbaHex(0x0000_0066),
+    scrim_surface: RgbaHex(0x0000_00a0),
+    scrim_hover: RgbaHex(0x0000_00d0),
     progress_track: 0x374151,
     progress_fill: 0x60a5fa,
 };
@@ -106,6 +136,10 @@ impl Theme {
 
 pub fn color(hex: u32) -> Rgba {
     gpui::rgb(hex)
+}
+
+pub fn alpha_color(hex: RgbaHex) -> Rgba {
+    gpui::rgba(hex.0)
 }
 
 #[cfg(test)]
