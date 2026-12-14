@@ -134,6 +134,10 @@ fn guidance_keeps_markdown_in_its_homes() {
         "README.md",
         "docs/specs/plan.md",
         "crates/x/AGENTS.md",
+        ".agents/skills/abb-gpui/SKILL.md",
+        ".agents/skills/abb-gpui/VISUAL-QA.md",
+        ".agents/skills/abb-gpui/notes.md",
+        ".agents/stray.md",
         "notes.md",
         "docs/guide.md",
     ]
@@ -143,7 +147,28 @@ fn guidance_keeps_markdown_in_its_homes() {
         .into_iter()
         .map(|f| f.file)
         .collect();
-    assert_eq!(found, ["notes.md", "docs/guide.md"]);
+    assert_eq!(
+        found,
+        [
+            ".agents/skills/abb-gpui/notes.md",
+            ".agents/stray.md",
+            "notes.md",
+            "docs/guide.md"
+        ]
+    );
+}
+
+#[test]
+fn guidance_checks_gpui_kit_upstream_rev_matches_cargo_toml() {
+    let cargo = "gpui-base = { git = \"https://github.com/longbridge/gpui-kit\", rev = \"243d1a42e1aadb7af1addfb6c149e9af45ad81c2\" }\n";
+    let expected = guidance::gpui_base_rev(cargo).expect("gpui-base rev");
+    assert_eq!(expected, "243d1a42e1aadb7af1addfb6c149e9af45ad81c2");
+    let text = "Good: https://github.com/longbridge/gpui-kit/tree/243d1a42e1aadb7af1addfb6c149e9af45ad81c2/skills\nStale: https://github.com/longbridge/gpui-kit/blob/deadbeef/skills/gpui-kit/SKILL.md\n";
+    let findings =
+        guidance::gpui_kit_rev_findings(".agents/skills/abb-gpui/SKILL.md", text, &expected);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].line, 2);
+    assert!(findings[0].message.contains("deadbeef"));
 }
 
 #[test]

@@ -9,13 +9,18 @@ use crate::Result;
 
 static GUIDANCE_FILE: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(^|/)(AGENTS|CLAUDE|REVIEW)\.md$|^README\.md$|^docs/.*\.md$|^vendor/[^/]+/ABB-PROVENANCE\.md$",
+        r"(^|/)(AGENTS|CLAUDE|REVIEW)\.md$|^README\.md$|^docs/.*\.md$|^vendor/[^/]+/ABB-PROVENANCE\.md$|^\.agents/skills/[a-z0-9]+(?:-[a-z0-9]+)*/[A-Z][A-Z0-9-]*\.md$",
     )
 });
 static MARKDOWN_HOMES: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"^(?:vendor|docs/specs)/|(^|/)(AGENTS|CLAUDE|REVIEW)\.md$|^(README|CHANGELOG)\.md$|^docs/(DECISIONS|claude-on-github)\.md$",
+        r"^(?:vendor|docs/specs)/|(^|/)(AGENTS|CLAUDE|REVIEW)\.md$|^(README|CHANGELOG)\.md$|^docs/(DECISIONS|claude-on-github)\.md$|^\.agents/skills/[a-z0-9]+(?:-[a-z0-9]+)*/[A-Z][A-Z0-9-]*\.md$",
     )
+});
+static GPUI_BASE_REV: LazyLock<Regex> =
+    LazyLock::new(|| regex(r#"gpui-base\s*=\s*\{[^}]*\brev\s*=\s*"([0-9a-f]{7,40})""#));
+static GPUI_KIT_URL_REV: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"https://github\.com/longbridge/gpui-kit/(?:tree|blob)/([0-9a-f]{7,40})(?:/|\b)")
 });
 static COMMAND_COPY: LazyLock<Regex> =
     LazyLock::new(|| regex(r"\bcargo (test|clippy|fmt|run|build|check|audit|deny)\b|--features\b"));
@@ -162,9 +167,37 @@ pub fn check_guidance(file: &str, text: &str, context: &Context<'_>) -> Vec<Find
     findings
 }
 
+pub fn gpui_base_rev(cargo_toml: &str) -> Option<String> {
+    GPUI_BASE_REV
+        .captures(cargo_toml)
+        .map(|cap| cap[1].to_owned())
+}
+
+pub fn gpui_kit_rev_findings(file: &str, text: &str, expected_rev: &str) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for (index, line) in text.split('\n').enumerate() {
+        for cap in GPUI_KIT_URL_REV.captures_iter(line) {
+            let found = &cap[1];
+            if found != expected_rev {
+                findings.push(Finding::new(
+                    file,
+                    index + 1,
+                    format!(
+                        "links longbridge/gpui-kit at `{found}`, but Cargo.toml pins gpui-base at `{expected_rev}`. Fix: re-read the adapted upstream sections at `{expected_rev}` and update the link."
+                    ),
+                ));
+            }
+        }
+    }
+    findings
+}
+
 pub fn run(root: &Path) -> Result<()> {
     let tracked = git::tracked(root)?;
     let exists = |path: &str| root.join(path).exists();
+    let expected_gpui_rev = fs::read_to_string(root.join("Cargo.toml"))
+        .ok()
+        .and_then(|text| gpui_base_rev(&text));
     let context = Context {
         top_level: tracked
             .iter()
@@ -178,6 +211,9 @@ pub fn run(root: &Path) -> Result<()> {
         let text = fs::read_to_string(root.join(file))
             .map_err(|error| format!("cannot read guidance {file}: {error}"))?;
         findings.extend(check_guidance(file, &text, &context));
+        if let Some(rev) = expected_gpui_rev.as_deref() {
+            findings.extend(gpui_kit_rev_findings(file, &text, rev));
+        }
     }
     report("guidance", &findings)
 }

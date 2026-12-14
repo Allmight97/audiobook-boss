@@ -60,11 +60,28 @@ fn measure_bounds(theme: &'static Theme, selectors: &[&'static str]) -> Vec<Boun
     })
 }
 
-fn headless_available() -> bool {
+fn ensure_headless_renderer() -> bool {
     if cfg!(target_os = "macos") {
         return true;
     }
-    matches!(gpui_platform::current_headless_renderer(), Ok(Some(_)))
+    if matches!(gpui_platform::current_headless_renderer(), Ok(Some(_))) {
+        return true;
+    }
+    assert!(
+        dump_dir().is_none(),
+        "ABB_VISUAL_DUMP was set, but no headless GPUI renderer is available on this host"
+    );
+    eprintln!("visual_tests: skipped because no headless GPUI renderer is available on this host");
+    false
+}
+
+fn for_each_theme(mut check: impl FnMut(&'static str, &'static Theme)) {
+    if !ensure_headless_renderer() {
+        return;
+    }
+    for (name, theme) in [("dark", &DARK), ("light", &LIGHT)] {
+        check(name, theme);
+    }
 }
 
 struct VisualHarness {
@@ -383,9 +400,5 @@ fn check_split_buttons_for_theme(theme_name: &str, theme: &'static Theme) {
 
 #[test]
 fn split_buttons_keep_rounded_corners_on_hover() {
-    if !headless_available() {
-        return;
-    }
-    check_split_buttons_for_theme("dark", &DARK);
-    check_split_buttons_for_theme("light", &LIGHT);
+    for_each_theme(check_split_buttons_for_theme);
 }

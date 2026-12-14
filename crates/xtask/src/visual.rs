@@ -1,0 +1,64 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use clap::{Arg, ArgMatches, Command as ClapCommand};
+
+use crate::{execute, Result};
+
+pub fn cli() -> ClapCommand {
+    ClapCommand::new("visual")
+        .about("Capture headless GPUI visual QA screenshots")
+        .arg(
+            Arg::new("out")
+                .long("out")
+                .value_name("DIR")
+                .help("Output directory for captured PNGs"),
+        )
+}
+
+fn default_out_dir(root: &Path) -> PathBuf {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    root.join(".logs")
+        .join("visual")
+        .join(format!("run-{stamp}-{}", std::process::id()))
+}
+
+pub fn run(root: &Path, matches: &ArgMatches) -> Result<()> {
+    let out = matches
+        .get_one::<String>("out")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| default_out_dir(root));
+    fs::create_dir_all(&out)?;
+    let out = out.canonicalize()?;
+    execute(
+        Command::new("cargo")
+            .current_dir(root)
+            .env("ABB_VISUAL_DUMP", &out)
+            .args([
+                "test",
+                "--locked",
+                "-p",
+                "abb-app",
+                "workspace::visual_tests",
+            ]),
+    )?;
+    let mut pngs: Vec<PathBuf> = fs::read_dir(&out)?
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|path| path.extension().is_some_and(|ext| ext == "png"))
+        .collect();
+    pngs.sort();
+    if pngs.is_empty() {
+        return Err(format!("visual capture produced no PNGs in {}", out.display()).into());
+    }
+    println!("Visual captures: {}", out.display());
+    for png in pngs {
+        println!("{}", png.display());
+    }
+    Ok(())
+}

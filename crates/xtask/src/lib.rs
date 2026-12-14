@@ -8,6 +8,7 @@ mod golden_path;
 mod plan;
 mod release;
 mod verify;
+mod visual;
 mod workflow_contract;
 
 use std::{
@@ -56,6 +57,7 @@ fn dispatch() -> Result<()> {
         .subcommand(plan::cli())
         .subcommand(release::cli())
         .subcommand(verify::cli())
+        .subcommand(visual::cli())
         .get_matches();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -71,6 +73,7 @@ fn dispatch() -> Result<()> {
         Some(("plan", m)) => plan::run(&root, m),
         Some(("release", m)) => release::run(&root, m),
         Some(("verify", m)) => verify::run(&root, m),
+        Some(("visual", m)) => visual::run(&root, m),
         _ => Err("unknown xtask subcommand".into()),
     }
 }

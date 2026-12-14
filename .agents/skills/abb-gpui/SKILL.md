@@ -1,0 +1,45 @@
+---
+name: abb-gpui
+description: "AudioBook Boss GPUI work in crates/abb-app: building or debugging views, controls, focus, and view state on raw gpui 0.3.0 and gpui-base, or running visual QA on headless screenshots before a visible change lands."
+---
+
+# AudioBook Boss GPUI
+
+ABB renders with raw `gpui` 0.3.0 plus headless `gpui-base` behavior, styled by ABB's `Theme` (`crates/abb-app/src/theme.rs`) and UI kit (`crates/abb-app/src/ui/mod.rs`). Styled `gpui-kit` components, `cx.theme()`, and `gpui_kit::driver` do not exist here; translate upstream examples to ABB's `Theme` and kit.
+
+If you received screenshots to review with no code edits, go straight to [VISUAL-QA.md](VISUAL-QA.md).
+
+## Controls and state
+
+- Extend `crates/abb-app/src/ui/mod.rs` before styling a control inline so every interaction state stays in one place.
+- Give each interactive control distinct rest, hover, focus, and disabled states in both `DARK` and `LIGHT`.
+- In GPUI, `overflow_hidden()` clips to a rectangular box rather than `rounded_*()`. Round inner fill or image corners explicitly inside rounded containers (for example, `rounded_l_full()` / `rounded_r_full()` on split-button halves inside a `rounded_full()` border).
+- Key repeated controls to domain identity rather than list index so retained state survives reorders. Give anything a test measures a `debug_selector`.
+- Escape closes the topmost overlay and returns focus to its trigger.
+- Name the object and verb in action copy (`Remove "Book 3"?` with `Remove`).
+
+## Harness facts
+
+- `Theme::with_override` applies only inside its closure; wrap every update, dispatch, and capture of a themed visual test in it.
+- Bounds come from `TestAppContext` while pixels come from `HeadlessAppContext`; keep window size, scale factor (`2.0`), and text system identical so hover coordinates match.
+- Register every visual scenario through `for_each_theme` in `crates/abb-app/src/workspace/visual_tests.rs` so both themes run automatically.
+
+## Visual QA
+
+Run these steps for any change a user can see:
+
+1. **Pin.** Assert reproducible pixel or geometry rules (corner bleed, hover fill change, alignment) in `crates/abb-app/src/workspace/visual_tests.rs` and interaction/dispatch rules in GPUI tests. Done when a new regression test fails before the fix.
+2. **Capture.** Run `cargo xtask visual`. If the changed surface or state has no capture, add one first. Done when the run prints fresh PNGs for every changed surface and state in both themes.
+3. **Review.** Spawn a cheap vision-capable subagent (such as `flash`) with [VISUAL-QA.md](VISUAL-QA.md), the PNG paths, and one sentence stating the intended change. Pass no diff or expected verdict. Done when every listed PNG has a verdict and any coverage gap is named.
+4. **Resolve.** Fix each blocking finding and recapture, or report why a finding was dropped. Done when a fresh review has no blocking findings; cite the capture directory in your reply.
+
+## Upstream
+
+Adapted from `longbridge/gpui-kit` skills at the `gpui-base` rev pinned in `Cargo.toml` (Apache-2.0; design-guide prose CC BY 4.0). That rev also targets `gpui` 0.3.0; ignore `gpui_kit::` styled-component paths.
+
+- GPUI mechanics (actions, async, contexts, entities, events, focus, `ElementId`, layout):
+  https://github.com/longbridge/gpui-kit/tree/243d1a42e1aadb7af1addfb6c149e9af45ad81c2/skills/gpui-kit/references/gpui
+- Coding guides (`Choose the right unit`, `State ownership`, `Stable identity`, `Events, actions, and focus`, `Common failure modes`):
+  https://github.com/longbridge/gpui-kit/blob/243d1a42e1aadb7af1addfb6c149e9af45ad81c2/skills/gpui-kit/references/coding-guides.md
+- Design guides for new screens (`Start from the task`, `Interaction states`, `Feedback and overlays`, `Interface language`, `Design review checklist`):
+  https://github.com/longbridge/gpui-kit/blob/243d1a42e1aadb7af1addfb6c149e9af45ad81c2/skills/gpui-kit-design-guides/references/design-guides.md

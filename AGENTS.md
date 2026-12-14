@@ -21,7 +21,7 @@ releases. Report and retry failed saves without requiring file repair.
   Keep provider protocol in its own core. Surface partial failures as typed
   engine diagnostics and fail when the selected contract cannot be met.
 - For version-sensitive GPUI or gpui-base behavior use `library-research`.
-  Visually review UX that tests cannot prove. Keep launch arguments for Linux
+  Visually review UX that tests cannot prove with `abb-gpui`. Keep launch arguments for Linux
   Open With. gpui_platform_linux 0.3.0 stores the URL callback but never calls it.
 - Use the owner's allowed imports and exports (Public API Strip). Core crates
   are package boundaries. Change internal contracts, callers and proof together.
