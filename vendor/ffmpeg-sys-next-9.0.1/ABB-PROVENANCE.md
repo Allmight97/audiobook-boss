@@ -20,7 +20,8 @@ The upstream manifest declares WTFPL. 9.1.1 keeps 9.0.1's `-fno-builtin`
 bindgen flag and adds the `ffmpeg_9_1` cfg (libavcodec 63.22), an `lib/x64`
 prebuilt library search, channel-layout constants through libavutil 61, and
 `AV_PIX_FMT_XYZP12`. ABB's configure lists, chapter patch, and CUDA shim stay
-on that base.
+on that base. This directory stays `vendor/ffmpeg-sys-next-9.0.1` so callers
+keep that path while the crate version and this notice track the 9.1.1 base.
 
 `ffmpeg-revision` holds the FFmpeg commit ABB builds: currently a `master`
 commit. `n9.1` carries Native AAC's NMR coder, but `release/9.1` branched

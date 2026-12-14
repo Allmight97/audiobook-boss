@@ -56,7 +56,7 @@ describe('bundled licenses', () => {
 	it('names a shipped FFmpeg notice that lacks the pinned commit', () => {
 		const { resourcesDir } = layout();
 		const resources: [string, string][] = [
-			['../vendor/ffmpeg-sys-next-9.1.1/ABB-PROVENANCE.md', 'licenses/FFmpeg-source.md'],
+			['../vendor/ffmpeg-sys-next-9.0.1/ABB-PROVENANCE.md', 'licenses/FFmpeg-source.md'],
 		];
 		const pinned = 'f'.repeat(40);
 		writeFileSync(path.join(resourcesDir, 'licenses/FFmpeg-source.md'), `commit \`${pinned}\``);

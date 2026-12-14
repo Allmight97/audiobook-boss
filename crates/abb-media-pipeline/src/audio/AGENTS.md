@@ -28,7 +28,7 @@
 - Bundled FFmpeg compiles only components ABB's formats need; new import
   formats need fixture coverage in
   `../test_cases/integration_media_import_formats_tests.rs` and components in
-  `vendor/ffmpeg-sys-next-9.1.1/ABB-PROVENANCE.md`.
+  `vendor/ffmpeg-sys-next-9.0.1/ABB-PROVENANCE.md`.
 - Measure duration when FFmpeg estimates from bitrate
   (`Input::duration_is_estimated`) because merges place chapters at prior
   durations.

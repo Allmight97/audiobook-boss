@@ -145,6 +145,10 @@ jobs:
           else
             echo "id=$( (cc --version; pkg-config --modversion opus) | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
           fi
+          if [ -n "${PKG_CONFIG_PATH:-}" ]; then
+            printf 'PKG_CONFIG_PATH=%s\n' "${PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+          fi
+          printf 'ABB_OPUS_VERSION=%s\n' "${ABB_OPUS_VERSION:?}" >> "$GITHUB_ENV"
       - if: matrix.native
         run: touch "$RUNNER_TEMP/ffmpeg-job-start"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

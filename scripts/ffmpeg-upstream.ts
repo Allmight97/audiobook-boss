@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-const SYS_CRATE = 'vendor/ffmpeg-sys-next-9.1.1';
+const SYS_CRATE = 'vendor/ffmpeg-sys-next-9.0.1';
 const UPSTREAM_URL = 'https://github.com/FFmpeg/FFmpeg.git';
 const CACHE_DIRECTORY = 'target/abb-ffmpeg-upstream';
 const MIN_RELEASE_MAJOR = 9;
@@ -106,7 +106,7 @@ export function releaseCheckComment(tag: string, pin: string): string {
 	const branch = releaseBranchForTag(tag);
 	return [
 		`FFmpeg \`${tag}\` contains the pinned commit \`${pin.slice(0, 10)}\`, so \`${branch}\` is eligible to replace the \`master\` pin.`,
-		`Next step: follow \`Moving the pin\` in \`vendor/ffmpeg-sys-next-9.1.1/ABB-PROVENANCE.md\` (export parity input first, then \`bun run ffmpeg:pin ${tag}\`), update or remove \`.github/workflows/ffmpeg-upstream.yml\`, and close this issue once landed.`,
+		`Next step: follow \`Moving the pin\` in \`vendor/ffmpeg-sys-next-9.0.1/ABB-PROVENANCE.md\` (export parity input first, then \`bun run ffmpeg:pin ${tag}\`), update or remove \`.github/workflows/ffmpeg-upstream.yml\`, and close this issue once landed.`,
 	].join('\n\n');
 }
 

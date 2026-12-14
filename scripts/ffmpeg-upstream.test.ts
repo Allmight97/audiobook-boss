@@ -22,7 +22,7 @@ import {
 	withNoticeCommit,
 } from './ffmpeg-upstream';
 
-const sysCrate = path.resolve(import.meta.dirname, '../vendor/ffmpeg-sys-next-9.1.1');
+const sysCrate = path.resolve(import.meta.dirname, '../vendor/ffmpeg-sys-next-9.0.1');
 const buildRs = readFileSync(path.join(sysCrate, 'build.rs'), 'utf8');
 const provenance = readFileSync(path.join(sysCrate, 'ABB-PROVENANCE.md'), 'utf8');
 
@@ -293,8 +293,8 @@ describe('moving the pin', () => {
 		scratch.push(root);
 		for (const file of [
 			'scripts/setup.sh',
-			'vendor/ffmpeg-sys-next-9.1.1/ffmpeg-revision',
-			'vendor/ffmpeg-sys-next-9.1.1/ABB-PROVENANCE.md',
+			'vendor/ffmpeg-sys-next-9.0.1/ffmpeg-revision',
+			'vendor/ffmpeg-sys-next-9.0.1/ABB-PROVENANCE.md',
 		]) {
 			cpSync(path.join(repoRoot, file), path.join(root, file));
 		}
@@ -307,8 +307,8 @@ describe('moving the pin', () => {
 		const root = fakeRepo();
 		const setupBefore = read(root, 'scripts/setup.sh');
 		expect(movePin(root, '49a3b1f259', gh)).toBe(`Pinned FFmpeg ${revision}`);
-		expect(read(root, 'vendor/ffmpeg-sys-next-9.1.1/ffmpeg-revision')).toBe(`${revision}\n`);
-		expect(read(root, 'vendor/ffmpeg-sys-next-9.1.1/ABB-PROVENANCE.md')).toContain(
+		expect(read(root, 'vendor/ffmpeg-sys-next-9.0.1/ffmpeg-revision')).toBe(`${revision}\n`);
+		expect(read(root, 'vendor/ffmpeg-sys-next-9.0.1/ABB-PROVENANCE.md')).toContain(
 			`built from FFmpeg commit \`${revision}\``,
 		);
 		expect(read(root, 'scripts/setup.sh')).toBe(setupBefore);
@@ -330,13 +330,13 @@ describe('moving the pin', () => {
 		expect(() => movePin(root, 'master', gh)).toThrow(
 			"ffmpeg:pin needs an FFmpeg commit hash or release tag (nX.Y or nX.Y.Z), got 'master'.",
 		);
-		expect(read(root, 'vendor/ffmpeg-sys-next-9.1.1/ffmpeg-revision')).toBe(
-			read(repoRoot, 'vendor/ffmpeg-sys-next-9.1.1/ffmpeg-revision'),
+		expect(read(root, 'vendor/ffmpeg-sys-next-9.0.1/ffmpeg-revision')).toBe(
+			read(repoRoot, 'vendor/ffmpeg-sys-next-9.0.1/ffmpeg-revision'),
 		);
 	});
 
 	it('names the pinned commit in the notice the app bundle ships, since the bundle lacks ffmpeg-revision', () => {
-		const pinned = read(repoRoot, 'vendor/ffmpeg-sys-next-9.1.1/ffmpeg-revision').trim();
+		const pinned = read(repoRoot, 'vendor/ffmpeg-sys-next-9.0.1/ffmpeg-revision').trim();
 		expect(provenance).toContain(`built from FFmpeg commit \`${pinned}\``);
 	});
 

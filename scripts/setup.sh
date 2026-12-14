@@ -428,6 +428,7 @@ print_env() {
 		fi
 		printf 'export PKG_CONFIG_PATH=%q\n' "${PKG_CONFIG_PATH}"
 	fi
+	printf 'export ABB_OPUS_VERSION=%q\n' "${opus_version}"
 	if ffmpeg="$(ffmpeg_bin)"; then
 		printf 'export ABB_FFMPEG=%q\n' "${ffmpeg}"
 		ffmpeg_dir="$(dirname "${ffmpeg}")"
@@ -482,23 +483,35 @@ ensure_opus() {
 	fi
 	tmp="$(mktemp -d)"
 	log "Building libopus ${opus_version} into ${prefix}"
+	opus_build_status=0
 	curl -fsSL --connect-timeout 20 --max-time 600 --retry 3 --retry-all-errors \
-		-o "${tmp}/opus.tar.gz" "https://downloads.xiph.org/releases/opus/opus-${opus_version}.tar.gz"
-	actual="$(sha256_of "${tmp}/opus.tar.gz")"
-	if [[ "${actual}" != "${opus_sha256}" ]]; then
-		printf 'error: checksum mismatch for libopus %s\n' "${opus_version}" >&2
-		exit 1
+		-o "${tmp}/opus.tar.gz" "https://downloads.xiph.org/releases/opus/opus-${opus_version}.tar.gz" || opus_build_status=$?
+	if [[ "${opus_build_status}" -eq 0 ]]; then
+		actual="$(sha256_of "${tmp}/opus.tar.gz")" || opus_build_status=$?
 	fi
-	tar -xzf "${tmp}/opus.tar.gz" -C "${tmp}"
-	jobs="$(getconf _NPROCESSORS_ONLN || printf 1)"
-	(
-		cd "${tmp}/opus-${opus_version}"
-		CFLAGS="-O2" ./configure --disable-shared --enable-static --disable-doc --prefix="${prefix}" --libdir="${prefix}/lib"
-		make -j"${jobs}"
-		make install
-	)
-	strip -S "${prefix}/lib/libopus.a"
+	if [[ "${opus_build_status}" -eq 0 && "${actual}" != "${opus_sha256}" ]]; then
+		printf 'error: checksum mismatch for libopus %s\n' "${opus_version}" >&2
+		opus_build_status=1
+	fi
+	if [[ "${opus_build_status}" -eq 0 ]]; then
+		tar -xzf "${tmp}/opus.tar.gz" -C "${tmp}" || opus_build_status=$?
+	fi
+	if [[ "${opus_build_status}" -eq 0 ]]; then
+		jobs="$(getconf _NPROCESSORS_ONLN || printf 1)"
+		(
+			cd "${tmp}/opus-${opus_version}"
+			CFLAGS="-O2" ./configure --disable-shared --enable-static --disable-doc --prefix="${prefix}" --libdir="${prefix}/lib"
+			make -j"${jobs}"
+			make install
+		) || opus_build_status=$?
+	fi
+	if [[ "${opus_build_status}" -eq 0 ]]; then
+		strip -S "${prefix}/lib/libopus.a" || opus_build_status=$?
+	fi
 	rm -rf "${tmp}"
+	if [[ "${opus_build_status}" -ne 0 ]]; then
+		exit "${opus_build_status}"
+	fi
 }
 
 if [[ "${print_env_only}" -eq 1 ]]; then

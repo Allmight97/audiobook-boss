@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-const FFMPEG_SYS = 'vendor/ffmpeg-sys-next-9.1.1';
+const FFMPEG_SYS = 'vendor/ffmpeg-sys-next-9.0.1';
 
 const HELP = `Usage: bun scripts/check-bundled-licenses.ts [app-path]
 

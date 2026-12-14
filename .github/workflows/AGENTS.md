@@ -11,6 +11,9 @@
 - `release-publish.yml`: `gh run list --commit` matches only a full SHA.
 - `rust-toolchain.toml` pins the compiler, and rustup installs it on first
   use.
+- Release and CI toolchain steps eval `scripts/setup.sh --print-env` and copy
+  `PKG_CONFIG_PATH` and `ABB_OPUS_VERSION` into the job env. The DMG proof
+  step rejects a binary whose `otool -L` output names libopus.
 - `Swatinem/rust-cache` keys on every installed toolchain (an image's extra
   stable toolchain changes the key) and its post step cleans unknown folders
   under `target/`, so the FFmpeg build tree has its own cache. Actions cache

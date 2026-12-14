@@ -91,7 +91,13 @@ jobs:
       - run: bun scripts/version-files.ts
       - run: bash scripts/setup.sh rust
       - id: toolchain
-        run: echo "id=$( (cc --version; xcrun --show-sdk-version; pkg-config --modversion opus) | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+        run: |
+          eval "$(scripts/setup.sh --print-env)"
+          echo "id=$( (cc --version; xcrun --show-sdk-version; pkg-config --modversion opus) | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          if [ -n "${PKG_CONFIG_PATH:-}" ]; then
+            printf 'PKG_CONFIG_PATH=%s\n' "${PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+          fi
+          printf 'ABB_OPUS_VERSION=%s\n' "${ABB_OPUS_VERSION:?}" >> "$GITHUB_ENV"
       - run: touch "$RUNNER_TEMP/ffmpeg-job-start"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: ffmpeg
@@ -102,6 +108,32 @@ jobs:
             ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('vendor/ffmpeg-sys-next-*/**', 'vendor/opus/**') }}-
             ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-
       - run: bun run app:build:dmg
+      - name: Prove the app links pinned static libopus
+        run: |
+          eval "$(scripts/setup.sh --print-env)"
+          version="$(pkg-config --modversion opus)"
+          printf 'pkg-config opus %s\n' "${version}"
+          test "${version}" = "${ABB_OPUS_VERSION}"
+          app="target/release/bundle/macos/AudioBook Boss.app/Contents/MacOS"
+          bin=""
+          for candidate in "${app}"/*; do
+            if [ -f "${candidate}" ] && [ -x "${candidate}" ]; then
+              bin="${candidate}"
+              break
+            fi
+          done
+          test -n "${bin}"
+          printf 'binary %s\n' "${bin}"
+          links="$(otool -L "${bin}")"
+          printf '%s\n' "${links}"
+          if printf '%s\n' "${links}" | grep -Ei 'libopus|Cellar/opus|homebrew/.*/opus'; then
+            printf 'release binary links a shared libopus\n' >&2
+            exit 1
+          fi
+          inputs="$(find target/abb-ffmpeg-cache -path '*/dist/abb-build-inputs' -newer "$RUNNER_TEMP/ffmpeg-job-start" -print -quit)"
+          test -n "${inputs}"
+          grep -E '^opus-' "${inputs}"
+          grep -q "^opus-version=${ABB_OPUS_VERSION}$" "${inputs}"
       - run: bun scripts/check-bundled-licenses.ts
       - id: dmg
         run: |

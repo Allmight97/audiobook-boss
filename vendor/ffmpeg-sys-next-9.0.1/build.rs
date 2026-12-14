@@ -307,6 +307,7 @@ fn native_build_input_names() -> Vec<String> {
         "STRIP",
         "PKG_CONFIG_PATH",
         "PKG_CONFIG_LIBDIR",
+        "ABB_OPUS_VERSION",
     ]
     .map(str::to_owned)
     .to_vec();
@@ -345,15 +346,24 @@ fn native_build_identity(sysroot: Option<&str>) -> io::Result<String> {
     if env::var_os("CARGO_FEATURE_BUILD_LIB_OPUS").is_some() {
         let opus = pkg_config::Config::new().cargo_metadata(false).statik(true)
             .probe("opus").map_err(io::Error::other)?;
-        if opus.version != "1.6.1" {
+        let expected = env::var("ABB_OPUS_VERSION").map_err(|_| {
+            io::Error::other(
+                "ABB_OPUS_VERSION is unset; run bash scripts/setup.sh rust and eval \"$(scripts/setup.sh --print-env)\"",
+            )
+        })?;
+        if opus.version != expected {
             return Err(io::Error::other(format!(
-                "libopus {} is linked; ABB requires 1.6.1 (bash scripts/setup.sh rust)",
-                opus.version
+                "libopus {} is linked; ABB requires {} (bash scripts/setup.sh rust)",
+                opus.version, expected
             )));
         }
         let archive = opus.link_paths.iter().flat_map(|path| [path.join("libopus.a"), path.join("opus.lib")])
             .find(|path| path.is_file())
-            .ok_or_else(|| io::Error::other("Opus static library is required; install the libopus development package"))?;
+            .ok_or_else(|| {
+                io::Error::other(
+                    "Opus static library is required; run bash scripts/setup.sh rust and eval \"$(scripts/setup.sh --print-env)\"",
+                )
+            })?;
         println!("cargo:rerun-if-changed={}", archive.display());
         // pkg-config omits system library dirs (Linux /usr/lib/<triple>), so name the archive's dir.
         if let Some(dir) = archive.parent() {
