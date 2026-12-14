@@ -4,7 +4,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 use super::MetadataLookupModal;
 use crate::theme::Theme;
 use crate::ui::dropdown::Dropdown;
-use crate::ui::{action_button, button, checkbox_row, muted, Tone};
+use crate::ui::{action_button, bind_click, button, checkbox_row, muted, styled_button, Tone};
 
 const SOURCE_MENU: &str = "metadata-lookup-source";
 const APPLY_MODE_MENU: &str = "metadata-lookup-apply-mode";
@@ -27,6 +27,55 @@ pub(super) fn render_controls(
             cx,
         );
     });
+    let skip = bind_click(
+        styled_button(
+            "metadata-lookup-skip",
+            "Skip",
+            Tone::Secondary,
+            lookup.is_queue_mode,
+            theme,
+        )
+        .debug_selector(|| "metadata-lookup-skip".into()),
+        lookup.is_queue_mode,
+        cx.listener(|view, _, _, cx| {
+            view.dispatch(SessionIntent::LookupSkip, cx);
+        }),
+    );
+    let search = action_button(
+        button("metadata-lookup-search", "Search", Tone::Primary, theme)
+            .debug_selector(|| "metadata-lookup-search".into()),
+        true,
+        cx.listener(|view, _, _, cx| {
+            view.dispatch(SessionIntent::LookupSearch, cx);
+        }),
+    );
+    let options = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.0))
+        .child(source_dropdown(modal, lookup.source, theme, cx))
+        .child(apply_mode_dropdown(modal, lookup, theme, cx))
+        .child(
+            div()
+                .debug_selector(|| "metadata-lookup-replace-cover".into())
+                .child(checkbox_row(
+                    "metadata-lookup-cover-toggle",
+                    "Replace cover art",
+                    lookup.replace_cover,
+                    theme,
+                    move |replace, window, cx| replace_toggle(&replace, window, cx),
+                )),
+        );
+    let actions = div()
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .child(skip)
+        .child(search);
     div()
         .flex()
         .flex_col()
@@ -38,42 +87,10 @@ pub(super) fn render_controls(
                 .flex_row()
                 .flex_wrap()
                 .items_center()
+                .justify_between()
                 .gap(px(8.0))
-                .child(source_dropdown(modal, lookup.source, theme, cx))
-                .child(apply_mode_dropdown(modal, lookup, theme, cx))
-                .child(
-                    div()
-                        .debug_selector(|| "metadata-lookup-replace-cover".into())
-                        .child(checkbox_row(
-                            "metadata-lookup-cover-toggle",
-                            "Replace cover art",
-                            lookup.replace_cover,
-                            theme,
-                            move |replace, window, cx| replace_toggle(&replace, window, cx),
-                        )),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .gap(px(8.0))
-                .child(action_button(
-                    button("metadata-lookup-search", "Search", Tone::Primary, theme)
-                        .debug_selector(|| "metadata-lookup-search".into()),
-                    true,
-                    cx.listener(|view, _, _, cx| {
-                        view.dispatch(SessionIntent::LookupSearch, cx);
-                    }),
-                ))
-                .child(action_button(
-                    button("metadata-lookup-skip", "Skip", Tone::Secondary, theme)
-                        .debug_selector(|| "metadata-lookup-skip".into()),
-                    lookup.is_queue_mode,
-                    cx.listener(|view, _, _, cx| {
-                        view.dispatch(SessionIntent::LookupSkip, cx);
-                    }),
-                )),
+                .child(options)
+                .child(actions),
         )
         .into_any_element()
 }

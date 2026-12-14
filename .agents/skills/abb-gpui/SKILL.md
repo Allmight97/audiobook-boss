@@ -5,7 +5,7 @@ description: "AudioBook Boss GPUI work in crates/abb-app: building or debugging 
 
 # AudioBook Boss GPUI
 
-ABB renders with raw `gpui` 0.3.0 plus headless `gpui-base` behavior, styled by ABB's `Theme` (`crates/abb-app/src/theme.rs`) and UI kit (`crates/abb-app/src/ui/mod.rs`). Styled `gpui-kit` components, `cx.theme()`, and `gpui_kit::driver` do not exist here; translate upstream examples to ABB's `Theme` and kit.
+ABB renders with raw `gpui` plus headless `gpui-base` behavior, styled by ABB's `Theme` (`crates/abb-app/src/theme.rs`) and UI kit (`crates/abb-app/src/ui/mod.rs`). Styled `gpui-kit` components, `cx.theme()`, and `gpui_kit::driver` do not exist here; translate upstream examples to ABB's `Theme` and kit.
 
 If you received screenshots to review with no code edits, go straight to [VISUAL-QA.md](VISUAL-QA.md).
 

@@ -1,7 +1,8 @@
 use std::path::Path;
 
 use abb_engine::audio::AudioIntent;
-use abb_engine::session::{AudioEdit, OutputPreview, RestartOffer, SessionIntent};
+use abb_engine::metadata_lookup::{MetadataSource, OnlineMetadataResult};
+use abb_engine::session::{AudioEdit, LookupStatus, OutputPreview, RestartOffer, SessionIntent};
 use abb_engine::work_runtime::OperationId;
 use gpui::{px, size, Bounds, Point};
 
@@ -187,6 +188,7 @@ fn dump_loaded_and_modals(dir: &Path, theme_name: &str, theme: &'static Theme) {
 
     loaded.click(lookup_btn.center(), theme);
     loaded.settle(theme);
+    populate_lookup_results(&mut loaded, theme);
     loaded
         .capture(theme)
         .save(dir.join(format!("{theme_name}_modal_lookup.png")))
@@ -245,6 +247,65 @@ fn dump_loaded_and_modals(dir: &Path, theme_name: &str, theme: &'static Theme) {
         .capture(theme)
         .save(dir.join(format!("{theme_name}_modal_restart.png")))
         .expect("save restart modal");
+}
+
+fn populate_lookup_results(loaded: &mut VisualHarness, theme: &'static Theme) {
+    Theme::with_override(theme, || {
+        let mut lookup = loaded
+            .cx
+            .update(|cx| loaded.rig.link.parts.lookup.read(cx).value.clone());
+        lookup.revision += 1;
+        lookup.title_query = "Lux: A Texas Reckoners Novel".into();
+        lookup.author_query = "Brandon Sanderson, Steven Michael Bohls".into();
+        lookup.has_searched = true;
+        lookup.status = Some(LookupStatus::Found {
+            count: 2,
+            partial: false,
+            after: None,
+        });
+        lookup.results = vec![
+            OnlineMetadataResult {
+                source: MetadataSource::Audnexus,
+                source_id: "B091D7344G".into(),
+                title: "Lux: A Texas Reckoners Novel".into(),
+                authors: vec!["Brandon Sanderson".into(), "Steven Michael Bohls".into()],
+                narrators: vec!["MacLeod Andrews".into()],
+                series: Some("Reckoners".into()),
+                series_part: Some("4".into()),
+                subseries: Some("Texas Reckoners series".into()),
+                subseries_part: Some("1".into()),
+                description: None,
+                published_date: Some("2021-07".into()),
+                duration_seconds: Some(50_400),
+                cover_url: None,
+                cover: None,
+                audible_only: Some(false),
+            },
+            OnlineMetadataResult {
+                source: MetadataSource::Openlibrary,
+                source_id: "OL12345W".into(),
+                title: "Conference papers, NZARE 2001".into(),
+                authors: vec![
+                    "New Zealand Association for Research in Education. Conference".into(),
+                ],
+                narrators: Vec::new(),
+                series: None,
+                series_part: None,
+                subseries: None,
+                subseries_part: None,
+                description: None,
+                published_date: Some("2002".into()),
+                duration_seconds: None,
+                cover_url: None,
+                cover: None,
+                audible_only: None,
+            },
+        ];
+        loaded
+            .cx
+            .update(|cx| offer(&loaded.rig.link.parts.lookup, lookup, cx));
+    });
+    loaded.settle(theme);
 }
 
 #[test]

@@ -238,8 +238,10 @@ impl Render for AppSettingsModal {
             &self.focus,
             DialogSlots {
                 title: "App Settings".into(),
+                header_action: None,
                 body,
-                footer,
+                footer: Some(footer),
+                width: None,
             },
             theme,
             move |window, cx| dismiss(&(), window, cx),

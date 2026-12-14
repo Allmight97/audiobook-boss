@@ -9,7 +9,7 @@ use super::formatting::{
 use super::MetadataLookupModal;
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::cover_thumb;
-use crate::ui::{action_button, button, chip, muted, Tone};
+use crate::ui::{action_button, button, compact, muted, Tone, LABEL_TEXT};
 
 const COVER_THUMB_SIZE: f32 = 56.0;
 
@@ -30,7 +30,7 @@ pub(super) fn render_results(
         .collect();
     div()
         .id("metadata-lookup-results")
-        .max_h(px(280.0))
+        .max_h(px(420.0))
         .overflow_y_scroll()
         .flex()
         .flex_col()
@@ -77,19 +77,31 @@ fn empty_results(theme: &Theme, cx: &Context<MetadataLookupModal>) -> AnyElement
 
 fn meta_line(text: String, theme: &Theme) -> AnyElement {
     div()
-        .text_xs()
+        .text_size(px(LABEL_TEXT))
+        .line_height(px(15.0))
         .text_color(color(theme.text_secondary))
         .child(SharedString::from(text))
         .into_any_element()
 }
 
 fn source_badge(result: &OnlineMetadataResult, theme: &Theme) -> AnyElement {
-    let badge = chip(source_label(result), theme);
-    if result.source == MetadataSource::Openlibrary {
-        badge.text_color(color(theme.text_muted)).into_any_element()
+    let text_color = if result.source == MetadataSource::Openlibrary {
+        theme.text_muted
     } else {
-        badge.into_any_element()
-    }
+        theme.text_secondary
+    };
+    div()
+        .flex_none()
+        .px(px(7.0))
+        .py(px(1.0))
+        .rounded_full()
+        .border_1()
+        .border_color(color(theme.border_secondary))
+        .text_size(px(11.0))
+        .line_height(px(14.0))
+        .text_color(color(text_color))
+        .child(source_label(result))
+        .into_any_element()
 }
 
 fn result_card(
@@ -117,10 +129,11 @@ fn result_card(
         .min_w(px(0.0))
         .flex()
         .flex_col()
-        .gap(px(2.0))
         .child(
             div()
-                .text_sm()
+                .pb(px(2.0))
+                .text_size(px(13.5))
+                .line_height(px(17.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(SharedString::from(result.title.clone())),
         )
@@ -131,14 +144,14 @@ fn result_card(
         ))
         .child(meta_line(format_series_summary(result), theme))
         .child(meta_line(published, theme))
-        .child(div().pt(px(2.0)).flex().child(source_badge(result, theme)));
+        .child(div().pt(px(3.0)).flex().child(source_badge(result, theme)));
     let apply_button = action_button(
-        button(
+        compact(button(
             ("metadata-lookup-apply", index),
             "Use Metadata",
-            Tone::Primary,
+            Tone::Secondary,
             theme,
-        )
+        ))
         .debug_selector(move || format!("metadata-lookup-apply-{index}")),
         true,
         cx.listener(move |view, _, _, cx| {
@@ -152,7 +165,8 @@ fn result_card(
         .flex_row()
         .items_start()
         .gap(px(10.0))
-        .p(px(8.0))
+        .px(px(10.0))
+        .py(px(8.0))
         .rounded(px(6.0))
         .border_1()
         .border_color(color(theme.border_primary))

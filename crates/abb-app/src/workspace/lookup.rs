@@ -19,10 +19,11 @@ use crate::ui::cover_cache::CoverCache;
 use crate::ui::dialog::{dialog, DialogSlots};
 use crate::ui::dropdown::{menu_toggle, MenuToggle};
 use crate::ui::text_field::TextField;
-use crate::ui::{action_button, button, muted, Tone};
+use crate::ui::{action_button, button, muted, Tone, LABEL_TEXT};
 use formatting::{queue_context, status_message, StatusTone};
 
 const MODAL_ID: &str = "metadata-lookup-modal";
+const MODAL_WIDTH: f32 = 760.0;
 
 pub struct MetadataLookupModal {
     link: SessionLink,
@@ -160,28 +161,35 @@ impl Render for MetadataLookupModal {
         let status = status_message(lookup.status.as_ref());
         let status_color = match status.tone {
             StatusTone::Error => theme.text_error,
-            StatusTone::Success => theme.text_primary,
+            StatusTone::Success => theme.text_success,
             StatusTone::Info => theme.text_secondary,
         };
-        let body = div()
+        let summary = div()
             .flex()
             .flex_col()
-            .gap(px(8.0))
-            .child(controls::render_controls(self, &lookup, theme, cx))
+            .gap(px(2.0))
             .child(
                 muted(queue_context(lookup.queue_position.as_ref()), theme)
+                    .line_height(px(15.0))
                     .debug_selector(|| "metadata-lookup-context".into()),
             )
             .children((!status.text.is_empty()).then(|| {
                 div()
                     .debug_selector(|| "metadata-lookup-status".into())
-                    .text_sm()
+                    .text_size(px(LABEL_TEXT))
+                    .line_height(px(15.0))
                     .text_color(color(status_color))
                     .child(SharedString::from(status.text))
-            }))
+            }));
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(controls::render_controls(self, &lookup, theme, cx))
+            .child(summary)
             .child(results::render_results(self, &lookup, theme, cx))
             .into_any_element();
-        let footer = action_button(
+        let close_button = action_button(
             button("metadata-lookup-close", "Close", Tone::Secondary, theme)
                 .debug_selector(|| "metadata-lookup-close".into()),
             true,
@@ -196,8 +204,10 @@ impl Render for MetadataLookupModal {
             &self.focus,
             DialogSlots {
                 title: "Find Metadata Online".into(),
+                header_action: Some(close_button),
                 body,
-                footer,
+                footer: None,
+                width: Some(MODAL_WIDTH),
             },
             theme,
             move |window, cx| dismiss(&(), window, cx),

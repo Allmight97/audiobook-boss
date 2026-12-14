@@ -5,7 +5,7 @@ use abb_engine::session::{
     LookupApplyMode, LookupQueuePosition, LookupSnapshot, LookupSource, LookupStatus,
     SelectionModifiers, SessionIntent,
 };
-use gpui::{AppContext, Entity, Focusable, TestAppContext, VisualTestContext};
+use gpui::{px, size, AppContext, Entity, Focusable, TestAppContext, VisualTestContext};
 
 use super::MetadataLookupModal;
 use crate::test_support::{click, rig, settle_view, shows, Rig};
@@ -36,7 +36,7 @@ fn open_with_title(
         crate::shell::bind_keys(cx);
     });
     let link = rig.link.clone();
-    let window = cx.add_window(move |window, cx| {
+    let window = cx.open_window(size(px(1280.0), px(860.0)), move |window, cx| {
         let covers = cx.new(|_| CoverCache::new(link.clone()));
         MetadataLookupModal::new(link, covers, window, cx)
     });
@@ -227,4 +227,84 @@ fn results_and_empty_searched_state_render_expected_controls(cx: &mut TestAppCon
     assert!(shows(&mut visual, "metadata-lookup-manual-entry"));
     click(&rig, &mut visual, "metadata-lookup-manual-entry");
     assert!(!cx.read(|cx| rig.link.parts.lookup.read(cx).value.open));
+}
+
+#[gpui::test]
+fn lookup_modal_matches_wide_compact_layout_without_clipping_two_results(cx: &mut TestAppContext) {
+    let (rig, _modal, mut visual) = open_with_title("lux", cx);
+    dispatch_open(&rig, &mut visual);
+
+    let mut long_series = mock_result("Lux: A Texas Reckoners Novel");
+    long_series.authors = vec!["Brandon Sanderson".into(), "Steven Michael Bohls".into()];
+    long_series.narrators = vec!["MacLeod Andrews".into()];
+    long_series.series = Some("Reckoners".into());
+    long_series.series_part = Some("4".into());
+    long_series.subseries = Some("Texas Reckoners series".into());
+    long_series.subseries_part = Some("1".into());
+    long_series.published_date = Some("2021-07".into());
+    long_series.duration_seconds = Some(50_400);
+
+    let mut second = mock_result("Lux");
+    second.source = MetadataSource::Openlibrary;
+    second.authors = vec!["Brandon Sanderson".into(), "Steven Michael Bohls".into()];
+    second.narrators = Vec::new();
+    second.series = None;
+    second.series_part = None;
+    second.published_date = Some("2021".into());
+    second.duration_seconds = None;
+
+    replace_lookup_snapshot(
+        &rig,
+        &mut visual,
+        vec![long_series, second],
+        Some(LookupStatus::Found {
+            count: 2,
+            partial: false,
+            after: None,
+        }),
+    );
+
+    let source = visual
+        .debug_bounds("dropdown-metadata-lookup-source")
+        .expect("source dropdown bounds");
+    let search = visual
+        .debug_bounds("metadata-lookup-search")
+        .expect("search button bounds");
+    let close = visual
+        .debug_bounds("metadata-lookup-close")
+        .expect("close button bounds");
+    let first = visual
+        .debug_bounds("metadata-lookup-result-0")
+        .expect("first result bounds");
+    let second_bounds = visual
+        .debug_bounds("metadata-lookup-result-1")
+        .expect("second result bounds");
+
+    assert!(
+        first.size.width >= px(640.0),
+        "lookup result cards should use Tauri-width (~720px) modal, got {:?}",
+        first.size.width
+    );
+    assert!(
+        search.top() < source.bottom(),
+        "search button ({:?}) should sit on the same row as source dropdown ({:?})",
+        search,
+        source
+    );
+    assert!(
+        close.bottom() <= source.top(),
+        "close button ({:?}) should sit in the modal header above controls ({:?})",
+        close,
+        source
+    );
+    assert!(
+        first.size.height <= px(120.0),
+        "compact result card should stay tight vertically, got {:?}",
+        first.size.height
+    );
+    assert!(
+        second_bounds.bottom() - first.top() <= px(260.0),
+        "two compact cards should easily fit within the list viewport, got {:?}",
+        second_bounds.bottom() - first.top()
+    );
 }

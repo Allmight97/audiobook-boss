@@ -21,8 +21,10 @@ pub fn bind_keys(cx: &mut App) {
 
 pub struct DialogSlots {
     pub title: SharedString,
+    pub header_action: Option<AnyElement>,
     pub body: AnyElement,
-    pub footer: AnyElement,
+    pub footer: Option<AnyElement>,
+    pub width: Option<f32>,
 }
 
 pub fn dialog(
@@ -32,6 +34,30 @@ pub fn dialog(
     theme: &Theme,
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let header = match slots.header_action {
+        Some(action) => div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .pb(px(10.0))
+            .border_b_1()
+            .border_color(color(theme.border_primary))
+            .child(section_header(slots.title))
+            .child(action)
+            .into_any_element(),
+        None => section_header(slots.title).into_any_element(),
+    };
+    let footer = slots.footer.map(|footer| {
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .justify_end()
+            .gap(px(8.0))
+            .child(footer)
+    });
     let card = div()
         .id((id, 0usize))
         .key_context(DIALOG_CONTEXT)
@@ -39,18 +65,18 @@ pub fn dialog(
         .on_action(move |_: &DismissDialog, window, cx| on_dismiss(window, cx))
         .flex()
         .flex_col()
-        .gap(px(12.0))
-        .w(px(560.0))
+        .gap(px(10.0))
+        .w(px(slots.width.unwrap_or(560.0)))
         .max_w_full()
         .max_h(gpui::relative(0.85))
-        .p(px(20.0))
+        .p(px(16.0))
         .rounded(px(10.0))
         .border_1()
         .border_color(color(theme.border_primary))
         .bg(color(theme.bg_panel))
         .text_color(color(theme.text_primary))
         .shadow_lg()
-        .child(section_header(slots.title))
+        .child(header)
         .child(
             div()
                 .id((id, 1usize))
@@ -60,15 +86,7 @@ pub fn dialog(
                 .overflow_y_scroll()
                 .child(slots.body),
         )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .justify_end()
-                .gap(px(8.0))
-                .child(slots.footer),
-        )
+        .children(footer)
         .focus_trap((id, 2usize), focus);
     deferred(
         div()

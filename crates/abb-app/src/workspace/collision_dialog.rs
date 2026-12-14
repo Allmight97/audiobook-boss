@@ -174,8 +174,10 @@ pub fn render(
             &view.dialog_focus,
             DialogSlots {
                 title: TITLE.into(),
+                header_action: None,
                 body,
-                footer: footer(review, theme, cx),
+                footer: Some(footer(review, theme, cx)),
+                width: None,
             },
             theme,
             move |window, cx| dismiss(&(), window, cx),
@@ -294,8 +296,10 @@ pub fn render_restart(
             &view.dialog_focus,
             DialogSlots {
                 title: "Restart this export?".into(),
+                header_action: None,
                 body,
-                footer,
+                footer: Some(footer),
+                width: None,
             },
             theme,
             move |window, cx| dismiss(&(), window, cx),
