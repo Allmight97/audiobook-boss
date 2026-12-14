@@ -1,22 +1,39 @@
+use std::rc::Rc;
+
 use abb_engine::audio::{
-    AudioIntent, BitrateModeKind, ChannelConfig, EncoderType, FaacProfile, SampleRateConfig,
-    FAAC_QUALITY_PRESETS,
+    AudioIntent, BitrateModeKind, ChannelConfig, CodecFamily, EncoderType, FaacProfile,
+    SampleRateConfig, FAAC_QUALITY_PRESETS,
 };
-use abb_engine::session::{AudioEdit, AudioRefusal, AudioSnapshot, FaacRateControl, SessionIntent};
+use abb_engine::session::{
+    AudioChoice, AudioChoiceFacts, AudioEdit, AudioRefusal, AudioSnapshot, FaacRateControl,
+    SessionIntent,
+};
 use gpui::{div, prelude::*, px, AnyElement, Div, SharedString};
 
 use super::audio::{bitrate_options, format_with_codec, intent_label};
 use crate::link::SessionLink;
-use crate::theme::Theme;
+use crate::theme::{color, Theme};
 use crate::ui::dropdown::{Dropdown, MenuToggle};
+use crate::ui::split_button::ClickAction;
+use crate::ui::{chip, muted, BODY_TEXT};
+
+pub(super) enum AudioTarget {
+    Defaults,
+    Titles(Vec<String>),
+}
+
+pub(super) struct Disclosure {
+    pub open: bool,
+    pub on_toggle: ClickAction,
+}
 
 pub(super) fn encoder_label(encoder: EncoderType) -> &'static str {
     match encoder {
-        EncoderType::Auto => "Automatic",
-        EncoderType::AacAt => "Apple AAC (AudioToolbox)",
-        EncoderType::NativeAac => "FFmpeg Native AAC",
+        EncoderType::Auto => "Auto",
+        EncoderType::AacAt => "Apple AAC",
+        EncoderType::NativeAac => "Native AAC (NMR)",
         EncoderType::Faac => "FAAC",
-        EncoderType::Opus => "Opus",
+        EncoderType::Opus => "Opus (libopus)",
     }
 }
 
@@ -25,6 +42,16 @@ fn faac_profile_label(profile: FaacProfile) -> &'static str {
         FaacProfile::Auto => "Automatic",
         FaacProfile::AacLc => "AAC-LC",
         FaacProfile::HeAacV1 => "HE-AAC v1",
+    }
+}
+
+fn native_speed_label(speed: u8, fastest: Option<u8>) -> String {
+    if speed == 0 {
+        "0 · Full search (default)".into()
+    } else if fastest == Some(speed) {
+        format!("{speed} · Fastest search")
+    } else {
+        speed.to_string()
     }
 }
 
@@ -61,6 +88,25 @@ fn channels_label(channels: ChannelConfig) -> &'static str {
     }
 }
 
+fn encoding_summary(choice: &AudioChoice, facts: &AudioChoiceFacts) -> String {
+    let encoder = encoder_label(facts.effective_encoder);
+    let rate = if facts.effective_encoder == EncoderType::Faac
+        && choice.faac_rate_control == FaacRateControl::Vbr
+    {
+        format!("Q{}", choice.faac_quality)
+    } else {
+        format!("{} kbps", facts.bitrate_kbps)
+    };
+    format!("{encoder} · {rate}")
+}
+
+fn readonly_profile_label(facts: &AudioChoiceFacts) -> &'static str {
+    match facts.codec_family {
+        CodecFamily::Opus => "Opus",
+        CodecFamily::Aac => "AAC-LC",
+    }
+}
+
 pub(super) fn refusal_text(refusal: &AudioRefusal) -> String {
     match refusal {
         AudioRefusal::Locked => "Audio settings are locked while work is running.".into(),
@@ -72,7 +118,7 @@ pub(super) fn refusal_text(refusal: &AudioRefusal) -> String {
 }
 
 pub(super) struct Editor<'a> {
-    pub prefix: &'static str,
+    pub prefix: &'a str,
     pub link: &'a SessionLink,
     pub open: Option<&'a str>,
     pub toggle: &'a dyn Fn(SharedString) -> MenuToggle,
@@ -80,7 +126,82 @@ pub(super) struct Editor<'a> {
     pub theme: &'a Theme,
 }
 
+struct RowBuilder<'a> {
+    editor: &'a Editor<'a>,
+    target: Rc<AudioTarget>,
+}
+
 impl Editor<'_> {
+    pub fn rows(&self, audio: &AudioSnapshot) -> Vec<AnyElement> {
+        self.rows_for(
+            &audio.defaults.choice,
+            &audio.defaults.facts,
+            AudioTarget::Defaults,
+            None,
+        )
+    }
+
+    pub fn rows_for(
+        &self,
+        choice: &AudioChoice,
+        facts: &AudioChoiceFacts,
+        target: AudioTarget,
+        disclosure: Option<Disclosure>,
+    ) -> Vec<AnyElement> {
+        let builder = RowBuilder {
+            editor: self,
+            target: Rc::new(target),
+        };
+        let mut rows = vec![
+            builder.row(
+                ("format", "Output"),
+                facts.format_options.iter().map(|opt| opt.format),
+                choice.format,
+                AudioEdit::Format,
+                |format| format_with_codec(&facts.format_options, format),
+                false,
+            ),
+            builder.row(
+                ("intent", "Audio handling"),
+                facts.intent_options.iter().copied(),
+                choice.intent,
+                AudioEdit::Intent,
+                |intent| intent_label(intent).into(),
+                false,
+            ),
+        ];
+        if choice.intent != AudioIntent::Encode {
+            return rows;
+        }
+        match disclosure {
+            Some(disclosure) => {
+                let glyph = if disclosure.open { "▾" } else { "▸" };
+                let title = format!(
+                    "{glyph} Encoding settings · {}",
+                    encoding_summary(choice, facts)
+                );
+                let trigger = div()
+                    .id(SharedString::from(format!("{}-advanced", self.prefix)))
+                    .debug_selector(|| "audio-encoding-toggle".into())
+                    .pt(px(2.0))
+                    .text_size(px(BODY_TEXT))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(color(self.theme.text_primary))
+                    .cursor_pointer()
+                    .on_click(disclosure.on_toggle)
+                    .child(title);
+                rows.push(trigger.into_any_element());
+                if disclosure.open {
+                    builder.conversion_rows(choice, facts, &mut rows);
+                }
+            }
+            None => builder.conversion_rows(choice, facts, &mut rows),
+        }
+        rows
+    }
+}
+
+impl RowBuilder<'_> {
     fn row<T: Copy + PartialEq + 'static>(
         &self,
         (key, label): (&str, &'static str),
@@ -90,23 +211,33 @@ impl Editor<'_> {
         name: impl Fn(T) -> String,
         disabled: bool,
     ) -> AnyElement {
-        let id = SharedString::from(format!("{}-{key}", self.prefix));
+        let editor = self.editor;
+        let id = SharedString::from(format!("{}-{key}", editor.prefix));
         let values: Vec<_> = values.into_iter().collect();
         let selected = values.iter().position(|value| *value == current);
         let labels = values
             .iter()
             .map(|v| SharedString::from(name(*v)))
             .collect();
-        let link = self.link.clone();
-        let dropdown = Dropdown::new(id.clone(), label, labels, self.theme)
+        let link = editor.link.clone();
+        let target = Rc::clone(&self.target);
+        let dropdown = Dropdown::new(id.clone(), label, labels, editor.theme)
             .selected(selected)
             .disabled(disabled)
-            .open(self.open == Some(id.as_ref()))
-            .on_toggle((self.toggle)(id))
+            .open(editor.open == Some(id.as_ref()))
+            .on_toggle((editor.toggle)(id))
             .on_choose(move |index, _, cx| {
                 if let Some(value) = values.get(index).copied() {
-                    link.dispatch_session(SessionIntent::SetDefaultAudio { edit: edit(value) }, cx)
-                        .detach();
+                    let intent = match target.as_ref() {
+                        AudioTarget::Defaults => {
+                            SessionIntent::SetDefaultAudio { edit: edit(value) }
+                        }
+                        AudioTarget::Titles(title_ids) => SessionIntent::SetTitleAudio {
+                            title_ids: title_ids.clone(),
+                            edit: edit(value),
+                        },
+                    };
+                    link.dispatch_session(intent, cx).detach();
                 }
             });
         div()
@@ -114,41 +245,21 @@ impl Editor<'_> {
             .flex_row()
             .items_center()
             .gap(px(8.0))
-            .child(div().w(px(116.0)).child((self.label)(label, self.theme)))
-            .child(dropdown)
+            .child(
+                div()
+                    .w(px(116.0))
+                    .child((editor.label)(label, editor.theme)),
+            )
+            .child(div().flex_1().min_w(px(0.0)).child(dropdown))
             .into_any_element()
     }
 
-    pub fn rows(&self, audio: &AudioSnapshot) -> Vec<AnyElement> {
-        let choice = &audio.defaults.choice;
-        let facts = &audio.defaults.facts;
-        let mut rows = vec![
-            self.row(
-                ("format", "Output"),
-                facts.format_options.iter().map(|opt| opt.format),
-                choice.format,
-                AudioEdit::Format,
-                |format| format_with_codec(&facts.format_options, format),
-                false,
-            ),
-            self.row(
-                ("intent", "Audio handling"),
-                facts.intent_options.iter().copied(),
-                choice.intent,
-                AudioEdit::Intent,
-                |intent| intent_label(intent).into(),
-                false,
-            ),
-        ];
-        if choice.intent == AudioIntent::Encode {
-            self.conversion_rows(audio, &mut rows);
-        }
-        rows
-    }
-
-    fn conversion_rows(&self, audio: &AudioSnapshot, rows: &mut Vec<AnyElement>) {
-        let choice = &audio.defaults.choice;
-        let facts = &audio.defaults.facts;
+    fn conversion_rows(
+        &self,
+        choice: &AudioChoice,
+        facts: &AudioChoiceFacts,
+        rows: &mut Vec<AnyElement>,
+    ) {
         let encoders = facts
             .encoder_options
             .iter()
@@ -165,56 +276,26 @@ impl Editor<'_> {
         if facts.effective_encoder == EncoderType::NativeAac
             && !facts.native_speed_options.is_empty()
         {
+            let fastest = facts.native_speed_options.last().copied();
             rows.push(self.row(
                 ("native-speed", "NMR speed"),
                 facts.native_speed_options.iter().copied(),
                 choice.native_speed,
                 AudioEdit::NativeSpeed,
-                |speed| format!("Speed {speed}"),
+                move |speed| native_speed_label(speed, fastest),
                 false,
             ));
+            rows.push(
+                div()
+                    .pl(px(124.0))
+                    .child(muted(
+                        "Higher values trade some quality for faster encoding.",
+                        self.editor.theme,
+                    ))
+                    .into_any_element(),
+            );
         }
-        let faac = facts.effective_encoder == EncoderType::Faac;
-        if faac {
-            rows.push(self.row(
-                ("faac-profile", "Profile"),
-                facts.faac_profiles.iter().copied(),
-                choice.faac_profile,
-                AudioEdit::FaacProfile,
-                |profile| faac_profile_label(profile).into(),
-                false,
-            ));
-            let rate_modes = faac_rate_modes(&facts.allowed_modes);
-            if !rate_modes.is_empty() {
-                rows.push(self.row(
-                    ("faac-rate-control", "Rate control"),
-                    rate_modes,
-                    choice.faac_rate_control,
-                    AudioEdit::RateControl,
-                    |control| rate_control_label(control).into(),
-                    false,
-                ));
-            }
-        }
-        if faac && choice.faac_rate_control == FaacRateControl::Vbr {
-            rows.push(self.row(
-                ("faac-quality", "Quality"),
-                FAAC_QUALITY_PRESETS.iter().copied(),
-                choice.faac_quality,
-                AudioEdit::Quality,
-                |q| format!("Q{q}"),
-                false,
-            ));
-        } else {
-            rows.push(self.row(
-                ("bitrate", "Bitrate"),
-                bitrate_options(facts),
-                facts.bitrate_kbps,
-                AudioEdit::Bitrate,
-                |rate| format!("{rate} kbps"),
-                false,
-            ));
-        }
+        self.profile_and_rate_rows(choice, facts, rows);
         if facts.sample_rate_supported {
             let rates = std::iter::once(SampleRateConfig::Auto).chain(
                 facts
@@ -240,6 +321,91 @@ impl Editor<'_> {
             |channels| channels_label(channels).into(),
             false,
         ));
+    }
+
+    fn profile_and_rate_rows(
+        &self,
+        choice: &AudioChoice,
+        facts: &AudioChoiceFacts,
+        rows: &mut Vec<AnyElement>,
+    ) {
+        let faac = facts.effective_encoder == EncoderType::Faac;
+        if faac {
+            rows.push(self.row(
+                ("faac-profile", "Profile"),
+                facts.faac_profiles.iter().copied(),
+                choice.faac_profile,
+                AudioEdit::FaacProfile,
+                |profile| faac_profile_label(profile).into(),
+                false,
+            ));
+            let rate_modes = faac_rate_modes(&facts.allowed_modes);
+            if !rate_modes.is_empty() {
+                rows.push(self.row(
+                    ("faac-rate-control", "Rate control"),
+                    rate_modes,
+                    choice.faac_rate_control,
+                    AudioEdit::RateControl,
+                    |control| rate_control_label(control).into(),
+                    false,
+                ));
+            }
+        } else {
+            rows.push(self.readonly_profile_row(facts));
+        }
+        if faac && choice.faac_rate_control == FaacRateControl::Vbr {
+            rows.push(self.row(
+                ("faac-quality", "Quality"),
+                FAAC_QUALITY_PRESETS.iter().copied(),
+                choice.faac_quality,
+                AudioEdit::Quality,
+                |q| format!("Q{q}"),
+                false,
+            ));
+        } else {
+            rows.push(self.row(
+                ("bitrate", "Bitrate"),
+                bitrate_options(facts),
+                facts.bitrate_kbps,
+                AudioEdit::Bitrate,
+                |rate| format!("{rate} kbps"),
+                false,
+            ));
+        }
+    }
+
+    fn readonly_profile_row(&self, facts: &AudioChoiceFacts) -> AnyElement {
+        let editor = self.editor;
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .w(px(116.0))
+                    .child((editor.label)("Profile", editor.theme)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h(px(28.0))
+                    .px(px(10.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(color(editor.theme.border_primary))
+                    .bg(color(editor.theme.bg_inset))
+                    .text_size(px(BODY_TEXT))
+                    .text_color(color(editor.theme.text_secondary))
+                    .child(readonly_profile_label(facts))
+                    .child(chip("read-only", editor.theme)),
+            )
+            .into_any_element()
     }
 }
 

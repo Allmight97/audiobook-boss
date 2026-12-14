@@ -1,6 +1,7 @@
 use std::path::Path;
 
-use abb_engine::session::{OutputPreview, RestartOffer, SessionIntent};
+use abb_engine::audio::AudioIntent;
+use abb_engine::session::{AudioEdit, OutputPreview, RestartOffer, SessionIntent};
 use abb_engine::work_runtime::OperationId;
 use gpui::{px, size, Bounds, Point};
 
@@ -105,21 +106,84 @@ fn dump_empty_and_toolbar(dir: &Path, theme_name: &str, theme: &'static Theme) {
         .expect("save settings modal");
 }
 
+fn dump_audio_popovers(
+    dir: &Path,
+    theme_name: &str,
+    theme: &'static Theme,
+    loaded: &mut VisualHarness,
+    audio_badge: Bounds<gpui::Pixels>,
+) {
+    let title_id = Theme::with_override(theme, || {
+        loaded.cx.update(|cx| {
+            loaded.rig.link.parts.titles.read(cx).value.titles[0]
+                .anchor
+                .input_id
+                .clone()
+        })
+    });
+    let _ = loaded.rig.reply(SessionIntent::SetTitleAudio {
+        title_ids: vec![title_id],
+        edit: AudioEdit::Intent(AudioIntent::Encode),
+    });
+    loaded.settle(theme);
+    loaded.click(audio_badge.center(), theme);
+    loaded.settle(theme);
+    loaded
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_audio_popover.png")))
+        .expect("save audio popover");
+
+    Theme::with_override(theme, || {
+        loaded.cx.update(|cx| {
+            loaded
+                .window
+                .update(cx, |root, _, cx| {
+                    if let Ok(view) = root.downcast::<crate::workspace::WorkspaceView>() {
+                        view.update(cx, |view, cx| view.toggle_audio_advanced(cx));
+                    }
+                })
+                .expect("toggle audio advanced");
+        });
+    });
+    loaded.settle(theme);
+    loaded
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_audio_popover_expanded.png")))
+        .expect("save expanded audio popover");
+
+    Theme::with_override(theme, || {
+        loaded.cx.update(|cx| {
+            loaded
+                .window
+                .update(cx, |root, _, cx| {
+                    if let Ok(view) = root.downcast::<crate::workspace::WorkspaceView>() {
+                        view.update(cx, |view, cx| view.close_audio_panel(cx));
+                    }
+                })
+                .expect("close audio panel");
+        });
+    });
+    loaded.settle(theme);
+}
+
 fn dump_loaded_and_modals(dir: &Path, theme_name: &str, theme: &'static Theme) {
     let empty_measured = measure_bounds(theme, &["open-remote-source"]);
     let remote_btn = empty_measured[0];
     let loaded_measured = measure_bounds_with(
         theme,
         load_title_with_cover,
-        &["cover-art-area", "metadata-lookup"],
+        &["cover-art-area", "metadata-lookup", "audio-badge"],
     );
-    let (cover_area, lookup_btn) = (loaded_measured[0], loaded_measured[1]);
+    let (cover_area, lookup_btn, audio_badge) =
+        (loaded_measured[0], loaded_measured[1], loaded_measured[2]);
 
     let mut loaded = VisualHarness::open_with(theme, load_title_with_cover);
     let cover_shot = capture_loaded_cover(&mut loaded, theme, cover_area);
     cover_shot
         .save(dir.join(format!("{theme_name}_loaded_cover.png")))
         .expect("save loaded cover");
+
+    dump_audio_popovers(dir, theme_name, theme, &mut loaded, audio_badge);
 
     loaded.click(lookup_btn.center(), theme);
     loaded.settle(theme);

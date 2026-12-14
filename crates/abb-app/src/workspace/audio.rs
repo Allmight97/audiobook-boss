@@ -1,23 +1,23 @@
-use std::rc::Rc;
-
 use abb_engine::audio::{AudioHandling, AudioIntent, AudiobookFormat, CodecFamily};
 use abb_engine::session::{
-    AudioChoice, AudioChoiceFacts, AudioEdit, FormatOption, SessionIntent, SizeEstimate,
-    TitleAudio, TitlePlan,
+    AudioChoice, AudioChoiceFacts, FormatOption, SessionIntent, SizeEstimate, TitleAudio, TitlePlan,
 };
-use gpui::{div, prelude::*, px, AnyElement, App, Context, SharedString, Window};
+use gpui::{
+    anchored, deferred, div, point, prelude::*, px, AnyElement, Context, Edges, SharedString,
+};
 
+use super::default_audio::{AudioTarget, Disclosure, Editor};
 use super::text::{channel_label, format_file_size};
 use super::WorkspaceView;
 use crate::theme::{color, Theme};
-use crate::ui::dropdown::Dropdown;
-use crate::ui::{action_button, button, muted, panel, Tone};
+use crate::ui::{action_button, button, compact, muted, panel, Tone, LABEL_TEXT};
 
 const BITRATES: [u16; 10] = [32, 48, 64, 80, 96, 128, 160, 192, 256, 320];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioCopy {
     pub needs_choice: bool,
+    pub kept: bool,
     pub glyph: &'static str,
     pub summary: String,
     pub heading: String,
@@ -58,6 +58,7 @@ pub fn intent_label(intent: AudioIntent) -> &'static str {
 fn choose_copy(heading: &str, body: String) -> AudioCopy {
     AudioCopy {
         needs_choice: true,
+        kept: false,
         glyph: "i",
         summary: "Choose audio".into(),
         heading: heading.into(),
@@ -76,6 +77,7 @@ pub fn audio_copy(title: &TitleAudio) -> AudioCopy {
     };
     let info = |heading: String, body: String| AudioCopy {
         needs_choice: false,
+        kept: false,
         glyph: "i",
         summary: target.clone(),
         heading,
@@ -93,6 +95,7 @@ pub fn audio_copy(title: &TitleAudio) -> AudioCopy {
         TitlePlan::Resolved { plan } => match plan.handling {
             AudioHandling::Preserve => AudioCopy {
                 needs_choice: false,
+                kept: true,
                 glyph: "✓",
                 summary: format!("Pass-through · {format}"),
                 heading: "Keeping original audio".into(),
@@ -130,59 +133,7 @@ pub fn bitrate_options(facts: &AudioChoiceFacts) -> Vec<u16> {
     options
 }
 
-type Apply = Rc<dyn Fn(&AudioEdit, &mut Window, &mut App)>;
-
-struct Picker<T> {
-    id: String,
-    label: &'static str,
-    values: Vec<T>,
-    current: T,
-    name: Box<dyn Fn(T) -> String>,
-    edit: fn(T) -> AudioEdit,
-}
-
-fn field<T: Copy + PartialEq + 'static>(
-    view: &WorkspaceView,
-    picker: Picker<T>,
-    apply: &Apply,
-    theme: &Theme,
-    cx: &Context<WorkspaceView>,
-) -> AnyElement {
-    let Picker {
-        id,
-        label,
-        values,
-        current,
-        name,
-        edit,
-    } = picker;
-    let labels = values
-        .iter()
-        .map(|value| SharedString::from(name(*value)))
-        .collect();
-    let selected = values.iter().position(|value| *value == current);
-    let apply = Rc::clone(apply);
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .child(div().w(px(110.0)).child(muted(label, theme)))
-        .child(
-            Dropdown::new(id.clone(), label, labels, theme)
-                .selected(selected)
-                .open(view.is_menu_open(&id))
-                .on_toggle(view.menu_toggle(id, cx))
-                .on_choose(move |index, window, cx| {
-                    if let Some(value) = values.get(index).copied() {
-                        apply(&edit(value), window, cx);
-                    }
-                }),
-        )
-        .into_any_element()
-}
-
-pub fn editor(
+pub fn editor_rows(
     view: &WorkspaceView,
     prefix: &str,
     title_ids: Vec<String>,
@@ -190,72 +141,46 @@ pub fn editor(
     facts: &AudioChoiceFacts,
     theme: &Theme,
     cx: &Context<WorkspaceView>,
-) -> AnyElement {
-    let apply: Apply = Rc::new(cx.listener(move |view, edit: &AudioEdit, _, cx| {
-        view.dispatch(
-            SessionIntent::SetTitleAudio {
-                title_ids: title_ids.clone(),
-                edit: *edit,
-            },
-            cx,
-        );
-    }));
-    let options = facts.format_options.clone();
-    let format = field(
-        view,
-        Picker {
-            id: format!("{prefix}-format"),
-            label: "Format",
-            values: options.iter().map(|option| option.format).collect(),
-            current: choice.format,
-            name: Box::new(move |format| format_with_codec(&options, format)),
-            edit: AudioEdit::Format,
-        },
-        &apply,
+) -> Vec<AnyElement> {
+    let editor = Editor {
+        prefix,
+        link: &view.link,
+        open: view.open_menu.as_deref(),
+        toggle: &|id| view.menu_toggle(id, cx),
+        label: muted,
         theme,
-        cx,
-    );
-    let intent = field(
-        view,
-        Picker {
-            id: format!("{prefix}-intent"),
-            label: "Audio",
-            values: facts.intent_options.clone(),
-            current: choice.intent,
-            name: Box::new(|intent| intent_label(intent).to_string()),
-            edit: AudioEdit::Intent,
-        },
-        &apply,
-        theme,
-        cx,
-    );
-    let bitrate = (choice.intent != AudioIntent::Preserve).then(|| {
-        field(
-            view,
-            Picker {
-                id: format!("{prefix}-bitrate"),
-                label: "Bitrate",
-                values: bitrate_options(facts),
-                current: facts.bitrate_kbps,
-                name: Box::new(|rate| format!("{rate} kbps")),
-                edit: AudioEdit::Bitrate,
-            },
-            &apply,
-            theme,
-            cx,
-        )
-    });
+    };
+    let disclosure = Disclosure {
+        open: view.audio_advanced_open,
+        on_toggle: Box::new(cx.listener(|view, _, _, cx| view.toggle_audio_advanced(cx))),
+    };
+    editor.rows_for(
+        choice,
+        facts,
+        AudioTarget::Titles(title_ids),
+        Some(disclosure),
+    )
+}
+
+fn kv_row(label: &'static str, value: String, theme: &Theme) -> AnyElement {
     div()
         .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .child(format)
-        .child(intent)
-        .children(bitrate)
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .text_size(px(LABEL_TEXT))
+        .child(muted(label, theme))
+        .child(
+            div()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(color(theme.text_primary))
+                .child(SharedString::from(value)),
+        )
         .into_any_element()
 }
 
-fn plan_facts(title: &TitleAudio, theme: &Theme) -> Option<AnyElement> {
+fn plan_facts(title: &TitleAudio, kept: bool, theme: &Theme) -> Option<AnyElement> {
     let TitlePlan::Resolved { plan } = &title.plan else {
         return None;
     };
@@ -263,20 +188,107 @@ fn plan_facts(title: &TitleAudio, theme: &Theme) -> Option<AnyElement> {
         AudioHandling::Preserve => "Pass-through",
         AudioHandling::Encode { .. } => "Re-encoded",
     };
-    let line = |label: &str, value: String| muted(format!("{label}: {value}"), theme);
+    let opus = title.facts.codec_family == CodecFamily::Opus;
+    let rate_label = if opus && !kept {
+        "Opus input rate"
+    } else {
+        "Sample rate"
+    };
     Some(
         div()
             .flex()
             .flex_col()
-            .child(line("Source audio", handling.into()))
-            .child(line(
-                "Sample rate",
+            .gap(px(4.0))
+            .pt(px(8.0))
+            .border_t_1()
+            .border_color(color(theme.border_primary))
+            .child(kv_row("Source audio", handling.into(), theme))
+            .child(kv_row(
+                rate_label,
                 format!("{} kHz", f64::from(plan.sample_rate) / 1000.0),
+                theme,
             ))
-            .child(line("Channels", channel_label(u32::from(plan.channels))))
+            .child(kv_row(
+                "Channels",
+                channel_label(u32::from(plan.channels)),
+                theme,
+            ))
             .children(plan.reason.clone().map(|reason| muted(reason, theme)))
+            .children((opus && !kept).then(|| muted("Opus playback uses a 48 kHz clock.", theme)))
             .into_any_element(),
     )
+}
+
+fn opus_compatibility(
+    title: &TitleAudio,
+    theme: &Theme,
+    cx: &Context<WorkspaceView>,
+) -> Option<AnyElement> {
+    if title.facts.codec_family != CodecFamily::Opus {
+        return None;
+    }
+    let (note, url) = match title.request.format() {
+        AudiobookFormat::MkaOpus => (
+            "Use with VLC or another Matroska-capable player. Apple and browser clients may need \
+             transcoding.",
+            "https://www.videolan.org/vlc/features.html",
+        ),
+        AudiobookFormat::M4aOpus | AudiobookFormat::M4b => (
+            "For Opus in Audiobookshelf, try M4A first. Confirm direct playback and chapters on \
+             your device.",
+            "https://www.audiobookshelf.org/docs/faq/server/",
+        ),
+    };
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(muted(note, theme))
+            .child(
+                div()
+                    .id("audio-compat-link")
+                    .text_size(px(LABEL_TEXT))
+                    .text_color(color(theme.text_link))
+                    .underline()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if let Err(error) = crate::platform::open_url(url) {
+                            view.link
+                                .refuse(format!("Could not open compatibility page: {error}"), cx);
+                        }
+                    }))
+                    .child("Player compatibility"),
+            )
+            .into_any_element(),
+    )
+}
+
+pub fn apply_defaults_link(
+    id: impl Into<gpui::ElementId>,
+    selector: &'static str,
+    title_ids: Vec<String>,
+    theme: &Theme,
+    cx: &Context<WorkspaceView>,
+) -> AnyElement {
+    div()
+        .id(id)
+        .debug_selector(move || selector.into())
+        .self_start()
+        .text_size(px(LABEL_TEXT))
+        .text_color(color(theme.text_link))
+        .underline()
+        .cursor_pointer()
+        .on_click(cx.listener(move |view, _, _, cx| {
+            view.dispatch(
+                SessionIntent::ApplyDefaultAudio {
+                    title_ids: title_ids.clone(),
+                },
+                cx,
+            );
+        }))
+        .child("Apply App Settings")
+        .into_any_element()
 }
 
 pub fn title_panel(
@@ -289,38 +301,55 @@ pub fn title_panel(
 ) -> AnyElement {
     let copy = audio_copy(title);
     let ids = vec![title_id.to_string()];
-    panel(theme)
+    let card = panel(theme)
+        .id(("audio-panel", index))
         .debug_selector(|| "audio-panel".into())
+        .occlude()
+        .w(px(380.0))
+        .shadow_md()
         .border_color(color(if copy.needs_choice {
             theme.text_error
         } else {
-            theme.border_focus
+            theme.border_secondary
+        }))
+        .on_mouse_down_out(cx.listener(|view, _, _, cx| {
+            if view.open_menu.is_none() {
+                view.close_audio_panel(cx);
+            }
         }))
         .child(
             div()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(SharedString::from(copy.heading)),
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(SharedString::from(copy.heading)),
+                )
+                .child(action_button(
+                    compact(button(
+                        ("audio-panel-close", index),
+                        "×",
+                        Tone::Ghost,
+                        theme,
+                    ))
+                    .debug_selector(|| "audio-panel-close".into()),
+                    true,
+                    cx.listener(|view, _, _, cx| view.close_audio_panel(cx)),
+                )),
         )
         .child(muted(copy.body, theme))
-        .child(action_button(
-            button(
-                ("audio-apply-defaults", index),
-                "Apply App Settings",
-                Tone::Secondary,
-                theme,
-            )
-            .debug_selector(|| "audio-apply-defaults".into()),
-            true,
-            cx.listener(move |view, _, _, cx| {
-                view.dispatch(
-                    SessionIntent::ApplyDefaultAudio {
-                        title_ids: ids.clone(),
-                    },
-                    cx,
-                );
-            }),
+        .child(apply_defaults_link(
+            ("audio-apply-defaults", index),
+            "audio-apply-defaults",
+            ids,
+            theme,
+            cx,
         ))
-        .child(editor(
+        .children(editor_rows(
             view,
             &format!("audio-{index}"),
             vec![title_id.to_string()],
@@ -329,8 +358,16 @@ pub fn title_panel(
             theme,
             cx,
         ))
-        .children(plan_facts(title, theme))
-        .into_any_element()
+        .children(plan_facts(title, copy.kept, theme))
+        .children(opus_compatibility(title, theme, cx));
+    deferred(
+        anchored()
+            .offset(point(px(0.0), px(26.0)))
+            .snap_to_window_with_margin(Edges::all(px(12.0)))
+            .child(card),
+    )
+    .with_priority(1)
+    .into_any_element()
 }
 
 #[cfg(test)]

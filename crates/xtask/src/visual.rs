@@ -39,6 +39,8 @@ const REQUIRED_SCENES: &[&str] = &[
     "add_menu",
     "import_menu",
     "loaded_cover",
+    "audio_popover",
+    "audio_popover_expanded",
     "naming_info",
     "modal_settings",
     "modal_lookup",

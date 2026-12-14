@@ -177,7 +177,7 @@ impl Dropdown {
                     .children(rows),
             ),
         )
-        .with_priority(1)
+        .with_priority(3)
     }
 }
 

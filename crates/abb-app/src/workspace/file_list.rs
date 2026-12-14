@@ -4,7 +4,7 @@ use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString};
 
 use super::audio::{audio_copy, estimate_text, title_panel};
 use super::drag::{DragGhost, DraggedTitle};
-use super::text::{audio_properties, status_label, title_details};
+use super::text::{audio_properties, title_details};
 use super::{click_modifiers, title_extras, Scene, WorkspaceView};
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::cover_thumb;
@@ -18,7 +18,133 @@ struct RowFacts {
     last: bool,
 }
 
-fn info(title: &TitleSnapshot, theme: &Theme) -> AnyElement {
+fn status_mark(status: &AudioStatus, theme: &Theme) -> AnyElement {
+    let (glyph, tone) = match status {
+        AudioStatus::Failed { .. } => ("✗", theme.text_error),
+        AudioStatus::Ready(_) | AudioStatus::RemovedFinished => ("✓", theme.text_success),
+    };
+    div()
+        .debug_selector(|| "title-status-mark".into())
+        .flex_none()
+        .w(px(14.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_sm()
+        .font_weight(gpui::FontWeight::BOLD)
+        .text_color(color(tone))
+        .child(glyph)
+        .into_any_element()
+}
+
+fn drag_grip(locked: bool, theme: &Theme) -> AnyElement {
+    let grip = div()
+        .debug_selector(|| "drag-grip".into())
+        .flex_none()
+        .w(px(14.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_sm()
+        .text_color(color(theme.text_muted))
+        .child("⋮⋮");
+    if locked {
+        grip.opacity(0.3).into_any_element()
+    } else {
+        grip.cursor_grab().into_any_element()
+    }
+}
+
+fn audio_inline(
+    view: &WorkspaceView,
+    scene: &Scene,
+    title: &TitleSnapshot,
+    facts: &RowFacts,
+    theme: &Theme,
+    cx: &Context<WorkspaceView>,
+) -> Option<(AnyElement, Option<String>)> {
+    if matches!(title.anchor.status, AudioStatus::RemovedFinished) {
+        return None;
+    }
+    let audio = scene.audio.titles.get(&facts.id)?;
+    let copy = audio_copy(audio);
+    let estimate = (!copy.needs_choice)
+        .then(|| estimate_text(audio.estimate.as_ref()))
+        .flatten();
+    let id = facts.id.clone();
+    let (border, fg) = if copy.needs_choice {
+        (theme.text_error, theme.text_error)
+    } else if copy.kept {
+        (theme.text_success, theme.text_success)
+    } else {
+        (theme.border_secondary, theme.text_secondary)
+    };
+    let hover_bg = color(theme.bg_hover);
+    let hover_fg = color(theme.text_primary);
+    let mut trigger = div()
+        .id(("audio-badge", facts.index))
+        .debug_selector(|| "audio-badge".into())
+        .flex_none()
+        .size(px(20.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_1()
+        .border_color(color(border))
+        .text_xs()
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(color(fg))
+        .child(copy.glyph);
+    if !facts.locked {
+        trigger = trigger
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                cx.stop_propagation();
+                view.toggle_audio_panel(&id, cx);
+            }));
+    } else {
+        trigger = trigger.opacity(0.4);
+    }
+    let popover = (view.audio_panel.as_deref() == Some(facts.id.as_str()))
+        .then(|| title_panel(view, facts.index, &facts.id, audio, theme, cx));
+    let badge = div()
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(5.0))
+        .child(
+            div()
+                .relative()
+                .flex_none()
+                .child(trigger)
+                .children(popover),
+        )
+        .child(
+            div()
+                .text_xs()
+                .whitespace_nowrap()
+                .text_color(color(if copy.needs_choice {
+                    theme.text_error
+                } else {
+                    theme.text_muted
+                }))
+                .child(SharedString::from(copy.summary)),
+        )
+        .into_any_element();
+    Some((badge, estimate))
+}
+
+fn info(
+    view: &WorkspaceView,
+    scene: &Scene,
+    title: &TitleSnapshot,
+    facts: &RowFacts,
+    theme: &Theme,
+    cx: &Context<WorkspaceView>,
+) -> AnyElement {
     let anchor = &title.anchor;
     let files = title.sources.len();
     let has_pdf = title
@@ -26,6 +152,10 @@ fn info(title: &TitleSnapshot, theme: &Theme) -> AnyElement {
         .iter()
         .any(|source| !source.companions.is_empty());
     let single_ready = files == 1 && anchor.probed().is_some();
+    let (badge, estimate) = match audio_inline(view, scene, title, facts, theme, cx) {
+        Some((badge, estimate)) => (Some(badge), estimate),
+        None => (None, None),
+    };
     div()
         .flex_1()
         .min_w(px(0.0))
@@ -36,6 +166,7 @@ fn info(title: &TitleSnapshot, theme: &Theme) -> AnyElement {
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .gap(px(6.0))
                 .child(
@@ -47,53 +178,12 @@ fn info(title: &TitleSnapshot, theme: &Theme) -> AnyElement {
                 )
                 .children((files > 1).then(|| chip(format!("{files} files"), theme)))
                 .children(has_pdf.then(|| chip("PDF", theme)))
-                .child(chip(status_label(anchor), theme)),
+                .children(badge),
         )
+        .children(estimate.map(|text| muted(text, theme).text_xs()))
         .child(muted(title_details(title), theme).text_xs())
         .children(single_ready.then(|| muted(audio_properties(anchor), theme).text_xs()))
         .into_any_element()
-}
-
-fn audio_badge(
-    scene: &Scene,
-    title: &TitleSnapshot,
-    facts: &RowFacts,
-    theme: &Theme,
-    cx: &Context<WorkspaceView>,
-) -> Option<AnyElement> {
-    if matches!(title.anchor.status, AudioStatus::RemovedFinished) {
-        return None;
-    }
-    let audio = scene.audio.titles.get(&facts.id)?;
-    let copy = audio_copy(audio);
-    let estimate = (!copy.needs_choice)
-        .then(|| estimate_text(audio.estimate.as_ref()))
-        .flatten();
-    let id = facts.id.clone();
-    let tone = if copy.needs_choice {
-        Tone::Danger
-    } else {
-        Tone::Ghost
-    };
-    Some(
-        div()
-            .flex()
-            .flex_col()
-            .items_end()
-            .child(action_button(
-                button(
-                    ("audio-badge", facts.index),
-                    format!("{} {}", copy.glyph, copy.summary),
-                    tone,
-                    theme,
-                )
-                .debug_selector(|| "audio-badge".into()),
-                !facts.locked,
-                cx.listener(move |view, _, _, cx| view.toggle_audio_panel(&id, cx)),
-            ))
-            .children(estimate.map(|text| muted(text, theme).text_xs()))
-            .into_any_element(),
-    )
 }
 
 fn controls(facts: &RowFacts, theme: &Theme, cx: &Context<WorkspaceView>) -> AnyElement {
@@ -173,19 +263,17 @@ fn row(
         .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
             view.select_title(index, click_modifiers(event), window, cx);
         }))
+        .child(drag_grip(facts.locked, theme))
         .child(cover)
-        .child(info(title, theme));
-    let panel = (view.audio_panel.as_deref() == Some(facts.id.as_str()))
-        .then(|| scene.audio.titles.get(&facts.id))
-        .flatten()
-        .map(|audio| title_panel(view, index, &facts.id, audio, theme, cx));
+        .child(status_mark(&title.anchor.status, theme))
+        .child(info(view, scene, title, &facts, theme, cx));
     let fill = if facts.selected {
-        theme.bg_hover
+        theme.bg_selected
     } else {
         theme.bg_panel
     };
     let border = if facts.selected {
-        theme.border_focus
+        theme.accent
     } else {
         theme.border_primary
     };
@@ -206,6 +294,9 @@ fn row(
         .border_1()
         .border_color(color(border))
         .bg(color(fill));
+    if facts.selected {
+        card = card.border_l(px(3.0));
+    }
     if !facts.locked {
         card = card
             .on_drag(drag_payload, |dragged, _, _, cx| {
@@ -224,11 +315,9 @@ fn row(
             .items_center()
             .gap(px(6.0))
             .child(select)
-            .children(audio_badge(scene, title, &facts, theme, cx))
             .child(controls(&facts, theme, cx)),
     )
     .children(title_extras::render(view, scene, title, index, theme, cx))
-    .children(panel)
     .into_any_element()
 }
 

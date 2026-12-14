@@ -68,6 +68,8 @@ fn text_and_progress_meet_wcag_floors_in_both_themes() {
                 theme.button_secondary_hover,
             ),
             ("error text on panel", theme.text_error, theme.bg_panel),
+            ("success text on panel", theme.text_success, theme.bg_panel),
+            ("link text on panel", theme.text_link, theme.bg_panel),
         ] {
             assert_floor(name, pair, fore, back, TEXT_FLOOR);
         }

@@ -146,14 +146,6 @@ pub fn audio_properties(file: &AudioFile) -> String {
     [bitrate, rate, channels, codec.to_string()].join(" · ")
 }
 
-pub fn status_label(file: &AudioFile) -> &'static str {
-    match file.status {
-        AudioStatus::Ready(_) => "Ready",
-        AudioStatus::Failed { .. } => "Not readable",
-        AudioStatus::RemovedFinished => "Exported",
-    }
-}
-
 pub fn list_counts(titles: &[TitleSnapshot]) -> String {
     let files: usize = titles.iter().map(|title| title.sources.len()).sum();
     format!(

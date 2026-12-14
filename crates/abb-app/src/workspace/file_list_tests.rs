@@ -163,6 +163,8 @@ fn a_title_audio_override_reaches_the_engine(cx: &mut TestAppContext) {
             .input_id
             .clone()
     });
+    assert!(shows(&mut cx, "drag-grip"));
+    assert!(shows(&mut cx, "title-status-mark"));
     assert!(shows(&mut cx, "audio-badge"));
     click(&rig, &mut cx, "audio-badge");
     assert!(shows(&mut cx, "audio-panel"));
@@ -173,6 +175,21 @@ fn a_title_audio_override_reaches_the_engine(cx: &mut TestAppContext) {
             .intent_options
             .clone()
     });
+    let encode = options
+        .iter()
+        .position(|intent| *intent == AudioIntent::Encode)
+        .expect("user preference is offered");
+    click(&rig, &mut cx, "dropdown-audio-0-intent");
+    let encode_opt: &'static str =
+        Box::leak(format!("dropdown-audio-0-intent-option-{encode}").into_boxed_str());
+    click(&rig, &mut cx, encode_opt);
+    assert!(shows(&mut cx, "audio-encoding-toggle"));
+    assert!(!shows(&mut cx, "dropdown-audio-0-encoder"));
+    click(&rig, &mut cx, "audio-encoding-toggle");
+    assert!(shows(&mut cx, "dropdown-audio-0-encoder"));
+    assert!(shows(&mut cx, "dropdown-audio-0-bitrate"));
+    assert!(shows(&mut cx, "dropdown-audio-0-channels"));
+
     let preserve = options
         .iter()
         .position(|intent| *intent == AudioIntent::Preserve)
@@ -195,6 +212,8 @@ fn a_title_audio_override_reaches_the_engine(cx: &mut TestAppContext) {
             .intent
     });
     assert_ne!(intent, AudioIntent::Preserve);
+    click(&rig, &mut cx, "audio-panel-close");
+    assert!(!shows(&mut cx, "audio-panel"));
 }
 
 #[gpui::test]

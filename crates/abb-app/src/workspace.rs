@@ -103,6 +103,7 @@ pub struct WorkspaceView {
     expanded: HashSet<String>,
     audio_panel: Option<String>,
     selection_audio_open: bool,
+    audio_advanced_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -199,6 +200,7 @@ impl WorkspaceView {
             expanded: HashSet::new(),
             audio_panel: None,
             selection_audio_open: false,
+            audio_advanced_open: false,
             _subscriptions: subscriptions,
         }
     }
@@ -296,6 +298,8 @@ impl WorkspaceView {
 
     pub fn toggle_audio_panel(&mut self, title_id: &str, cx: &mut Context<Self>) {
         self.open_menu = None;
+        self.selection_audio_open = false;
+        self.audio_advanced_open = false;
         self.audio_panel = match self.audio_panel.take() {
             Some(open) if open == title_id => None,
             Some(_) | None => Some(title_id.to_string()),
@@ -303,10 +307,35 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    pub fn close_audio_panel(&mut self, cx: &mut Context<Self>) {
+        if self.audio_panel.take().is_some() {
+            self.open_menu = None;
+            self.audio_advanced_open = false;
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_audio_advanced(&mut self, cx: &mut Context<Self>) {
+        self.open_menu = None;
+        self.audio_advanced_open = !self.audio_advanced_open;
+        cx.notify();
+    }
+
     pub fn toggle_selection_audio(&mut self, cx: &mut Context<Self>) {
         self.open_menu = None;
+        self.audio_panel = None;
+        self.audio_advanced_open = false;
         self.selection_audio_open = !self.selection_audio_open;
         cx.notify();
+    }
+
+    pub fn close_selection_audio(&mut self, cx: &mut Context<Self>) {
+        if self.selection_audio_open {
+            self.open_menu = None;
+            self.audio_advanced_open = false;
+            self.selection_audio_open = false;
+            cx.notify();
+        }
     }
 
     fn right_column(

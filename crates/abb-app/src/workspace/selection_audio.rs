@@ -1,10 +1,11 @@
-use abb_engine::session::SessionIntent;
-use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
+use gpui::{
+    anchored, deferred, div, point, prelude::*, px, AnyElement, Context, Edges, SharedString,
+};
 
-use super::audio::editor;
+use super::audio::{apply_defaults_link, editor_rows};
 use super::{Scene, WorkspaceView};
-use crate::theme::Theme;
-use crate::ui::{action_button, button, muted, panel, Tone};
+use crate::theme::{color, Theme};
+use crate::ui::{action_button, button, compact, muted, panel, Tone};
 
 pub fn selection_trigger(
     view: &WorkspaceView,
@@ -33,6 +34,7 @@ pub fn selection_trigger(
         .flatten();
     Some(
         div()
+            .relative()
             .flex()
             .flex_col()
             .child(trigger)
@@ -51,53 +53,70 @@ fn selection_panel(
     let selection = scene.audio.selection.as_ref()?;
     let ids = scene.selected_ids();
     Some(
-        gpui::deferred(
-            gpui::anchored().child(
-                panel(theme)
-                    .debug_selector(|| "selection-audio-panel".into())
-                    .occlude()
-                    .w(px(420.0))
-                    .shadow_md()
-                    .child(
-                        div()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(SharedString::from(format!(
-                                "Audio for {count} selected titles"
-                            ))),
-                    )
-                    .child(muted(
-                        "Changes apply to these titles. Other settings stay as they are.",
-                        theme,
-                    ))
-                    .child(action_button(
-                        button(
-                            "selection-apply-defaults",
-                            "Apply App Settings",
-                            Tone::Secondary,
-                            theme,
+        deferred(
+            anchored()
+                .offset(point(px(0.0), px(34.0)))
+                .snap_to_window_with_margin(Edges::all(px(12.0)))
+                .child(
+                    panel(theme)
+                        .id("selection-audio-panel")
+                        .debug_selector(|| "selection-audio-panel".into())
+                        .occlude()
+                        .w(px(380.0))
+                        .border_color(color(theme.border_secondary))
+                        .shadow_md()
+                        .on_mouse_down_out(cx.listener(|view, _, _, cx| {
+                            if view.open_menu.is_none() {
+                                view.close_selection_audio(cx);
+                            }
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(
+                                    SharedString::from(format!(
+                                        "Audio for {count} selected titles"
+                                    )),
+                                ))
+                                .child(action_button(
+                                    compact(button(
+                                        "selection-audio-close",
+                                        "×",
+                                        Tone::Ghost,
+                                        theme,
+                                    ))
+                                    .debug_selector(|| "selection-audio-close".into()),
+                                    true,
+                                    cx.listener(|view, _, _, cx| view.close_selection_audio(cx)),
+                                )),
                         )
-                        .debug_selector(|| "selection-apply-defaults".into()),
-                        true,
-                        cx.listener(move |view, _, _, cx| {
-                            view.dispatch(
-                                SessionIntent::ApplyDefaultAudio {
-                                    title_ids: ids.clone(),
-                                },
-                                cx,
-                            );
-                        }),
-                    ))
-                    .child(editor(
-                        view,
-                        "selection-audio",
-                        scene.selected_ids(),
-                        &selection.choice,
-                        &selection.facts,
-                        theme,
-                        cx,
-                    )),
-            ),
+                        .child(muted(
+                            "Changes apply to these titles. Other settings stay as they are.",
+                            theme,
+                        ))
+                        .child(apply_defaults_link(
+                            "selection-apply-defaults",
+                            "selection-apply-defaults",
+                            ids,
+                            theme,
+                            cx,
+                        ))
+                        .children(editor_rows(
+                            view,
+                            "selection-audio",
+                            scene.selected_ids(),
+                            &selection.choice,
+                            &selection.facts,
+                            theme,
+                            cx,
+                        )),
+                ),
         )
+        .with_priority(1)
         .into_any_element(),
     )
 }

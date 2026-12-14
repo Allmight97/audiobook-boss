@@ -187,7 +187,19 @@ fn source_row(
                 }
             }));
     }
-    row.child(muted((position + 1).to_string(), theme))
+    let grip = div()
+        .flex_none()
+        .w(px(12.0))
+        .text_xs()
+        .text_color(color(theme.text_muted))
+        .child("⋮⋮");
+    let grip = if locked {
+        grip.opacity(0.3)
+    } else {
+        grip.cursor_grab()
+    };
+    row.child(grip)
+        .child(muted((position + 1).to_string(), theme))
         .child(
             div()
                 .flex_1()
