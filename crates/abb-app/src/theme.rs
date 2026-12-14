@@ -35,6 +35,8 @@ pub struct Theme {
     pub modal_backdrop: RgbaHex,
     pub scrim_surface: RgbaHex,
     pub scrim_hover: RgbaHex,
+    pub scrollbar_thumb: RgbaHex,
+    pub scrollbar_thumb_hover: RgbaHex,
     pub progress_track: u32,
     pub progress_fill: u32,
 }
@@ -70,6 +72,8 @@ pub const LIGHT: Theme = Theme {
     modal_backdrop: RgbaHex(0x0000_0066),
     scrim_surface: RgbaHex(0x0000_00a0),
     scrim_hover: RgbaHex(0x0000_00d0),
+    scrollbar_thumb: RgbaHex(0x0000_0059),
+    scrollbar_thumb_hover: RgbaHex(0x0000_0080),
     progress_track: 0xe5e7eb,
     progress_fill: 0x2563eb,
 };
@@ -105,6 +109,8 @@ pub const DARK: Theme = Theme {
     modal_backdrop: RgbaHex(0x0000_0066),
     scrim_surface: RgbaHex(0x0000_00a0),
     scrim_hover: RgbaHex(0x0000_00d0),
+    scrollbar_thumb: RgbaHex(0xffff_ff40),
+    scrollbar_thumb_hover: RgbaHex(0xffff_ff70),
     progress_track: 0x374151,
     progress_fill: 0x60a5fa,
 };

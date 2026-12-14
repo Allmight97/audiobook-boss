@@ -1,6 +1,7 @@
 pub mod cover_cache;
 pub mod dialog;
 pub mod dropdown;
+pub mod scroll;
 pub mod split_button;
 pub mod text_field;
 

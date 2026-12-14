@@ -38,6 +38,7 @@ use crate::theme::{color, Theme};
 use crate::ui::base_text;
 use crate::ui::cover_cache::CoverCache;
 use crate::ui::dropdown::{menu_toggle, MenuToggle};
+use crate::ui::scroll::scroll_y;
 
 type SelectAllHandler = Box<dyn Fn(&SelectAllTitles, &mut Window, &mut App)>;
 
@@ -355,18 +356,18 @@ impl WorkspaceView {
             .gap(px(10.0))
             .children(notices::settings_notice(self, scene, theme, cx))
             .children(notices::refusal(scene, theme, cx))
-            .child(
+            .child(scroll_y(
+                "right-column-scroll",
                 div()
-                    .id("right-column-scroll")
                     .flex_1()
                     .min_h(px(0.0))
-                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap(px(10.0))
                     .child(self.metadata_panel.clone())
                     .child(self.output_panel.clone()),
-            )
+                theme,
+            ))
             .child(div().flex_none().child(self.status_panel.clone()))
     }
 }

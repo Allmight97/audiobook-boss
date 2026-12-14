@@ -485,3 +485,32 @@ fn overlay_text_inputs_paint_their_text_centered() {
         );
     });
 }
+
+#[test]
+fn overflowing_dialog_bodies_paint_a_scrollbar_thumb() {
+    for_each_theme(|theme_name, theme| {
+        let measured = measure_bounds_after(
+            theme,
+            |_| {},
+            |rig, cx| click(rig, cx, "open-settings"),
+            &["open-settings", "app-settings-modal-body"],
+        );
+        let (open, body) = (measured[0], measured[1]);
+        let mut harness = VisualHarness::open(theme);
+        harness.click(open.center(), theme);
+        harness.settle(theme);
+        let shot = harness.capture(theme);
+
+        let panel = rgb_hex(theme.bg_panel);
+        let x = f32::from(body.right()) - 6.0;
+        let column: Vec<Rgba<u8>> = (0..56)
+            .map(|step| pixel_at(&shot, x, f32::from(body.top()) + 8.0 + step as f32 * 0.5))
+            .collect();
+        let first = [column[0][0], column[0][1], column[0][2]];
+        assert!(
+            max_channel_diff(column[0], panel) > 20
+                && column.iter().all(|px| max_channel_diff(*px, first) <= 6),
+            "{theme_name} settings body shows no scrollbar thumb at its right edge (x={x}, body={body:?}, column starts {first:?})"
+        );
+    });
+}

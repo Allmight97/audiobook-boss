@@ -9,6 +9,7 @@ use super::model::{hidden_release_selection_count, visible_releases, ReleaseSort
 use super::{RemoteSourceModal, SORT_MENU};
 use crate::theme::{color, Theme};
 use crate::ui::dropdown::Dropdown;
+use crate::ui::scroll::scroll_y;
 use crate::ui::{action_button, button, muted, Tone};
 
 pub fn toolbar(
@@ -163,17 +164,17 @@ pub fn body(
         .flex_col()
         .gap(px(8.0))
         .children(summary)
-        .child(
+        .child(scroll_y(
+            "remote-release-list",
             div()
-                .id("remote-release-list")
                 .debug_selector(|| "remote-release-list".into())
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
                 .max_h(px(360.0))
-                .overflow_y_scroll()
                 .children(rows),
-        )
+            theme,
+        ))
         .into_any_element()
 }
 

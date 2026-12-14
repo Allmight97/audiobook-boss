@@ -5,6 +5,7 @@ use gpui::{
 use gpui_base::FocusTrapElement;
 
 use crate::theme::{alpha_color, color, Theme};
+use crate::ui::scroll::scroll_y;
 use crate::ui::{overlay, section_header};
 
 actions!(abb_dialog, [DismissDialog]);
@@ -77,15 +78,16 @@ pub fn dialog(
         .text_color(color(theme.text_primary))
         .shadow_lg()
         .child(header)
-        .child(
+        .child(scroll_y(
+            (id, 1usize),
             div()
-                .id((id, 1usize))
+                .debug_selector(move || format!("{id}-body"))
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
-                .overflow_y_scroll()
                 .child(slots.body),
-        )
+            theme,
+        ))
         .children(footer)
         .focus_trap((id, 2usize), focus);
     overlay(

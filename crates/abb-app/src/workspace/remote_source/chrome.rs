@@ -6,6 +6,7 @@ use super::{RemoteSourceModal, PROVIDER_MENU};
 use crate::theme::{alpha_color, color, Theme};
 use crate::ui::dialog::{DismissDialog, DIALOG_CONTEXT};
 use crate::ui::dropdown::Dropdown;
+use crate::ui::scroll::scroll_y;
 use crate::ui::{action_button, button, muted, overlay, section_header, Tone};
 
 pub struct ModalContent {
@@ -65,15 +66,15 @@ pub fn render_modal(
                     .child(SharedString::from(status)),
             )
         })
-        .child(
+        .child(scroll_y(
+            ("remote-source-modal", 1usize),
             div()
-                .id(("remote-source-modal", 1usize))
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
-                .overflow_y_scroll()
                 .child(content.lane_body),
-        )
+            theme,
+        ))
         .focus_trap(("remote-source-modal", 2usize), &view.focus);
     overlay(
         div()

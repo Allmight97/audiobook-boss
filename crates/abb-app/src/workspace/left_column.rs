@@ -13,6 +13,7 @@ use crate::shell::{
 };
 use crate::theme::{color, Theme};
 use crate::ui::dropdown::Dropdown;
+use crate::ui::scroll;
 use crate::ui::{
     action_button, bind_click, button, field_label, muted, styled_button, title_header, Tone,
 };
@@ -228,11 +229,13 @@ pub fn render(
                         .when(has_rows, |list| list.flex_1())
                         .min_h(px(0.0))
                         .children(has_rows.then(|| {
-                            gpui::list(
-                                view.file_list_state.clone(),
+                            scroll::list(
+                                &view.file_list_state,
                                 cx.processor(move |view, index, _, cx| {
                                     file_list::render_row(view, index, &list_theme, cx)
                                 }),
+                                theme,
+                                cx,
                             )
                             .size_full()
                         })),

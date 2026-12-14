@@ -5,13 +5,14 @@ use std::rc::Rc;
 use abb_engine::remote_source::{
     RemoteAcquisitionSnapshot, RemoteTitle, RemoteUiIntent, RemoteUiSnapshot,
 };
-use gpui::{div, prelude::*, px, uniform_list, AnyElement, Context};
+use gpui::{div, prelude::*, px, AnyElement, Context, UniformListScrollHandle};
 
 use super::audible_progress::render_progress_card;
 use super::audible_row::{render_title_row, TitleRowState, TITLE_LIST_MAX_HEIGHT, TITLE_ROW_PITCH};
 use super::model::{selected_title_summary, visible_title_indices, TitleFilter};
 use super::RemoteSourceModal;
 use crate::theme::Theme;
+use crate::ui::scroll;
 use crate::ui::{action_button, button, checkbox_row, muted, Tone};
 
 pub fn toolbar(
@@ -217,12 +218,13 @@ pub fn body(
         .gap(px(8.0))
         .children(summary)
         .children(progress_card)
-        .children(connected.then(|| title_list(rows, theme, cx)))
+        .children(connected.then(|| title_list(rows, &view.title_scroll, theme, cx)))
         .into_any_element()
 }
 
 fn title_list(
     rows: Vec<(usize, TitleRowState)>,
+    scroll: &UniformListScrollHandle,
     theme: &Theme,
     cx: &mut Context<RemoteSourceModal>,
 ) -> AnyElement {
@@ -230,9 +232,10 @@ fn title_list(
     let count = rows.len();
     let theme = *theme;
     let height = (count as f32 * TITLE_ROW_PITCH).clamp(TITLE_ROW_PITCH, TITLE_LIST_MAX_HEIGHT);
-    uniform_list(
+    scroll::uniform_list(
         "remote-title-list",
         count,
+        scroll,
         cx.processor(move |view, range: Range<usize>, _, cx| {
             let visible_rows: Vec<(RemoteTitle, TitleRowState)> = {
                 let library = &view.link.parts.remote_library.read(cx).value;
@@ -251,6 +254,8 @@ fn title_list(
                 .map(|(title, state)| render_title_row(view, title, *state, &theme, cx))
                 .collect::<Vec<_>>()
         }),
+        &theme,
+        cx,
     )
     .debug_selector(|| "remote-title-list".into())
     .h(px(height))

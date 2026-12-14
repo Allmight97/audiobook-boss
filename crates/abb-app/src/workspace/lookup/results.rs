@@ -9,6 +9,7 @@ use super::formatting::{
 use super::MetadataLookupModal;
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::cover_thumb;
+use crate::ui::scroll::scroll_y;
 use crate::ui::{action_button, button, compact, muted, Tone, LABEL_TEXT};
 
 const COVER_THUMB_SIZE: f32 = 56.0;
@@ -28,16 +29,18 @@ pub(super) fn render_results(
         .enumerate()
         .map(|(index, result)| result_card(modal, index, result, revision, theme, cx))
         .collect();
-    div()
-        .id("metadata-lookup-results")
-        .max_h(px(420.0))
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .children(empty)
-        .children(cards)
-        .into_any_element()
+    scroll_y(
+        "metadata-lookup-results",
+        div()
+            .max_h(px(420.0))
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .children(empty)
+            .children(cards),
+        theme,
+    )
+    .into_any_element()
 }
 
 fn empty_results(theme: &Theme, cx: &Context<MetadataLookupModal>) -> AnyElement {

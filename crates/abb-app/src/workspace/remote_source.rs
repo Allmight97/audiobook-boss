@@ -14,7 +14,8 @@ use std::rc::Rc;
 use abb_engine::app_settings::AcquisitionLane;
 use abb_engine::remote_source::ProviderId;
 use gpui::{
-    div, App, Context, Entity, FocusHandle, IntoElement, Render, SharedString, Subscription, Window,
+    div, App, Context, Entity, FocusHandle, IntoElement, Render, SharedString, Subscription,
+    UniformListScrollHandle, Window,
 };
 use gpui_base::input::InputEvent;
 
@@ -44,6 +45,7 @@ pub struct RemoteSourceModal {
     pub(super) indexer_title_field: TextField,
     pub(super) release_filter_field: TextField,
     pub(super) release_sort: model::ReleaseSort,
+    pub(super) title_scroll: UniformListScrollHandle,
     pub(super) audible_error: Option<String>,
     pub(super) indexer_error: Option<String>,
     pub(super) detail_errors: HashMap<String, String>,
@@ -112,6 +114,7 @@ impl RemoteSourceModal {
             indexer_title_field,
             release_filter_field,
             release_sort: model::ReleaseSort::Seeders,
+            title_scroll: UniformListScrollHandle::new(),
             audible_error: None,
             indexer_error: None,
             detail_errors: HashMap::new(),
