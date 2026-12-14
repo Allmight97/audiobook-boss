@@ -1,14 +1,15 @@
 pub mod cover_cache;
 pub mod dialog;
 pub mod dropdown;
+pub mod info_tip;
 pub mod scroll;
 pub mod split_button;
 pub mod text_field;
 
 use gpui::{
     deferred, div, linear_color_stop, linear_gradient, prelude::*, px, relative, Anchored, App,
-    Background, ClickEvent, Deferred, Div, ElementId, FontWeight, IntoElement, SharedString,
-    Stateful, Window,
+    Background, ClickEvent, Div, ElementId, FontWeight, IntoElement, SharedString, Stateful,
+    Window,
 };
 use gpui_base::{Checkbox, CheckboxState, Progress, SelectableText};
 
@@ -40,19 +41,26 @@ pub fn base_text<E: Styled>(mut element: E, theme: &Theme) -> E {
     element
 }
 
+pub enum Layer {
+    Sheet,
+    Dialog,
+    Popup(Anchored),
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "the one place ABB defers drawing; it gives the overlay its own base text style"
 )]
 pub fn overlay<E: Styled + IntoElement + 'static>(
     content: E,
-    anchor: Option<Anchored>,
+    layer: Layer,
     theme: &Theme,
-) -> Deferred {
+) -> impl IntoElement {
     let content = base_text(content, theme);
-    match anchor {
-        Some(anchor) => deferred(anchor.child(content)),
-        None => deferred(content),
+    match layer {
+        Layer::Sheet => deferred(content.into_any_element()).with_priority(0),
+        Layer::Dialog => deferred(content.into_any_element()).with_priority(1),
+        Layer::Popup(anchor) => deferred(anchor.child(content).into_any_element()).with_priority(2),
     }
 }
 

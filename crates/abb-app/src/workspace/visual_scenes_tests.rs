@@ -8,9 +8,10 @@ use gpui::{px, size, Bounds, Point};
 
 use super::{
     capture_loaded_cover, dump_dir, for_each_theme, load_title_with_cover, measure_bounds,
-    measure_bounds_with, save_crop, VisualHarness,
+    measure_bounds_after, measure_bounds_with, save_crop, scroll_down, VisualHarness,
 };
 use crate::store::offer;
+use crate::test_support::{click, settle_view};
 use crate::theme::Theme;
 
 fn dump_empty_and_toolbar(dir: &Path, theme_name: &str, theme: &'static Theme) {
@@ -105,6 +106,43 @@ fn dump_empty_and_toolbar(dir: &Path, theme_name: &str, theme: &'static Theme) {
         .capture(theme)
         .save(dir.join(format!("{theme_name}_modal_settings.png")))
         .expect("save settings modal");
+}
+
+fn dump_indexer_help(dir: &Path, theme_name: &str, theme: &'static Theme) {
+    let body = measure_bounds_after(
+        theme,
+        |_| {},
+        |rig, cx| click(rig, cx, "open-settings"),
+        &["open-settings", "app-settings-modal-body"],
+    );
+    let (settings_btn, body) = (body[0], body[1]);
+    let toggle = measure_bounds_after(
+        theme,
+        |_| {},
+        |rig, cx| {
+            click(rig, cx, "open-settings");
+            cx.simulate_event(scroll_down(body.center(), 4000.0));
+            settle_view(rig, cx);
+        },
+        &["app-settings-indexer-help-toggle"],
+    )[0];
+    let mut harness = VisualHarness::open(theme);
+    harness.click(settings_btn.center(), theme);
+    harness.settle(theme);
+    harness.scroll(body.center(), 4000.0, theme);
+    harness.settle(theme);
+    harness.hover(toggle.center(), theme);
+    harness.settle(theme);
+    harness
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_indexer_help_hover.png")))
+        .expect("save indexer help hover");
+    harness.click(toggle.center(), theme);
+    harness.settle(theme);
+    harness
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_indexer_help_pinned.png")))
+        .expect("save indexer help pinned");
 }
 
 fn dump_audio_popovers(
@@ -316,6 +354,7 @@ fn capture_all_scenes() {
     std::fs::create_dir_all(&dir).expect("create dump dir");
     for_each_theme(|theme_name, theme| {
         dump_empty_and_toolbar(&dir, theme_name, theme);
+        dump_indexer_help(&dir, theme_name, theme);
         dump_loaded_and_modals(&dir, theme_name, theme);
     });
 }

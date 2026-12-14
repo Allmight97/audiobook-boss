@@ -6,8 +6,8 @@ use gpui::{
 use gpui_base::Select;
 
 use crate::theme::{color, Theme};
-use crate::ui::overlay;
 use crate::ui::scroll::scroll_y;
+use crate::ui::{overlay, Layer};
 
 type Toggle = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type Choose = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -173,7 +173,11 @@ impl Dropdown {
             .shadow_md()
             .on_mouse_down_out(move |_, window, cx| close(false, window, cx))
             .children(rows);
-        overlay(scroll_y(menu_id, menu, theme), Some(anchored()), theme).with_priority(3)
+        overlay(
+            scroll_y(menu_id, menu, theme),
+            Layer::Popup(anchored()),
+            theme,
+        )
     }
 }
 

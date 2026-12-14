@@ -7,7 +7,7 @@ use crate::theme::{alpha_color, color, Theme};
 use crate::ui::dialog::{DismissDialog, DIALOG_CONTEXT};
 use crate::ui::dropdown::Dropdown;
 use crate::ui::scroll::scroll_y;
-use crate::ui::{action_button, button, muted, overlay, section_header, Tone};
+use crate::ui::{action_button, button, muted, overlay, section_header, Layer, Tone};
 
 pub struct ModalContent {
     pub connected: bool,
@@ -90,10 +90,9 @@ pub fn render_modal(
             .bg(alpha_color(theme.modal_backdrop))
             .occlude()
             .child(card),
-        None,
+        Layer::Sheet,
         theme,
     )
-    .with_priority(0)
     .into_any_element()
 }
 

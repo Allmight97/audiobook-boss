@@ -5,8 +5,8 @@ use abb_engine::app_settings::{AcquisitionLane, StartupBehavior};
 use abb_engine::audio::{AacDecoder, AudioIntent};
 use abb_engine::{AppError, AppErrorEnvelope};
 use gpui::{
-    div, prelude::*, px, size, AppContext, Context, Entity, Focusable, Render, TestAppContext,
-    VisualTestContext, Window,
+    div, point, prelude::*, px, size, AppContext, Context, Entity, Focusable, Modifiers, Render,
+    TestAppContext, VisualTestContext, Window,
 };
 
 use super::AppSettingsModal;
@@ -268,4 +268,46 @@ fn persistence_notice_shows_retry_and_audio_dropdown_updates_defaults(cx: &mut T
     click(&rig, &mut cx, "dropdown-settings-audio-intent-option-1");
     let intent = cx.read(|cx| rig.link.parts.audio.read(cx).value.defaults.choice.intent);
     assert_eq!(intent, AudioIntent::Preserve);
+}
+
+#[gpui::test]
+fn indexer_help_floats_over_the_form_on_hover_and_pins_on_click(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (modal, close_count, mut cx) = open_harness(&rig, cx);
+    open_modal(&modal, &rig, &mut cx);
+    let toggle = cx
+        .debug_bounds("app-settings-indexer-help-toggle")
+        .expect("indexer help toggle");
+    let url = cx.debug_bounds("app-settings-indexer-url");
+    let away = point(px(4.0), px(4.0));
+
+    cx.simulate_mouse_move(toggle.center(), None, Modifiers::none());
+    settle_view(&rig, &mut cx);
+    assert!(shows(&mut cx, "app-settings-indexer-help"));
+    assert_eq!(cx.debug_bounds("app-settings-indexer-url"), url);
+
+    cx.simulate_mouse_move(away, None, Modifiers::none());
+    settle_view(&rig, &mut cx);
+    assert!(!shows(&mut cx, "app-settings-indexer-help"));
+
+    click(&rig, &mut cx, "app-settings-indexer-help-toggle");
+    cx.simulate_mouse_move(away, None, Modifiers::none());
+    settle_view(&rig, &mut cx);
+    assert!(shows(&mut cx, "app-settings-indexer-help"));
+    assert_eq!(cx.debug_bounds("app-settings-indexer-url"), url);
+    let card = cx
+        .debug_bounds("app-settings-indexer-help")
+        .expect("indexer help card");
+    cx.simulate_click(card.center(), Modifiers::none());
+    settle_view(&rig, &mut cx);
+    assert!(
+        shows(&mut cx, "app-settings-indexer-help"),
+        "a click inside the pinned help card reached whatever is drawn above it"
+    );
+
+    cx.simulate_keystrokes("escape");
+    settle_view(&rig, &mut cx);
+    assert!(!shows(&mut cx, "app-settings-indexer-help"));
+    assert!(shows(&mut cx, "app-settings-modal"));
+    assert_eq!(close_count.get(), 0);
 }

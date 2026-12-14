@@ -3,15 +3,15 @@ use std::path::Path;
 use abb_engine::output_artifact::NamingPreset;
 use abb_engine::session::{OutputPreview, OutputSnapshot, SessionIntent};
 use gpui::{
-    anchored, div, prelude::*, px, AnyElement, Context, IntoElement, PathPromptOptions, Render,
-    SharedString, Subscription, Window,
+    div, prelude::*, px, AnyElement, Context, IntoElement, PathPromptOptions, Render, SharedString,
+    Subscription, Window,
 };
 
 use super::{encoder, tags};
 use crate::link::SessionLink;
 use crate::theme::{color, Theme};
 use crate::ui::dropdown::{menu_toggle, Dropdown, MenuToggle};
-use crate::ui::overlay;
+use crate::ui::info_tip::{info_tip, InfoTip, InfoTipSlots, TipEvent};
 use crate::ui::text_field::TextField;
 use crate::ui::{
     action_button, button, checkbox_row, compact, field_label, inset, muted, panel,
@@ -25,6 +25,7 @@ pub struct OutputAndTagsPanel {
     claiming_preview: Option<String>,
     pub(super) show_all_tags: bool,
     pub(super) encoder_open: bool,
+    naming_info: InfoTip,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -65,12 +66,18 @@ impl OutputAndTagsPanel {
             claiming_preview: None,
             show_all_tags: false,
             encoder_open: false,
+            naming_info: InfoTip::Closed,
             _subscriptions: subscriptions,
         }
     }
 
     pub(super) fn dispatch(&self, intent: SessionIntent, cx: &mut Context<Self>) {
         self.link.dispatch_session(intent, cx).detach();
+    }
+
+    fn naming_info_event(&mut self, event: TipEvent, cx: &mut Context<Self>) {
+        self.naming_info = self.naming_info.apply(event);
+        cx.notify();
     }
 
     pub(super) fn is_menu_open(&self, id: &str) -> bool {
@@ -200,69 +207,28 @@ fn folder_row(
         .into_any_element()
 }
 
-const NAMING_INFO_MENU: &str = "naming-preset-info";
-
 fn naming_preset_info(
     view: &OutputAndTagsPanel,
     theme: &Theme,
     cx: &Context<OutputAndTagsPanel>,
 ) -> AnyElement {
-    let open = view.is_menu_open(NAMING_INFO_MENU);
-    let toggle = view.menu_toggle(NAMING_INFO_MENU, cx);
-    let close = view.menu_toggle(NAMING_INFO_MENU, cx);
-    let popover = open.then(|| {
-        overlay(
-            div()
-                .id("naming-preset-info-popover")
-                .debug_selector(|| "naming-preset-info-popover".into())
-                .occlude()
-                .mt(px(4.0))
-                .w(px(260.0))
-                .p(px(10.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(color(theme.border_secondary))
-                .bg(color(theme.bg_panel))
-                .text_color(color(theme.text_secondary))
-                .text_xs()
-                .shadow_md()
-                .on_mouse_down_out(move |_, window, cx| close(false, window, cx))
+    let on_event = cx.listener(|view, event: &TipEvent, _, cx| view.naming_info_event(*event, cx));
+    info_tip(
+        InfoTipSlots {
+            trigger: "naming-preset-info",
+            card: "naming-preset-info-popover",
+            width: 260.0,
+            content: div()
                 .child(
                     "ABS Default keeps Audiobookshelf-compatible paths. Custom Template \
-                         stores your draft template.",
-                ),
-            Some(anchored()),
-            theme,
-        )
-        .with_priority(1)
-    });
-    div()
-        .relative()
-        .flex_none()
-        .child(
-            div()
-                .id(NAMING_INFO_MENU)
-                .debug_selector(|| NAMING_INFO_MENU.into())
-                .size(px(20.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .border_1()
-                .border_color(color(theme.border_secondary))
-                .text_xs()
-                .text_color(color(theme.text_muted))
-                .cursor_pointer()
-                .hover(|style| {
-                    style
-                        .border_color(color(theme.accent))
-                        .text_color(color(theme.text_primary))
-                })
-                .on_click(move |_, window, cx| toggle(!open, window, cx))
-                .child("i"),
-        )
-        .children(popover)
-        .into_any_element()
+                     stores your draft template.",
+                )
+                .into_any_element(),
+        },
+        view.naming_info,
+        move |event, window, cx| on_event(&event, window, cx),
+        theme,
+    )
 }
 
 fn naming_section(

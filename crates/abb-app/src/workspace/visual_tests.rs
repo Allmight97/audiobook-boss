@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use abb_engine::session::SessionIntent;
 use gpui::{
-    px, size, AppContext, Bounds, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Size, TestAppContext,
-    TestDispatcher, VisualTestContext,
+    point, px, size, AppContext, Bounds, HeadlessAppContext, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta,
+    ScrollEvent, ScrollSource, Size, TestAppContext, TestDispatcher, TouchPhase, VisualTestContext,
 };
 use image::{imageops, Rgba, RgbaImage};
 
@@ -211,12 +211,33 @@ impl VisualHarness {
         });
     }
 
+    pub(super) fn scroll(&mut self, position: Point<Pixels>, down: f32, theme: &'static Theme) {
+        Theme::with_override(theme, || {
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_event(PlatformInput::Scroll(scroll_down(position, down)), cx);
+                })
+                .expect("dispatch scroll");
+            self.cx.run_until_parked();
+        });
+    }
+
     pub(super) fn capture(&mut self, theme: &'static Theme) -> RgbaImage {
         Theme::with_override(theme, || {
             self.cx
                 .capture_screenshot(self.window)
                 .expect("headless screenshot")
         })
+    }
+}
+
+pub(super) fn scroll_down(position: Point<Pixels>, down: f32) -> ScrollEvent {
+    ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-down))),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+        source: ScrollSource::Pointer,
     }
 }
 
@@ -511,6 +532,57 @@ fn overflowing_dialog_bodies_paint_a_scrollbar_thumb() {
             max_channel_diff(column[0], panel) > 20
                 && column.iter().all(|px| max_channel_diff(*px, first) <= 6),
             "{theme_name} settings body shows no scrollbar thumb at its right edge (x={x}, body={body:?}, column starts {first:?})"
+        );
+    });
+}
+
+#[test]
+fn popups_opened_inside_a_dialog_paint_above_it() {
+    for_each_theme(|theme_name, theme| {
+        let body = measure_bounds_after(
+            theme,
+            |_| {},
+            |rig, cx| click(rig, cx, "open-settings"),
+            &["open-settings", "app-settings-modal-body"],
+        );
+        let (open, body) = (body[0], body[1]);
+        let measured = measure_bounds_after(
+            theme,
+            |_| {},
+            |rig, cx| {
+                click(rig, cx, "open-settings");
+                cx.simulate_event(scroll_down(body.center(), 4000.0));
+                settle_view(rig, cx);
+                click(rig, cx, "app-settings-indexer-help-toggle");
+            },
+            &[
+                "app-settings-indexer-help-toggle",
+                "app-settings-indexer-help",
+            ],
+        );
+        let (toggle, card) = (measured[0], measured[1]);
+        let mut harness = VisualHarness::open(theme);
+        harness.click(open.center(), theme);
+        harness.settle(theme);
+        harness.scroll(body.center(), 4000.0, theme);
+        harness.settle(theme);
+        harness.click(toggle.center(), theme);
+        harness.settle(theme);
+        let shot = harness.capture(theme);
+
+        let border = rgb_hex(theme.border_secondary);
+        let x = f32::from(card.left()) + 0.5;
+        let top = f32::from(card.top()) + 12.0;
+        let bottom = f32::from(card.bottom()) - 12.0;
+        let hidden: Vec<f32> = (0..)
+            .map(|step| top + step as f32)
+            .take_while(|y| *y < bottom)
+            .filter(|&y| max_channel_diff(pixel_at(&shot, x, y), border) > 12)
+            .collect();
+        assert!(
+            hidden.is_empty(),
+            "{theme_name} indexer help card {card:?} is hidden at its left border on {} rows",
+            hidden.len()
         );
     });
 }

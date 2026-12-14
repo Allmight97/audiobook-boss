@@ -4,7 +4,7 @@ use gpui::{
 };
 
 use crate::theme::{alpha_color, color, Theme};
-use crate::ui::{overlay, primary_gradient, primary_hover_gradient, BODY_TEXT, BUTTON_TEXT};
+use crate::ui::{overlay, primary_gradient, primary_hover_gradient, Layer, BODY_TEXT, BUTTON_TEXT};
 
 pub type ClickAction = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub type MenuToggle = Box<dyn Fn(bool, &mut Window, &mut App)>;
@@ -118,10 +118,9 @@ fn split_menu(
             .shadow_md()
             .on_mouse_down_out(move |_, window, cx| on_close(false, window, cx))
             .children(rows),
-        Some(anchored()),
+        Layer::Popup(anchored()),
         theme,
     )
-    .with_priority(1)
     .into_any_element()
 }
 

@@ -3,7 +3,7 @@ use gpui::{anchored, div, point, prelude::*, px, AnyElement, Context, Edges, Sha
 use super::audio::{apply_defaults_link, editor_rows};
 use super::{Scene, WorkspaceView};
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, compact, muted, overlay, panel, Tone};
+use crate::ui::{action_button, button, compact, muted, overlay, panel, Layer, Tone};
 
 pub fn selection_trigger(
     view: &WorkspaceView,
@@ -101,14 +101,13 @@ fn selection_panel(
                     theme,
                     cx,
                 )),
-            Some(
+            Layer::Popup(
                 anchored()
                     .offset(point(px(0.0), px(34.0)))
                     .snap_to_window_with_margin(Edges::all(px(12.0))),
             ),
             theme,
         )
-        .with_priority(1)
         .into_any_element(),
     )
 }

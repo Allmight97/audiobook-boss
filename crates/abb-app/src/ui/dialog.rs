@@ -6,7 +6,7 @@ use gpui_base::FocusTrapElement;
 
 use crate::theme::{alpha_color, color, Theme};
 use crate::ui::scroll::scroll_y;
-use crate::ui::{overlay, section_header};
+use crate::ui::{overlay, section_header, Layer};
 
 actions!(abb_dialog, [DismissDialog]);
 
@@ -104,8 +104,7 @@ pub fn dialog(
             .bg(alpha_color(theme.modal_backdrop))
             .occlude()
             .child(card),
-        None,
+        Layer::Dialog,
         theme,
     )
-    .with_priority(2)
 }

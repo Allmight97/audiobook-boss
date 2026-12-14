@@ -5,7 +5,8 @@ use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
 
 use super::{checkbox_option, AppSettingsModal};
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, muted, panel, section_header, Tone};
+use crate::ui::info_tip::{info_tip, InfoTipSlots, TipEvent};
+use crate::ui::{action_button, button, muted, section_header, Tone};
 
 fn toggled_categories(selected: &[u32], id: u32) -> Vec<u32> {
     if selected.contains(&id) {
@@ -21,10 +22,11 @@ fn toggled_categories(selected: &[u32], id: u32) -> Vec<u32> {
     }
 }
 
-fn help_disclosure(theme: &Theme) -> AnyElement {
-    panel(theme)
-        .debug_selector(|| "app-settings-indexer-help".into())
-        .border_color(color(theme.border_focus))
+fn help_content(theme: &Theme) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
@@ -193,22 +195,23 @@ pub(super) fn render(
         .w_full()
         .child(view.indexer_api_key_field.render(theme))
         .into_any_element();
+    let on_help = cx.listener(|view, event: &TipEvent, _, cx| view.indexer_help_event(*event, cx));
     let heading = div()
         .flex()
         .flex_row()
         .items_center()
         .gap(px(8.0))
         .child(section_header("Indexer connection"))
-        .child(action_button(
-            button(
-                "app-settings-indexer-help-toggle",
-                "i",
-                Tone::Secondary,
-                theme,
-            )
-            .debug_selector(|| "app-settings-indexer-help-toggle".into()),
-            true,
-            cx.listener(|view, _, _, cx| view.toggle_indexer_help(cx)),
+        .child(info_tip(
+            InfoTipSlots {
+                trigger: "app-settings-indexer-help-toggle",
+                card: "app-settings-indexer-help",
+                width: 360.0,
+                content: help_content(theme),
+            },
+            view.indexer_help,
+            move |event, window, cx| on_help(&event, window, cx),
+            theme,
         ));
     let actions = div()
         .flex()
@@ -246,7 +249,6 @@ pub(super) fn render(
         .flex_col()
         .gap(px(6.0))
         .child(heading)
-        .children(view.indexer_help_open.then(|| help_disclosure(theme)))
         .child(muted(
             "Your API key is stored in your operating system’s credential store.",
             theme,

@@ -8,7 +8,7 @@ use super::default_audio::{AudioTarget, Disclosure, Editor};
 use super::text::{channel_label, format_file_size};
 use super::WorkspaceView;
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, compact, muted, overlay, panel, Tone, LABEL_TEXT};
+use crate::ui::{action_button, button, compact, muted, overlay, panel, Layer, Tone, LABEL_TEXT};
 
 const BITRATES: [u16; 10] = [32, 48, 64, 80, 96, 128, 160, 192, 256, 320];
 
@@ -360,14 +360,13 @@ pub fn title_panel(
         .children(opus_compatibility(title, theme, cx));
     overlay(
         card,
-        Some(
+        Layer::Popup(
             anchored()
                 .offset(point(px(0.0), px(26.0)))
                 .snap_to_window_with_margin(Edges::all(px(12.0))),
         ),
         theme,
     )
-    .with_priority(1)
     .into_any_element()
 }
 
