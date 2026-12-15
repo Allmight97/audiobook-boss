@@ -147,8 +147,8 @@ pub fn lane_steps(root: &Path, lane: &str, base: &str) -> Result<Vec<Step>> {
     Ok(match lane {
         "core" => vec![
             fmt(),
-            step(XTASK, &["check", "tiers"]),
-            step(XTASK, &["check-complexity"]),
+            step("cargo", &[XTASK, "check", "tiers"]),
+            step("cargo", &[XTASK, "check-complexity"]),
             packages("test", CORES, &[]),
             clippy(CORES),
         ],
@@ -168,7 +168,7 @@ pub fn lane_steps(root: &Path, lane: &str, base: &str) -> Result<Vec<Step>> {
                 ]
                 .concat(),
             ),
-            step(XTASK, &["ffmpeg", "used-files", "check"]),
+            step("cargo", &[XTASK, "ffmpeg", "used-files", "check"]),
             packages("test", &["faac-sys"], &[]),
             packages("test", &["abb-ffmpeg"], &[]),
             packages("test", &["abb-engine"], &["--doc"]),
@@ -197,7 +197,7 @@ pub fn lane_steps(root: &Path, lane: &str, base: &str) -> Result<Vec<Step>> {
                 fmt(),
                 packages("test", &[XTASK], &[]),
                 clippy(&[XTASK]),
-                step(XTASK, &["check", "all", "--against", base]),
+                step("cargo", &[XTASK, "check", "all", "--against", base]),
                 shellcheck,
             ]
         }
@@ -403,16 +403,11 @@ fn run_step(
     if is_fmt && run_dir.join(FMT_MARKER).exists() {
         return Ok(());
     }
-    let program = if step.program == XTASK {
-        env::current_exe()?
-    } else {
-        PathBuf::from(step.program)
-    };
     let shown = format!("$ {} {}\n", step.program, step.args.join(" "));
     print!("{shown}");
     log.write_all(shown.as_bytes())?;
     let (mut reader, writer) = io::pipe()?;
-    let mut command = Command::new(&program);
+    let mut command = Command::new(step.program);
     command
         .current_dir(root)
         .args(&step.args)

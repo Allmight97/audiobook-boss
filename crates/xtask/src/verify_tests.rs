@@ -41,14 +41,14 @@ fn lanes_run_rust_and_xtask_steps_without_bun_or_node() {
         );
     }
     let core = programs(&lane_steps(&root, "core", "HEAD").expect("core"));
-    assert!(core.contains(&"xtask check tiers".to_owned()));
-    assert!(core.contains(&"xtask check-complexity".to_owned()));
+    assert!(core.contains(&"cargo xtask check tiers".to_owned()));
+    assert!(core.contains(&"cargo xtask check-complexity".to_owned()));
     assert!(core
         .iter()
         .any(|s| s.starts_with("cargo test --locked -p abb-audible-core")
             && s.contains("-p abb-remote-source-core")));
     let tooling = programs(&lane_steps(&root, "tooling", "base-sha").expect("tooling"));
-    assert!(tooling.contains(&"xtask check all --against base-sha".to_owned()));
+    assert!(tooling.contains(&"cargo xtask check all --against base-sha".to_owned()));
     assert!(tooling
         .iter()
         .any(|s| s.starts_with("shellcheck -S warning") && s.contains(".githooks/pre-commit")));
