@@ -12,7 +12,9 @@ ABB release's source archive on
 [GitHub Releases](https://github.com/Allmight97/audiobook-boss/releases)
 contains ABB's patch, `build.rs`, and build scripts. To use a modified FFmpeg,
 add your change to `patches/mov-chapter-start.patch`, the patch `build.rs`
-applies to the fetched source, and rebuild ABB as its README describes.
+applies to the fetched source. On an Apple Silicon Mac running macOS 27
+or later, run `bash scripts/setup.sh` and `cargo xtask bundle --release --dmg`.
+The rebuilt app and DMG land in `target/release/bundle/`.
 
 Base: crates.io `ffmpeg-sys-next` 9.0.1 archive, SHA-256
 `c6f932d8c1cede016c65d4f1435f323369c99c74df55143b18676aa10e7603f9`.
@@ -26,7 +28,7 @@ before fixes in ABB's compiled paths across Native AAC (`aacenc`/`aaccoder_nmr`)
 M4B UTF-8 chapter titles (`movenc`), and macOS Apple AudioToolbox `aac_at` tail
 handling; GitHub issue #669 tracks those reasons and the release-branch exit
 trigger. The Rust build fetches that commit and checks the checkout.
-`bun run ffmpeg:pin <commit-or-tag>` updates `ffmpeg-revision` and the commit
+`cargo xtask ffmpeg pin <commit-or-tag>` updates `ffmpeg-revision` and the commit
 this file names, because the bundle ships this file and not `ffmpeg-revision`.
 On macOS the build links only AudioToolbox, CoreAudio, and CoreFoundation;
 upstream's list adds video, OpenGL, OpenCL, and QTKit frameworks that the
@@ -52,28 +54,28 @@ What ABB relies on in that source:
 compiles, read from the compiler's dependency files and merged across macOS,
 Linux x86_64 and Linux arm64. The engine lane fails when a build compiles a
 file the list lacks or the list names a file the pinned source no longer has;
-`bun run ffmpeg:used update` on the platform that differs fixes it.
+`cargo xtask ffmpeg used-files write` on the platform that differs fixes it.
 
-`bun run ffmpeg:upstream` lists the commits after the pin that touch a listed
+`cargo xtask ffmpeg upstream` lists the commits after the pin that touch a listed
 file, or the file a rename moved it to. Read it before choosing a new commit.
 Blind spot: `configure`, `ffbuild/` and the Makefiles are not watched; a change
 there that matters shows when the pin moves (steps 2 and 5).
 The weekly workflow `.github/workflows/ffmpeg-upstream.yml` runs
-`bun run ffmpeg:upstream --release-check 669` and stays silent until an
+`cargo xtask ffmpeg release-check 669` and stays silent until an
 upstream FFmpeg release tag (`nX.Y` / `nX.Y.Z`) contains `ffmpeg-revision`,
 at which point it posts one comment on issue #669 so ABB can switch off
 `master` onto that release line.
 
 1. Before moving, export the parity input with the current build (step 4).
-   Then run `bun run ffmpeg:pin <commit-or-tag>` and
+   Then run `cargo xtask ffmpeg pin <commit-or-tag>` and
    `bash scripts/setup.sh rust` to fetch the new FFmpeg source.
 2. Build the engine with its `bundled-ffmpeg` feature
-   (`bash scripts/verify.sh engine`). `crates/abb-ffmpeg` is the only code
+   (`cargo xtask verify engine`). `crates/abb-ffmpeg` is the only code
    that uses these bindings: an FFmpeg function or field it calls that
    upstream renamed or removed fails its build there, and a component set
    `configure` enables other than the lists in `build.rs` fails `build.rs`. The chapter patch must
    still apply.
-   Its list check fails until `bun run ffmpeg:used update` has run on macOS
+   Its list check fails until `cargo xtask ffmpeg used-files write` has run on macOS
    and on Linux against the new source.
 3. Recheck each item in the list above against the upstream diff, and update
    the FAAD3 trim table if `api-skip-samples` changed.
@@ -82,7 +84,7 @@ at which point it posts one comment on issue #669 so ABB can switch off
    `parity record` the old output and `parity check` the new one without
    `--bytes`. Packet bytes can change while the decoded audio stays identical. A decoded difference needs the real-media
    probe in `crates/abb-media-pipeline/src/audio/AGENTS.md`.
-5. Run `bash scripts/verify.sh engine media`.
+5. Run `cargo xtask verify engine media`.
 
 FFmpeg is configured with `--disable-autodetect`; its enabled external codec
 library is static libopus, with AudioToolbox supplied by the Apple SDK on macOS.

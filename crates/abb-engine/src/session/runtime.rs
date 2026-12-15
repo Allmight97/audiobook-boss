@@ -151,8 +151,44 @@ enum Rest {
 }
 
 impl SessionRun {
+    fn build_reply(
+        session: Session,
+        since: u64,
+        remote_since: RemoteRevisions,
+        outcome: SessionOutcome,
+    ) -> SessionReply {
+        let mut update = session.lock().update_since(Some(since));
+        session
+            .inner
+            .deps
+            .remote
+            .add_ui_parts(&mut update, Some(remote_since));
+        SessionReply { outcome, update }
+    }
+
+    pub fn try_finish(mut self) -> std::result::Result<SessionReply, Self> {
+        match self.reply.try_recv() {
+            Ok(outcome) => Ok(Self::build_reply(
+                self.session,
+                self.since,
+                self.remote_since,
+                outcome,
+            )),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty) => Err(self),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed) => Ok(Self::build_reply(
+                self.session,
+                self.since,
+                self.remote_since,
+                SessionOutcome::Rejected {
+                    error: AppErrorEnvelope::from(&AppError::General(
+                        "Session work failed: channel closed".to_string(),
+                    )),
+                },
+            )),
+        }
+    }
+
     pub async fn finish(self) -> SessionReply {
-        let session = self.session;
         let outcome = self
             .reply
             .await
@@ -161,13 +197,7 @@ impl SessionRun {
                     "Session work failed: {error}"
                 ))),
             });
-        let mut update = session.lock().update_since(Some(self.since));
-        session
-            .inner
-            .deps
-            .remote
-            .add_ui_parts(&mut update, Some(self.remote_since));
-        SessionReply { outcome, update }
+        Self::build_reply(self.session, self.since, self.remote_since, outcome)
     }
 }
 
@@ -395,14 +425,11 @@ impl Session {
             } => self.begin_select_file(title_id, modifiers),
             I::SelectAll => self.change_selection(WorkingSet::select_all),
             I::ClearSelection => self.change_selection(WorkingSet::clear_selection),
-            I::RemoveFile { input_id } => self.change_selection(|set| {
-                if let Some(index) = set.index_of(&input_id) {
-                    set.remove_file(index);
-                }
-            }),
-            I::ClearAll => self.change_selection(|set| {
-                set.clear_all();
-            }),
+            I::RemoveTitles { title_ids } => {
+                self.begin_removal(super::state::Removal::Titles(title_ids), None)
+            }
+            I::ClearAll => self.begin_removal(super::state::Removal::All, None),
+            I::ConfirmRemoval(review) => self.begin_removal(review.request(), Some(&review)),
             I::GroupSelected => self.change_selection(|set| {
                 set.group_selected();
             }),
@@ -457,13 +484,7 @@ impl Session {
                 field,
                 action,
             } => self.edit_form(|state| state.set_field_action(binding, field, action)),
-            I::LoadCoverFromFile { path } => self.begin_cover_load(CoverSource::File(path)),
-            I::LoadCoverFromDrop { paths } => self.begin_cover_drop(paths),
-            I::LoadCoverFromUrl { url } => self.begin_cover_load(CoverSource::Url(url)),
-            I::ClearCover => {
-                self.transition(SessionState::clear_cover);
-                Rest::Done(SessionOutcome::Applied)
-            }
+            I::EditCover { binding, edit } => self.begin_cover_edit(binding, edit),
             I::Save => self.begin_save(),
             I::Submit => self.begin_submission(false),
             I::Preview => self.begin_submission(true),
@@ -531,6 +552,18 @@ impl Session {
             Ok(Some(bound)) => Rest::Reads(bound),
             Err(block) => Rest::Done(draft_rejected(block)),
         }
+    }
+
+    fn begin_removal(
+        &self,
+        request: super::state::Removal,
+        consent: Option<&super::RemovalReview>,
+    ) -> Rest {
+        self.transition(|state| match state.remove_titles(request, consent) {
+            Ok(Some(review)) => Rest::Done(SessionOutcome::ReviewRemoval(review)),
+            Ok(None) => Rest::Reads(Bound::rebind(state)),
+            Err(block) => Rest::Done(draft_rejected(block)),
+        })
     }
 
     fn change_selection(&self, change: impl FnOnce(&mut WorkingSet)) -> Rest {

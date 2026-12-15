@@ -3,17 +3,12 @@ use crate::errors::{MediaError, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, serde::Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct FileListInfo {
     pub files: Vec<AudioFile>,
-    #[specta(type = specta_typescript::Number)]
     pub total_duration: f64,
-    #[specta(type = specta_typescript::Number)]
     pub total_size: f64,
-    #[specta(type = specta_typescript::Number)]
     pub valid_count: usize,
-    #[specta(type = specta_typescript::Number)]
     pub invalid_count: usize,
 }
 

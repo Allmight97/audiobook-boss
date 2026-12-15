@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use super::*;
-use crate::session::cover_address::{tests::host_request, CoverRequest};
+use crate::session::cover_address::CoverRequest;
 use crate::session::exports::OutputEdits;
 use crate::session::metadata_form::{FieldAction, FieldSnapshot, MetadataField, SeriesPartWarning};
 use crate::session::staged::tests::{completed, exported};
@@ -222,7 +222,7 @@ impl Desk {
 
     fn cover(&mut self) -> Option<Vec<u8>> {
         let image = self.metadata().cover.image?;
-        match CoverRequest::parse(&host_request(&image)) {
+        match CoverRequest::parse(&image) {
             Ok(CoverRequest::Session { revision }) => self.state.displayed_cover_at(revision),
             other => panic!("the displayed cover is a session cover: {other:?}"),
         }

@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 //! ```
 //! use abb_engine::remote_source::{RemoteUiSnapshot, ReleaseGrabStatus};
 //! fn sent_releases(snapshot: &RemoteUiSnapshot) -> usize {
@@ -26,7 +28,9 @@ pub mod app_settings;
 pub mod audio {
     pub use abb_media_pipeline::audio::{
         supported_audio_import_extensions, supported_audio_import_support_text, AacDecoder,
-        AudioIntent, AudiobookFormat, ALLOWED_IMAGE_EXTENSIONS,
+        AudioFile, AudioHandling, AudioIntent, AudioStatus, AudiobookFormat, BitrateMode,
+        BitrateModeKind, ChannelConfig, CodecFamily, EncoderType, FaacProfile, ProbedAudio,
+        SampleRateConfig, ALLOWED_IMAGE_EXTENSIONS, FAAC_QUALITY_PRESETS,
     };
 }
 mod cover_service;
@@ -39,9 +43,14 @@ pub mod metadata_lookup;
 mod metadata_save;
 pub mod output_artifact {
     pub use abb_media_pipeline::output_artifact::{CollisionPolicy, NamingPreset};
+    pub use abb_output_artifact_core::{
+        ChoiceAvailability, OutputCollisionKind, PlannedOutput, RenameRefusal,
+    };
 }
 pub mod processing {
-    pub use abb_media_pipeline::processing::RunTerminalClass;
+    pub use abb_media_pipeline::processing::{
+        OperationKind, OutputUpdate, OutputUpdateStatus, RunTerminalClass,
+    };
 }
 mod quit_press;
 pub mod remote_source;
@@ -50,7 +59,9 @@ pub mod work_runtime;
 
 pub use abb_media_pipeline::diagnostics::media_build_identity;
 pub use abb_media_pipeline::errors::{AppErrorCategory, AppErrorCode, AppErrorEnvelope};
-pub use engine::{Engine, EngineConfig, QuitConsent, RunningWork, ShutdownOutcome};
+pub use engine::{
+    Engine, EngineConfig, EngineSettingsRun, QuitConsent, RunningWork, ShutdownOutcome,
+};
 pub use errors::{AppError, Result};
 pub use host::{DiscardEvents, EngineEvent, EventSink};
 pub use quit_press::QuitPress;

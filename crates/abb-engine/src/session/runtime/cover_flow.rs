@@ -1,37 +1,45 @@
 use super::{Rest, Session};
 use crate::cover_service::Cover;
 use crate::session::cover_address::{self, unknown, CoverRequest};
-use crate::session::intent::SessionOutcome;
+use crate::session::intent::{CoverEdit, SessionOutcome};
 use crate::session::preview::PreviewArtwork;
-use crate::session::state::SessionState;
 use crate::{AppError, Result};
 
 impl Session {
-    pub(super) fn begin_cover_drop(&self, paths: Vec<String>) -> Rest {
-        match crate::cover_source::dropped_cover_path(paths) {
-            Some(path) => self.begin_cover_load(CoverSource::File(path)),
-            None => Rest::Done(SessionOutcome::Applied),
-        }
-    }
-
-    pub(super) fn begin_cover_load(&self, source: CoverSource) -> Rest {
-        let from_url = matches!(source, CoverSource::Url(_));
-        if let CoverSource::Url(url) = &source {
-            let url = url.trim();
-            if url.is_empty() {
-                self.transition(SessionState::cover_url_required);
-                return Rest::Done(SessionOutcome::CoverLoadFailed);
+    pub(super) fn begin_cover_edit(&self, binding: u64, edit: CoverEdit) -> Rest {
+        self.transition(|state| {
+            if state.binding != binding {
+                return Rest::Done(SessionOutcome::EditLost);
             }
-            if !is_web_address(url) {
-                self.transition(SessionState::cover_url_not_web_address);
-                return Rest::Done(SessionOutcome::CoverLoadFailed);
+            let source = match edit {
+                CoverEdit::Clear => {
+                    state.clear_cover();
+                    return Rest::Done(SessionOutcome::Applied);
+                }
+                CoverEdit::Drop(paths) => match crate::cover_source::dropped_cover_path(paths) {
+                    Some(path) => CoverSource::File(path),
+                    None => return Rest::Done(SessionOutcome::Applied),
+                },
+                CoverEdit::File(path) => CoverSource::File(path),
+                CoverEdit::Url(url) => CoverSource::Url(url),
+                CoverEdit::Paste(text) => CoverSource::pasted(text),
+            };
+            if let CoverSource::Url(url) = &source {
+                if url.trim().is_empty() {
+                    state.cover_url_required();
+                    return Rest::Done(SessionOutcome::CoverLoadFailed);
+                }
+                if !is_web_address(url.trim()) {
+                    state.cover_url_not_web_address();
+                    return Rest::Done(SessionOutcome::CoverLoadFailed);
+                }
             }
-        }
-        let started = self.transition(|state| {
-            let request = state.begin_cover_request(from_url);
-            (state.binding, request)
-        });
-        Rest::CoverLoad { source, started }
+            let request = state.begin_cover_request(matches!(source, CoverSource::Url(_)));
+            Rest::CoverLoad {
+                source,
+                started: (binding, request),
+            }
+        })
     }
 
     pub(super) async fn load_cover(
@@ -68,8 +76,8 @@ impl Session {
         })
     }
 
-    pub(crate) async fn cover(&self, request: &str) -> Result<Option<Cover>> {
-        let request = CoverRequest::parse(request).inspect_err(|_| {
+    pub(crate) async fn cover(&self, address: &str) -> Result<Option<Cover>> {
+        let request = CoverRequest::parse(address).inspect_err(|_| {
             log::warn!("cover_load outcome=refused reason=malformed_address");
         })?;
         self.serve_cover(&request).await.inspect_err(|error| {
@@ -141,4 +149,15 @@ fn is_web_address(text: &str) -> bool {
 pub(super) enum CoverSource {
     File(String),
     Url(String),
+}
+
+impl CoverSource {
+    pub(super) fn pasted(text: String) -> Self {
+        let text = text.trim();
+        if std::path::Path::new(text).is_absolute() {
+            Self::File(text.into())
+        } else {
+            Self::Url(text.into())
+        }
+    }
 }

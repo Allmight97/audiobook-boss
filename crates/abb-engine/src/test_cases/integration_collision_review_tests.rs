@@ -216,11 +216,12 @@ async fn a_collision_that_appears_during_review_is_reviewed_before_any_policy_ap
         assert_eq!(desk.send(intent).await, SessionOutcome::Superseded);
         assert_eq!(collision_review(&desk).review_id, next_review);
         assert!(
-            desk.engine
+            !desk
+                .engine
                 .session_snapshot()
                 .output
                 .expect("output")
-                .submission_in_progress
+                .can_submit
         );
     }
     assert_eq!(outputs(&desk), exported);

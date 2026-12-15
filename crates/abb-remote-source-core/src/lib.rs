@@ -1,11 +1,6 @@
-use serde::{Deserialize, Serialize};
+#![deny(unsafe_code)]
 
-mod js_safe;
-
-pub use js_safe::{JsSafeI64, JsSafeU64, OutsideJsSafeRange};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AcquisitionStage {
     License,
     Download,
@@ -14,20 +9,18 @@ pub enum AcquisitionStage {
     ImportHandoff,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AcquisitionProgress {
     pub stage: AcquisitionStage,
-    #[specta(type = specta_typescript::Number)]
     pub percentage: f32,
     pub message: String,
-    pub bytes_downloaded: Option<JsSafeU64>,
-    pub bytes_total: Option<JsSafeU64>,
+    pub bytes_downloaded: Option<u64>,
+    pub bytes_total: Option<u64>,
     pub current_title_id: Option<String>,
     pub position: Option<ItemPosition>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ItemPosition {
     pub index: u32,
     pub total: u32,
@@ -36,8 +29,8 @@ pub struct ItemPosition {
 pub fn acquisition_progress(
     stage: AcquisitionStage,
     fraction: Option<f32>,
-    bytes_downloaded: Option<JsSafeU64>,
-    bytes_total: Option<JsSafeU64>,
+    bytes_downloaded: Option<u64>,
+    bytes_total: Option<u64>,
 ) -> AcquisitionProgress {
     let fraction = fraction
         .filter(|value| value.is_finite())

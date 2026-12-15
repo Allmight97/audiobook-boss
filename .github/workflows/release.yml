@@ -43,7 +43,7 @@ jobs:
           git cat-file -e "$BASE^{commit}" || git fetch --no-tags --depth=1 origin "$BASE"
           git cat-file -e "$BASE^{commit}"
           changed="$(git diff --name-only "$BASE" HEAD)"
-          if grep -Eq '^\.github/workflows/release(-publish)?\.yml$' <<<"$changed"; then
+          if grep -Eq '^(\.github/workflows/release(-publish)?\.yml|crates/xtask/.*|crates/abb-app/(Info\.plist|src/platform/identity\.rs|icons/icon\.icns|build\.rs|Cargo\.toml)|vendor/(faac-sys|ffmpeg-sys-next-[^/]+|opus)/(ABB-PROVENANCE\.md|(upstream/)?COPYING[^/]*))$' <<<"$changed"; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "build=false" >> "$GITHUB_OUTPUT"
@@ -65,7 +65,7 @@ jobs:
     name: Dry run DMG
     needs: select
     if: github.event.pull_request.draft != true && ((github.event_name == 'workflow_dispatch' && inputs.dry-run == true) || (github.event_name == 'pull_request' && needs.select.outputs.build == 'true')) && (success() || needs.select.result == 'skipped')
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 180
     permissions:
       contents: read
@@ -87,8 +87,8 @@ jobs:
         with:
           cache-workspace-crates: false
           cache-on-failure: true
-      - run: bash scripts/setup.sh frontend
-      - run: bun scripts/version-files.ts
+      - run: bash scripts/setup.sh tooling
+      - run: cargo xtask release version-check
       - run: bash scripts/setup.sh rust
       - id: toolchain
         run: echo "id=$( (cc --version; xcrun --show-sdk-version; pkg-config --modversion opus) | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
@@ -101,13 +101,13 @@ jobs:
           restore-keys: |
             ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('vendor/ffmpeg-sys-next-*/**', 'vendor/opus/**') }}-
             ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-
-      - run: bun run app:build:dmg
-      - run: bun scripts/check-bundled-licenses.ts
+      - run: cargo xtask bundle --release --dmg
+      - run: cargo xtask bundle --check-licenses
       - id: dmg
         run: |
           dir="$RUNNER_TEMP/release-assets"
-          version="$(bun scripts/version-files.ts --print)"
-          bun scripts/resolve-release-dmg.ts --version "$version" --stage "$dir" > "$RUNNER_TEMP/release-stage.txt"
+          version="$(cargo xtask release version-check --print)"
+          cargo xtask release stage-dmg --version "$version" --stage "$dir" > "$RUNNER_TEMP/release-stage.txt"
           while IFS= read -r line; do
             printf '%s\n' "$line"
             printf '%s\n' "$line" >> "$GITHUB_OUTPUT"

@@ -24,7 +24,7 @@ fn progress_never_goes_backward_across_stages() {
 
 #[test]
 fn a_stage_keeps_its_byte_counts_and_a_title_scope_names_its_place_in_the_batch() {
-    let bytes = |value: u64| JsSafeU64::try_from(value).ok();
+    let bytes = |value: u64| Some(value);
     let downloading =
         acquisition_progress(AcquisitionStage::Download, Some(0.5), bytes(50), bytes(100));
     let decrypting = acquisition_progress(AcquisitionStage::Decryption, Some(0.5), None, None);

@@ -197,3 +197,42 @@ async fn a_failing_keep_awake_hold_reaches_the_settings_snapshot_and_clears_on_r
     .expect("keep-awake warning cleared");
     assert_eq!(engine.settings_snapshot().await.keep_awake_warning, None);
 }
+
+#[tokio::test]
+async fn settings_begin_preserves_call_order_and_wait_until_settled_completes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let engine = Engine::start(EngineConfig {
+        cache_dir: dir.path().join("cache"),
+        config_dir: dir.path().join("config"),
+        app_identifier: "com.audiobook-boss.test.settings-begin".to_string(),
+        events: Arc::new(crate::DiscardEvents),
+    })
+    .expect("engine starts");
+
+    let first = engine
+        .settings_begin(crate::app_settings::SettingsIntent::SetPressQuitTwice { enabled: true });
+    let second = engine
+        .settings_begin(crate::app_settings::SettingsIntent::SetPressQuitTwice { enabled: false });
+
+    let second_reply = second.finish().await;
+    let first_reply = first.finish().await;
+    assert_eq!(first_reply.outcome, SettingsOutcome::Applied);
+    assert_eq!(second_reply.outcome, SettingsOutcome::Applied);
+    assert!(first_reply.snapshot.settings.press_quit_twice);
+    assert!(!second_reply.snapshot.settings.press_quit_twice);
+
+    engine.wait_until_settled().await;
+    assert!(!engine.settings_snapshot().await.settings.press_quit_twice);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn opening_an_invalid_path_rejects_it_before_it_can_alias_another_file() {
+    use std::os::unix::ffi::OsStrExt;
+    let root = tempfile::TempDir::new().expect("engine root");
+    let engine = Engine::start(config(root.path())).expect("start headless engine");
+    let invalid = root
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"book-\xff.wav"));
+    assert!(engine.open_audio_files(vec![invalid]).await.is_err());
+}

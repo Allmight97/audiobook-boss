@@ -1,7 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
-
 use super::submission::SubmissionStatus;
 use crate::app_settings::OutputDefaults;
 use crate::remote_source::PdfTitle;
@@ -16,8 +14,7 @@ const NO_PDF_FOLDER: &str =
 
 pub const DEFAULT_CUSTOM_TEMPLATE: &str = "{author}/{title}";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutputPreview {
     NoDirectory,
     NoTitle,
@@ -25,10 +22,8 @@ pub enum OutputPreview {
     Unavailable { message: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OutputSnapshot {
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
     pub directory: Option<String>,
     pub preset: NamingPreset,
@@ -37,7 +32,7 @@ pub struct OutputSnapshot {
     pub naming: OutputNamingConfig,
     pub preview: OutputPreview,
     pub submission: Option<SubmissionStatus>,
-    pub submission_in_progress: bool,
+    pub can_submit: bool,
     pub collision_review: Option<super::submission::CollisionReview>,
     pub restart_offers: Vec<super::exports::RestartOffer>,
     pub restart_prompt: Option<super::exports::RestartOffer>,
@@ -203,7 +198,7 @@ impl OutputPlan {
             naming: self.naming(),
             preview,
             submission,
-            submission_in_progress: false,
+            can_submit: false,
             collision_review: None,
             restart_offers: Vec::new(),
             restart_prompt: None,

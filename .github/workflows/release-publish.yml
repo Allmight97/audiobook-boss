@@ -25,11 +25,11 @@ jobs:
         with:
           fetch-tags: true
           persist-credentials: false
-      - run: bash scripts/setup.sh frontend
+      - run: bash scripts/setup.sh tooling
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/github-release.sh plan
+        run: cargo xtask release plan
 
   ci-gate:
     name: Wait for CI on this commit
@@ -74,7 +74,7 @@ jobs:
     name: Publish GitHub release
     needs: [plan, ci-gate]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.publish == 'true' && needs.ci-gate.result == 'success'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 180
     permissions:
       contents: write
@@ -96,8 +96,8 @@ jobs:
         with:
           cache-workspace-crates: false
           cache-on-failure: true
-      - run: bash scripts/setup.sh frontend
-      - run: bun scripts/version-files.ts
+      - run: bash scripts/setup.sh tooling
+      - run: cargo xtask release version-check
       - run: bash scripts/setup.sh rust
       - id: toolchain
         run: echo "id=$( (cc --version; xcrun --show-sdk-version; pkg-config --modversion opus) | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
@@ -110,13 +110,13 @@ jobs:
           restore-keys: |
             ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('vendor/ffmpeg-sys-next-*/**', 'vendor/opus/**') }}-
             ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-
-      - run: bun run app:build:dmg
-      - run: bun scripts/check-bundled-licenses.ts
+      - run: cargo xtask bundle --release --dmg
+      - run: cargo xtask bundle --check-licenses
       - id: dmg
         run: |
           dir="$RUNNER_TEMP/release-assets"
-          version="$(bun scripts/version-files.ts --print)"
-          bun scripts/resolve-release-dmg.ts --version "$version" --stage "$dir" > "$RUNNER_TEMP/release-stage.txt"
+          version="$(cargo xtask release version-check --print)"
+          cargo xtask release stage-dmg --version "$version" --stage "$dir" > "$RUNNER_TEMP/release-stage.txt"
           while IFS= read -r line; do
             printf '%s\n' "$line"
             printf '%s\n' "$line" >> "$GITHUB_OUTPUT"
@@ -133,7 +133,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/github-release.sh create "$RUNNER_TEMP/release-assets"
+        run: cargo xtask release create "$RUNNER_TEMP/release-assets"
       - id: ffmpeg-trees
         if: always()
         run: |

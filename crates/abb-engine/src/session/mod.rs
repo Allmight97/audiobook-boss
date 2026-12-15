@@ -23,15 +23,16 @@ mod title_totals;
 pub use title_totals::{PreviewLength, TitleTotals};
 mod working_set;
 
-pub use abb_media_pipeline::metadata::CueChoice;
+pub use abb_media_pipeline::metadata::{CueChoice, CueStatus};
 pub use audio::{
-    AudioChoiceView, AudioField, AudioRefusal, AudioSnapshot, SelectionAudio, TitleAudio,
+    AudioChoiceView, AudioField, AudioRefusal, AudioSnapshot, AutoOutcome, AutoReading,
+    SelectionAudio, TitleAudio,
 };
 pub use audio_choice::{
     AudioChoice, AudioChoiceFacts, AudioEdit, EncoderOption, FaacRateControl, FormatOption,
 };
 pub use exports::{OutputEdits, RestartOffer};
-pub use intent::{SessionIntent, SessionOutcome, SessionReply};
+pub use intent::{CoverEdit, SessionIntent, SessionOutcome, SessionReply};
 pub use lookup::{
     LookupApplyMode, LookupQueuePosition, LookupSnapshot, LookupSource, LookupStatus, QueueStep,
 };
@@ -44,7 +45,8 @@ pub use plans::{SizeEstimate, TitlePlan};
 pub use runtime::SessionRun;
 pub(crate) use runtime::{Session, SessionDeps};
 pub use state::{
-    CoverNotice, CoverSnapshot, MetadataSnapshot, MetadataStatus, SessionUpdate, TagPreview,
+    CoverNotice, CoverSnapshot, MetadataSnapshot, MetadataStatus, RemovalReview, SessionUpdate,
+    TagPreview,
 };
 pub use submission::{CollisionReview, SubmissionStatus, SubmitRefusal};
 pub use working_set::{

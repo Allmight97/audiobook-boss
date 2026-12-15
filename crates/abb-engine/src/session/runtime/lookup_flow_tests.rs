@@ -221,7 +221,7 @@ async fn a_result_offers_a_cover_and_applying_it_shows_that_cover() {
     let offered = rig.lookup().results[0].cover.clone().expect("a cover");
     let shown = rig
         .session
-        .cover(&host_request(&offered))
+        .cover(&offered)
         .await
         .expect("a result's cover is served")
         .expect("it has bytes");

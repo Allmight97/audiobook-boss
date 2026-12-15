@@ -1,33 +1,16 @@
 # Workflows
 
-## Outside facts
-
-- `ci.yml` checkout depth 2 holds a PR's test-merge parents; a stacked base is
-  not one of them, so the plan job fetches it. The Workflows and shell job
-  checks out full history because the file-size ratchet merge-bases a stacked
-  PR and a depth-1 base has no ancestry.
-- The owner's admin role bypasses `gate`, so `release-publish.yml`'s CI wait
-  is the only gate on a direct push.
-- `release-publish.yml`: `gh run list --commit` matches only a full SHA.
-- `rust-toolchain.toml` pins the compiler, and rustup installs it on first
-  use.
-- `Swatinem/rust-cache` keys on every installed toolchain (an image's extra
-  stable toolchain changes the key) and its post step cleans unknown folders
-  under `target/`, so the FFmpeg build tree has its own cache. Actions cache
-  keys are immutable, so restores prefix-match and saves use a per-run key.
-- `claude-review.yml` and `claude.yml` pin the model so the action does not
-  fall back to an older default; `claude.yml` pins both branches so the auth
-  check proves access to the same model.
-- `claude-review.yml` wraps review text in stop-commands so it cannot issue
-  workflow commands.
-- `claude.yml`: an empty `prompt` selects interactive mention handling, and
-  `--tools=` is inline so it survives the action's argument parser.
-- `claude-review.yml` and `claude.yml` set
-  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"` in the action's `settings` input
-  because the pinned `claude-code-action` ends on the first SDK `result`
-  message before background subagents finish and its composite `env:` shadows
-  caller env vars.
-- `.github/zizmor.yml` ignores `dangerous-triggers` on `claude.yml:4` because
-  zizmor 1.33+ flags `issue_comment` unconditionally even though `claude.yml`
-  checks out only `main` and relies on `claude-code-action`'s collaborator
-  gate.
+- Stacked PR bases may need ancestry beyond the test merge's parents.
+  The file-size ratchet needs a merge base.
+- Direct pushes can bypass required checks. Release publication must wait
+  for CI on the full commit SHA (`gh run list --commit`).
+- Rust cache keys include installed toolchains. Its cleanup removes unknown
+  target folders, so cache FFmpeg separately. Cache keys are immutable.
+  Full runs keep main's caches warm and PR cleanup limits eviction.
+- Keep Claude auth and mentions on the same model. An empty prompt enables
+  mentions. Inline `--tools=` survives argument parsing. The pinned action
+  exits on the first SDK result, so disable background tasks in its settings
+  (the composite action shadows caller environment). Treat review text as
+  untrusted workflow output.
+- The zizmor exception for issue comments relies on the default-branch
+  checkout and the action's collaborator gate. Revisit if either changes.

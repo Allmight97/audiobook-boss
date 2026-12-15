@@ -1,0 +1,639 @@
+use std::path::Path;
+
+use abb_engine::audio::AudioIntent;
+use abb_engine::metadata_lookup::{MetadataSource, OnlineMetadataResult};
+use abb_engine::session::{AudioEdit, LookupStatus, RestartOffer, SessionIntent};
+use abb_engine::work_runtime::OperationId;
+use gpui::{px, size, Bounds, Point};
+
+use super::{
+    capture_loaded_cover, dump_dir, for_each_theme, load_title_with_cover, measure_bounds,
+    measure_bounds_after, measure_bounds_with, save_crop, scroll_down, VisualHarness,
+};
+use crate::store::offer;
+use crate::test_support::{click, settle_view, Rig};
+use crate::theme::Theme;
+use crate::ui::Ring;
+
+fn dump_empty_and_toolbar(dir: &Path, theme_name: &str, theme: &'static Theme) {
+    let measured = measure_bounds(
+        theme,
+        &[
+            "add-local",
+            "add-split-caret",
+            "open-remote-source",
+            "import-split-caret",
+            "naming-preset-info",
+            "open-settings",
+        ],
+    );
+    let (add_main, add_caret, imp_main, imp_caret, naming_info, settings_btn) = (
+        measured[0],
+        measured[1],
+        measured[2],
+        measured[3],
+        measured[4],
+        measured[5],
+    );
+    let toolbar_union = add_main.union(&imp_caret);
+    let mut harness = VisualHarness::open(theme);
+
+    let rest = harness.capture(theme);
+    rest.save(dir.join(format!("{theme_name}_full.png")))
+        .expect("save full");
+    save_crop(
+        dir,
+        &format!("{theme_name}_toolbar_rest"),
+        &rest,
+        toolbar_union,
+        16.0,
+        2,
+    );
+
+    for (suffix, target) in [
+        ("hover_add_main", add_main.center()),
+        ("hover_add_caret", add_caret.center()),
+        ("hover_import_main", imp_main.center()),
+        ("hover_import_caret", imp_caret.center()),
+    ] {
+        harness.hover(target, theme);
+        let frame = harness.capture(theme);
+        save_crop(
+            dir,
+            &format!("{theme_name}_{suffix}"),
+            &frame,
+            toolbar_union,
+            16.0,
+            2,
+        );
+    }
+
+    harness.click(add_caret.center(), theme);
+    let add_menu = harness.capture(theme);
+    save_crop(
+        dir,
+        &format!("{theme_name}_add_menu"),
+        &add_menu,
+        Bounds::new(
+            Point::new(add_main.left(), add_main.top()),
+            size(px(220.0), px(120.0)),
+        ),
+        12.0,
+        2,
+    );
+
+    harness.click(imp_caret.center(), theme);
+    let import_menu = harness.capture(theme);
+    save_crop(
+        dir,
+        &format!("{theme_name}_import_menu"),
+        &import_menu,
+        Bounds::new(
+            Point::new(imp_main.left(), imp_main.top()),
+            size(px(220.0), px(120.0)),
+        ),
+        12.0,
+        2,
+    );
+
+    harness.click(naming_info.center(), theme);
+    harness
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_naming_info.png")))
+        .expect("save naming info");
+
+    harness.click(settings_btn.center(), theme);
+    harness
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_modal_settings.png")))
+        .expect("save settings modal");
+}
+
+fn dump_indexer_help(dir: &Path, theme_name: &str, theme: &'static Theme) {
+    let body = measure_bounds_after(
+        theme,
+        |_| {},
+        |rig, cx| click(rig, cx, "open-settings"),
+        &["open-settings", "app-settings-modal-body"],
+    );
+    let (settings_btn, body) = (body[0], body[1]);
+    let toggle = measure_bounds_after(
+        theme,
+        |_| {},
+        |rig, cx| {
+            click(rig, cx, "open-settings");
+            cx.simulate_event(scroll_down(body.center(), 4000.0));
+            settle_view(rig, cx);
+        },
+        &["app-settings-indexer-help-toggle"],
+    )[0];
+    let mut harness = VisualHarness::open(theme);
+    harness.click(settings_btn.center(), theme);
+    harness.settle(theme);
+    harness.scroll(body.center(), 4000.0, theme);
+    harness.settle(theme);
+    harness.hover(toggle.center(), theme);
+    harness.settle(theme);
+    harness
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_indexer_help_hover.png")))
+        .expect("save indexer help hover");
+    harness.click(toggle.center(), theme);
+    harness.settle(theme);
+    harness
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_indexer_help_pinned.png")))
+        .expect("save indexer help pinned");
+}
+
+fn dump_audio_popovers(
+    dir: &Path,
+    theme_name: &str,
+    theme: &'static Theme,
+    loaded: &mut VisualHarness,
+    audio_badge: Bounds<gpui::Pixels>,
+) {
+    let title_id = Theme::with_override(theme, || {
+        loaded.cx.update(|cx| {
+            loaded.rig.link.parts.titles.read(cx).value.titles[0]
+                .anchor
+                .input_id
+                .clone()
+        })
+    });
+    let _ = loaded.rig.reply(SessionIntent::SetTitleAudio {
+        title_ids: vec![title_id],
+        edit: AudioEdit::Intent(AudioIntent::Encode),
+    });
+    loaded.settle(theme);
+    loaded.click(audio_badge.center(), theme);
+    loaded.settle(theme);
+    loaded
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_audio_popover.png")))
+        .expect("save audio popover");
+
+    Theme::with_override(theme, || {
+        loaded.cx.update(|cx| {
+            loaded
+                .window
+                .update(cx, |root, _, cx| {
+                    let root = root.downcast::<gpui_base::Root>().expect("the window root");
+                    let view: gpui::Entity<crate::workspace::WorkspaceView> = root
+                        .read(cx)
+                        .view()
+                        .clone()
+                        .downcast()
+                        .expect("the workspace");
+                    view.update(cx, |view, cx| view.toggle_audio_advanced(cx));
+                })
+                .expect("toggle audio advanced");
+        });
+    });
+    loaded.settle(theme);
+    loaded
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_audio_popover_expanded.png")))
+        .expect("save expanded audio popover");
+
+    Theme::with_override(theme, || {
+        loaded.cx.update(|cx| {
+            loaded
+                .window
+                .update(cx, |root, _, cx| {
+                    let root = root.downcast::<gpui_base::Root>().expect("the window root");
+                    let view: gpui::Entity<crate::workspace::WorkspaceView> = root
+                        .read(cx)
+                        .view()
+                        .clone()
+                        .downcast()
+                        .expect("the workspace");
+                    view.update(cx, |view, cx| view.close_audio_panel(cx));
+                })
+                .expect("close audio panel");
+        });
+    });
+    loaded.settle(theme);
+}
+
+fn dump_loaded_and_modals(dir: &Path, theme_name: &str, theme: &'static Theme) {
+    let empty_measured = measure_bounds(theme, &["open-remote-source"]);
+    let remote_btn = empty_measured[0];
+    let loaded_measured = measure_bounds_with(
+        theme,
+        load_title_with_cover,
+        &["cover-art-area", "metadata-lookup", "audio-badge"],
+    );
+    let (cover_area, lookup_btn, audio_badge) =
+        (loaded_measured[0], loaded_measured[1], loaded_measured[2]);
+
+    let mut loaded = VisualHarness::open_with(theme, load_title_with_cover);
+    let cover_shot = capture_loaded_cover(&mut loaded, theme, cover_area);
+    cover_shot
+        .save(dir.join(format!("{theme_name}_loaded_cover.png")))
+        .expect("save loaded cover");
+
+    dump_audio_popovers(dir, theme_name, theme, &mut loaded, audio_badge);
+
+    loaded.click(lookup_btn.center(), theme);
+    loaded.settle(theme);
+    populate_lookup_results(&mut loaded, theme);
+    loaded
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_modal_lookup.png")))
+        .expect("save lookup modal");
+
+    let mut remote = VisualHarness::open(theme);
+    remote.click(remote_btn.center(), theme);
+    remote.settle(theme);
+    remote
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_modal_remote.png")))
+        .expect("save remote modal");
+
+    let mut collision = VisualHarness::open_with(theme, |rig| {
+        rig.submit_collision();
+    });
+    collision
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_modal_collision.png")))
+        .expect("save collision modal");
+
+    let mut restart = VisualHarness::open(theme);
+    Theme::with_override(theme, || {
+        let mut output = restart
+            .cx
+            .update(|cx| restart.rig.link.parts.output.read(cx).value.clone());
+        output.revision += 1;
+        output.restart_prompt = Some(RestartOffer {
+            title_id: "t1".into(),
+            operation_id: OperationId("op-1".into()),
+            revision: 3,
+            from: "/out/Old.m4b".into(),
+            to: "/out/New.m4b".into(),
+        });
+        restart
+            .cx
+            .update(|cx| offer(&restart.rig.link.parts.output, output, cx));
+    });
+    restart.settle(theme);
+    restart
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_modal_restart.png")))
+        .expect("save restart modal");
+}
+
+fn populate_lookup_results(loaded: &mut VisualHarness, theme: &'static Theme) {
+    Theme::with_override(theme, || {
+        let mut lookup = loaded
+            .cx
+            .update(|cx| loaded.rig.link.parts.lookup.read(cx).value.clone());
+        lookup.revision += 1;
+        lookup.title_query = "Lux: A Texas Reckoners Novel".into();
+        lookup.author_query = "Brandon Sanderson, Steven Michael Bohls".into();
+        lookup.has_searched = true;
+        lookup.status = Some(LookupStatus::Found {
+            count: 2,
+            partial: false,
+            after: None,
+        });
+        lookup.results = vec![
+            OnlineMetadataResult {
+                source: MetadataSource::Audnexus,
+                source_id: "B091D7344G".into(),
+                title: "Lux: A Texas Reckoners Novel".into(),
+                authors: vec!["Brandon Sanderson".into(), "Steven Michael Bohls".into()],
+                narrators: vec!["MacLeod Andrews".into()],
+                series: Some("Reckoners".into()),
+                series_part: Some("4".into()),
+                subseries: Some("Texas Reckoners series".into()),
+                subseries_part: Some("1".into()),
+                description: None,
+                published_date: Some("2021-07".into()),
+                duration_seconds: Some(50_400),
+                cover_url: None,
+                cover: Some("elsewhere/0/failed".into()),
+                audible_only: Some(false),
+            },
+            OnlineMetadataResult {
+                source: MetadataSource::Openlibrary,
+                source_id: "OL12345W".into(),
+                title: "Conference papers, NZARE 2001".into(),
+                authors: vec![
+                    "New Zealand Association for Research in Education. Conference".into(),
+                ],
+                narrators: Vec::new(),
+                series: None,
+                series_part: None,
+                subseries: None,
+                subseries_part: None,
+                description: None,
+                published_date: Some("2002".into()),
+                duration_seconds: None,
+                cover_url: None,
+                cover: None,
+                audible_only: None,
+            },
+        ];
+        loaded
+            .cx
+            .update(|cx| offer(&loaded.rig.link.parts.lookup, lookup, cx));
+    });
+    loaded.settle(theme);
+}
+
+fn mixed_titles(rig: &Rig) {
+    let _ = rig.import(&[rig.wav("North"), rig.wav("South")]);
+    let titles = rig.link.bridge.session_snapshot().titles.expect("titles");
+    for (title, intent) in titles
+        .titles
+        .into_iter()
+        .zip([AudioIntent::Encode, AudioIntent::Preserve])
+    {
+        let _ = rig.reply(SessionIntent::SetTitleAudio {
+            title_ids: vec![title.anchor.input_id],
+            edit: AudioEdit::Intent(intent),
+        });
+    }
+    let _ = rig.reply(SessionIntent::SelectAll);
+}
+
+fn rate_edits() -> [AudioEdit; 3] {
+    use abb_engine::audio::{EncoderType, FaacProfile, SampleRateConfig};
+    [
+        AudioEdit::Encoder(EncoderType::Faac),
+        AudioEdit::SampleRate(SampleRateConfig::Explicit(22050)),
+        AudioEdit::FaacProfile(FaacProfile::HeAacV1),
+    ]
+}
+
+fn retained_rate(rig: &Rig) {
+    for edit in rate_edits() {
+        let _ = rig.reply(SessionIntent::SetDefaultAudio { edit });
+    }
+}
+
+fn title_with_rate(rig: &Rig) {
+    let _ = rig.import(&[rig.wav("Chapter One")]);
+    let id = rig
+        .link
+        .bridge
+        .session_snapshot()
+        .titles
+        .expect("titles")
+        .titles[0]
+        .anchor
+        .input_id
+        .clone();
+    for edit in std::iter::once(AudioEdit::Intent(AudioIntent::Encode)).chain(rate_edits()) {
+        let _ = rig.reply(SessionIntent::SetTitleAudio {
+            title_ids: vec![id.clone()],
+            edit,
+        });
+    }
+}
+
+fn dump_title_rate(dir: &Path, theme_name: &str, theme: &'static Theme) {
+    let badge = measure_bounds_with(theme, title_with_rate, &["audio-badge"])[0];
+    let toggle = measure_bounds_after(
+        theme,
+        title_with_rate,
+        |rig, cx| click(rig, cx, "audio-badge"),
+        &["audio-encoding-toggle"],
+    )[0];
+    let fields = measure_bounds_after(
+        theme,
+        title_with_rate,
+        |rig, cx| {
+            click(rig, cx, "audio-badge");
+            click(rig, cx, "audio-encoding-toggle");
+        },
+        &[
+            "audio-0-bitrate",
+            "sample-rate-warning",
+            "dropdown-audio-0-sample-rate",
+        ],
+    );
+    let mut view = VisualHarness::open_with(theme, title_with_rate);
+    for b in [badge, toggle, fields[0]] {
+        view.click(b.center(), theme);
+        view.settle(theme);
+    }
+    Theme::with_override(theme, || {
+        view.cx
+            .update_window(view.window, |_, window, cx| {
+                for key in [
+                    if cfg!(target_os = "macos") {
+                        "cmd-a"
+                    } else {
+                        "ctrl-a"
+                    },
+                    "9",
+                    "9",
+                    "9",
+                    "9",
+                ] {
+                    assert!(
+                        window.dispatch_keystroke(gpui::Keystroke::parse(key).expect("key"), cx),
+                        "{key}"
+                    );
+                }
+            })
+            .expect("enter bitrate");
+    });
+    view.settle(theme);
+    view.capture(theme)
+        .save(dir.join(format!("{theme_name}_title_bitrate.png")))
+        .expect("save typed bitrate");
+    view.press("enter", theme);
+    assert!(view
+        .cx
+        .update(|cx| view.rig.link.notices.read(cx).refusal.is_some()));
+    view.capture(theme)
+        .save(dir.join(format!("{theme_name}_title_refusal.png")))
+        .expect("save bitrate refusal");
+}
+
+fn dump_audio_choices(dir: &Path, theme_name: &str, theme: &'static Theme) {
+    for (setup, trigger, selector, name) in [
+        (
+            mixed_titles as fn(&Rig),
+            "selection-audio",
+            "mixed-audio-handling",
+            "mixed_audio",
+        ),
+        (
+            retained_rate,
+            "open-settings",
+            "dropdown-settings-audio-sample-rate",
+            "retained_rate",
+        ),
+    ] {
+        let button = measure_bounds_with(theme, setup, &[trigger])[0];
+        let panel =
+            measure_bounds_after(theme, setup, |rig, cx| click(rig, cx, trigger), &[selector])[0];
+        assert!(panel.size.width > px(0.) && panel.size.height > px(0.));
+        let mut view = VisualHarness::open_with(theme, setup);
+        view.click(button.center(), theme);
+        view.settle(theme);
+        view.capture(theme)
+            .save(dir.join(format!("{theme_name}_{name}.png")))
+            .expect("save audio choice");
+        if name == "retained_rate" {
+            view.click(panel.center(), theme);
+            view.settle(theme);
+            view.capture(theme)
+                .save(dir.join(format!("{theme_name}_sample_rates.png")))
+                .expect("save sample rates");
+        }
+    }
+}
+
+fn dump_keyboard_focus(dir: &Path, theme_name: &str, theme: &'static Theme) {
+    let measured = measure_bounds(theme, &["open-settings", "dropdown-concurrency"]);
+    let (settings, jobs) = (measured[0], measured[1]);
+    let mut harness = VisualHarness::open(theme);
+    let ringed = harness
+        .tab_to(settings, Ring::Outside, theme)
+        .expect("Tab reaches the settings button");
+    save_crop(
+        dir,
+        &format!("{theme_name}_focus_button"),
+        &ringed,
+        settings,
+        16.0,
+        2,
+    );
+    let ringed = harness
+        .tab_to(jobs, Ring::Inside, theme)
+        .expect("Tab reaches the jobs dropdown");
+    save_crop(
+        dir,
+        &format!("{theme_name}_focus_dropdown"),
+        &ringed,
+        jobs,
+        16.0,
+        2,
+    );
+    harness.press("down", theme);
+    harness.press("down", theme);
+    harness
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_focus_dropdown_open.png")))
+        .expect("save open dropdown");
+    harness.press("escape", theme);
+
+    let measured = measure_bounds(theme, &["open-remote-source", "import-split-caret"]);
+    let (import, caret) = (measured[0], measured[1]);
+    let mut split = VisualHarness::open(theme);
+    let ringed = split
+        .tab_to(caret, Ring::Inside, theme)
+        .expect("Tab reaches the import caret");
+    let pill = import.union(&caret);
+    save_crop(
+        dir,
+        &format!("{theme_name}_focus_split_caret"),
+        &ringed,
+        pill,
+        16.0,
+        2,
+    );
+    split.press("down", theme);
+    split.press("down", theme);
+    let open = split.capture(theme);
+    let menu_area = Bounds::new(pill.origin, size(pill.size.width + px(80.0), px(120.0)));
+    save_crop(
+        dir,
+        &format!("{theme_name}_focus_split_menu"),
+        &open,
+        menu_area,
+        16.0,
+        2,
+    );
+
+    let mut modal = VisualHarness::open(theme);
+    modal
+        .tab_to(settings, Ring::Outside, theme)
+        .expect("Tab reaches settings");
+    modal.press("space", theme);
+    for step in 1..=3 {
+        modal.press("tab", theme);
+        modal
+            .capture(theme)
+            .save(dir.join(format!("{theme_name}_focus_settings_tab{step}.png")))
+            .expect("save settings focus");
+    }
+}
+
+#[test]
+fn capture_all_scenes() {
+    let Some(dir) = dump_dir() else {
+        return;
+    };
+    std::fs::create_dir_all(&dir).expect("create dump dir");
+    for_each_theme(|theme_name, theme| {
+        dump_empty_and_toolbar(&dir, theme_name, theme);
+        dump_indexer_help(&dir, theme_name, theme);
+        dump_loaded_and_modals(&dir, theme_name, theme);
+        dump_keyboard_focus(&dir, theme_name, theme);
+        dump_audio_choices(&dir, theme_name, theme);
+        dump_title_rate(&dir, theme_name, theme);
+        let mut history = VisualHarness::open_with(theme, load_title_with_cover);
+        Theme::with_override(theme, || {
+            history.cx.update(|cx| {
+                offer(
+                    &history.rig.link.work,
+                    crate::workspace::status::tests::full_history(),
+                    cx,
+                )
+            })
+        });
+        history.settle(theme);
+        history
+            .capture(theme)
+            .save(dir.join(format!("{theme_name}_work_history.png")))
+            .expect("save history");
+        let center = measure_bounds_after(
+            theme,
+            load_title_with_cover,
+            |rig, cx| {
+                cx.update(|_, cx| {
+                    offer(
+                        &rig.link.work,
+                        crate::workspace::status::tests::full_history(),
+                        cx,
+                    )
+                });
+                settle_view(rig, cx);
+            },
+            &["work-center"],
+        )[0];
+        let mut one = crate::workspace::status::tests::full_history();
+        one.order.truncate(1);
+        one.operations.truncate(1);
+        one.revision += 1;
+        let details = measure_bounds_after(
+            theme,
+            load_title_with_cover,
+            |rig, cx| {
+                cx.update(|_, cx| offer(&rig.link.work, one.clone(), cx));
+                settle_view(rig, cx);
+            },
+            &["work-details-toggle"],
+        )[0];
+        Theme::with_override(theme, || {
+            history
+                .cx
+                .update(|cx| offer(&history.rig.link.work, one, cx))
+        });
+        history.settle(theme);
+        history.click(details.center(), theme);
+        history.settle(theme);
+        history.scroll(center.center(), 400., theme);
+        history.settle(theme);
+        history
+            .capture(theme)
+            .save(dir.join(format!("{theme_name}_work_warning.png")))
+            .expect("save expanded warning");
+    });
+}

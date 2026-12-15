@@ -1,3 +1,8 @@
+#![expect(
+    unsafe_code,
+    reason = "FAAC adapter: the only safe wrapper over the vendored faac-sys encoder C API"
+)]
+
 use crate::audio::{BitrateMode, EncoderSettings, FaacProfile};
 use crate::errors::{MediaError, Result};
 use abb_ffmpeg::{AacStream, AudioFrame, Packet, SampleFormat};

@@ -2,7 +2,7 @@ use crate::audio::settings_encoder::{self, EncoderSettings, EncoderType};
 use crate::errors::{MediaError, Result};
 use abb_ffmpeg::{ChannelLayout, SampleFormat};
 
-use super::super::run_diagnostics::with_encoding_log_file;
+use super::super::run_diagnostics::ENCODING_RUN_TARGET;
 use super::options::{
     build_apple_options, build_native_options, validate_native_options, EncoderOptions,
 };
@@ -59,7 +59,8 @@ pub(crate) fn create_audio_encoder(
         }
     };
 
-    encoder_log(&format!(
+    log::info!(
+        target: ENCODING_RUN_TARGET,
         "encoder_config resolved={:?} bitrate_mode={:?} bit_rate_field={} fmt={:?} channels={} rate={} opts={:?}",
         resolved_encoder,
         encoder_settings.bitrate_mode,
@@ -68,7 +69,7 @@ pub(crate) fn create_audio_encoder(
         layout.channels(),
         target_sample_rate,
         options.private
-    ));
+    );
 
     let open_failure = |e| MediaError::General(format!("Final open encoder failed: {e}"));
     let mut private = abb_ffmpeg::Tags::default();
@@ -141,9 +142,9 @@ pub(in crate::audio::processor) fn setup_encoder(
     };
     let layout = enc_ctx.channel_layout()?;
 
-    encoder_log(&format!("encoder_effective artifact={} encoder={:?} rate={} channels={} format={:?} frame_samples={} time_base={:?}",
+    log::info!(target: ENCODING_RUN_TARGET, "encoder_effective artifact={} encoder={:?} rate={} channels={} format={:?} frame_samples={} time_base={:?}",
         crate::diagnostics::artifact_id(output_path), resolved_encoder_type,
-        enc_ctx.rate(), layout.channels(), enc_ctx.format(), enc_ctx.frame_size(), enc_ctx.time_base()));
+        enc_ctx.rate(), layout.channels(), enc_ctx.format(), enc_ctx.frame_size(), enc_ctx.time_base());
 
     let ost_index = enc_ctx.add_stream_to(&mut octx)?;
     octx.set_stream_time_base(ost_index, enc_ctx.time_base())?;
@@ -227,18 +228,6 @@ pub(in crate::audio::processor) fn setup_encoder(
         frame_samples,
         resolved_encoder_type,
     ))
-}
-
-fn encoder_log(message: &str) {
-    #[expect(
-        clippy::let_underscore_must_use,
-        reason = "the log file is best-effort; the same message goes to the application log"
-    )]
-    let _ = with_encoding_log_file(|file| {
-        use std::io::Write as _;
-        writeln!(file, "{message}")
-    });
-    log::info!("{message}");
 }
 
 const AAC_FRAME_QUANTUM_SAMPLES: usize = 1024;

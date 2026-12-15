@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/abb-app",
     "crates/abb-audible-core",
     "crates/abb-engine",
     "crates/abb-ffmpeg",
@@ -9,8 +10,8 @@ members = [
     "crates/abb-output-artifact-core",
     "crates/abb-remote-source-core",
     "crates/abb-test-fixtures",
+    "crates/xtask",
     "vendor/faac-sys",
-    "src-tauri",
 ]
 resolver = "2"
 
@@ -18,9 +19,10 @@ resolver = "2"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-specta = "=2.0.0-rc.28"
-specta-typescript = "=0.0.15"
-tauri-specta = "=2.0.0-rc.29"
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
+gpui_platform_apple = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders", "test-support"] }
+gpui-base = "1.0.0"
 
 [workspace.lints.rust]
 unused_imports = "warn"

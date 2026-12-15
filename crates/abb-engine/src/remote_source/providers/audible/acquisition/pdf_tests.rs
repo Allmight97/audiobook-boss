@@ -91,7 +91,7 @@ fn a_refused_companion_file_fails_the_save_as_an_unsaved_pdf() {
 
 #[test]
 fn the_download_spans_the_whole_pdf_job_bar() {
-    let bytes = |value| JsSafeU64::try_from(value).expect("JS-safe test value");
+    let bytes = |value| value;
     assert_eq!(
         download_progress("B000000001", bytes(0), None).percentage,
         0.0

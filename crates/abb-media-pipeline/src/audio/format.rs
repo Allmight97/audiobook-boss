@@ -29,8 +29,7 @@ pub fn is_matroska_format(name: &str) -> bool {
         .any(|alias| alias == Muxer::Matroska.ffmpeg_name())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodecFamily {
     Aac,
     Opus,

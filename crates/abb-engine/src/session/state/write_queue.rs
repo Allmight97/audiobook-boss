@@ -54,6 +54,14 @@ pub(super) struct WriteQueue {
 }
 
 impl WriteQueue {
+    pub(super) fn accepted(&self, path: &Path, revision: u64) -> bool {
+        self.deferred.iter().any(|write| {
+            write.phase != DeferredPhase::Failed
+                && write.item.path == path
+                && write.item.revision == revision
+        })
+    }
+
     pub(super) fn save_running(&self) -> bool {
         !self.writing.is_empty()
     }

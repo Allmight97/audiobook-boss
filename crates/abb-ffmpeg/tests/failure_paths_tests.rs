@@ -138,6 +138,10 @@ fn a_header_with_no_streams_fails_and_removes_its_file() {
     let path = dir.path().join("book.m4b");
     let output = Output::create(&path, "mp4").expect("create");
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tests abb_ffmpeg::Output::write_header failure handling directly"
+    )]
     let error = match output.write_header(&Tags::default()) {
         Ok(_) => panic!("a header with no streams was written"),
         Err(error) => error,

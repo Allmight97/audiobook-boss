@@ -77,34 +77,30 @@ fn fields_of(patch: &MetadataIntentPatch) -> HashSet<&'static str> {
     fields
 }
 
-fn json<T: serde::Serialize>(value: &T) -> serde_json::Value {
-    serde_json::to_value(value).expect("serialize")
-}
-
 #[derive(Default)]
 struct Mirror {
     seen: Option<u64>,
-    titles: serde_json::Value,
-    selection: serde_json::Value,
-    metadata: serde_json::Value,
-    lookup: serde_json::Value,
+    titles: Option<TitlesSnapshot>,
+    selection: Option<SelectionSnapshot>,
+    metadata: Option<MetadataSnapshot>,
+    lookup: Option<LookupSnapshot>,
 }
 
 impl Mirror {
     fn apply(&mut self, state: &SessionState) {
         let update = state.update_since(self.seen);
         self.seen = Some(update.revision);
-        if let Some(titles) = &update.titles {
-            self.titles = json(titles);
+        if update.titles.is_some() {
+            self.titles = update.titles;
         }
-        if let Some(selection) = &update.selection {
-            self.selection = json(selection);
+        if update.selection.is_some() {
+            self.selection = update.selection;
         }
-        if let Some(metadata) = &update.metadata {
-            self.metadata = json(metadata);
+        if update.metadata.is_some() {
+            self.metadata = update.metadata;
         }
-        if let Some(lookup) = &update.lookup {
-            self.lookup = json(lookup);
+        if update.lookup.is_some() {
+            self.lookup = update.lookup;
         }
     }
 }
@@ -404,10 +400,10 @@ proptest! {
 
             mirror.apply(&desk.state);
             let full = desk.state.update_since(None);
-            prop_assert_eq!(&mirror.titles, &json(&full.titles));
-            prop_assert_eq!(&mirror.selection, &json(&full.selection));
-            prop_assert_eq!(&mirror.metadata, &json(&full.metadata));
-            prop_assert_eq!(&mirror.lookup, &json(&full.lookup));
+            prop_assert_eq!(mirror.titles.as_ref(), full.titles.as_ref());
+            prop_assert_eq!(mirror.selection.as_ref(), full.selection.as_ref());
+            prop_assert_eq!(mirror.metadata.as_ref(), full.metadata.as_ref());
+            prop_assert_eq!(mirror.lookup.as_ref(), full.lookup.as_ref());
         }
 
         let desk = &mut run.desk;

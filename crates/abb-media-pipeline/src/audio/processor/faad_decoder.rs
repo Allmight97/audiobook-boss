@@ -1,3 +1,8 @@
+#![expect(
+    unsafe_code,
+    reason = "FAAD3 adapter: the only safe wrapper over the vendored faac-sys decoder C API"
+)]
+
 use crate::errors::{sanitize_path_for_display, MediaError, Result};
 use abb_ffmpeg::{AudioFrame, ChannelLayout, Packet, Progress, SampleFormat};
 use faac_sys as faad;

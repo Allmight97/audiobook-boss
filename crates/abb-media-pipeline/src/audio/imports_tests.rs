@@ -368,3 +368,22 @@ fn nested_symlink_pdf_is_ignored_during_folder_import() {
     assert!(actual.companions.is_empty());
     assert!(actual.skipped.is_empty());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn folder_discovery_skips_unrepresentable_paths_without_aliasing_a_sibling() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = TempDir::new().expect("temporary import folder");
+    let invalid = dir
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"book-\xff.wav"));
+    let valid = dir.path().join("book-�.wav");
+    write_file(&invalid);
+    write_file(&valid);
+    let result = discover_audio_import_paths(&[dir.path().to_owned()]);
+    assert_eq!(
+        result.paths,
+        vec![valid.canonicalize().expect("canonical sibling")]
+    );
+    assert_eq!(result.skipped[0].0, invalid);
+}

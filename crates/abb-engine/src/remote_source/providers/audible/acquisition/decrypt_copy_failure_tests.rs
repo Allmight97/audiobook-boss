@@ -93,6 +93,10 @@ fn a_muxer_stopped_after_some_packets_removes_its_file() {
     output
         .set_stream_time_base(index, audio.time_base)
         .expect("time base");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "constructs synthetic truncated test fixture directly with abb_ffmpeg"
+    )]
     let (mut muxer, unused) = output
         .write_header(&abb_ffmpeg::Tags::default())
         .expect("header");

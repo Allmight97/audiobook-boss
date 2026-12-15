@@ -1,6 +1,8 @@
 use crate::errors::{MediaError, Result};
+use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 
 pub(crate) const MAX_CONTAINER_DEPTH: usize = 16;
 pub(crate) const MAX_SCANNED_ATOMS: usize = 4096;
@@ -147,6 +149,75 @@ fn scan_top_level_with(file: &mut File, file_len: u64, strict: bool) -> Result<V
         )));
     }
     Ok(boxes)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TopLevelBox {
+    pub fourcc: String,
+    pub offset: u64,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaDataDigest {
+    pub boxes: Vec<TopLevelBox>,
+    pub mdat_sha256: Vec<String>,
+}
+
+const DIGEST_CHUNK_BYTES: usize = 1024 * 1024;
+
+pub fn digest_media_data(path: &Path) -> Result<MediaDataDigest> {
+    let opened = |error| MediaError::General(format!("Failed to open MP4 for digest: {error}"));
+    let mut file = File::open(path).map_err(opened)?;
+    let file_len = file.metadata().map_err(opened)?.len();
+    let heads = scan_top_level_strict(&mut file, file_len)?;
+    let mut mdat_sha256 = Vec::new();
+    for head in heads.iter().filter(|head| &head.fourcc == b"mdat") {
+        if head.content_len() == 0 {
+            return Err(MediaError::FileValidation(format!(
+                "MP4 mdat box at offset {} has no payload",
+                head.offset
+            )));
+        }
+        mdat_sha256.push(sha256_range(
+            &mut file,
+            head.content_offset(),
+            head.content_len(),
+        )?);
+    }
+    if mdat_sha256.is_empty() {
+        return Err(MediaError::FileValidation(
+            "MP4 file has no mdat box".to_string(),
+        ));
+    }
+    let boxes = heads
+        .iter()
+        .map(|head| TopLevelBox {
+            fourcc: String::from_utf8_lossy(&head.fourcc).into_owned(),
+            offset: head.offset,
+            size: head.size,
+        })
+        .collect();
+    Ok(MediaDataDigest { boxes, mdat_sha256 })
+}
+
+fn sha256_range(file: &mut File, start: u64, len: u64) -> Result<String> {
+    let failed = |error| MediaError::General(format!("Failed to read MP4 mdat: {error}"));
+    file.seek(SeekFrom::Start(start)).map_err(failed)?;
+    let mut hasher = Sha256::new();
+    let mut chunk = vec![0u8; DIGEST_CHUNK_BYTES];
+    let mut remaining = len;
+    while remaining > 0 {
+        let want = usize::try_from(remaining).map_or(chunk.len(), |left| left.min(chunk.len()));
+        file.read_exact(&mut chunk[..want]).map_err(failed)?;
+        hasher.update(&chunk[..want]);
+        remaining -= want as u64;
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
 }
 
 pub(crate) fn scan_top_level_prefix(file: &mut File, file_len: u64) -> Result<bool> {

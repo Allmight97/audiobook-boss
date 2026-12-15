@@ -78,4 +78,11 @@ impl EngineTasks {
     pub(crate) async fn wait(&self) {
         self.tracker.wait().await;
     }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) async fn wait_until_idle(&self) {
+        while !self.tracker.is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    }
 }

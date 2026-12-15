@@ -1,6 +1,4 @@
-# Metadata core
+# Metadata
 
-- CUE `INDEX 00` is the pregap, not chapter start; `parse_cue` takes
-  `INDEX 01`.
-- `MetadataIntentPatch`'s `comment`, `track`, and `disk` are provenance
-  fields: normal saves keep them; only explicit intent edits or clears them.
+CUE INDEX 00 is pregap. Preserve comment, track and disk provenance unless
+the user explicitly edits or clears it.

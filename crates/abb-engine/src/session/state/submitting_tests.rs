@@ -69,7 +69,7 @@ fn a_refused_second_submission_does_not_let_a_third_through() {
 
     let snapshot = desk.state.output_snapshot(0);
     assert_eq!(snapshot.collision_review, Some(review.clone()));
-    assert!(snapshot.submission_in_progress);
+    assert!(!snapshot.can_submit);
     assert!(desk.state.cancel_review_named(review.review_id));
     assert!(!desk.state.list_locked());
     assert!(desk.state.begin_submission(false).is_some());
@@ -109,7 +109,7 @@ fn collision_answers_are_scoped_to_the_question_even_after_rereview_cancel_and_c
     })
     .expect("clear all");
     assert!(desk.state.submitting.sources().is_empty());
-    assert!(!desk.state.output_snapshot(0).submission_in_progress);
+    assert!(!desk.state.output_snapshot(0).can_submit);
     let request = desk.state.audio.request();
     desk.state.working_set.append_analyzed(
         vec![{
@@ -119,6 +119,7 @@ fn collision_answers_are_scoped_to_the_question_even_after_rereview_cancel_and_c
         }],
         &request,
     );
+    assert!(desk.state.output_snapshot(0).can_submit);
     let draft = desk
         .state
         .begin_submission(false)
@@ -401,7 +402,7 @@ fn a_cancel_after_the_preview_returned_ends_it_cancelled_and_opens_nothing() {
 
 struct Gate {
     locked: bool,
-    in_progress: bool,
+    can_submit: bool,
     review_shown: bool,
     import_waits: bool,
 }
@@ -410,7 +411,7 @@ fn gate(desk: &Desk) -> Gate {
     let output = desk.state.output_snapshot(0);
     Gate {
         locked: desk.state.working_set.snapshot(0).order_locked,
-        in_progress: output.submission_in_progress,
+        can_submit: output.can_submit,
         review_shown: output.collision_review.is_some(),
         import_waits: desk.state.list_locked(),
     }
@@ -419,7 +420,7 @@ fn gate(desk: &Desk) -> Gate {
 fn assert_gate(desk: &Desk, locked: bool, review_shown: bool, step: &str) {
     let gate = gate(desk);
     assert_eq!(gate.locked, locked, "{step}: list lock");
-    assert_eq!(gate.in_progress, locked, "{step}: submission in progress");
+    assert_eq!(gate.can_submit, !locked, "{step}: submission eligibility");
     assert_eq!(gate.review_shown, review_shown, "{step}: review shown");
     assert_eq!(gate.import_waits, locked, "{step}: import waits");
 }

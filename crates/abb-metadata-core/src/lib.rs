@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 use thiserror::Error;
 
 const PUBLICATION_DATE_INVALID_MESSAGE: &str =

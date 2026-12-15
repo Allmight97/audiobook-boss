@@ -1,7 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
-
 use super::audio::{AudioDefaults, AudioRefusal, AudioSnapshot};
 use super::exports::{Exports, OutputEdits};
 use super::lookup::LookupSnapshot;
@@ -20,6 +18,9 @@ mod cover;
 mod default_edits;
 mod import;
 mod lookup;
+mod removal;
+pub(crate) use removal::Removal;
+pub use removal::RemovalReview;
 mod save;
 mod snapshots;
 mod submitting;
@@ -36,8 +37,7 @@ use submitting::Submission;
 use write_queue::WriteQueue;
 pub(crate) use write_queue::{SaveItem, WriteOutcome};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MetadataStatus {
     DraftInvalid {
         message: String,
@@ -47,38 +47,28 @@ pub enum MetadataStatus {
     SaveInvalid,
     NoPendingChanges,
     GroupedEditsKept,
-    #[serde(rename_all = "camelCase")]
     SaveComplete {
-        #[specta(type = specta_typescript::Number)]
         succeeded: usize,
-        #[specta(type = specta_typescript::Number)]
         failed: usize,
-        #[specta(type = specta_typescript::Number)]
         cancelled: usize,
-        #[specta(type = specta_typescript::Number)]
         waiting: usize,
-        #[specta(type = specta_typescript::Number)]
         held: usize,
         outputs: OutputEdits,
     },
     TagReadFailed {
         label: String,
-        #[specta(type = specta_typescript::Number)]
         more: usize,
     },
     SaveFailed {
         error: AppErrorEnvelope,
     },
     DeferredWritesFinished {
-        #[specta(type = specta_typescript::Number)]
         written: usize,
-        #[specta(type = specta_typescript::Number)]
         failed: usize,
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoverNotice {
     UrlRequired,
     NotAnImageUrl,
@@ -87,23 +77,18 @@ pub enum CoverNotice {
     LoadFailed { error: AppErrorEnvelope },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoverSnapshot {
     pub image: Option<String>,
     pub custom: bool,
     pub loading: bool,
     pub notice: Option<CoverNotice>,
-    #[specta(type = specta_typescript::Number)]
     pub notice_serial: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MetadataSnapshot {
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
-    #[specta(type = specta_typescript::Number)]
     pub binding: u64,
     pub form: MetadataFormSnapshot,
     pub cover: CoverSnapshot,
@@ -113,8 +98,7 @@ pub struct MetadataSnapshot {
     pub has_pending_edits: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TagPreview {
     pub title: String,
     pub album: String,
@@ -130,10 +114,8 @@ pub struct TagPreview {
     pub genre: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default)]
 pub struct SessionUpdate {
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
     pub titles: Option<TitlesSnapshot>,
     pub selection: Option<SelectionSnapshot>,

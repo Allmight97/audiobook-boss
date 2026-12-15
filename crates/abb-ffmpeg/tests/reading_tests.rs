@@ -116,6 +116,10 @@ fn a_cover_written_as_an_attached_picture_reads_back_with_its_bytes_and_size() {
     let cover = output
         .add_attached_picture_stream(PictureKind::Jpeg, 320, 240)
         .expect("cover stream");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tests abb_ffmpeg muxer directly without abb-media-pipeline"
+    )]
     let (mut muxer, _) = output.write_header(&Tags::default()).expect("header");
     let mut packet = Packet::key_frame_of(&picture).expect("cover packet");
     packet.set_stream_index(cover);

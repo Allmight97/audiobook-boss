@@ -224,7 +224,7 @@ fn a_title_level_license_failure_leaves_the_account_connected() {
     );
 }
 
-fn download_update_bytes(count: usize) -> Vec<(bool, bool, bool, usize)> {
+fn download_update_parts(count: usize) -> Vec<(bool, bool, bool)> {
     use abb_remote_source_core::{acquisition_progress, AcquisitionStage};
     let root = tempfile::TempDir::new().expect("temp dir");
     let updates = std::sync::Arc::new(Updates::default());
@@ -252,12 +252,7 @@ fn download_update_bytes(count: usize) -> Vec<(bool, bool, bool, usize)> {
     for stage in [AcquisitionStage::License, AcquisitionStage::Download] {
         runtime.inner.lifecycle.update_job_progress(
             &job_id,
-            acquisition_progress(
-                stage,
-                Some(0.5),
-                abb_remote_source_core::JsSafeU64::try_from(500).ok(),
-                abb_remote_source_core::JsSafeU64::try_from(1000).ok(),
-            ),
+            acquisition_progress(stage, Some(0.5), Some(500), Some(1000)),
         );
     }
     let sent = updates.0.lock().expect("updates");
@@ -267,7 +262,6 @@ fn download_update_bytes(count: usize) -> Vec<(bool, bool, bool, usize)> {
                 update.remote.is_some(),
                 update.remote_library.is_some(),
                 update.remote_acquisition.is_some(),
-                serde_json::to_vec(update).expect("serialize").len(),
             )
         })
         .collect()
@@ -275,12 +269,12 @@ fn download_update_bytes(count: usize) -> Vec<(bool, bool, bool, usize)> {
 
 #[test]
 fn a_download_tick_sends_only_the_acquisition_part_whatever_the_library_size() {
-    let small = download_update_bytes(1_000);
+    let small = download_update_parts(1_000);
     assert_eq!(small.len(), 2);
     assert!(small
         .iter()
-        .all(|&(remote, library, acquisition, _)| !remote && !library && acquisition));
-    assert_eq!(small, download_update_bytes(5_000));
+        .all(|&(remote, library, acquisition)| !remote && !library && acquisition));
+    assert_eq!(small, download_update_parts(5_000));
 }
 
 #[test]

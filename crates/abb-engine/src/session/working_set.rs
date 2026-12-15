@@ -1,8 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
 use crate::metadata_save::Rewrite;
 use crate::AppErrorEnvelope;
 use abb_media_pipeline::audio::{AudioFile, AudioStatus, TitleAudioRequest};
@@ -14,8 +12,7 @@ use super::title::{moved_index, Source, SourceSnapshot, Title, TitleSnapshot};
 use super::title_status;
 use super::title_totals::{list_totals, PreviewLength};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortDirection {
     #[default]
     None,
@@ -23,25 +20,21 @@ pub enum SortDirection {
     Descending,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SelectionModifiers {
     pub multi: bool,
     pub range: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MoveDirection {
     Up,
     Down,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputNotice {
     OrderLocked,
-    #[serde(rename_all = "camelCase")]
     NoSupportedFiles {
         formats_text: String,
     },
@@ -54,10 +47,8 @@ pub enum InputNotice {
     },
 }
 
-#[derive(Debug, Clone, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TitlesSnapshot {
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
     pub titles: Vec<TitleSnapshot>,
     pub total_size_bytes: f64,
@@ -68,15 +59,12 @@ pub struct TitlesSnapshot {
     pub order_differs_from_import: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectionSnapshot {
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
-    #[specta(type = Vec<specta_typescript::Number>)]
     pub selected_indices: Vec<usize>,
-    #[specta(type = Option<specta_typescript::Number>)]
     pub selected_anchor: Option<usize>,
+    pub selected_lead: Option<usize>,
     pub can_group: bool,
 }
 
@@ -85,6 +73,7 @@ pub(crate) struct WorkingSet {
     titles: Vec<Title>,
     selected_indices: Vec<usize>,
     selected_anchor: Option<usize>,
+    selected_lead: Option<usize>,
     sort_direction: SortDirection,
     order_locked: bool,
     notice: Option<InputNotice>,
@@ -135,6 +124,7 @@ impl WorkingSet {
             revision,
             selected_indices: self.selected_indices.clone(),
             selected_anchor: self.selected_anchor,
+            selected_lead: self.selected_lead,
             can_group: self.can_group(),
         }
     }
@@ -293,6 +283,7 @@ impl WorkingSet {
             let single_valid = self.titles.len() == 1 && self.titles[0].anchor().is_ready();
             self.selected_indices = if single_valid { vec![0] } else { Vec::new() };
             self.selected_anchor = single_valid.then_some(0);
+            self.selected_lead = self.selected_anchor;
         }
         self.notice = None;
     }
@@ -323,7 +314,7 @@ impl WorkingSet {
             if let Some(anchor) = self.selected_anchor {
                 let (start, end) = (anchor.min(index), anchor.max(index));
                 self.selected_indices = (start..=end).collect();
-                self.selected_anchor = Some(index);
+                self.selected_lead = Some(index);
                 return;
             }
         }
@@ -331,15 +322,18 @@ impl WorkingSet {
             if let Some(position) = self.selected_indices.iter().position(|i| *i == index) {
                 self.selected_indices.remove(position);
                 self.selected_anchor = self.selected_indices.last().copied();
+                self.selected_lead = self.selected_anchor;
             } else {
                 self.selected_indices.push(index);
                 self.selected_indices.sort_unstable();
                 self.selected_anchor = Some(index);
+                self.selected_lead = Some(index);
             }
             return;
         }
         self.selected_indices = vec![index];
         self.selected_anchor = Some(index);
+        self.selected_lead = Some(index);
     }
 
     pub(crate) fn select_all(&mut self) {
@@ -348,11 +342,13 @@ impl WorkingSet {
         }
         self.selected_indices = (0..self.titles.len()).collect();
         self.selected_anchor = Some(0);
+        self.selected_lead = Some(self.titles.len() - 1);
     }
 
     pub(crate) fn clear_selection(&mut self) {
         self.selected_indices.clear();
         self.selected_anchor = None;
+        self.selected_lead = None;
     }
 
     fn reanchor(&mut self) {
@@ -363,9 +359,15 @@ impl WorkingSet {
         if !anchored {
             self.selected_anchor = self.selected_indices.last().copied();
         }
+        let leaded = self
+            .selected_lead
+            .is_some_and(|lead| self.selected_indices.contains(&lead));
+        if !leaded {
+            self.selected_lead = self.selected_anchor;
+        }
     }
 
-    fn selected_ids(&self) -> (HashSet<String>, Option<String>) {
+    fn selected_ids(&self) -> (HashSet<String>, Option<String>, Option<String>) {
         let ids = self
             .selected_titles()
             .into_iter()
@@ -375,10 +377,19 @@ impl WorkingSet {
             .selected_anchor
             .and_then(|index| self.titles.get(index))
             .map(|title| title.id().to_string());
-        (ids, anchor)
+        let lead = self
+            .selected_lead
+            .and_then(|i| self.titles.get(i))
+            .map(|title| title.id().to_owned());
+        (ids, anchor, lead)
     }
 
-    fn restore_selection(&mut self, ids: &HashSet<String>, anchor: Option<String>) {
+    fn restore_selection(
+        &mut self,
+        ids: &HashSet<String>,
+        anchor: Option<String>,
+        lead: Option<String>,
+    ) {
         self.selected_indices = self
             .titles
             .iter()
@@ -392,6 +403,9 @@ impl WorkingSet {
                 .or_else(|| self.selected_indices.first().copied()),
             None => self.selected_indices.last().copied(),
         };
+        self.selected_lead = lead
+            .and_then(|id| self.index_of(&id))
+            .or(self.selected_anchor);
     }
 
     pub(crate) fn remove_file(&mut self, index: usize) -> Vec<AudioFile> {
@@ -415,11 +429,13 @@ impl WorkingSet {
                 }
             })
             .collect();
-        self.selected_anchor = match self.selected_anchor {
-            Some(anchor) if anchor > index => Some(anchor - 1),
-            Some(anchor) if anchor == index => None,
+        let shift = |value: Option<usize>| match value {
+            Some(pos) if pos > index => Some(pos - 1),
+            Some(pos) if pos == index => None,
             other => other,
         };
+        self.selected_anchor = shift(self.selected_anchor);
+        self.selected_lead = shift(self.selected_lead);
         self.reanchor();
         removed
     }
@@ -461,6 +477,7 @@ impl WorkingSet {
         };
         self.selected_indices = self.selected_indices.iter().map(|i| swap(*i)).collect();
         self.selected_anchor = self.selected_anchor.map(swap);
+        self.selected_lead = self.selected_lead.map(swap);
         self.reanchor();
         self.sort_direction = SortDirection::None;
     }
@@ -477,6 +494,7 @@ impl WorkingSet {
         self.selected_indices = self.selected_indices.iter().map(|i| remap(*i)).collect();
         self.selected_indices.sort_unstable();
         self.selected_anchor = self.selected_anchor.map(remap);
+        self.selected_lead = self.selected_lead.map(remap);
         self.sort_direction = SortDirection::None;
     }
 
@@ -485,7 +503,7 @@ impl WorkingSet {
             return;
         }
         self.touch();
-        let (ids, anchor) = self.selected_ids();
+        let (ids, anchor, lead) = self.selected_ids();
         let direction = if self.sort_direction == SortDirection::Ascending {
             SortDirection::Descending
         } else {
@@ -503,7 +521,7 @@ impl WorkingSet {
             }
         });
         self.sort_direction = direction;
-        self.restore_selection(&ids, anchor);
+        self.restore_selection(&ids, anchor, lead);
     }
 
     pub(crate) fn restore_import_order(&mut self) {
@@ -518,12 +536,12 @@ impl WorkingSet {
             return;
         }
         self.touch();
-        let (ids, anchor) = self.selected_ids();
+        let (ids, anchor, lead) = self.selected_ids();
         let ordinals = &self.import_ordinal_by_path;
         self.titles
             .sort_by_key(|title| ordinals.get(&title.anchor().path).copied().unwrap_or(0));
         self.sort_direction = SortDirection::None;
-        self.restore_selection(&ids, anchor);
+        self.restore_selection(&ids, anchor, lead);
     }
 
     pub(super) fn set_order_locked(&mut self, locked: bool) {
@@ -556,6 +574,7 @@ impl WorkingSet {
         self.titles.insert(first, joined);
         self.selected_indices = vec![first];
         self.selected_anchor = Some(first);
+        self.selected_lead = Some(first);
         self.sort_direction = SortDirection::None;
         true
     }
@@ -576,6 +595,7 @@ impl WorkingSet {
         self.titles.splice(index..index, pieces);
         self.selected_indices = (index..index + count).collect();
         self.selected_anchor = Some(index);
+        self.selected_lead = Some(index + count - 1);
         true
     }
 
