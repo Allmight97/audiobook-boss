@@ -60,30 +60,22 @@ impl WorkspaceView {
     }
 
     pub fn remove_selected_titles(&mut self, cx: &mut Context<Self>) {
-        let titles = self.link.parts.titles.read(cx).value.clone();
+        let titles = &self.link.parts.titles.read(cx).value;
         if titles.order_locked {
             return;
         }
-        let mut indices = self
+        let title_ids = self
             .link
             .parts
             .selection
             .read(cx)
             .value
             .selected_indices
-            .clone();
-        indices.sort_unstable();
-        indices.dedup();
-        for index in indices.into_iter().rev() {
-            if let Some(title) = titles.titles.get(index) {
-                self.dispatch(
-                    SessionIntent::RemoveFile {
-                        input_id: title.anchor.input_id.clone(),
-                    },
-                    cx,
-                );
-            }
-        }
+            .iter()
+            .filter_map(|&i| titles.titles.get(i))
+            .map(|t| t.anchor.input_id.clone())
+            .collect();
+        self.dispatch(SessionIntent::RemoveTitles { title_ids }, cx);
     }
 
     pub fn clear_title_selection(&mut self, cx: &mut Context<Self>) {

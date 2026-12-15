@@ -167,3 +167,36 @@ fn drag_reorder_helpers_reorder_titles_and_grouped_sources(cx: &mut TestAppConte
     });
     assert_eq!(after, vec![before[1].clone(), before[0].clone()]);
 }
+
+#[gpui::test]
+fn removal_requires_one_confirmation_for_all_edited_titles(cx: &mut TestAppContext) {
+    use abb_engine::session::{MetadataField, SessionIntent};
+    let rig = rig(cx);
+    let (_, mut cx) = open_workspace(&rig, cx);
+    let reply = rig.import(&[rig.wav("alpha"), rig.wav("beta")]);
+    cx.update(|_, cx| rig.link.apply_reply(reply, cx));
+    click(&rig, &mut cx, "title-row-0");
+    cx.simulate_keystrokes("shift-down");
+    settle_view(&rig, &mut cx);
+    let reply = rig.reply(SessionIntent::SetField {
+        binding: rig.binding(),
+        field: MetadataField::Genre,
+        value: "Mystery".into(),
+    });
+    cx.update(|_, cx| rig.link.apply_reply(reply, cx));
+    cx.simulate_keystrokes("backspace");
+    settle_view(&rig, &mut cx);
+    assert_eq!(labels(&rig, &cx).len(), 2);
+    assert_eq!(
+        cx.pending_prompt().expect("confirm").0,
+        "Remove 2 titles with unsaved edits?"
+    );
+    cx.simulate_prompt_answer("Cancel");
+    settle_view(&rig, &mut cx);
+    assert_eq!(labels(&rig, &cx).len(), 2);
+    assert!(cx.read(|cx| rig.link.parts.metadata.read(cx).value.has_pending_edits));
+    click(&rig, &mut cx, "clear-all");
+    cx.simulate_prompt_answer("Remove");
+    settle_view(&rig, &mut cx);
+    assert!(labels(&rig, &cx).is_empty());
+}

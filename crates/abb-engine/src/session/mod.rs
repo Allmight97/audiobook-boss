@@ -44,7 +44,8 @@ pub use plans::{SizeEstimate, TitlePlan};
 pub use runtime::SessionRun;
 pub(crate) use runtime::{Session, SessionDeps};
 pub use state::{
-    CoverNotice, CoverSnapshot, MetadataSnapshot, MetadataStatus, SessionUpdate, TagPreview,
+    CoverNotice, CoverSnapshot, MetadataSnapshot, MetadataStatus, RemovalReview, SessionUpdate,
+    TagPreview,
 };
 pub use submission::{CollisionReview, SubmissionStatus, SubmitRefusal};
 pub use working_set::{

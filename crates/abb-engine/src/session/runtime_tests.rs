@@ -471,7 +471,11 @@ async fn clear_all_empties_the_session() {
     rig.select(&[0]).await;
     rig.type_into(MetadataField::Genre, "Mystery").await;
 
-    rig.send(SessionIntent::ClearAll).await;
+    let SessionOutcome::ReviewRemoval(review) = rig.send(SessionIntent::ClearAll).await else {
+        panic!("expected confirmation");
+    };
+    assert_eq!(review.count(), 1);
+    rig.send(SessionIntent::ConfirmRemoval(review)).await;
 
     let snapshot = rig.session.snapshot();
     assert!(snapshot.titles.expect("titles").titles.is_empty());
@@ -523,11 +527,11 @@ async fn repeated_removal_targets_one_title_and_preserves_its_neighbours_edits()
         value: "Mystery".into(),
     })
     .await;
-    let first = rig.session.begin(SessionIntent::RemoveFile {
-        input_id: "alpha".into(),
+    let first = rig.session.begin(SessionIntent::RemoveTitles {
+        title_ids: vec!["alpha".into()],
     });
-    let repeated = rig.session.begin(SessionIntent::RemoveFile {
-        input_id: "alpha".into(),
+    let repeated = rig.session.begin(SessionIntent::RemoveTitles {
+        title_ids: vec!["alpha".into()],
     });
     first.finish().await;
     repeated.finish().await;
@@ -734,3 +738,29 @@ mod preview_flow;
 mod save_flow;
 #[path = "runtime/submission_flow_tests.rs"]
 mod submission_flow;
+
+#[tokio::test]
+async fn consent_to_remove_cannot_discard_later_edits() {
+    let rig = rig();
+    rig.load(&["alpha", "beta"]);
+    rig.select(&[0]).await;
+    rig.type_into(MetadataField::Genre, "Mystery").await;
+    let SessionOutcome::ReviewRemoval(review) = rig
+        .send(SessionIntent::RemoveTitles {
+            title_ids: vec![rig.title_id(0)],
+        })
+        .await
+    else {
+        panic!("review")
+    };
+    rig.type_into(MetadataField::Genre, "Adventure").await;
+    assert!(matches!(
+        rig.send(SessionIntent::ConfirmRemoval(review)).await,
+        SessionOutcome::DraftRejected { .. }
+    ));
+    assert_eq!(
+        rig.pending("alpha").and_then(|patch| patch.genre),
+        Some(PatchOp::Set("Adventure".into()))
+    );
+    assert_eq!(rig.selected(), [0]);
+}

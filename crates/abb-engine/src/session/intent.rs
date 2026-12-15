@@ -30,9 +30,10 @@ pub enum SessionIntent {
     },
     SelectAll,
     ClearSelection,
-    RemoveFile {
-        input_id: String,
+    RemoveTitles {
+        title_ids: Vec<String>,
     },
+    ConfirmRemoval(super::RemovalReview),
     ClearAll,
     MoveFile {
         title_id: String,
@@ -150,6 +151,7 @@ pub enum SessionIntent {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SessionOutcome {
+    ReviewRemoval(super::RemovalReview),
     Applied,
     RemoteSaved,
     RemoteAuthStarted {

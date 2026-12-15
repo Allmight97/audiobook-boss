@@ -425,14 +425,11 @@ impl Session {
             } => self.begin_select_file(title_id, modifiers),
             I::SelectAll => self.change_selection(WorkingSet::select_all),
             I::ClearSelection => self.change_selection(WorkingSet::clear_selection),
-            I::RemoveFile { input_id } => self.change_selection(|set| {
-                if let Some(index) = set.index_of(&input_id) {
-                    set.remove_file(index);
-                }
-            }),
-            I::ClearAll => self.change_selection(|set| {
-                set.clear_all();
-            }),
+            I::RemoveTitles { title_ids } => {
+                self.begin_removal(super::state::Removal::Titles(title_ids), None)
+            }
+            I::ClearAll => self.begin_removal(super::state::Removal::All, None),
+            I::ConfirmRemoval(review) => self.begin_removal(review.request(), Some(&review)),
             I::GroupSelected => self.change_selection(|set| {
                 set.group_selected();
             }),
@@ -555,6 +552,18 @@ impl Session {
             Ok(Some(bound)) => Rest::Reads(bound),
             Err(block) => Rest::Done(draft_rejected(block)),
         }
+    }
+
+    fn begin_removal(
+        &self,
+        request: super::state::Removal,
+        consent: Option<&super::RemovalReview>,
+    ) -> Rest {
+        self.transition(|state| match state.remove_titles(request, consent) {
+            Ok(Some(review)) => Rest::Done(SessionOutcome::ReviewRemoval(review)),
+            Ok(None) => Rest::Reads(Bound::rebind(state)),
+            Err(block) => Rest::Done(draft_rejected(block)),
+        })
     }
 
     fn change_selection(&self, change: impl FnOnce(&mut WorkingSet)) -> Rest {

@@ -368,8 +368,11 @@ async fn a_save_on_a_replacement_exports_destination_never_restores_the_old_audi
     })
     .await;
     let export = desk.submitted_operation();
+    let SessionOutcome::ReviewRemoval(review) = desk.send(SessionIntent::ClearAll).await else {
+        panic!("pending source edits");
+    };
     assert_eq!(
-        desk.send(SessionIntent::ClearAll).await,
+        desk.send(SessionIntent::ConfirmRemoval(review)).await,
         SessionOutcome::Applied
     );
     desk.import(&existing).await;

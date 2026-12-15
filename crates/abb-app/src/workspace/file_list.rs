@@ -239,7 +239,12 @@ fn controls(facts: &RowFacts, theme: &Theme, cx: &Context<WorkspaceView>) -> Any
             !facts.locked,
             cx.listener(move |view, _, _, cx| {
                 let input_id = remove_id.clone();
-                view.dispatch(SessionIntent::RemoveFile { input_id }, cx);
+                view.dispatch(
+                    SessionIntent::RemoveTitles {
+                        title_ids: vec![input_id],
+                    },
+                    cx,
+                );
             }),
         ))
         .into_any_element()

@@ -28,6 +28,7 @@ pub fn refusal_notice(outcome: &SessionOutcome) -> Option<String> {
         }
         SessionOutcome::Rejected { error } => Some(error.message.clone()),
         SessionOutcome::Applied
+        | SessionOutcome::ReviewRemoval(_)
         | SessionOutcome::RemoteSaved
         | SessionOutcome::RemoteAuthStarted { .. }
         | SessionOutcome::CoverLoadFailed
@@ -96,6 +97,26 @@ impl SessionLink {
 
     pub fn apply_reply(&self, reply: SessionReply, cx: &mut App) -> SessionOutcome {
         self.parts.apply_session_update(reply.update, cx);
+        if let SessionOutcome::ReviewRemoval(review) = &reply.outcome {
+            let review = review.clone();
+            let link = self.clone();
+            cx.spawn(async move |cx| {
+                let count = review.count();
+                let noun = if count == 1 { "title" } else { "titles" };
+                let title = format!("Remove {count} {noun} with unsaved edits?");
+                let message =
+                    "Unsaved metadata changes will be discarded. Source files will stay on disk.";
+                let answer =
+                    cx.update(|cx| crate::shell::ask(&title, message, "Remove", "Cancel", cx));
+                if answer.await {
+                    cx.update(|cx| {
+                        link.dispatch_session(SessionIntent::ConfirmRemoval(review), cx)
+                            .detach()
+                    });
+                }
+            })
+            .detach();
+        }
         if let Some(notice) = refusal_notice(&reply.outcome) {
             self.refuse(notice, cx);
         }
