@@ -84,8 +84,10 @@ Windows has no native build. The plan is to run ABB under WSL, which
 
 ### Install a local build
 
-Build the current branch and replace `/Applications/AudioBook Boss.app` in
-place. macOS (Apple Silicon) only; the replace is silent and unprompted.
+On Apple Silicon Macs, the installer replaces an existing GPUI build at
+`/Applications/AudioBook Boss.app` without prompting. It refuses to replace
+the earlier Tauri app. To keep that build, rename it or move it aside before
+installing the new one.
 
 ```bash
 cargo xtask bundle --install               # release build, verify, install
