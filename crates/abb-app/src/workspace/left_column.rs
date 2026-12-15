@@ -15,7 +15,8 @@ use crate::theme::{color, Theme};
 use crate::ui::dropdown::Dropdown;
 use crate::ui::scroll;
 use crate::ui::{
-    action_button, bind_click, button, field_label, muted, styled_button, title_header, Tone,
+    action_button, bind_click, button, field_label, focus_ring, muted, styled_button, title_header,
+    Ring, Tone,
 };
 
 pub const CONCURRENCY_MENU: &str = "concurrency";
@@ -197,8 +198,7 @@ pub fn render(
                 .child(list_toolbar(scene, theme, cx))
                 .child(import::drop_zone(scene, theme, cx))
                 .child(
-                    div()
-                        .id("file-list")
+                    focus_ring(div().id("file-list"), Ring::Inside, theme)
                         .key_context(FILE_LIST_CONTEXT)
                         .track_focus(&view.list_focus)
                         .on_action(select_all_listener(cx))

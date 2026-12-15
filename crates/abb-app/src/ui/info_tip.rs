@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::{anchored, div, prelude::*, px, AnyElement, App, Edges, Window};
 
 use crate::theme::{color, Theme};
-use crate::ui::{overlay, Layer};
+use crate::ui::{focusable, overlay, Layer};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum InfoTip {
@@ -84,7 +84,7 @@ pub fn info_tip(
     div()
         .relative()
         .flex_none()
-        .child(
+        .child(focusable(
             div()
                 .id(slots.trigger)
                 .debug_selector(move || slots.trigger.into())
@@ -106,7 +106,8 @@ pub fn info_tip(
                 .on_hover(move |hovered, window, cx| hover(&TipEvent::Hover(*hovered), window, cx))
                 .on_click(move |_, window, cx| click(&TipEvent::Click { shown: state }, window, cx))
                 .child("i"),
-        )
+            theme,
+        ))
         .children(card)
         .into_any_element()
 }

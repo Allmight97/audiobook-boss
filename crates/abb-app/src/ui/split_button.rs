@@ -1,13 +1,17 @@
+use std::rc::Rc;
+
 use gpui::{
-    anchored, div, prelude::*, px, AnyElement, App, Background, ClickEvent, FontWeight,
-    IntoElement, Rgba, Window,
+    div, prelude::*, px, App, Background, ClickEvent, Div, FontWeight, Rgba, SharedString,
+    Stateful, Window,
 };
 
 use crate::theme::{alpha_color, color, Theme};
-use crate::ui::{overlay, primary_gradient, primary_hover_gradient, Layer, BODY_TEXT, BUTTON_TEXT};
+use crate::ui::dropdown::MenuToggle;
+use crate::ui::menu::{Menu, MenuAnchor, MenuItem};
+use crate::ui::{focusable, primary_gradient, primary_hover_gradient, BUTTON_TEXT};
 
 pub type ClickAction = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-pub type MenuToggle = Box<dyn Fn(bool, &mut Window, &mut App)>;
+pub type OptionPick = Box<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitTone {
@@ -18,9 +22,10 @@ pub enum SplitTone {
 pub struct SplitOption {
     pub label: &'static str,
     pub selector: &'static str,
-    pub on_click: ClickAction,
+    pub on_pick: OptionPick,
 }
 
+#[derive(IntoElement)]
 pub struct SplitButton {
     pub main_id: &'static str,
     pub caret_id: &'static str,
@@ -32,6 +37,7 @@ pub struct SplitButton {
     pub on_main: ClickAction,
     pub on_toggle: MenuToggle,
     pub options: Vec<SplitOption>,
+    pub theme: Theme,
 }
 
 struct SplitPalette {
@@ -81,54 +87,10 @@ fn split_palette(tone: SplitTone, enabled: bool, theme: &Theme) -> SplitPalette 
     }
 }
 
-fn split_menu(
-    dropdown_id: &'static str,
-    options: Vec<SplitOption>,
-    on_close: MenuToggle,
-    theme: &Theme,
-) -> AnyElement {
-    let hover = color(theme.bg_hover);
-    let rows = options.into_iter().map(|option| {
-        let selector = option.selector;
-        div()
-            .id(selector)
-            .debug_selector(move || selector.into())
-            .px(px(12.0))
-            .py(px(6.0))
-            .text_size(px(BODY_TEXT))
-            .whitespace_nowrap()
-            .cursor_pointer()
-            .hover(move |style| style.bg(hover))
-            .on_click(option.on_click)
-            .child(option.label)
-    });
-    overlay(
-        div()
-            .id(dropdown_id)
-            .debug_selector(move || dropdown_id.into())
-            .occlude()
-            .mt(px(4.0))
-            .min_w(px(136.0))
-            .py(px(4.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(color(theme.border_secondary))
-            .bg(color(theme.bg_panel))
-            .text_color(color(theme.text_primary))
-            .shadow_md()
-            .on_mouse_down_out(move |_, window, cx| on_close(false, window, cx))
-            .children(rows),
-        Layer::Popup(anchored()),
-        theme,
-    )
-    .into_any_element()
-}
-
-pub fn render(spec: SplitButton, theme: &Theme) -> AnyElement {
-    let palette = split_palette(spec.tone, spec.enabled, theme);
+fn halves(spec: &SplitButton, palette: &SplitPalette) -> (Stateful<Div>, Stateful<Div>) {
     let main_id = spec.main_id;
     let caret_id = spec.caret_id;
-    let mut main = div()
+    let main = div()
         .id(main_id)
         .debug_selector(move || main_id.into())
         .flex_none()
@@ -144,7 +106,7 @@ pub fn render(spec: SplitButton, theme: &Theme) -> AnyElement {
         .whitespace_nowrap()
         .text_color(palette.text)
         .child(spec.label);
-    let mut caret = div()
+    let caret = div()
         .id(caret_id)
         .debug_selector(move || caret_id.into())
         .flex_none()
@@ -158,53 +120,87 @@ pub fn render(spec: SplitButton, theme: &Theme) -> AnyElement {
         .text_size(px(11.0))
         .text_color(palette.text)
         .child("▾");
-    let on_toggle = std::rc::Rc::new(spec.on_toggle);
-    if spec.enabled {
-        let hover_bg = palette.hover_bg;
-        let hover_text = palette.hover_text;
-        let toggle_caret = std::rc::Rc::clone(&on_toggle);
-        let open = spec.open;
-        main = main
-            .cursor_pointer()
-            .hover(move |style| style.bg(hover_bg).text_color(hover_text))
-            .on_click(spec.on_main);
-        caret = caret
-            .cursor_pointer()
-            .hover(move |style| style.bg(hover_bg).text_color(hover_text))
-            .on_click(move |_, window, cx| toggle_caret(!open, window, cx));
+    let caret = if spec.enabled {
+        let (hover_bg, hover_text) = (palette.hover_bg, palette.hover_text);
+        caret.hover(move |style| style.bg(hover_bg).text_color(hover_text))
     } else {
-        main = main.cursor_default();
-        caret = caret.cursor_default();
+        caret.cursor_default()
+    };
+    (main, caret)
+}
+
+impl RenderOnce for SplitButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let spec = self;
+        let theme = &spec.theme;
+        let anchor = MenuAnchor::keyed(
+            SharedString::from(format!("{}-anchor", spec.dropdown_id)),
+            window,
+            cx,
+        );
+        let palette = split_palette(spec.tone, spec.enabled, theme);
+        let (main, caret) = halves(&spec, &palette);
+        let main = if spec.enabled {
+            let (hover_bg, hover_text) = (palette.hover_bg, palette.hover_text);
+            focusable(
+                main.cursor_pointer()
+                    .hover(move |style| style.bg(hover_bg).text_color(hover_text))
+                    .on_click(spec.on_main),
+                theme,
+            )
+        } else {
+            main.cursor_default().into_any_element()
+        };
+        let (items, picks): (Vec<MenuItem>, Vec<OptionPick>) = spec
+            .options
+            .into_iter()
+            .map(|option| {
+                (
+                    MenuItem {
+                        label: option.label.into(),
+                        selector: option.selector.into(),
+                        chosen: false,
+                    },
+                    option.on_pick,
+                )
+            })
+            .unzip();
+        let toggle = spec.on_toggle;
+        let caret_menu = Menu {
+            id: spec.dropdown_id.into(),
+            label: spec.label.into(),
+            value: None,
+            trigger: caret,
+            items,
+            open: spec.open,
+            disabled: !spec.enabled,
+            theme: *theme,
+            on_toggle: Rc::new(move |open, window, cx| toggle(open, window, cx)),
+            on_pick: Rc::new(move |index, window, cx| {
+                if let Some(pick) = picks.get(index) {
+                    pick(window, cx);
+                }
+            }),
+            anchor: Some(anchor.clone()),
+            style: Default::default(),
+        }
+        .h_full();
+        let pill = div()
+            .relative()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .h(px(28.0))
+            .rounded_full()
+            .border_1()
+            .border_color(palette.border)
+            .bg(palette.fill)
+            .when(palette.shadow, |pill| pill.shadow_sm())
+            .child(main)
+            .child(div().w(px(1.0)).h_full().bg(palette.divider))
+            .child(caret_menu)
+            .child(anchor.measure());
+        div().flex_none().child(pill)
     }
-    let mut pill = div()
-        .flex_none()
-        .flex()
-        .flex_row()
-        .items_center()
-        .h(px(28.0))
-        .rounded_full()
-        .border_1()
-        .border_color(palette.border)
-        .bg(palette.fill)
-        .child(main)
-        .child(div().w(px(1.0)).h_full().bg(palette.divider))
-        .child(caret);
-    if palette.shadow {
-        pill = pill.shadow_sm();
-    }
-    let dropdown = (spec.open && spec.enabled).then(|| {
-        let close = std::rc::Rc::clone(&on_toggle);
-        split_menu(
-            spec.dropdown_id,
-            spec.options,
-            Box::new(move |open, window, cx| close(open, window, cx)),
-            theme,
-        )
-    });
-    div()
-        .relative()
-        .flex_none()
-        .child(pill)
-        .children(dropdown)
-        .into_any_element()
 }

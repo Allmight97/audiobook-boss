@@ -37,6 +37,7 @@ use crate::store::NoticeStore;
 use crate::theme::{color, Theme};
 use crate::ui::base_text;
 use crate::ui::cover_cache::CoverCache;
+use crate::ui::dialog::ModalFocus;
 use crate::ui::dropdown::{menu_toggle, MenuToggle};
 use crate::ui::scroll::scroll_y;
 
@@ -99,8 +100,7 @@ pub struct WorkspaceView {
     list_focus: FocusHandle,
     file_list_state: ListState,
     dialog_focus: FocusHandle,
-    dialog_open: bool,
-    settings_open: bool,
+    dialog: ModalFocus,
     open_menu: Option<SharedString>,
     expanded: HashSet<String>,
     audio_panel: Option<String>,
@@ -171,12 +171,11 @@ impl WorkspaceView {
             cx.observe_in(&parts.output, window, |view, output, window, cx| {
                 let value = &output.read(cx).value;
                 let open = value.collision_review.is_some() || value.restart_prompt.is_some();
-                if open && !view.dialog_open {
-                    view.dialog_focus.focus(window, cx);
-                } else if !open && view.dialog_open {
-                    view.focus.focus(window, cx);
+                if open {
+                    view.dialog.open(&view.dialog_focus, window, cx);
+                } else {
+                    view.dialog.close(window, cx);
                 }
-                view.dialog_open = open;
                 view.open_menu = None;
                 cx.notify();
             }),
@@ -193,11 +192,10 @@ impl WorkspaceView {
             settings_modal,
             remote_modal,
             focus,
-            list_focus: cx.focus_handle(),
+            list_focus: cx.focus_handle().tab_stop(true),
             file_list_state: ListState::new(0, ListAlignment::Top, px(200.0)),
             dialog_focus: cx.focus_handle(),
-            dialog_open: false,
-            settings_open: false,
+            dialog: ModalFocus::Closed,
             open_menu: None,
             expanded: HashSet::new(),
             audio_panel: None,
@@ -220,17 +218,14 @@ impl WorkspaceView {
     }
 
     pub fn set_settings_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings_open = open;
         self.settings_modal
             .update(cx, |modal, cx| modal.set_open(open, window, cx));
-        if !open {
-            self.focus.focus(window, cx);
-        }
         cx.notify();
     }
 
     pub fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_settings_open(!self.settings_open, window, cx);
+        let open = self.settings_modal.read(cx).is_open();
+        self.set_settings_open(!open, window, cx);
     }
 
     pub fn open_remote_source(
@@ -409,7 +404,6 @@ impl Render for WorkspaceView {
             .child(self.lookup_modal.clone())
             .child(self.settings_modal.clone())
             .child(self.remote_modal.clone())
-            .child(gpui_base::TextSelectionLayer)
     }
 }
 

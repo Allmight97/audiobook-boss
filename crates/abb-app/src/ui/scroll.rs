@@ -1,10 +1,11 @@
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Div, ElementId, Hsla, ListState, Pixels, ScrollHandle,
-    StyleRefinement, UniformListScrollHandle, Window,
+    div, prelude::*, px, AnyElement, App, Display, Div, ElementId, FlexDirection, Hsla, ListState,
+    Pixels, ScrollHandle, StyleRefinement, UniformListScrollHandle, Window,
 };
-use gpui_base::{Scrollbar, ScrollbarHandle, ScrollbarMode};
+use gpui_base::{Scrollbar, ScrollbarAxis, ScrollbarHandle, ScrollbarMode};
 
 use crate::theme::{alpha_color, Theme};
 
@@ -37,14 +38,23 @@ impl RenderOnce for ScrollY {
             .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::new())
             .read(cx)
             .clone();
-        let area = with_gutter(self.area, cx);
+        let mut area = self.area;
+        let style = area.style();
+        if matches!(style.display, None | Some(Display::Block)) {
+            style.display = Some(Display::Flex);
+            style.flex_direction.get_or_insert(FlexDirection::Column);
+        }
+        let area = with_gutter(area, cx);
         #[expect(
             clippy::disallowed_methods,
             reason = "ui::scroll pairs every scroll region with its scrollbar"
         )]
         let area = area.id(self.id).overflow_y_scroll();
-        area.track_scroll(&handle)
-            .child(scrollbar(&handle, &self.theme, cx))
+        reveals_focus(area.track_scroll(&handle), &handle).child(scrollbar(
+            &handle,
+            &self.theme,
+            cx,
+        ))
     }
 }
 
@@ -59,7 +69,7 @@ pub fn list(
         reason = "ui::scroll pairs every scroll region with its scrollbar"
     )]
     let list = gpui::list(state.clone(), render_item);
-    div()
+    reveals_focus(div(), state)
         .relative()
         .child(with_gutter(list, cx).size_full())
         .child(scrollbar(state, theme, cx))
@@ -78,10 +88,17 @@ pub fn uniform_list<R: IntoElement>(
         reason = "ui::scroll pairs every scroll region with its scrollbar"
     )]
     let list = gpui::uniform_list(id, item_count, render_range).track_scroll(handle);
-    div()
+    reveals_focus(div(), handle)
         .relative()
         .child(with_gutter(list, cx).size_full())
         .child(scrollbar(handle, theme, cx))
+}
+
+fn reveals_focus<E: InteractiveElement, H: ScrollbarHandle + Clone + 'static>(
+    parent: E,
+    handle: &H,
+) -> E {
+    Scrollbar::bind_scroll_parent(parent, Rc::new(handle.clone()), ScrollbarAxis::Vertical)
 }
 
 fn always_shown(cx: &App) -> bool {

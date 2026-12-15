@@ -6,7 +6,7 @@ use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, Sha
 use super::format::{format_release_size_bytes, grab_button_label, release_protocol_label};
 use super::RemoteSourceModal;
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, chip, muted, Tone};
+use crate::ui::{action_button, button, chip, focusable, muted, Tone};
 
 pub struct ReleaseRowState<'a> {
     pub index: usize,
@@ -66,7 +66,7 @@ fn release_main(
         .iter()
         .map(|category| chip(category.name.clone(), theme).into_any_element())
         .collect();
-    div()
+    let select = div()
         .id(("remote-release-select", index))
         .flex_1()
         .min_w(px(0.0))
@@ -104,8 +104,8 @@ fn release_main(
                     row.child(chip(indexer_label.to_string(), theme))
                 })
                 .child(muted(facts, theme)),
-        )
-        .into_any_element()
+        );
+    focusable(select, theme)
 }
 
 fn release_actions(

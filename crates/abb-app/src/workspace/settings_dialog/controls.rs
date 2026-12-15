@@ -4,7 +4,7 @@ use gpui_base::{Checkbox, CheckboxState};
 
 use super::AppSettingsModal;
 use crate::theme::{color, Theme};
-use crate::ui::section_header;
+use crate::ui::{focus_ring, focusable, section_header, Ring};
 
 pub(super) fn rule(theme: &Theme) -> gpui::Div {
     div().w_full().h(px(1.0)).bg(color(theme.border_primary))
@@ -28,7 +28,7 @@ pub(super) fn checkbox_option(
 ) -> AnyElement {
     let selector = selector.into();
     let label = label.into();
-    Checkbox::new(id)
+    focus_ring(Checkbox::new(id), Ring::Inside, theme)
         .checked(checked)
         .accessibility_label(label.clone())
         .debug_selector(move || selector.to_string())
@@ -99,10 +99,12 @@ pub(super) fn radio_option(
     if disabled {
         row.opacity(0.5).cursor_default().into_any_element()
     } else {
-        row.cursor_pointer()
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.dispatch_settings(intent.clone(), cx);
-            }))
-            .into_any_element()
+        focusable(
+            row.cursor_pointer()
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.dispatch_settings(intent.clone(), cx);
+                })),
+            theme,
+        )
     }
 }

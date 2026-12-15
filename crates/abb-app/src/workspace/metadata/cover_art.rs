@@ -8,7 +8,11 @@ use gpui::{
 
 use crate::theme::{alpha_color, color, Theme};
 use crate::ui::cover_cache::CoverEntry;
-use crate::ui::{action_button, button, compact, field_label, muted, Tone, BODY_TEXT};
+use crate::ui::{
+    action_button, button, compact, field_label, focus_ring, focusable, muted, Ring, Tone,
+    BODY_TEXT, LINE_HEIGHT,
+};
+use gpui_base::Button;
 
 use super::MetadataPanel;
 
@@ -54,7 +58,7 @@ fn cover_box(
     let scrim = alpha_color(theme.scrim_surface);
     let scrim_hover = alpha_color(theme.scrim_hover);
     let clear = has_cover.then(|| {
-        div()
+        let clear = div()
             .id("cover-clear")
             .debug_selector(|| "cover-clear".into())
             .absolute()
@@ -74,10 +78,11 @@ fn cover_box(
                 cx.stop_propagation();
                 panel.dispatch(SessionIntent::ClearCover, cx);
             }))
-            .child("✕")
+            .child("✕");
+        focusable(clear, theme)
     });
-    let area = div()
-        .id("cover-art-area")
+    let area = focus_ring(Button::new("cover-art-area"), Ring::Inside, theme)
+        .line_height(gpui::relative(LINE_HEIGHT))
         .debug_selector(|| "cover-art-area".into())
         .relative()
         .size(px(COVER_SIZE))

@@ -12,7 +12,8 @@ If you received screenshots to review with no code edits, go straight to [VISUAL
 ## Controls and state
 
 - Extend `crates/abb-app/src/ui/mod.rs` before styling a control inline so every interaction state stays in one place.
-- Give each interactive control distinct rest, hover, focus, and disabled states in both `DARK` and `LIGHT`.
+- Give each interactive control distinct rest, hover, focus, and disabled states in both `DARK` and `LIGHT`. Build it from `ui::button`, `ui::focusable` or `ui::menu::Menu` so Tab reaches it and Space and Enter press it.
+- A GPUI box shadow fills the area under its element, so use `Ring::Outside` only on a control with an opaque fill and `Ring::Inside` elsewhere.
 - In GPUI, `overflow_hidden()` clips to a rectangular box rather than `rounded_*()`. Round inner fill or image corners explicitly inside rounded containers (for example, `rounded_l_full()` / `rounded_r_full()` on split-button halves inside a `rounded_full()` border).
 - Key repeated controls to domain identity rather than list index so retained state survives reorders. Give anything a test measures a `debug_selector`.
 - Escape closes the topmost overlay and returns focus to its trigger.
@@ -22,6 +23,7 @@ If you received screenshots to review with no code edits, go straight to [VISUAL
 
 - `Theme::with_override` applies only inside its closure; wrap every update, dispatch, and capture of a themed visual test in it.
 - Bounds come from `TestAppContext` while pixels come from `HeadlessAppContext`; keep window size, scale factor (`2.0`), and text system identical so hover coordinates match.
+- A keyboard click fires on key-up and `simulate_keystrokes` sends only key-down; press Space and Enter with `test_support::press`.
 - Register every visual scenario through `for_each_theme` in `crates/abb-app/src/workspace/visual_tests.rs` so both themes run automatically.
 
 ## Visual QA

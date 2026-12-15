@@ -15,7 +15,7 @@ use crate::link::SessionLink;
 use crate::theme::{color, Theme};
 use crate::ui::dropdown::{Dropdown, MenuToggle};
 use crate::ui::split_button::ClickAction;
-use crate::ui::{chip, muted, BODY_TEXT};
+use crate::ui::{chip, focusable, muted, BODY_TEXT};
 
 pub(super) enum AudioTarget {
     Defaults,
@@ -190,7 +190,7 @@ impl Editor<'_> {
                     .cursor_pointer()
                     .on_click(disclosure.on_toggle)
                     .child(title);
-                rows.push(trigger.into_any_element());
+                rows.push(focusable(trigger, self.theme));
                 if disclosure.open {
                     builder.conversion_rows(choice, facts, &mut rows);
                 }

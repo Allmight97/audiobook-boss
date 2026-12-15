@@ -1,16 +1,10 @@
 use std::rc::Rc;
 
-use gpui::{
-    anchored, div, prelude::*, px, App, Context, IntoElement, RenderOnce, SharedString, Window,
-};
-use gpui_base::Select;
+use gpui::{div, prelude::*, px, App, Context, IntoElement, RenderOnce, SharedString, Window};
 
 use crate::theme::{color, Theme};
-use crate::ui::scroll::scroll_y;
-use crate::ui::{overlay, Layer};
+use crate::ui::menu::{Menu, MenuItem, Pick, Toggle};
 
-type Toggle = Rc<dyn Fn(bool, &mut Window, &mut App)>;
-type Choose = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 pub type MenuToggle = Box<dyn Fn(bool, &mut Window, &mut App)>;
 
 pub fn menu_toggle<V: 'static>(
@@ -41,7 +35,7 @@ pub struct Dropdown {
     disabled: bool,
     theme: Theme,
     on_toggle: Toggle,
-    on_choose: Choose,
+    on_choose: Pick,
 }
 
 impl Dropdown {
@@ -88,16 +82,15 @@ impl Dropdown {
         self.on_choose = Rc::new(handler);
         self
     }
+}
 
-    fn current(&self) -> SharedString {
-        self.selected
+impl RenderOnce for Dropdown {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let current = self
+            .selected
             .and_then(|index| self.options.get(index).cloned())
-            .unwrap_or_else(|| self.label.clone())
-    }
-
-    fn trigger(&self) -> impl IntoElement {
+            .unwrap_or_else(|| self.label.clone());
         let theme = &self.theme;
-        let open = self.open;
         let id = self.id.clone();
         let trigger = div()
             .id(SharedString::from(format!("{}-trigger", self.id)))
@@ -115,85 +108,37 @@ impl Dropdown {
             .bg(color(theme.bg_input))
             .text_size(px(crate::ui::BODY_TEXT))
             .whitespace_nowrap()
-            .child(self.current())
+            .child(current.clone())
             .child(
                 div()
                     .text_xs()
                     .text_color(color(theme.text_muted))
                     .child("▾"),
             );
-        if self.disabled {
-            return trigger.opacity(0.5).cursor_default();
+        let items = self
+            .options
+            .into_iter()
+            .enumerate()
+            .map(|(index, label)| MenuItem {
+                label,
+                selector: SharedString::from(format!("dropdown-{}-option-{index}", self.id)),
+                chosen: Some(index) == self.selected,
+            })
+            .collect();
+        Menu {
+            id: SharedString::from(format!("{}-menu", self.id)),
+            label: self.label,
+            value: Some(current),
+            trigger,
+            items,
+            open: self.open,
+            disabled: self.disabled,
+            theme: self.theme,
+            on_toggle: self.on_toggle,
+            on_pick: self.on_choose,
+            anchor: None,
+            style: Default::default(),
         }
-        let toggle = Rc::clone(&self.on_toggle);
-        trigger
-            .cursor_pointer()
-            .on_click(move |_, window, cx| toggle(!open, window, cx))
-    }
-
-    fn menu(&self) -> impl IntoElement {
-        let theme = &self.theme;
-        let close = Rc::clone(&self.on_toggle);
-        let rows = self.options.iter().enumerate().map(|(index, option)| {
-            let choose = Rc::clone(&self.on_choose);
-            let close = Rc::clone(&self.on_toggle);
-            let id = self.id.clone();
-            let row = div()
-                .id(SharedString::from(format!("{}-option-{index}", self.id)))
-                .debug_selector(move || format!("dropdown-{id}-option-{index}"))
-                .px(px(12.0))
-                .py(px(5.0))
-                .text_size(px(crate::ui::BODY_TEXT))
-                .whitespace_nowrap()
-                .cursor_pointer()
-                .hover(|style| style.bg(color(theme.bg_hover)))
-                .on_click(move |_, window, cx| {
-                    close(false, window, cx);
-                    choose(index, window, cx);
-                })
-                .child(option.clone());
-            if Some(index) == self.selected {
-                row.font_weight(gpui::FontWeight::SEMIBOLD)
-            } else {
-                row
-            }
-        });
-        let menu_id = SharedString::from(format!("{}-menu", self.id));
-        let menu = div()
-            .occlude()
-            .mt(px(4.0))
-            .min_w(px(140.0))
-            .max_h(px(280.0))
-            .py(px(4.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(color(theme.border_secondary))
-            .bg(color(theme.bg_panel))
-            .text_color(color(theme.text_primary))
-            .shadow_md()
-            .on_mouse_down_out(move |_, window, cx| close(false, window, cx))
-            .children(rows);
-        overlay(
-            scroll_y(menu_id, menu, theme),
-            Layer::Popup(anchored()),
-            theme,
-        )
-    }
-}
-
-impl RenderOnce for Dropdown {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let toggle = Rc::clone(&self.on_toggle);
-        let menu = (self.open && !self.disabled).then(|| self.menu());
-        Select::new(SharedString::from(format!("{}-select", self.id)))
-            .open(self.open)
-            .disabled(self.disabled)
-            .accessibility_label(self.label.clone())
-            .accessibility_value(self.current())
-            .on_open_change(move |open, window, cx| toggle(open, window, cx))
-            .flex_none()
-            .child(self.trigger())
-            .children(menu)
     }
 }
 

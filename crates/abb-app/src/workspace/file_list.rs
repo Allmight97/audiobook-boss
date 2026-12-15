@@ -8,7 +8,7 @@ use super::text::{audio_properties, title_details};
 use super::{click_modifiers, title_extras, Scene, WorkspaceView};
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::cover_thumb;
-use crate::ui::{action_button, button, chip, muted, Tone};
+use crate::ui::{action_button, button, chip, focusable, muted, Tone};
 
 struct RowFacts {
     index: usize,
@@ -81,8 +81,8 @@ fn audio_inline(
     };
     let hover_bg = color(theme.bg_hover);
     let hover_fg = color(theme.text_primary);
-    let mut trigger = div()
-        .id(("audio-badge", facts.index))
+    let trigger = div()
+        .id("audio-badge")
         .debug_selector(|| "audio-badge".into())
         .flex_none()
         .size(px(20.0))
@@ -96,17 +96,20 @@ fn audio_inline(
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(color(fg))
         .child(copy.glyph);
-    if !facts.locked {
-        trigger = trigger
-            .cursor_pointer()
-            .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
-            .on_click(cx.listener(move |view, _, _, cx| {
-                cx.stop_propagation();
-                view.toggle_audio_panel(&id, cx);
-            }));
+    let trigger = if facts.locked {
+        trigger.opacity(0.4).into_any_element()
     } else {
-        trigger = trigger.opacity(0.4);
-    }
+        focusable(
+            trigger
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    cx.stop_propagation();
+                    view.toggle_audio_panel(&id, cx);
+                })),
+            theme,
+        )
+    };
     let popover = (view.audio_panel.as_deref() == Some(facts.id.as_str()))
         .then(|| title_panel(view, facts.index, &facts.id, audio, theme, cx));
     let badge = div()
@@ -200,7 +203,7 @@ fn controls(facts: &RowFacts, theme: &Theme, cx: &Context<WorkspaceView>) -> Any
         .flex_row()
         .gap(px(2.0))
         .child(action_button(
-            button(("move-up", index), "▲", Tone::Ghost, theme)
+            button("move-up", "▲", Tone::Ghost, theme)
                 .debug_selector(move || format!("move-up-{index}")),
             index > 0 && !facts.locked,
             cx.listener(move |view, _, _, cx| {
@@ -215,7 +218,7 @@ fn controls(facts: &RowFacts, theme: &Theme, cx: &Context<WorkspaceView>) -> Any
             }),
         ))
         .child(action_button(
-            button(("move-down", index), "▼", Tone::Ghost, theme)
+            button("move-down", "▼", Tone::Ghost, theme)
                 .debug_selector(move || format!("move-down-{index}")),
             !facts.last && !facts.locked,
             cx.listener(move |view, _, _, cx| {
@@ -231,7 +234,7 @@ fn controls(facts: &RowFacts, theme: &Theme, cx: &Context<WorkspaceView>) -> Any
             }),
         ))
         .child(action_button(
-            button(("remove", index), "×", Tone::Ghost, theme)
+            button("remove", "×", Tone::Ghost, theme)
                 .debug_selector(move || format!("remove-{index}")),
             !facts.locked,
             cx.listener(move |view, _, _, cx| {
@@ -257,7 +260,7 @@ fn row(
         .and_then(|probed| probed.cover.clone());
     let cover = cover_thumb(&view.covers, cover_address.as_deref(), 40.0, theme, cx);
     let select = div()
-        .id(("title-select", index))
+        .id("title-select")
         .debug_selector(move || format!("title-row-{index}"))
         .flex_1()
         .min_w(px(0.0))
@@ -289,7 +292,7 @@ fn row(
         label: title.anchor.label.clone(),
     };
     let mut card = div()
-        .id(("title-card", index))
+        .id(SharedString::from(facts.id.clone()))
         .debug_selector(|| "title-row".into())
         .flex_none()
         .flex()

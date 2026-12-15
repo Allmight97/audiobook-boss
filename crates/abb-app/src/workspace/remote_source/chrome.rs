@@ -28,7 +28,7 @@ pub fn render_modal(
         .id(("remote-source-modal", 0usize))
         .key_context(DIALOG_CONTEXT)
         .track_focus(&view.focus)
-        .on_action(cx.listener(|view, _: &DismissDialog, _, cx| view.close(cx)))
+        .on_action(cx.listener(|view, _: &DismissDialog, window, cx| view.close(window, cx)))
         .flex()
         .flex_col()
         .gap(px(12.0))
@@ -130,7 +130,7 @@ fn render_header(
                     button("remote-source-close", "Close", Tone::Secondary, theme)
                         .debug_selector(|| "remote-source-close".into()),
                     true,
-                    cx.listener(|view, _, _, cx| view.close(cx)),
+                    cx.listener(|view, _, window, cx| view.close(window, cx)),
                 )),
         )
         .into_any_element()

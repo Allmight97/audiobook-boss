@@ -2,16 +2,17 @@ pub mod cover_cache;
 pub mod dialog;
 pub mod dropdown;
 pub mod info_tip;
+pub mod menu;
 pub mod scroll;
 pub mod split_button;
 pub mod text_field;
 
 use gpui::{
-    deferred, div, linear_color_stop, linear_gradient, prelude::*, px, relative, Anchored, App,
-    Background, ClickEvent, Div, ElementId, FontWeight, IntoElement, SharedString, Stateful,
-    Window,
+    deferred, div, linear_color_stop, linear_gradient, point, prelude::*, px, relative, Anchored,
+    AnyElement, App, Background, BoxShadow, ClickEvent, Div, ElementId, FontWeight, IntoElement,
+    SharedString, Stateful, StyleRefinement, Window,
 };
-use gpui_base::{Checkbox, CheckboxState, Progress, SelectableText};
+use gpui_base::{A11yDisabledExt as _, Button, Checkbox, CheckboxState, Progress, SelectableText};
 
 use crate::theme::{color, Theme};
 
@@ -112,20 +113,10 @@ pub fn styled_button(
     tone: Tone,
     enabled: bool,
     theme: &Theme,
-) -> Stateful<Div> {
+) -> Button {
     if !enabled {
-        return div()
-            .id(id.into())
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .h(px(28.0))
-            .px(px(14.0))
-            .rounded_full()
-            .text_size(px(BUTTON_TEXT))
-            .font_weight(FontWeight::SEMIBOLD)
-            .whitespace_nowrap()
+        return shape(Button::new(id))
+            .disabled(true)
             .bg(color(theme.button_disabled_fill))
             .border_1()
             .border_color(color(theme.button_disabled_border))
@@ -137,10 +128,10 @@ pub fn styled_button(
 }
 
 pub fn bind_click(
-    button: Stateful<Div>,
+    button: Button,
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+) -> Button {
     if enabled {
         button.on_click(on_click)
     } else {
@@ -153,7 +144,7 @@ pub fn button(
     label: impl Into<SharedString>,
     tone: Tone,
     theme: &Theme,
-) -> Stateful<Div> {
+) -> Button {
     let colors = tone_colors(tone, theme);
     let hover = match tone {
         Tone::Primary => theme.accent,
@@ -164,18 +155,12 @@ pub fn button(
         Tone::Secondary => Some(theme.text_primary),
         Tone::Primary | Tone::Danger | Tone::Ghost => None,
     };
-    let base = div()
-        .id(id.into())
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(28.0))
-        .px(px(14.0))
-        .rounded_full()
-        .text_size(px(BUTTON_TEXT))
-        .font_weight(FontWeight::SEMIBOLD)
-        .whitespace_nowrap()
+    let side = if colors.fill.is_some() {
+        Ring::Outside
+    } else {
+        Ring::Inside
+    };
+    let base = focus_ring(shape(Button::new(id)), side, theme)
         .text_color(color(colors.text))
         .cursor_pointer()
         .child(label.into());
@@ -203,19 +188,61 @@ pub fn button(
     })
 }
 
-pub fn compact(button: Stateful<Div>) -> Stateful<Div> {
+fn shape(button: Button) -> Button {
+    button
+        .flex_none()
+        .h(px(28.0))
+        .px(px(14.0))
+        .rounded_full()
+        .text_size(px(BUTTON_TEXT))
+        .font_weight(FontWeight::SEMIBOLD)
+        .whitespace_nowrap()
+}
+
+#[derive(Clone, Copy)]
+pub enum Ring {
+    Outside,
+    Inside,
+}
+
+pub fn ring(theme: &Theme, side: Ring) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: color(theme.border_focus).into(),
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(2.0),
+        inset: matches!(side, Ring::Inside),
+    }]
+}
+
+pub fn focus_ring<E: InteractiveElement>(element: E, side: Ring, theme: &Theme) -> E {
+    let ring = ring(theme, side);
+    element.focus_visible(move |style: StyleRefinement| style.shadow(ring))
+}
+
+pub fn focusable(element: Stateful<Div>, theme: &Theme) -> AnyElement {
+    focus_ring(element.tab_index(0), Ring::Inside, theme)
+        .a11y_disabled(false)
+        .into_any_element()
+}
+
+pub fn compact(button: Button) -> Button {
     button.h(px(24.0)).px(px(10.0)).text_size(px(LABEL_TEXT))
 }
 
 pub fn action_button(
-    button: Stateful<Div>,
+    button: Button,
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+) -> Button {
     if enabled {
         button.on_click(on_click)
     } else {
-        button.opacity(0.4).cursor_default().shadow_none()
+        button
+            .disabled(true)
+            .opacity(0.4)
+            .cursor_default()
+            .shadow_none()
     }
 }
 
@@ -336,7 +363,7 @@ pub fn checkbox_row(
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let label = label.into();
-    Checkbox::new(id)
+    focus_ring(Checkbox::new(id), Ring::Inside, theme)
         .checked(checked)
         .accessibility_label(label.clone())
         .on_change(move |state, _, window, cx| {
@@ -371,3 +398,7 @@ pub fn check_box(checked: bool, theme: &Theme) -> Div {
         .text_color(color(theme.text_inverse))
         .child(if checked { "✓" } else { "" })
 }
+
+#[cfg(test)]
+#[path = "keyboard_tests.rs"]
+mod keyboard_tests;

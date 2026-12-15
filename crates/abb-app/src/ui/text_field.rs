@@ -8,6 +8,7 @@ use gpui_base::input::{
     Input, InputBaseState, InputEvent, InputMode, InputModeKind, InputState, Textarea,
     TextareaMode, TextareaState,
 };
+use gpui_base::A11yDisabledExt as _;
 
 use crate::theme::{color, Theme};
 
@@ -97,6 +98,7 @@ impl TextField {
     pub fn render(&self, theme: &Theme) -> AnyElement {
         frame(theme)
             .child(Input::new(&self.state))
+            .a11y_disabled(false)
             .into_any_element()
     }
 }
@@ -121,6 +123,7 @@ impl TextArea {
     pub fn render(&self, theme: &Theme) -> AnyElement {
         frame(theme)
             .child(Textarea::new(&self.state))
+            .a11y_disabled(false)
             .into_any_element()
     }
 }

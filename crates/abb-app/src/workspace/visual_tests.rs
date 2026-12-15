@@ -16,6 +16,7 @@ use image::{imageops, Rgba, RgbaImage};
 use crate::link::SessionLink;
 use crate::test_support::{bridge, click, settle_view, Rig};
 use crate::theme::{Theme, DARK, LIGHT};
+use crate::ui::Ring;
 use crate::workspace::WorkspaceView;
 
 pub(super) const WINDOW_W: f32 = 1280.0;
@@ -65,7 +66,8 @@ pub(super) fn measure_bounds_after(
         });
         let link = rig.link.clone();
         let window = cx.open_window(window_size(), |window, cx| {
-            WorkspaceView::new(link, window, cx)
+            let workspace = cx.new(|cx| WorkspaceView::new(link, window, cx));
+            gpui_base::Root::new(workspace, window, cx)
         });
         let mut cx = VisualTestContext::from_window(window.into(), &cx);
         settle_view(&rig, &mut cx);
@@ -136,7 +138,8 @@ impl VisualHarness {
         let link = rig.link.clone();
         let window = Theme::with_override(theme, || {
             cx.open_window(window_size(), |window, cx| {
-                cx.new(|cx| WorkspaceView::new(link, window, cx))
+                let workspace = cx.new(|cx| WorkspaceView::new(link, window, cx));
+                cx.new(|cx| gpui_base::Root::new(workspace, window, cx))
             })
             .expect("headless window")
         });
@@ -220,6 +223,48 @@ impl VisualHarness {
                 .expect("dispatch scroll");
             self.cx.run_until_parked();
         });
+    }
+
+    pub(super) fn press(&mut self, key: &'static str, theme: &'static Theme) {
+        let keystroke = gpui::Keystroke::parse(key).expect("a keystroke");
+        Theme::with_override(theme, || {
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_event(
+                        PlatformInput::KeyDown(gpui::KeyDownEvent {
+                            keystroke: keystroke.clone(),
+                            is_held: false,
+                            prefer_character_input: false,
+                        }),
+                        cx,
+                    );
+                    window.dispatch_event(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }), cx);
+                })
+                .expect("dispatch key");
+        });
+        self.settle(theme);
+    }
+
+    pub(super) fn tab_to(
+        &mut self,
+        target: Bounds<Pixels>,
+        side: Ring,
+        theme: &'static Theme,
+    ) -> Option<RgbaImage> {
+        let ring = rgb_hex(theme.border_focus);
+        let x = f32::from(target.center().x);
+        let y = match side {
+            Ring::Outside => f32::from(target.top()) - 1.0,
+            Ring::Inside => f32::from(target.top()) + 1.0,
+        };
+        for _ in 0..40 {
+            self.press("tab", theme);
+            let shot = self.capture(theme);
+            if max_channel_diff(pixel_at(&shot, x, y), ring) <= 24 {
+                return Some(shot);
+            }
+        }
+        None
     }
 
     pub(super) fn capture(&mut self, theme: &'static Theme) -> RgbaImage {
@@ -584,5 +629,47 @@ fn popups_opened_inside_a_dialog_paint_above_it() {
             "{theme_name} indexer help card {card:?} is hidden at its left border on {} rows",
             hidden.len()
         );
+    });
+}
+
+#[test]
+fn tab_paints_the_focus_ring_around_the_focused_button() {
+    for_each_theme(|theme_name, theme| {
+        let settings = measure_bounds(theme, &["open-settings"])[0];
+        let mut harness = VisualHarness::open(theme);
+        assert!(
+            harness.tab_to(settings, Ring::Outside, theme).is_some(),
+            "{theme_name}: Tab never painted a focus ring above the settings button {settings:?}"
+        );
+    });
+}
+
+#[test]
+fn a_focused_checkbox_wears_its_ring_inside_without_filling() {
+    for_each_theme(|theme_name, theme| {
+        let measured = measure_bounds_after(
+            theme,
+            |_| {},
+            |rig, cx| click(rig, cx, "open-settings"),
+            &["open-settings", "app-settings-keep-awake"],
+        );
+        let (open, keep_awake) = (measured[0], measured[1]);
+        let mut harness = VisualHarness::open(theme);
+        harness.click(open.center(), theme);
+        harness.settle(theme);
+        let shot = harness
+            .tab_to(keep_awake, Ring::Inside, theme)
+            .unwrap_or_else(|| panic!("{theme_name}: Tab never ringed {keep_awake:?}"));
+        let ring = rgb_hex(theme.border_focus);
+        let center = keep_awake.center();
+        for (x, y) in [
+            (f32::from(center.x), f32::from(center.y)),
+            (f32::from(keep_awake.right()) - 5.0, f32::from(center.y)),
+        ] {
+            assert!(
+                max_channel_diff(pixel_at(&shot, x, y), ring) > 24,
+                "{theme_name}: the focused checkbox {keep_awake:?} is filled with the ring at ({x}, {y})"
+            );
+        }
     });
 }

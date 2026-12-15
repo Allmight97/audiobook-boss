@@ -16,7 +16,7 @@ use gpui_base::input::InputEvent;
 use crate::link::SessionLink;
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::CoverCache;
-use crate::ui::dialog::{dialog, DialogSlots};
+use crate::ui::dialog::{dialog, DialogSlots, ModalFocus};
 use crate::ui::dropdown::{menu_toggle, MenuToggle};
 use crate::ui::text_field::TextField;
 use crate::ui::{action_button, button, muted, Tone, LABEL_TEXT};
@@ -33,7 +33,7 @@ pub struct MetadataLookupModal {
     author_query: TextField,
     syncing: Rc<Cell<bool>>,
     open_menu: Option<SharedString>,
-    was_open: bool,
+    modal: ModalFocus,
     last_path: Option<PathBuf>,
     _subscriptions: Vec<Subscription>,
 }
@@ -83,7 +83,7 @@ impl MetadataLookupModal {
             author_query,
             syncing,
             open_menu: None,
-            was_open: false,
+            modal: ModalFocus::Closed,
             last_path: None,
             _subscriptions: vec![
                 lookup_subscription,
@@ -118,15 +118,12 @@ impl MetadataLookupModal {
             .queue_position
             .as_ref()
             .map(|position| position.path.clone());
-        let opened = snapshot.open && !self.was_open;
         let path_changed = current_path != self.last_path;
-        if opened {
-            self.focus.focus(window, cx);
-        }
-        if snapshot.open != self.was_open {
+        let opened = snapshot.open && self.modal.open(&self.focus, window, cx);
+        let closed = !snapshot.open && self.modal.close(window, cx);
+        if opened || closed {
             self.open_menu = None;
         }
-        self.was_open = snapshot.open;
         self.last_path = current_path;
         self.sync_queries(snapshot, opened || path_changed, window, cx);
     }

@@ -97,7 +97,7 @@ impl RemoteSourceModal {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close(cx);
+        self.close(window, cx);
         (self.on_open_settings)(window, cx);
     }
 

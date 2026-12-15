@@ -11,8 +11,9 @@ use gpui::{
 use super::text::notice_text;
 use super::{Scene, WorkspaceView};
 use crate::theme::{color, Theme};
-use crate::ui::split_button::{self, SplitButton, SplitOption, SplitTone};
-use crate::ui::{action_button, button, Tone, BODY_TEXT};
+use crate::ui::split_button::{SplitButton, SplitOption, SplitTone};
+use crate::ui::{action_button, button, focus_ring, Ring, Tone, BODY_TEXT, LINE_HEIGHT};
+use gpui_base::Button;
 
 const ADD_MENU: &str = "add-local";
 const IMPORT_MENU: &str = "import-lanes";
@@ -93,31 +94,33 @@ fn add_local_split(
         .map(|(kind, label, selector)| SplitOption {
             label,
             selector,
-            on_click: Box::new(cx.listener(move |view, _, _, cx| {
-                view.close_menus(cx);
-                view.pick_imports(kind, cx);
-            })),
+            on_pick: {
+                let pick = cx.listener(move |view, _: &(), _, cx| {
+                    view.close_menus(cx);
+                    view.pick_imports(kind, cx);
+                });
+                Box::new(move |window, cx| pick(&(), window, cx))
+            },
         })
         .collect();
     let toggle = view.menu_toggle(ADD_MENU, cx);
-    split_button::render(
-        SplitButton {
-            main_id: "add-local",
-            caret_id: "add-split-caret",
-            dropdown_id: "add-split-dropdown",
-            label: "Add",
-            tone: SplitTone::Secondary,
-            enabled: unlocked,
-            open: view.is_menu_open(ADD_MENU),
-            on_main: Box::new(cx.listener(|view, _, _, cx| {
-                view.close_menus(cx);
-                view.pick_imports(PickKind::Folder, cx);
-            })),
-            on_toggle: Box::new(move |open, window, cx| toggle(open, window, cx)),
-            options,
-        },
-        theme,
-    )
+    SplitButton {
+        main_id: "add-local",
+        caret_id: "add-split-caret",
+        dropdown_id: "add-split-dropdown",
+        label: "Add",
+        tone: SplitTone::Secondary,
+        enabled: unlocked,
+        open: view.is_menu_open(ADD_MENU),
+        on_main: Box::new(cx.listener(|view, _, _, cx| {
+            view.close_menus(cx);
+            view.pick_imports(PickKind::Folder, cx);
+        })),
+        on_toggle: Box::new(move |open, window, cx| toggle(open, window, cx)),
+        options,
+        theme: *theme,
+    }
+    .into_any_element()
 }
 
 pub fn remote_source_acquire(
@@ -132,31 +135,33 @@ pub fn remote_source_acquire(
         .map(|(lane, label, selector)| SplitOption {
             label,
             selector,
-            on_click: Box::new(cx.listener(move |view, _, window, cx| {
-                view.close_menus(cx);
-                view.open_remote_source(Some(lane), window, cx);
-            })),
+            on_pick: {
+                let pick = cx.listener(move |view, _: &(), window, cx| {
+                    view.close_menus(cx);
+                    view.open_remote_source(Some(lane), window, cx);
+                });
+                Box::new(move |window, cx| pick(&(), window, cx))
+            },
         })
         .collect();
     let toggle = view.menu_toggle(IMPORT_MENU, cx);
-    split_button::render(
-        SplitButton {
-            main_id: "open-remote-source",
-            caret_id: "import-split-caret",
-            dropdown_id: "import-split-dropdown",
-            label: "Import",
-            tone: SplitTone::Primary,
-            enabled: unlocked,
-            open: view.is_menu_open(IMPORT_MENU),
-            on_main: Box::new(cx.listener(|view, _, window, cx| {
-                view.close_menus(cx);
-                view.open_remote_source(None, window, cx);
-            })),
-            on_toggle: Box::new(move |open, window, cx| toggle(open, window, cx)),
-            options,
-        },
-        theme,
-    )
+    SplitButton {
+        main_id: "open-remote-source",
+        caret_id: "import-split-caret",
+        dropdown_id: "import-split-dropdown",
+        label: "Import",
+        tone: SplitTone::Primary,
+        enabled: unlocked,
+        open: view.is_menu_open(IMPORT_MENU),
+        on_main: Box::new(cx.listener(|view, _, window, cx| {
+            view.close_menus(cx);
+            view.open_remote_source(None, window, cx);
+        })),
+        on_toggle: Box::new(move |open, window, cx| toggle(open, window, cx)),
+        options,
+        theme: *theme,
+    }
+    .into_any_element()
 }
 
 pub fn actions(
@@ -216,8 +221,8 @@ pub fn drop_zone(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> i
     let empty = scene.titles.titles.is_empty();
     let accent = color(theme.accent);
     let hover_bg = color(theme.bg_hover);
-    let zone = div()
-        .id("drop-zone")
+    let zone = focus_ring(Button::new("drop-zone"), Ring::Inside, theme)
+        .line_height(gpui::relative(LINE_HEIGHT))
         .debug_selector(move || {
             if empty {
                 "empty-list".into()

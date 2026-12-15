@@ -8,7 +8,9 @@ use super::default_audio::{AudioTarget, Disclosure, Editor};
 use super::text::{channel_label, format_file_size};
 use super::WorkspaceView;
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, compact, muted, overlay, panel, Layer, Tone, LABEL_TEXT};
+use crate::ui::{
+    action_button, button, compact, focusable, muted, overlay, panel, Layer, Tone, LABEL_TEXT,
+};
 
 const BITRATES: [u16; 10] = [32, 48, 64, 80, 96, 128, 160, 192, 256, 320];
 
@@ -243,7 +245,7 @@ fn opus_compatibility(
             .flex_col()
             .gap(px(4.0))
             .child(muted(note, theme))
-            .child(
+            .child(focusable(
                 div()
                     .id("audio-compat-link")
                     .text_size(px(LABEL_TEXT))
@@ -257,7 +259,8 @@ fn opus_compatibility(
                         }
                     }))
                     .child("Player compatibility"),
-            )
+                theme,
+            ))
             .into_any_element(),
     )
 }
@@ -269,7 +272,7 @@ pub fn apply_defaults_link(
     theme: &Theme,
     cx: &Context<WorkspaceView>,
 ) -> AnyElement {
-    div()
+    let link = div()
         .id(id)
         .debug_selector(move || selector.into())
         .self_start()
@@ -285,8 +288,8 @@ pub fn apply_defaults_link(
                 cx,
             );
         }))
-        .child("Apply App Settings")
-        .into_any_element()
+        .child("Apply App Settings");
+    focusable(link, theme)
 }
 
 pub fn title_panel(

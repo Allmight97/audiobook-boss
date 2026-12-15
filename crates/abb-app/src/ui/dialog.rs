@@ -20,6 +20,44 @@ pub fn bind_keys(cx: &mut App) {
     )]);
 }
 
+#[derive(Default)]
+pub enum ModalFocus {
+    #[default]
+    Closed,
+    Open {
+        opener: Option<FocusHandle>,
+    },
+}
+
+impl ModalFocus {
+    pub fn is_open(&self) -> bool {
+        matches!(self, Self::Open { .. })
+    }
+
+    pub fn open(&mut self, modal: &FocusHandle, window: &mut Window, cx: &mut App) -> bool {
+        if self.is_open() {
+            return false;
+        }
+        *self = Self::Open {
+            opener: window.focused(cx),
+        };
+        modal.focus(window, cx);
+        true
+    }
+
+    pub fn close(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        match std::mem::take(self) {
+            Self::Closed => false,
+            Self::Open { opener } => {
+                if let Some(opener) = opener {
+                    opener.focus(window, cx);
+                }
+                true
+            }
+        }
+    }
+}
+
 pub struct DialogSlots {
     pub title: SharedString,
     pub header_action: Option<AnyElement>,

@@ -13,6 +13,7 @@ use super::{
 use crate::store::offer;
 use crate::test_support::{click, settle_view};
 use crate::theme::Theme;
+use crate::ui::Ring;
 
 fn dump_empty_and_toolbar(dir: &Path, theme_name: &str, theme: &'static Theme) {
     let measured = measure_bounds(
@@ -177,9 +178,14 @@ fn dump_audio_popovers(
             loaded
                 .window
                 .update(cx, |root, _, cx| {
-                    if let Ok(view) = root.downcast::<crate::workspace::WorkspaceView>() {
-                        view.update(cx, |view, cx| view.toggle_audio_advanced(cx));
-                    }
+                    let root = root.downcast::<gpui_base::Root>().expect("the window root");
+                    let view: gpui::Entity<crate::workspace::WorkspaceView> = root
+                        .read(cx)
+                        .view()
+                        .clone()
+                        .downcast()
+                        .expect("the workspace");
+                    view.update(cx, |view, cx| view.toggle_audio_advanced(cx));
                 })
                 .expect("toggle audio advanced");
         });
@@ -195,9 +201,14 @@ fn dump_audio_popovers(
             loaded
                 .window
                 .update(cx, |root, _, cx| {
-                    if let Ok(view) = root.downcast::<crate::workspace::WorkspaceView>() {
-                        view.update(cx, |view, cx| view.close_audio_panel(cx));
-                    }
+                    let root = root.downcast::<gpui_base::Root>().expect("the window root");
+                    let view: gpui::Entity<crate::workspace::WorkspaceView> = root
+                        .read(cx)
+                        .view()
+                        .clone()
+                        .downcast()
+                        .expect("the workspace");
+                    view.update(cx, |view, cx| view.close_audio_panel(cx));
                 })
                 .expect("close audio panel");
         });
@@ -346,6 +357,82 @@ fn populate_lookup_results(loaded: &mut VisualHarness, theme: &'static Theme) {
     loaded.settle(theme);
 }
 
+fn dump_keyboard_focus(dir: &Path, theme_name: &str, theme: &'static Theme) {
+    let measured = measure_bounds(theme, &["open-settings", "dropdown-concurrency"]);
+    let (settings, jobs) = (measured[0], measured[1]);
+    let mut harness = VisualHarness::open(theme);
+    let ringed = harness
+        .tab_to(settings, Ring::Outside, theme)
+        .expect("Tab reaches the settings button");
+    save_crop(
+        dir,
+        &format!("{theme_name}_focus_button"),
+        &ringed,
+        settings,
+        16.0,
+        2,
+    );
+    let ringed = harness
+        .tab_to(jobs, Ring::Inside, theme)
+        .expect("Tab reaches the jobs dropdown");
+    save_crop(
+        dir,
+        &format!("{theme_name}_focus_dropdown"),
+        &ringed,
+        jobs,
+        16.0,
+        2,
+    );
+    harness.press("down", theme);
+    harness.press("down", theme);
+    harness
+        .capture(theme)
+        .save(dir.join(format!("{theme_name}_focus_dropdown_open.png")))
+        .expect("save open dropdown");
+    harness.press("escape", theme);
+
+    let measured = measure_bounds(theme, &["open-remote-source", "import-split-caret"]);
+    let (import, caret) = (measured[0], measured[1]);
+    let mut split = VisualHarness::open(theme);
+    let ringed = split
+        .tab_to(caret, Ring::Inside, theme)
+        .expect("Tab reaches the import caret");
+    let pill = import.union(&caret);
+    save_crop(
+        dir,
+        &format!("{theme_name}_focus_split_caret"),
+        &ringed,
+        pill,
+        16.0,
+        2,
+    );
+    split.press("down", theme);
+    split.press("down", theme);
+    let open = split.capture(theme);
+    let menu_area = Bounds::new(pill.origin, size(pill.size.width + px(80.0), px(120.0)));
+    save_crop(
+        dir,
+        &format!("{theme_name}_focus_split_menu"),
+        &open,
+        menu_area,
+        16.0,
+        2,
+    );
+
+    let mut modal = VisualHarness::open(theme);
+    modal
+        .tab_to(settings, Ring::Outside, theme)
+        .expect("Tab reaches settings");
+    modal.press("space", theme);
+    for step in 1..=3 {
+        modal.press("tab", theme);
+        modal
+            .capture(theme)
+            .save(dir.join(format!("{theme_name}_focus_settings_tab{step}.png")))
+            .expect("save settings focus");
+    }
+}
+
 #[test]
 fn capture_all_scenes() {
     let Some(dir) = dump_dir() else {
@@ -356,5 +443,6 @@ fn capture_all_scenes() {
         dump_empty_and_toolbar(&dir, theme_name, theme);
         dump_indexer_help(&dir, theme_name, theme);
         dump_loaded_and_modals(&dir, theme_name, theme);
+        dump_keyboard_focus(&dir, theme_name, theme);
     });
 }

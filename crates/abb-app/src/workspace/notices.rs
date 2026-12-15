@@ -27,7 +27,7 @@ pub fn settings_notice(
     theme: &Theme,
     cx: &Context<WorkspaceView>,
 ) -> Option<AnyElement> {
-    if view.settings_open {
+    if view.settings_modal.read(cx).is_open() {
         return None;
     }
     let settings = &scene.settings;

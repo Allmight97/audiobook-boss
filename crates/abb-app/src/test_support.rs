@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use abb_engine::session::{SessionIntent, SessionReply};
 use abb_engine::EngineEvent;
-use gpui::{Entity, TestAppContext};
+use gpui::{AppContext as _, Entity, TestAppContext};
 
 use crate::bridge::{BridgeConfig, EngineBridge};
 use crate::link::SessionLink;
@@ -117,8 +117,14 @@ pub fn open_workspace(
         crate::shell::bind_keys(cx);
     });
     let link = rig.link.clone();
-    let window = cx.add_window(|window, cx| crate::workspace::WorkspaceView::new(link, window, cx));
-    let view = window.root(cx).expect("the workspace view");
+    let window = cx.add_window(|window, cx| {
+        let workspace = cx.new(|cx| crate::workspace::WorkspaceView::new(link, window, cx));
+        gpui_base::Root::new(workspace, window, cx)
+    });
+    let view = window
+        .read_with(cx, |root, _| root.view().clone().downcast())
+        .expect("the window")
+        .expect("the workspace view");
     let cx = gpui::VisualTestContext::from_window(window.into(), cx);
     cx.run_until_parked();
     (view, cx)
@@ -163,4 +169,15 @@ pub fn primary(key: &str) -> String {
     } else {
         format!("ctrl-{key}")
     }
+}
+
+pub fn press(cx: &mut gpui::VisualTestContext, key: &'static str) {
+    let keystroke = gpui::Keystroke::parse(key).expect("a keystroke");
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    cx.run_until_parked();
 }

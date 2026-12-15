@@ -7,7 +7,7 @@ use abb_engine::{AppError, AppErrorEnvelope};
 use gpui::TestAppContext;
 
 use crate::store::offer;
-use crate::test_support::{click, open_workspace, primary, rig, settle_view, shows};
+use crate::test_support::{click, open_workspace, press, primary, rig, settle_view, shows};
 
 fn operation(id: &str, percentage: f32) -> OperationSnapshot {
     OperationSnapshot {
@@ -124,7 +124,7 @@ fn a_failed_settings_save_offers_retry_until_settings_open(cx: &mut TestAppConte
     assert!(shows(&mut cx, "retry-settings-save"));
 
     cx.simulate_keystrokes(&primary(","));
-    assert!(cx.read(|cx| view.read(cx).settings_open));
+    assert!(cx.read(|cx| view.read(cx).settings_modal.read(cx).is_open()));
     assert!(!shows(&mut cx, "settings-notice"));
     cx.simulate_keystrokes(&primary(","));
     assert!(shows(&mut cx, "settings-notice"));
@@ -205,7 +205,7 @@ async fn an_existing_output_opens_the_collision_dialog_and_escape_cancels_it(
     });
     assert_eq!(review, None);
     cx.simulate_keystrokes(&primary(","));
-    assert!(cx.read(|cx| view.read(cx).settings_open));
+    assert!(cx.read(|cx| view.read(cx).settings_modal.read(cx).is_open()));
 }
 
 #[gpui::test]
@@ -271,4 +271,120 @@ fn restart_prompt_opens_modal_with_restart_and_keep_actions(cx: &mut TestAppCont
     cx.update(|_, cx| offer(&rig.link.parts.output, output, cx));
     assert!(shows(&mut cx, "restart-dialog-accept"));
     assert!(shows(&mut cx, "restart-dialog-keep"));
+}
+
+#[gpui::test]
+fn the_import_menu_opens_and_picks_a_lane_by_keyboard(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (_view, mut cx) = open_workspace(&rig, cx);
+    let mut opened = false;
+    for _ in 0..60 {
+        press(&mut cx, "tab");
+        press(&mut cx, "down");
+        settle_view(&rig, &mut cx);
+        if shows(&mut cx, "import-split-dropdown") {
+            opened = true;
+            break;
+        }
+        press(&mut cx, "escape");
+        settle_view(&rig, &mut cx);
+    }
+    assert!(opened, "the keyboard never opened the import menu");
+    press(&mut cx, "down");
+    press(&mut cx, "enter");
+    settle_view(&rig, &mut cx);
+    assert!(!shows(&mut cx, "import-split-dropdown"));
+    assert!(shows(&mut cx, "remote-source-modal"));
+    assert_eq!(
+        cx.read(|cx| rig.link.parts.remote.read(cx).value.lane),
+        abb_engine::remote_source::ProviderId::Indexer
+    );
+}
+
+#[gpui::test]
+fn escape_closes_each_modal(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let book = rig.wav("book");
+    let (_view, mut cx) = open_workspace(&rig, cx);
+    let imported = rig.import(&[book]);
+    cx.update(|_, cx| rig.link.apply_reply(imported, cx));
+    click(&rig, &mut cx, "title-row-0");
+
+    for (opener, modal) in [
+        ("open-settings", "app-settings-modal"),
+        ("open-remote-source", "remote-source-modal"),
+        ("metadata-lookup", "metadata-lookup-modal"),
+    ] {
+        click(&rig, &mut cx, opener);
+        assert!(shows(&mut cx, modal), "{opener} opens {modal}");
+        press(&mut cx, "escape");
+        settle_view(&rig, &mut cx);
+        assert!(!shows(&mut cx, modal), "Escape closes {modal}");
+    }
+}
+
+#[gpui::test]
+fn closing_a_modal_returns_focus_to_the_control_that_opened_it(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (_view, mut cx) = open_workspace(&rig, cx);
+    let mut opened = false;
+    for _ in 0..60 {
+        press(&mut cx, "tab");
+        press(&mut cx, "space");
+        settle_view(&rig, &mut cx);
+        if shows(&mut cx, "app-settings-modal") {
+            opened = true;
+            break;
+        }
+        press(&mut cx, "escape");
+        settle_view(&rig, &mut cx);
+    }
+    assert!(opened, "the keyboard never opened settings");
+    press(&mut cx, "escape");
+    settle_view(&rig, &mut cx);
+    assert!(!shows(&mut cx, "app-settings-modal"));
+    press(&mut cx, "space");
+    settle_view(&rig, &mut cx);
+    assert!(
+        shows(&mut cx, "app-settings-modal"),
+        "Space on the returned focus reopens settings"
+    );
+}
+
+#[gpui::test]
+fn split_menus_hang_from_the_whole_button(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (_view, mut cx) = open_workspace(&rig, cx);
+    click(&rig, &mut cx, "add-split-caret");
+    let main = cx.debug_bounds("add-local").expect("add button");
+    let caret = cx.debug_bounds("add-split-caret").expect("add caret");
+    let menu = cx.debug_bounds("add-split-dropdown").expect("add menu");
+    assert_eq!(
+        caret.size.height, main.size.height,
+        "the caret fills the pill"
+    );
+    assert!(
+        (menu.left() - main.left()).abs() <= gpui::px(1.0),
+        "menu {menu:?} starts at the button's left edge {main:?}"
+    );
+    assert!(
+        menu.top() >= main.bottom(),
+        "menu {menu:?} opens below {main:?}"
+    );
+    let last = cx.debug_bounds("add-files").expect("last option");
+    assert!(
+        last.bottom() < menu.bottom(),
+        "two options fit without scrolling: last {last:?} in menu {menu:?}"
+    );
+    cx.simulate_event(gpui::ScrollEvent {
+        position: menu.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-200.0))),
+        ..Default::default()
+    });
+    settle_view(&rig, &mut cx);
+    assert_eq!(
+        cx.debug_bounds("add-files"),
+        Some(last),
+        "a menu whose options fit does not scroll"
+    );
 }

@@ -22,6 +22,7 @@ use gpui_base::input::InputEvent;
 use crate::link::SessionLink;
 use crate::theme::Theme;
 use crate::ui::cover_cache::CoverCache;
+use crate::ui::dialog::ModalFocus;
 use crate::ui::dropdown::{menu_toggle, MenuToggle};
 use crate::ui::text_field::TextField;
 
@@ -35,7 +36,7 @@ pub struct RemoteSourceModal {
     pub(super) covers: Entity<CoverCache>,
     pub(super) on_open_settings: OpenSettingsHandler,
     pub(super) focus: FocusHandle,
-    open: bool,
+    modal: ModalFocus,
     pub(super) open_menu: Option<SharedString>,
     pub(super) handoff_field: TextField,
     pub(super) title_filter_field: TextField,
@@ -104,7 +105,7 @@ impl RemoteSourceModal {
             covers,
             on_open_settings: Rc::new(on_open_settings),
             focus: cx.focus_handle(),
-            open: false,
+            modal: ModalFocus::Closed,
             open_menu: None,
             handoff_field,
             title_filter_field,
@@ -136,25 +137,23 @@ impl RemoteSourceModal {
                 .settings
                 .default_acquisition_lane
         });
-        self.open = true;
+        self.modal.open(&self.focus, window, cx);
         self.open_menu = None;
-        self.focus.focus(window, cx);
         self.select_lane(model::provider_from_lane(lane), cx);
         cx.notify();
     }
 
-    pub fn close(&mut self, cx: &mut Context<Self>) {
-        if !self.open {
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.modal.close(window, cx) {
             return;
         }
-        self.open = false;
         self.open_menu = None;
         cx.notify();
     }
 
     #[cfg(test)]
     pub fn is_open(&self) -> bool {
-        self.open
+        self.modal.is_open()
     }
 
     pub(super) fn is_menu_open(&self, id: &str) -> bool {
@@ -168,7 +167,7 @@ impl RemoteSourceModal {
 
 impl Render for RemoteSourceModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.open {
+        if !self.modal.is_open() {
             return div().into_any_element();
         }
         let theme = Theme::for_appearance(window.appearance());

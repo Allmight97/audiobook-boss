@@ -2,7 +2,9 @@ use abb_engine::audio::AudioIntent;
 use abb_engine::session::SortDirection;
 use gpui::{px, Modifiers, TestAppContext, VisualTestContext};
 
-use crate::test_support::{click, click_with, open_workspace, primary, rig, shows, Rig};
+use crate::test_support::{
+    click, click_with, open_workspace, press, primary, rig, settle_view, shows, Rig,
+};
 use crate::workspace::inspector::{inspector_view, InspectorContext};
 
 fn labels(rig: &Rig, cx: &VisualTestContext) -> Vec<String> {
@@ -276,4 +278,64 @@ fn title_rows_keep_one_line_text_at_the_app_line_height(cx: &mut TestAppContext)
         "the 12px details line should be one line at 1.25 line height, got {:?}",
         details.size.height
     );
+}
+
+fn tab_to_the_list(rig: &Rig, cx: &mut VisualTestContext) {
+    let view = cx.update(|window, _| {
+        window
+            .root::<gpui_base::Root>()
+            .flatten()
+            .expect("the root")
+    });
+    let view: gpui::Entity<crate::workspace::WorkspaceView> = cx
+        .read(|cx| view.read(cx).view().clone().downcast())
+        .expect("the workspace");
+    for _ in 0..60 {
+        press(cx, "tab");
+        settle_view(rig, cx);
+        if cx.update(|window, cx| view.read(cx).list_focus.is_focused(window)) {
+            return;
+        }
+    }
+    panic!("Tab never reached the file list");
+}
+
+#[gpui::test]
+fn tab_reaches_the_list_and_arrows_then_select_titles(cx: &mut TestAppContext) {
+    let (rig, mut cx) = imported(&["alpha", "beta", "gamma"], cx);
+    tab_to_the_list(&rig, &mut cx);
+    press(&mut cx, "down");
+    settle_view(&rig, &mut cx);
+    assert_eq!(selected(&rig, &cx), vec![0]);
+    press(&mut cx, "down");
+    settle_view(&rig, &mut cx);
+    assert_eq!(selected(&rig, &cx), vec![1]);
+}
+
+#[gpui::test]
+fn a_moved_title_keeps_keyboard_focus_on_its_own_row_action(cx: &mut TestAppContext) {
+    let (rig, mut cx) = imported(&["alpha", "beta", "gamma"], cx);
+    tab_to_the_list(&rig, &mut cx);
+    let mut moved = false;
+    for _ in 0..12 {
+        press(&mut cx, "tab");
+        press(&mut cx, "space");
+        settle_view(&rig, &mut cx);
+        let now = labels(&rig, &cx);
+        if now != ["alpha", "beta", "gamma"] {
+            assert_eq!(
+                now,
+                ["beta", "alpha", "gamma"],
+                "the first row action to change the list"
+            );
+            moved = true;
+            break;
+        }
+        press(&mut cx, "escape");
+        settle_view(&rig, &mut cx);
+    }
+    assert!(moved, "the keyboard never moved a title");
+    press(&mut cx, "space");
+    settle_view(&rig, &mut cx);
+    assert_eq!(labels(&rig, &cx), ["beta", "gamma", "alpha"]);
 }

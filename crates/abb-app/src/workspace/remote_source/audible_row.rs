@@ -1,11 +1,11 @@
 use abb_engine::remote_source::{RemoteTitle, RemoteUiIntent};
-use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
-use gpui_base::{Checkbox, CheckboxState};
+use gpui::{div, prelude::*, px, relative, AnyElement, Context, FontWeight, SharedString};
+use gpui_base::{Button, Checkbox, CheckboxState};
 
 use super::RemoteSourceModal;
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::cover_thumb;
-use crate::ui::{action_button, button, check_box, compact, Tone};
+use crate::ui::{action_button, button, check_box, compact, focus_ring, Ring, Tone, LINE_HEIGHT};
 
 pub const TITLE_ROW_PITCH: f32 = 70.0;
 pub const TITLE_LIST_MAX_HEIGHT: f32 = 420.0;
@@ -37,20 +37,26 @@ pub fn render_title_row(
         }
         one_line(note, theme.text_muted).text_xs()
     });
-    let main = div()
-        .id(("remote-title-toggle", state.index))
-        .flex_1()
-        .min_w(px(0.0))
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .child(
-            one_line(title.title.clone(), theme.text_primary)
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD),
-        )
-        .child(one_line(title.authors.join(", "), theme.text_secondary).text_xs())
-        .children(availability);
+    let main = focus_ring(
+        Button::new(("remote-title-toggle", state.index)),
+        Ring::Inside,
+        theme,
+    )
+    .line_height(relative(LINE_HEIGHT))
+    .items_start()
+    .justify_start()
+    .flex_1()
+    .min_w(px(0.0))
+    .flex()
+    .flex_col()
+    .gap(px(2.0))
+    .child(
+        one_line(title.title.clone(), theme.text_primary)
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD),
+    )
+    .child(one_line(title.authors.join(", "), theme.text_secondary).text_xs())
+    .children(availability);
     let main = action_button(
         main.cursor_pointer(),
         acquirable,
@@ -134,19 +140,23 @@ fn pdf_controls(
             cx,
         );
     });
-    let pdf_checkbox = Checkbox::new(("remote-title-pdf", index))
-        .checked(include_pdf)
-        .disabled(!acquirable)
-        .accessibility_label("PDF")
-        .on_change(move |_: CheckboxState, _, window, cx| on_toggle(&(), window, cx))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(4.0))
-        .when(acquirable, |el| el.cursor_pointer())
-        .when(!acquirable, |el| el.opacity(0.5))
-        .child(check_box(include_pdf, theme))
-        .child(div().text_xs().child("PDF"));
+    let pdf_checkbox = focus_ring(
+        Checkbox::new(("remote-title-pdf", index)),
+        Ring::Inside,
+        theme,
+    )
+    .checked(include_pdf)
+    .disabled(!acquirable)
+    .accessibility_label("PDF")
+    .on_change(move |_: CheckboxState, _, window, cx| on_toggle(&(), window, cx))
+    .flex()
+    .flex_row()
+    .items_center()
+    .gap(px(4.0))
+    .when(acquirable, |el| el.cursor_pointer())
+    .when(!acquirable, |el| el.opacity(0.5))
+    .child(check_box(include_pdf, theme))
+    .child(div().text_xs().child("PDF"));
     div()
         .flex_none()
         .flex()

@@ -5,8 +5,8 @@ use abb_engine::app_settings::{AcquisitionLane, StartupBehavior};
 use abb_engine::audio::{AacDecoder, AudioIntent};
 use abb_engine::{AppError, AppErrorEnvelope};
 use gpui::{
-    div, point, prelude::*, px, size, AppContext, Context, Entity, Focusable, Modifiers, Render,
-    TestAppContext, VisualTestContext, Window,
+    div, point, prelude::*, px, size, AppContext, Context, Entity, Focusable, Modifiers, Pixels,
+    Render, TestAppContext, VisualTestContext, Window,
 };
 
 use super::AppSettingsModal;
@@ -57,6 +57,14 @@ fn open_harness(
     rig: &Rig,
     cx: &mut TestAppContext,
 ) -> (Entity<AppSettingsModal>, Rc<Cell<usize>>, VisualTestContext) {
+    open_harness_at(rig, px(2200.0), cx)
+}
+
+fn open_harness_at(
+    rig: &Rig,
+    height: Pixels,
+    cx: &mut TestAppContext,
+) -> (Entity<AppSettingsModal>, Rc<Cell<usize>>, VisualTestContext) {
     cx.update(|cx| {
         gpui_base::init(cx);
         crate::shell::bind_keys(cx);
@@ -64,11 +72,15 @@ fn open_harness(
     let close_count = Rc::new(Cell::new(0));
     let count = Rc::clone(&close_count);
     let link = rig.link.clone();
-    let window = cx.open_window(size(px(900.0), px(2200.0)), move |window, cx| {
-        Harness::new(link, count, window, cx)
+    let window = cx.open_window(size(px(900.0), height), move |window, cx| {
+        let harness = cx.new(|cx| Harness::new(link, count, window, cx));
+        gpui_base::Root::new(harness, window, cx)
     });
     let modal = window
-        .read_with(cx, |harness, _| harness.modal.clone())
+        .read_with(cx, |root, cx| {
+            let harness: Entity<Harness> = root.view().clone().downcast().expect("harness");
+            harness.read(cx).modal.clone()
+        })
         .expect("settings modal entity");
     let visual = VisualTestContext::from_window(window.into(), cx);
     visual.run_until_parked();
@@ -310,4 +322,39 @@ fn indexer_help_floats_over_the_form_on_hover_and_pins_on_click(cx: &mut TestApp
     assert!(!shows(&mut cx, "app-settings-indexer-help"));
     assert!(shows(&mut cx, "app-settings-modal"));
     assert_eq!(close_count.get(), 0);
+}
+
+#[gpui::test]
+fn tabbing_scrolls_the_focused_field_into_view(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (modal, _, mut cx) = open_harness_at(&rig, px(600.0), cx);
+    open_modal(&modal, &rig, &mut cx);
+    let body = cx
+        .debug_bounds("app-settings-modal-body")
+        .expect("settings body");
+    let mut reached = false;
+    let mut seen = Vec::new();
+    for _ in 0..60 {
+        seen.push(cx.update(|window, cx| format!("{:?}", window.focused(cx))));
+        cx.simulate_keystrokes("tab");
+        settle_view(&rig, &mut cx);
+        let focused =
+            cx.update(|window, cx| modal.read(cx).indexer_url_field.is_focused(window, cx));
+        if focused {
+            reached = true;
+            break;
+        }
+    }
+    seen.dedup();
+    assert!(
+        reached,
+        "Tab never reached the indexer URL field; focus went {seen:?}"
+    );
+    let url = cx
+        .debug_bounds("app-settings-indexer-url")
+        .expect("indexer url field");
+    assert!(
+        url.top() >= body.top() && url.bottom() <= body.bottom(),
+        "focused URL field {url:?} is outside the settings body {body:?}"
+    );
 }

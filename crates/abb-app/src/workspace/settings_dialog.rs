@@ -20,7 +20,7 @@ use controls::{checkbox_option, radio_option, rule, section};
 
 use crate::link::SessionLink;
 use crate::theme::Theme;
-use crate::ui::dialog::{dialog, DialogSlots};
+use crate::ui::dialog::{dialog, DialogSlots, ModalFocus};
 use crate::ui::dropdown::{menu_toggle, MenuToggle};
 use crate::ui::info_tip::InfoTip;
 use crate::ui::text_field::TextField;
@@ -34,7 +34,7 @@ pub struct AppSettingsModal {
     link: SessionLink,
     on_close: CloseHandler,
     focus: FocusHandle,
-    open: bool,
+    modal: ModalFocus,
     open_menu: Option<SharedString>,
     indexer_help: InfoTip,
     reset_timer: Option<Task<()>>,
@@ -88,7 +88,7 @@ impl AppSettingsModal {
             link,
             on_close: Rc::new(on_close),
             focus: cx.focus_handle(),
-            open: false,
+            modal: ModalFocus::Closed,
             open_menu: None,
             indexer_help: InfoTip::Closed,
             reset_timer: None,
@@ -99,14 +99,12 @@ impl AppSettingsModal {
     }
 
     pub fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let changed = self.open != open;
-        self.open = open;
         if open {
-            self.focus.focus(window, cx);
-            if changed {
+            if self.modal.open(&self.focus, window, cx) {
                 self.dispatch_remote(RemoteUiIntent::LoadConnection, cx);
             }
         } else {
+            self.modal.close(window, cx);
             self.open_menu = None;
             self.indexer_help = InfoTip::Closed;
             self.cancel_reset_confirm(cx);
@@ -114,9 +112,8 @@ impl AppSettingsModal {
         cx.notify();
     }
 
-    #[cfg(test)]
     pub fn is_open(&self) -> bool {
-        self.open
+        self.modal.is_open()
     }
 
     pub(super) fn dispatch_remote(&self, intent: RemoteUiIntent, cx: &mut Context<Self>) {
@@ -170,7 +167,7 @@ impl AppSettingsModal {
             cx.notify();
         } else {
             let close = Rc::clone(&self.on_close);
-            close(window, cx);
+            window.defer(cx, move |window, cx| close(window, cx));
         }
     }
 
@@ -187,7 +184,7 @@ impl AppSettingsModal {
 
 impl Render for AppSettingsModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.open {
+        if !self.modal.is_open() {
             return div().into_any_element();
         }
         let theme = Theme::for_appearance(window.appearance());
