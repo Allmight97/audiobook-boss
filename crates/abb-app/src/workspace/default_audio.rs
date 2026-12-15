@@ -1,3 +1,4 @@
+mod bitrate;
 use std::rc::Rc;
 
 use abb_engine::audio::{
@@ -5,18 +6,19 @@ use abb_engine::audio::{
     SampleRateConfig, FAAC_QUALITY_PRESETS,
 };
 use abb_engine::session::{
-    AudioChoice, AudioChoiceFacts, AudioEdit, AudioRefusal, AudioSnapshot, FaacRateControl,
-    SessionIntent,
+    AudioChoice, AudioChoiceFacts, AudioEdit, AudioField, AudioRefusal, AudioSnapshot,
+    FaacRateControl, SessionIntent,
 };
 use gpui::{div, prelude::*, px, AnyElement, Div, SharedString};
 
-use super::audio::{bitrate_options, format_with_codec, intent_label};
+use super::audio::{format_with_codec, intent_label};
 use crate::link::SessionLink;
 use crate::theme::{color, Theme};
 use crate::ui::dropdown::{Dropdown, MenuToggle};
 use crate::ui::split_button::ClickAction;
 use crate::ui::{chip, focusable, muted, BODY_TEXT};
 
+#[derive(Debug)]
 pub(super) enum AudioTarget {
     Defaults,
     Titles(Vec<String>),
@@ -118,6 +120,7 @@ pub(super) fn refusal_text(refusal: &AudioRefusal) -> String {
 }
 
 pub(super) struct Editor<'a> {
+    pub mixed: &'a [AudioField],
     pub prefix: &'a str,
     pub link: &'a SessionLink,
     pub open: Option<&'a str>,
@@ -170,6 +173,10 @@ impl Editor<'_> {
                 false,
             ),
         ];
+        if self.mixed.contains(&AudioField::Intent) || self.mixed.contains(&AudioField::Format) {
+            rows.push(muted("Choose one output format and audio handling setting to edit encoding together.",self.theme).debug_selector(||"mixed-audio-handling".into()).into_any_element());
+            return rows;
+        }
         if choice.intent != AudioIntent::Encode {
             return rows;
         }
@@ -178,7 +185,11 @@ impl Editor<'_> {
                 let glyph = if disclosure.open { "▾" } else { "▸" };
                 let title = format!(
                     "{glyph} Encoding settings · {}",
-                    encoding_summary(choice, facts)
+                    if self.mixed.is_empty() {
+                        encoding_summary(choice, facts)
+                    } else {
+                        "Mixed".into()
+                    }
                 );
                 let trigger = div()
                     .id(SharedString::from(format!("{}-advanced", self.prefix)))
@@ -214,14 +225,32 @@ impl RowBuilder<'_> {
         let editor = self.editor;
         let id = SharedString::from(format!("{}-{key}", editor.prefix));
         let values: Vec<_> = values.into_iter().collect();
-        let selected = values.iter().position(|value| *value == current);
+        let field = match edit(current) {
+            AudioEdit::Format(_) => AudioField::Format,
+            AudioEdit::Intent(_) => AudioField::Intent,
+            AudioEdit::Encoder(_) => AudioField::Encoder,
+            AudioEdit::FaacProfile(_) => AudioField::FaacProfile,
+            AudioEdit::RateControl(_) => AudioField::RateControl,
+            AudioEdit::Quality(_) => AudioField::Quality,
+            AudioEdit::NativeSpeed(_) => AudioField::NativeSpeed,
+            AudioEdit::Bitrate(_) => AudioField::Bitrate,
+            AudioEdit::SampleRate(_) => AudioField::SampleRate,
+            AudioEdit::Channels(_) => AudioField::Channels,
+        };
+        let mixed = editor.mixed.contains(&field);
+        let selected = values.iter().position(|value| !mixed && *value == current);
+        let fallback = if mixed {
+            "Mixed".to_string()
+        } else {
+            name(current)
+        };
         let labels = values
             .iter()
             .map(|v| SharedString::from(name(*v)))
             .collect();
         let link = editor.link.clone();
         let target = Rc::clone(&self.target);
-        let dropdown = Dropdown::new(id.clone(), label, labels, editor.theme)
+        let dropdown = Dropdown::new(id.clone(), fallback, labels, editor.theme)
             .selected(selected)
             .disabled(disabled)
             .open(editor.open == Some(id.as_ref()))
@@ -273,6 +302,9 @@ impl RowBuilder<'_> {
             |encoder| encoder_label(encoder).into(),
             facts.encoder_locked,
         ));
+        if self.editor.mixed.contains(&AudioField::Encoder) {
+            return;
+        }
         if facts.effective_encoder == EncoderType::NativeAac
             && !facts.native_speed_options.is_empty()
         {
@@ -296,7 +328,16 @@ impl RowBuilder<'_> {
             );
         }
         self.profile_and_rate_rows(choice, facts, rows);
-        if facts.sample_rate_supported {
+        if !facts.sample_rate_supported {
+            rows.push(
+                muted(
+                    "Unsupported sample rate. Select Auto or another rate.",
+                    self.editor.theme,
+                )
+                .into_any_element(),
+            );
+        }
+        {
             let rates = std::iter::once(SampleRateConfig::Auto).chain(
                 facts
                     .allowed_sample_rates
@@ -353,6 +394,9 @@ impl RowBuilder<'_> {
         } else {
             rows.push(self.readonly_profile_row(facts));
         }
+        if faac && self.editor.mixed.contains(&AudioField::RateControl) {
+            return;
+        }
         if faac && choice.faac_rate_control == FaacRateControl::Vbr {
             rows.push(self.row(
                 ("faac-quality", "Quality"),
@@ -363,14 +407,7 @@ impl RowBuilder<'_> {
                 false,
             ));
         } else {
-            rows.push(self.row(
-                ("bitrate", "Bitrate"),
-                bitrate_options(facts),
-                facts.bitrate_kbps,
-                AudioEdit::Bitrate,
-                |rate| format!("{rate} kbps"),
-                false,
-            ));
+            rows.push(self.bitrate(facts));
         }
     }
 

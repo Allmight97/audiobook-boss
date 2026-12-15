@@ -59,6 +59,7 @@ pub(super) fn render(
         return section.into_any_element();
     }
     let editor = Editor {
+        mixed: &[],
         prefix: "enc",
         link: &view.link,
         open: view.open_menu.as_deref(),

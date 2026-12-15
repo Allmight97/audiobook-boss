@@ -12,8 +12,6 @@ use crate::ui::{
     action_button, button, compact, focusable, muted, overlay, panel, Layer, Tone, LABEL_TEXT,
 };
 
-const BITRATES: [u16; 10] = [32, 48, 64, 80, 96, 128, 160, 192, 256, 320];
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioCopy {
     pub needs_choice: bool,
@@ -121,28 +119,20 @@ pub fn estimate_text(estimate: Option<&SizeEstimate>) -> Option<String> {
     }
 }
 
-pub fn bitrate_options(facts: &AudioChoiceFacts) -> Vec<u16> {
-    let mut options: Vec<u16> = BITRATES
-        .into_iter()
-        .filter(|rate| (facts.bitrate_kbps_min..=facts.bitrate_kbps_max).contains(rate))
-        .collect();
-    if !options.contains(&facts.bitrate_kbps) {
-        options.push(facts.bitrate_kbps);
-        options.sort_unstable();
-    }
-    options
-}
-
 pub fn editor_rows(
     view: &WorkspaceView,
     prefix: &str,
     title_ids: Vec<String>,
-    choice: &AudioChoice,
-    facts: &AudioChoiceFacts,
+    (choice, facts, mixed): (
+        &AudioChoice,
+        &AudioChoiceFacts,
+        &[abb_engine::session::AudioField],
+    ),
     theme: &Theme,
     cx: &Context<WorkspaceView>,
 ) -> Vec<AnyElement> {
     let editor = Editor {
+        mixed,
         prefix,
         link: &view.link,
         open: view.open_menu.as_deref(),
@@ -354,8 +344,7 @@ pub fn title_panel(
             view,
             &format!("audio-{index}"),
             vec![title_id.to_string()],
-            &title.choice,
-            &title.facts,
+            (&title.choice, &title.facts, &[]),
             theme,
             cx,
         ))

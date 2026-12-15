@@ -25,7 +25,8 @@ mod working_set;
 
 pub use abb_media_pipeline::metadata::{CueChoice, CueStatus};
 pub use audio::{
-    AudioChoiceView, AudioField, AudioRefusal, AudioSnapshot, SelectionAudio, TitleAudio,
+    AudioChoiceView, AudioField, AudioRefusal, AudioSnapshot, AutoOutcome, AutoReading,
+    SelectionAudio, TitleAudio,
 };
 pub use audio_choice::{
     AudioChoice, AudioChoiceFacts, AudioEdit, EncoderOption, FaacRateControl, FormatOption,

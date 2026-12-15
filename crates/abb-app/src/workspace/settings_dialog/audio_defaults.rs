@@ -13,6 +13,7 @@ pub(super) fn render(
     cx: &Context<AppSettingsModal>,
 ) -> AnyElement {
     let editor = Editor {
+        mixed: &[],
         prefix: "settings-audio",
         link: &view.link,
         open: view.open_menu.as_deref(),

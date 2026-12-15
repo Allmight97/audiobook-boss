@@ -15,23 +15,9 @@ use gpui_base::Button;
 
 use super::MetadataPanel;
 
-fn cover_box(
-    panel: &MetadataPanel,
-    metadata: &MetadataSnapshot,
-    theme: &Theme,
-    cx: &mut gpui::Context<MetadataPanel>,
-) -> impl IntoElement {
-    let binding = metadata.binding;
-    let loading = metadata.cover.loading;
-    let accent = color(theme.accent);
-    let hover_bg = color(theme.bg_hover);
-    let entry = metadata.cover.image.as_deref().map(|address| {
-        panel
-            .covers
-            .update(cx, |cache, cx| cache.request(address, cx))
-    });
+fn cover_content(entry: Option<CoverEntry>, loading: bool, theme: &Theme) -> gpui::AnyElement {
     let failed = matches!(entry, Some(CoverEntry::Failed));
-    let content = match entry {
+    match entry {
         Some(CoverEntry::Ready(image)) => img(image)
             .debug_selector(|| "metadata-cover-image".into())
             .size_full()
@@ -56,7 +42,25 @@ fn cover_box(
                 "Click or Drag Image"
             }))
             .into_any_element(),
-    };
+    }
+}
+
+fn cover_box(
+    panel: &MetadataPanel,
+    metadata: &MetadataSnapshot,
+    theme: &Theme,
+    cx: &mut gpui::Context<MetadataPanel>,
+) -> impl IntoElement {
+    let binding = metadata.binding;
+    let loading = metadata.cover.loading;
+    let accent = color(theme.accent);
+    let hover_bg = color(theme.bg_hover);
+    let entry = metadata.cover.image.as_deref().map(|address| {
+        panel
+            .covers
+            .update(cx, |cache, cx| cache.request(address, cx))
+    });
+    let content = cover_content(entry, loading, theme);
     let has_cover = metadata.cover.image.is_some();
     let scrim = alpha_color(theme.scrim_surface);
     let scrim_hover = alpha_color(theme.scrim_hover);

@@ -1,3 +1,4 @@
+use abb_engine::session::{AutoOutcome, AutoReading};
 use gpui::{anchored, div, point, prelude::*, px, AnyElement, Context, Edges, SharedString};
 
 use super::audio::{apply_defaults_link, editor_rows};
@@ -99,11 +100,22 @@ fn selection_panel(
                     view,
                     "selection-audio",
                     scene.selected_ids(),
-                    &selection.choice,
-                    &selection.facts,
+                    (&selection.choice, &selection.facts, &selection.mixed),
                     theme,
                     cx,
-                )),
+                ))
+                .children(
+                    auto_hint(&selection.auto_sample_rate, "Hz").map(|text| muted(text, theme)),
+                )
+                .children(
+                    auto_hint(&selection.auto_channels, "channels").map(|text| muted(text, theme)),
+                )
+                .children(
+                    selection
+                        .facts
+                        .downmix_warning
+                        .then(|| muted("Multichannel audio will be downmixed.", theme)),
+                ),
             Layer::Popup(
                 anchored()
                     .offset(point(px(0.0), px(34.0)))
@@ -113,4 +125,22 @@ fn selection_panel(
         )
         .into_any_element(),
     )
+}
+
+fn auto_hint(reading: &AutoReading, unit: &str) -> Option<String> {
+    if let Some(problem) = &reading.problem {
+        return Some(problem.clone());
+    }
+    match reading.outcome {
+        AutoOutcome::Unresolved => None,
+        AutoOutcome::Value { value } => Some(format!("Auto · {value} {unit}")),
+        AutoOutcome::Differs => Some(
+            if unit == "Hz" {
+                "Automatic sample rates differ by title."
+            } else {
+                "Automatic channel counts differ by title."
+            }
+            .into(),
+        ),
+    }
 }

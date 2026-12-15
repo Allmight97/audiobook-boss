@@ -189,7 +189,7 @@ fn a_title_audio_override_reaches_the_engine(cx: &mut TestAppContext) {
     assert!(!shows(&mut cx, "dropdown-audio-0-encoder"));
     click(&rig, &mut cx, "audio-encoding-toggle");
     assert!(shows(&mut cx, "dropdown-audio-0-encoder"));
-    assert!(shows(&mut cx, "dropdown-audio-0-bitrate"));
+    assert!(shows(&mut cx, "audio-0-bitrate"));
     assert!(shows(&mut cx, "dropdown-audio-0-channels"));
 
     let preserve = options
@@ -367,4 +367,105 @@ fn escape_dismisses_audio_before_changing_selection(cx: &mut TestAppContext) {
     settle_view(&rig, &mut cx);
     assert_eq!(selected(&rig, &cx), vec![0]);
     assert!(!shows(&mut cx, "audio-panel"));
+}
+
+#[gpui::test]
+fn mixed_handling_requires_a_choice_before_conversion(cx: &mut TestAppContext) {
+    use abb_engine::session::{AudioEdit, SessionIntent};
+    let (rig, mut cx) = imported(&["alpha", "beta"], cx);
+    for (index, intent) in [AudioIntent::Encode, AudioIntent::Preserve]
+        .into_iter()
+        .enumerate()
+    {
+        let id = cx.read(|cx| {
+            rig.link.parts.titles.read(cx).value.titles[index]
+                .anchor
+                .input_id
+                .clone()
+        });
+        let reply = rig.reply(SessionIntent::SetTitleAudio {
+            title_ids: vec![id],
+            edit: AudioEdit::Intent(intent),
+        });
+        cx.update(|_, cx| rig.link.apply_reply(reply, cx));
+    }
+    click(&rig, &mut cx, "title-row-0");
+    cx.simulate_keystrokes("shift-down");
+    settle_view(&rig, &mut cx);
+    click(&rig, &mut cx, "selection-audio");
+    assert!(shows(&mut cx, "selection-audio-panel"));
+    assert!(!shows(&mut cx, "audio-encoding-toggle"));
+    assert!(shows(&mut cx, "mixed-audio-handling"));
+}
+
+#[gpui::test]
+fn invalid_retained_rate_can_be_replaced(cx: &mut TestAppContext) {
+    use abb_engine::{
+        audio::{EncoderType, FaacProfile, SampleRateConfig},
+        session::{AudioEdit, SessionIntent},
+    };
+    let (rig, mut cx) = imported(&["alpha"], cx);
+    for edit in [
+        AudioEdit::Encoder(EncoderType::Faac),
+        AudioEdit::SampleRate(SampleRateConfig::Explicit(22050)),
+        AudioEdit::FaacProfile(FaacProfile::HeAacV1),
+    ] {
+        let reply = rig.reply(SessionIntent::SetDefaultAudio { edit });
+        cx.update(|_, cx| rig.link.apply_reply(reply, cx));
+    }
+    click(&rig, &mut cx, "open-settings");
+    assert!(shows(&mut cx, "dropdown-settings-audio-sample-rate"));
+    click(&rig, &mut cx, "dropdown-settings-audio-sample-rate");
+    click(
+        &rig,
+        &mut cx,
+        "dropdown-settings-audio-sample-rate-option-0",
+    );
+    assert_eq!(
+        cx.read(|cx| rig
+            .link
+            .parts
+            .audio
+            .read(cx)
+            .value
+            .defaults
+            .choice
+            .sample_rate),
+        SampleRateConfig::Auto
+    );
+}
+
+#[gpui::test]
+fn opus_bitrate_accepts_24_and_rejects_511(cx: &mut TestAppContext) {
+    use abb_engine::{
+        audio::AudiobookFormat,
+        session::{AudioEdit, SessionIntent},
+    };
+    let (rig, mut cx) = imported(&["alpha"], cx);
+    for edit in [
+        AudioEdit::Format(AudiobookFormat::MkaOpus),
+        AudioEdit::Intent(AudioIntent::Encode),
+    ] {
+        let reply = rig.reply(SessionIntent::SetDefaultAudio { edit });
+        cx.update(|_, cx| rig.link.apply_reply(reply, cx));
+    }
+    click(&rig, &mut cx, "open-settings");
+    for digits in ["2 4", "5 1 1"] {
+        click(&rig, &mut cx, "settings-audio-bitrate");
+        cx.simulate_keystrokes(&format!("{} {digits} enter", primary("a")));
+        settle_view(&rig, &mut cx);
+        assert_eq!(
+            cx.read(|cx| rig
+                .link
+                .parts
+                .audio
+                .read(cx)
+                .value
+                .defaults
+                .facts
+                .bitrate_kbps),
+            24
+        );
+    }
+    assert!(cx.read(|cx| rig.link.notices.read(cx).refusal.is_some()));
 }
