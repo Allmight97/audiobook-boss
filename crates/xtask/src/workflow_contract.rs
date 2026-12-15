@@ -64,42 +64,11 @@ fn values<'a>(config: &'a [&'a str], key: &str) -> Vec<&'a str> {
 }
 
 fn check_pr(lines: &[&str], trigger: &str) -> Result<()> {
-    let events = field(lines, "on").1;
-    let (inline, config) = field(events, trigger);
-    for filter in ["branches", "paths"] {
-        if inline.contains(filter)
-            || blocks(config)
-                .any(|(key, _)| key.trim_start_matches(['\'', '"']).starts_with(filter))
-        {
-            return Err(format!("{trigger} {filter} filters skip replacement runs").into());
-        }
-    }
-    let review = lines
-        .iter()
-        .any(|line| line.contains("uses: anthropics/claude-code-action@"));
+    let (_, config) = field(field(lines, "on").1, trigger);
+    let required = ["opened", "ready_for_review", "labeled"];
     let types = values(config, "types");
-    let required: &[&str] = if review {
-        &["opened", "ready_for_review", "labeled"]
-    } else {
-        &[
-            "opened",
-            "synchronize",
-            "reopened",
-            "ready_for_review",
-            "converted_to_draft",
-        ]
-    };
-    if !required.iter().all(|kind| types.contains(kind))
-        || (review && required.len() != types.len())
-    {
+    if types.len() != required.len() || !required.iter().all(|kind| types.contains(kind)) {
         return Err(format!("{trigger} needs event types {required:?}").into());
-    }
-    if lines
-        .iter()
-        .any(|line| line.contains("github.event.action == 'closed'"))
-        && !types.contains(&"closed")
-    {
-        return Err("missing closed event".into());
     }
     let group = field(field(lines, "concurrency").1, "group").0;
     for part in [
@@ -110,9 +79,6 @@ fn check_pr(lines: &[&str], trigger: &str) -> Result<()> {
         if !group.contains(part) {
             return Err(format!("concurrency group must include {part}").into());
         }
-    }
-    if triggered(lines, "push") && values(field(events, "push").1, "branches") != ["main"] {
-        return Err("push branches must be [main] on PR workflows".into());
     }
     Ok(())
 }
@@ -143,10 +109,7 @@ fn check(text: &str) -> Result<()> {
     {
         for line in &lines {
             if let Some(value) = line.trim().strip_prefix("cancel-in-progress:") {
-                if !matches!(
-                    value.trim(),
-                    "false" | "${{ github.event_name == 'pull_request' }}"
-                ) {
+                if value.trim() != "false" {
                     return Err("cancel-in-progress must protect main pushes".into());
                 }
             }
@@ -176,10 +139,7 @@ fn guarded(condition: &str) -> bool {
             ')' => depth = depth.saturating_sub(1),
             '|' if depth == 0 && body[i..].starts_with("||") => return false,
             '&' if depth == 0 && (i == body.len() || body[i..].starts_with("&&")) => {
-                found |= matches!(
-                    body[start..i].trim(),
-                    "github.event.pull_request.draft != true" | "github.event.action == 'closed'"
-                );
+                found |= body[start..i].trim() == "github.event.pull_request.draft != true";
                 start = i + 2;
             }
             _ => {}
@@ -217,10 +177,7 @@ fn check_cache(first: &str, rest: &[&str], uses: &str) -> Result<()> {
 
 fn check_job(job: &[&str], pr: bool) -> Result<()> {
     let runner = field(job, "runs-on").0;
-    let matrix = field(field(job, "strategy").1, "matrix").0;
-    let planned =
-        runner == "${{ matrix.os }}" && matrix == "${{ fromJSON(needs.changes.outputs.matrix) }}";
-    if !planned && !matches!(runner, "ubuntu-24.04" | "xcode-27") {
+    if !matches!(runner, "ubuntu-24.04" | "xcode-27") {
         return Err(format!("unpinned runs-on: {runner}").into());
     }
     if field(job, "timeout-minutes")
@@ -240,29 +197,11 @@ fn check_job(job: &[&str], pr: bool) -> Result<()> {
     if pr && !guarded(&condition) {
         return Err("missing draft guard".into());
     }
-    let mut full = false;
     for (first, rest) in blocks(field(job, "steps").1) {
         let uses = first
             .strip_prefix("- uses: ")
             .unwrap_or_else(|| field(rest, "uses").0);
         check_cache(first, rest, uses)?;
-        let inputs = field(rest, "with").1;
-        full |= uses.starts_with("actions/checkout@") && field(inputs, "fetch-depth").0 == "0";
-    }
-    let fetch = job.iter().any(|l| {
-        l.contains("git fetch")
-            && (l.contains("$BASE")
-                || l.contains("${BASE}")
-                || l.contains("github.event.pull_request.base.sha")
-                || l.contains("--unshallow"))
-    });
-    if !full
-        && !fetch
-        && job
-            .iter()
-            .any(|l| l.contains("github.event.pull_request.base.sha"))
-    {
-        return Err("shallow checkout needs base SHA fetch or full history".into());
     }
     Ok(())
 }

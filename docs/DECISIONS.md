@@ -7,8 +7,8 @@ build. PR-only agent review limits subscription usage. See
 ## Releases
 
 A push to main with an untagged version starts publication after CI succeeds
-for that commit. Another push can displace a queued CI run or publish without
-the earlier lanes. Wait for the release to finish.
+for that commit. Another push can displace the queued publish run. Wait for
+the release to finish.
 
 Use patch for fixes, minor for capabilities and major for broken contracts.
 Guidance, tests and plans alone need no release. Describe user-visible effects

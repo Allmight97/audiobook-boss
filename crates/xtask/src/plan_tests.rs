@@ -2,11 +2,10 @@ use super::{
     cli,
     core::{
         self,
-        Lane::{Apple, Core, Engine, Host, Media, SupplyChain, Tooling},
+        Lane::{Apple, Core, Engine, Host, Media, Tooling},
     },
     lane_input_files, required_lanes_for_base,
 };
-use serde_json::json;
 use std::{fs, path::Path, process::Command};
 
 #[test]
@@ -67,7 +66,6 @@ fn xtask_isolated_except_for_shared_checks() {
             vec![Core, Engine, Media, Host, Apple, Tooling],
         ),
         ("crates/xtask/src/verify.rs", core::LANES.to_vec()),
-        ("scripts/ci-plan.rs", core::LANES.to_vec()),
         ("site/index.md", vec![]),
     ] {
         assert_eq!(
@@ -83,64 +81,18 @@ fn xtask_isolated_except_for_shared_checks() {
 }
 
 #[test]
-fn cli_accepts_both_paths_and_rejects_conflicting_modes() -> crate::Result<()> {
+fn cli_explains_paths_and_requires_a_mode() -> crate::Result<()> {
     let args = cli().try_get_matches_from(["plan", "--explain", "LICENSE", "scripts/setup.sh"])?;
     assert_eq!(args.get_many::<String>("explain").expect("paths").len(), 2);
     assert_eq!(
         core::explain("crates/xtask/src/lib.rs"),
         "crates/xtask/src/lib.rs\n  tooling  crates/**"
     );
-    assert!(cli()
-        .try_get_matches_from(["plan", "--advisories"])?
-        .get_flag("advisories"));
-    assert!(cli()
-        .try_get_matches_from(["plan", "--advisories", "HEAD"])
-        .is_err());
+    assert!(cli().try_get_matches_from(["plan"]).is_err());
     assert!(cli().try_get_matches_from(["plan", "--explain"]).is_err());
     assert!(cli()
         .try_get_matches_from(["plan", "needed", "HEAD"])
         .is_ok());
-    Ok(())
-}
-
-#[test]
-fn jobs_follow_platform_and_native_requirements() -> crate::Result<()> {
-    for (lanes, expected) in [
-        (vec![SupplyChain], json!([])),
-        (
-            vec![Core],
-            json!([{"os":"xcode-27","lanes":["core"],"native":false}]),
-        ),
-        (
-            vec![Engine, Media],
-            json!([
-                {"os":"ubuntu-24.04","lanes":["engine","media"],"native":true},
-                {"os":"xcode-27","lanes":["engine","media","apple"],"native":true}
-            ]),
-        ),
-        (
-            vec![Host],
-            json!([
-                {"os":"ubuntu-24.04","lanes":["host"],"native":true},
-                {"os":"xcode-27","lanes":["host"],"native":true}
-            ]),
-        ),
-    ] {
-        let output = core::outputs(&lanes);
-        let data = output
-            .lines()
-            .filter_map(|l| l.split_once('='))
-            .collect::<std::collections::HashMap<_, _>>();
-        let matrix: serde_json::Value = serde_json::from_str(data["matrix"])?;
-        let plan: serde_json::Value = serde_json::from_str(data["plan"])?;
-        assert_eq!(matrix["include"], expected);
-        assert_eq!(plan["rust"], expected);
-        assert_eq!(
-            data["supply_chain"],
-            lanes.contains(&SupplyChain).to_string()
-        );
-        assert_eq!(data["rust_needed"], (expected != json!([])).to_string());
-    }
     Ok(())
 }
 

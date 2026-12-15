@@ -13,7 +13,7 @@ mode="all"
 usage() {
 	cat <<'USAGE'
 Agent and CI setup for ABB. Idempotent. Never edits shell profiles; sets
-this repo's core.hooksPath so commits run .githooks/pre-commit, unless a
+this repo's core.hooksPath so commits and pushes run .githooks, unless a
 Cursor wrapper already points .cursor-original-hooks-path at those hooks.
   bash scripts/setup.sh                 # tooling, rust, and supply-chain
   bash scripts/setup.sh tooling         # actionlint, shellcheck, zizmor, git hooks and Linux linkers

@@ -1,12 +1,13 @@
 # Workflows
 
-- Stacked PR bases may need ancestry beyond the test merge's parents.
-  The file-size ratchet needs a merge base.
-- Direct pushes can bypass required checks. Release publication must wait
-  for CI on the full commit SHA (`gh run list --commit`).
+- CI covers only what a Mac checkout cannot prove: the Linux lanes, daily
+  advisories and release publication. `.githooks/pre-push` runs local
+  verification, so add a job only for a platform or event the Mac lacks.
+- Nothing on GitHub blocks a push. Release publication must wait for CI on
+  the full commit SHA (`gh run list --commit`).
 - Rust cache keys include installed toolchains. Its cleanup removes unknown
   target folders, so cache FFmpeg separately. Cache keys are immutable.
-  Full runs keep main's caches warm and PR cleanup limits eviction.
+  Pushes to main keep the caches warm.
 - Keep Claude auth and mentions on the same model. An empty prompt enables
   mentions. Inline `--tools=` survives argument parsing. The pinned action
   exits on the first SDK result, so disable background tasks in its settings

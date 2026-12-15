@@ -145,7 +145,7 @@ fn line_findings(file: &str, line: &str, in_fence: bool, context: &Context<'_>) 
     }
     if CI_TRIGGERS.is_match(line) {
         messages.push(
-            "Restates a fact owned by `.github/workflows/ci.yml`. Fix: point at that file instead."
+            "Restates a fact owned by `.github/workflows/`. Fix: point at that workflow instead."
                 .to_owned(),
         );
     }

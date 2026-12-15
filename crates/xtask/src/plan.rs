@@ -11,20 +11,9 @@ mod core;
 
 pub fn cli() -> clap::Command {
     Command::new("plan")
-        .about("Plan verification lanes and CI matrix from changed files")
-        .arg(clap::Arg::new("base"))
-        .arg(
-            clap::Arg::new("advisories")
-                .long("advisories")
-                .action(clap::ArgAction::SetTrue)
-                .conflicts_with("base"),
-        )
-        .arg(
-            clap::Arg::new("explain")
-                .long("explain")
-                .num_args(1..)
-                .conflicts_with_all(["base", "advisories"]),
-        )
+        .about("Show which verification lanes cover files or changes")
+        .arg_required_else_help(true)
+        .arg(clap::Arg::new("explain").long("explain").num_args(1..))
         .args_conflicts_with_subcommands(true)
         .subcommand(Command::new("needed").arg(clap::Arg::new("base").required(true)))
 }
@@ -35,22 +24,11 @@ pub fn run(root: &Path, matches: &clap::ArgMatches) -> crate::Result<()> {
         for lane in required_lanes_for_base(root, base)? {
             println!("{lane}");
         }
-        return Ok(());
     }
-    let args = if let Some(paths) = matches.get_many::<String>("explain") {
-        std::iter::once("--explain".to_owned())
-            .chain(paths.cloned())
-            .collect()
-    } else if matches.get_flag("advisories") {
-        vec!["--advisories".to_owned()]
-    } else {
-        matches
-            .get_one::<String>("base")
-            .cloned()
-            .into_iter()
-            .collect()
-    };
-    core::run(root, &args)
+    for path in matches.get_many::<String>("explain").into_iter().flatten() {
+        println!("{}", core::explain(path));
+    }
+    Ok(())
 }
 
 pub fn required_lanes_for_base(root: &Path, base: &str) -> crate::Result<Vec<String>> {

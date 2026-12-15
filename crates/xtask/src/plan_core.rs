@@ -1,10 +1,8 @@
-use std::{env, fs, io::Write, path::Path, process::Command};
+use std::{path::Path, process::Command};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const SHARED: &[&str] = &[
-    ".github/workflows/ci.yml",
-    "scripts/ci-plan.rs",
     "scripts/setup.sh",
     "crates/xtask/src/verify.rs",
     "crates/xtask/src/plan.rs",
@@ -278,91 +276,4 @@ pub fn required(root: &Path, base: &str) -> Result<Vec<Lane>> {
                 .any(|file| lane.matched(file).is_some())
         })
         .collect())
-}
-
-fn job(os: &str, lanes: &[Lane], native: bool) -> String {
-    let names = lanes
-        .iter()
-        .map(|l| l.name())
-        .collect::<Vec<_>>()
-        .join("\",\"");
-    format!(r#"{{"os":"{os}","lanes":["{names}"],"native":{native}}}"#)
-}
-
-pub fn outputs(lanes: &[Lane]) -> String {
-    let core = lanes.contains(&Core);
-    let tooling = lanes.contains(&Tooling);
-    let supply = lanes.contains(&SupplyChain);
-    let mut jobs = Vec::new();
-    let mut mac = [Engine, Media, Host]
-        .into_iter()
-        .filter(|l| lanes.contains(l))
-        .collect::<Vec<_>>();
-    let native = !mac.is_empty();
-    if native {
-        jobs.push(job("ubuntu-24.04", &mac, true));
-    }
-    if core {
-        mac.insert(0, Core);
-    }
-    if lanes.contains(&Engine) || lanes.contains(&Media) || lanes.contains(&Apple) {
-        mac.push(Apple);
-    }
-    if !mac.is_empty() {
-        jobs.push(job("xcode-27", &mac, native || mac.contains(&Apple)));
-    }
-    let rust = jobs.join(",");
-    let needed = !jobs.is_empty();
-    format!(
-        r#"core={core}
-tooling={tooling}
-supply_chain={supply}
-rust_needed={needed}
-matrix={{"include":[{rust}]}}
-plan={{"core":{core},"tooling":{tooling},"supplyChain":{supply},"rust":[{rust}]}}
-"#
-    )
-}
-
-pub fn run(root: &Path, args: &[String]) -> Result<()> {
-    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-    let lanes = match args.as_slice() {
-        ["--explain", files @ ..] if !files.is_empty() => {
-            for file in files {
-                println!("{}", explain(file));
-            }
-            return Ok(());
-        }
-        ["needed", base] => {
-            for lane in required(root, base)? {
-                println!("{}", lane.name());
-            }
-            return Ok(());
-        }
-        [] | ["--advisories"] => {
-            validate(root, &repository(root)?)?;
-            if args.is_empty() {
-                LANES.to_vec()
-            } else {
-                vec![SupplyChain]
-            }
-        }
-        [base] if !base.starts_with('-') && *base != "needed" => required(root, base)?,
-        _ => {
-            return Err(
-                "expected [base] | --advisories | --explain <paths...> | needed <base>".into(),
-            )
-        }
-    };
-    let output = outputs(&lanes);
-    if let Some(path) = env::var_os("GITHUB_OUTPUT").filter(|p| !p.is_empty()) {
-        fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)?
-            .write_all(output.as_bytes())?;
-    } else {
-        print!("{output}");
-    }
-    Ok(())
 }
