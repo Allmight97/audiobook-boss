@@ -8,7 +8,7 @@ use super::formatting::{
 };
 use super::MetadataLookupModal;
 use crate::theme::{color, Theme};
-use crate::ui::cover_cache::cover_thumb;
+use crate::ui::cover_cache::{cover_thumb, CoverEntry};
 use crate::ui::scroll::scroll_y;
 use crate::ui::{action_button, button, compact, muted, Tone, LABEL_TEXT};
 
@@ -113,13 +113,33 @@ fn result_card(
     theme: &Theme,
     cx: &mut Context<MetadataLookupModal>,
 ) -> AnyElement {
-    let thumb = cover_thumb(
-        &modal.covers,
-        result.cover.as_deref(),
-        COVER_THUMB_SIZE,
-        theme,
-        cx,
-    );
+    let thumb = if let Some(address) = result
+        .cover
+        .as_ref()
+        .filter(|address| modal.covers.read(cx).entry(address) == Some(&CoverEntry::Failed))
+    {
+        let address = address.clone();
+        action_button(
+            compact(button("retry-cover", "Retry", Tone::Secondary, theme))
+                .debug_selector(|| "lookup-retry-cover".into())
+                .w(px(COVER_THUMB_SIZE)),
+            true,
+            cx.listener(move |modal, _, _, cx| {
+                modal
+                    .covers
+                    .update(cx, |cache, cx| cache.retry(&address, cx));
+            }),
+        )
+        .into_any_element()
+    } else {
+        cover_thumb(
+            &modal.covers,
+            result.cover.as_deref(),
+            COVER_THUMB_SIZE,
+            theme,
+            cx,
+        )
+    };
     let published = format!(
         "Publication {} • Length: {}",
         format_publication_date(result.published_date.as_deref()),

@@ -327,7 +327,7 @@ fn populate_lookup_results(loaded: &mut VisualHarness, theme: &'static Theme) {
                 published_date: Some("2021-07".into()),
                 duration_seconds: Some(50_400),
                 cover_url: None,
-                cover: None,
+                cover: Some("elsewhere/0/failed".into()),
                 audible_only: Some(false),
             },
             OnlineMetadataResult {

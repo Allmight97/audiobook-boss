@@ -1,3 +1,4 @@
+use abb_engine::session::CoverEdit;
 use abb_engine::session::SessionIntent;
 use gpui::{AppContext, ImageFormat, TestAppContext};
 
@@ -60,7 +61,10 @@ fn a_session_cover_loads_once_as_a_jpeg_image(cx: &mut TestAppContext) {
     let imported = rig.import(&[book]);
     cx.update(|cx| rig.link.apply_reply(imported, cx));
     let cover = abb_test_fixtures::media::MINIMAL_JPG.to_string();
-    let loaded = rig.reply(SessionIntent::LoadCoverFromFile { path: cover });
+    let loaded = rig.reply(SessionIntent::EditCover {
+        binding: rig.binding(),
+        edit: CoverEdit::File(cover),
+    });
     cx.update(|cx| rig.link.apply_reply(loaded, cx));
     rig.drain(cx);
     let address = cx
@@ -82,12 +86,12 @@ fn a_session_cover_loads_once_as_a_jpeg_image(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn an_unknown_address_settles_as_absent(cx: &mut TestAppContext) {
+fn an_unknown_address_reports_failure(cx: &mut TestAppContext) {
     let rig = rig(cx);
     let cache = cx.new(|_| CoverCache::new(rig.link.clone()));
     cache.update(cx, |cache, cx| cache.request("elsewhere/0/x", cx));
     assert_eq!(
         settled_cover(&cache, "elsewhere/0/x", cx),
-        Some(CoverEntry::Absent)
+        Some(CoverEntry::Failed)
     );
 }

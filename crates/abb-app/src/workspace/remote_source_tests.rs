@@ -353,6 +353,6 @@ async fn a_large_audible_library_renders_and_fetches_covers_only_for_visible_row
         let covers = covers.read(cx);
         assert_eq!(covers.loading_count(), 0);
         assert_eq!(covers.len(), requested);
-        assert_eq!(covers.entry("elsewhere/0/cover"), Some(&CoverEntry::Absent));
+        assert_eq!(covers.entry("elsewhere/0/cover"), Some(&CoverEntry::Failed));
     });
 }

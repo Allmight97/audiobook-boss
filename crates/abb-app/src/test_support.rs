@@ -50,6 +50,15 @@ impl Rig {
         bridge.block_on(bridge.begin_session(intent).finish())
     }
 
+    pub fn binding(&self) -> u64 {
+        self.link
+            .bridge
+            .session_snapshot()
+            .metadata
+            .expect("metadata")
+            .binding
+    }
+
     pub fn settle(&self) {
         self.link.bridge.wait_until_settled();
     }

@@ -31,7 +31,7 @@ pub use audio_choice::{
     AudioChoice, AudioChoiceFacts, AudioEdit, EncoderOption, FaacRateControl, FormatOption,
 };
 pub use exports::{OutputEdits, RestartOffer};
-pub use intent::{SessionIntent, SessionOutcome, SessionReply};
+pub use intent::{CoverEdit, SessionIntent, SessionOutcome, SessionReply};
 pub use lookup::{
     LookupApplyMode, LookupQueuePosition, LookupSnapshot, LookupSource, LookupStatus, QueueStep,
 };

@@ -16,6 +16,7 @@ pub enum CoverEntry {
     Loading,
     Ready(Arc<Image>),
     Absent,
+    Failed,
 }
 
 pub struct CoverCache {
@@ -42,7 +43,7 @@ fn decoded(address: &str, bytes: &[u8]) -> CoverEntry {
         None => {
             log::info!("cover_show outcome=unknown_format bytes={}", bytes.len());
             log::debug!("cover_show address={address}");
-            CoverEntry::Absent
+            CoverEntry::Failed
         }
     }
 }
@@ -70,11 +71,11 @@ impl CoverCache {
                 Ok(Ok(None)) => CoverEntry::Absent,
                 Ok(Err(error)) => {
                     log::info!("cover_show outcome=failed reason={error}");
-                    CoverEntry::Absent
+                    CoverEntry::Failed
                 }
                 Err(error) => {
                     log::warn!("cover_show outcome=task_failed reason={error}");
-                    CoverEntry::Absent
+                    CoverEntry::Failed
                 }
             };
             let settled = cache.update(cx, |cache, cx| {
@@ -90,6 +91,19 @@ impl CoverCache {
         })
         .detach();
         CoverEntry::Loading
+    }
+
+    pub(crate) fn entry(&self, address: &str) -> Option<&CoverEntry> {
+        self.entries.get(address)
+    }
+
+    pub fn retry(&mut self, address: &str, cx: &mut Context<Self>) {
+        if self.entries.get(address) == Some(&CoverEntry::Failed) {
+            self.entries.remove(address);
+            self.order.retain(|key| key != address);
+            self.request(address, cx);
+            cx.notify();
+        }
     }
 
     fn touch(&mut self, address: &str) {
@@ -175,10 +189,6 @@ pub fn cover_image(
 
 #[cfg(test)]
 impl CoverCache {
-    pub(crate) fn entry(&self, address: &str) -> Option<&CoverEntry> {
-        self.entries.get(address)
-    }
-
     pub(crate) fn loading_count(&self) -> usize {
         self.entries
             .values()

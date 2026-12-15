@@ -1,5 +1,4 @@
-use std::path::Path;
-
+use abb_engine::session::CoverEdit;
 use abb_engine::session::{CoverNotice, MetadataSnapshot, SessionIntent};
 use gpui::{
     div, img, prelude::*, px, App, ExternalPaths, IntoElement, ObjectFit, PathPromptOptions,
@@ -22,6 +21,7 @@ fn cover_box(
     theme: &Theme,
     cx: &mut gpui::Context<MetadataPanel>,
 ) -> impl IntoElement {
+    let binding = metadata.binding;
     let loading = metadata.cover.loading;
     let accent = color(theme.accent);
     let hover_bg = color(theme.bg_hover);
@@ -30,6 +30,7 @@ fn cover_box(
             .covers
             .update(cx, |cache, cx| cache.request(address, cx))
     });
+    let failed = matches!(entry, Some(CoverEntry::Failed));
     let content = match entry {
         Some(CoverEntry::Ready(image)) => img(image)
             .debug_selector(|| "metadata-cover-image".into())
@@ -49,6 +50,8 @@ fn cover_box(
             .text_color(color(theme.text_muted))
             .child(SharedString::from(if loading {
                 "Loading…"
+            } else if failed {
+                "Cover could not be shown"
             } else {
                 "Click or Drag Image"
             }))
@@ -74,9 +77,15 @@ fn cover_box(
             .text_xs()
             .cursor_pointer()
             .hover(move |style| style.bg(scrim_hover))
-            .on_click(cx.listener(|panel, _, _, cx| {
+            .on_click(cx.listener(move |panel, _, _, cx| {
                 cx.stop_propagation();
-                panel.dispatch(SessionIntent::ClearCover, cx);
+                panel.dispatch(
+                    SessionIntent::EditCover {
+                        binding,
+                        edit: CoverEdit::Clear,
+                    },
+                    cx,
+                );
             }))
             .child("✕");
         focusable(clear, theme)
@@ -95,7 +104,7 @@ fn cover_box(
         .cursor_pointer()
         .hover(move |style| style.border_color(accent).bg(hover_bg))
         .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(accent).bg(hover_bg))
-        .on_drop(cx.listener(|panel, paths: &ExternalPaths, _, cx| {
+        .on_drop(cx.listener(move |panel, paths: &ExternalPaths, _, cx| {
             let Some(paths) = paths
                 .paths()
                 .iter()
@@ -104,14 +113,20 @@ fn cover_box(
             else {
                 return;
             };
-            panel.dispatch(SessionIntent::LoadCoverFromDrop { paths }, cx);
+            panel.dispatch(
+                SessionIntent::EditCover {
+                    binding,
+                    edit: CoverEdit::Drop(paths),
+                },
+                cx,
+            );
         }))
         .child(content)
         .children(clear);
     action_button(
         area,
         !loading,
-        cx.listener(|panel, _, _, cx| panel.pick_cover(cx)),
+        cx.listener(move |panel, _, _, cx| panel.pick_cover(cx)),
     )
 }
 
@@ -121,6 +136,7 @@ pub(super) fn render(
     theme: &Theme,
     cx: &mut gpui::Context<MetadataPanel>,
 ) -> impl IntoElement {
+    let binding = metadata.binding;
     let loading = metadata.cover.loading;
     let area = cover_box(panel, metadata, theme, cx);
     div()
@@ -147,16 +163,22 @@ pub(super) fn render(
                 .child(action_button(
                     compact(button("cover-load-url", "Load", Tone::Secondary, theme)),
                     !loading,
-                    cx.listener(|panel, _, _, cx| {
+                    cx.listener(move |panel, _, _, cx| {
                         let url = panel.cover_url.value(cx).to_string();
-                        panel.dispatch(SessionIntent::LoadCoverFromUrl { url }, cx);
+                        panel.dispatch(
+                            SessionIntent::EditCover {
+                                binding,
+                                edit: CoverEdit::Url(url),
+                            },
+                            cx,
+                        );
                     }),
                 )),
         )
         .child(action_button(
             compact(button("cover-paste", "Paste URL", Tone::Ghost, theme)),
             !loading,
-            cx.listener(|panel, _, _, cx| panel.paste_cover(cx)),
+            cx.listener(move |panel, _, _, cx| panel.paste_cover(cx)),
         ))
         .children(
             metadata
@@ -175,6 +197,7 @@ impl MetadataPanel {
     }
 
     pub(super) fn pick_cover(&mut self, cx: &mut gpui::Context<Self>) {
+        let binding = self.displayed_binding.get();
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -188,7 +211,13 @@ impl MetadataPanel {
                         let Some(path) = panel.link.path_text(&path, cx) else {
                             return;
                         };
-                        panel.dispatch(SessionIntent::LoadCoverFromFile { path }, cx)
+                        panel.dispatch(
+                            SessionIntent::EditCover {
+                                binding,
+                                edit: CoverEdit::File(path),
+                            },
+                            cx,
+                        )
                     }) {
                         log::warn!("Picked cover arrived after its window closed: {error}");
                     }
@@ -212,17 +241,19 @@ impl MetadataPanel {
                 gpui::ClipboardEntry::Image(_) | gpui::ClipboardEntry::ExternalPaths(_) => None,
             })
         });
-        match text.map(|text| text.trim().to_string()) {
-            Some(url) if url.starts_with("http://") || url.starts_with("https://") => {
-                self.dispatch(SessionIntent::LoadCoverFromUrl { url }, cx);
-            }
-            Some(path) if !path.is_empty() && Path::new(&path).is_file() => {
-                self.dispatch(SessionIntent::LoadCoverFromFile { path }, cx);
-            }
-            _ => self.link.refuse(
+        if let Some(text) = text {
+            self.dispatch(
+                SessionIntent::EditCover {
+                    binding: self.displayed_binding.get(),
+                    edit: CoverEdit::Paste(text),
+                },
+                cx,
+            );
+        } else {
+            self.link.refuse(
                 "Clipboard does not contain a cover URL or image path.".into(),
                 cx,
-            ),
+            );
         }
     }
 }

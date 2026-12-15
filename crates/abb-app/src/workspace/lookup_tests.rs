@@ -308,3 +308,19 @@ fn lookup_modal_matches_wide_compact_layout_without_clipping_two_results(cx: &mu
         second_bounds.bottom() - first.top()
     );
 }
+
+#[gpui::test]
+fn a_failed_lookup_cover_offers_retry(cx: &mut TestAppContext) {
+    let (rig, modal, mut visual) = open_with_title("alpha", cx);
+    dispatch_open(&rig, &mut visual);
+    let mut result = mock_result("Alpha");
+    result.cover = Some("elsewhere/0/failed".into());
+    replace_lookup_snapshot(&rig, &mut visual, vec![result], None);
+    let cache = cx.read(|cx| modal.read(cx).covers.clone());
+    crate::test_support::settled_cover(&cache, "elsewhere/0/failed", cx).expect("settled cover");
+    assert!(shows(&mut visual, "lookup-retry-cover"));
+    let changes = crate::test_support::notifications(&cache, cx);
+    click(&rig, &mut visual, "lookup-retry-cover");
+    assert!(changes.get() > 0);
+    assert!(shows(&mut visual, "lookup-retry-cover"));
+}

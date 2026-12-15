@@ -1,3 +1,4 @@
+use abb_engine::session::CoverEdit;
 use abb_engine::session::{MetadataField, SelectionModifiers, SessionIntent};
 use gpui::{AppContext, Entity, EntityInputHandler, Focusable, TestAppContext, VisualTestContext};
 
@@ -211,8 +212,9 @@ fn a_cover_file_load_and_clear_update_the_metadata_snapshot(cx: &mut TestAppCont
     select(&rig, cx, 0);
     let (_panel, mut visual) = open(&rig, cx);
     let path = rig.file("cover.jpg", &abb_test_fixtures::media::minimal_jpg_bytes());
-    let loaded = rig.reply(SessionIntent::LoadCoverFromFile {
-        path: path.to_string_lossy().into_owned(),
+    let loaded = rig.reply(SessionIntent::EditCover {
+        binding: rig.binding(),
+        edit: CoverEdit::File(path.to_string_lossy().into_owned()),
     });
     cx.update(|cx| rig.link.apply_reply(loaded, cx));
     visual.run_until_parked();
@@ -267,4 +269,21 @@ fn a_keystroke_before_render_uses_the_displayed_binding_not_the_new_one(cx: &mut
             .clone()
     });
     assert_eq!(second_title, "second");
+}
+
+#[gpui::test]
+fn pending_cover_picker_cannot_edit_another_title(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.import(&[rig.wav("first"), rig.wav("second")]);
+    rig.drain(cx);
+    select(&rig, cx, 0);
+    let (panel, mut visual) = open(&rig, cx);
+    panel.update(cx, |panel, cx| panel.pick_cover(cx));
+    visual.run_until_parked();
+    select(&rig, cx, 1);
+    let path = rig.file("cover.jpg", &abb_test_fixtures::media::minimal_jpg_bytes());
+    cx.simulate_path_prompt_response(|_| Some(vec![path]));
+    crate::test_support::settle_view(&rig, &mut visual);
+    assert!(!cx.read(|cx| rig.link.parts.metadata.read(cx).value.cover.custom));
+    assert!(cx.read(|cx| rig.link.notices.read(cx).refusal.is_some()));
 }

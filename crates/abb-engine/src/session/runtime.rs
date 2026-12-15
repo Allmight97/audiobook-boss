@@ -487,13 +487,7 @@ impl Session {
                 field,
                 action,
             } => self.edit_form(|state| state.set_field_action(binding, field, action)),
-            I::LoadCoverFromFile { path } => self.begin_cover_load(CoverSource::File(path)),
-            I::LoadCoverFromDrop { paths } => self.begin_cover_drop(paths),
-            I::LoadCoverFromUrl { url } => self.begin_cover_load(CoverSource::Url(url)),
-            I::ClearCover => {
-                self.transition(SessionState::clear_cover);
-                Rest::Done(SessionOutcome::Applied)
-            }
+            I::EditCover { binding, edit } => self.begin_cover_edit(binding, edit),
             I::Save => self.begin_save(),
             I::Submit => self.begin_submission(false),
             I::Preview => self.begin_submission(true),

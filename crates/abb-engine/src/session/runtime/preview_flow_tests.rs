@@ -1,4 +1,5 @@
 use super::*;
+use crate::session::CoverEdit;
 use crate::test_cases::support::blocked_export::BlockedExport;
 use crate::test_cases::support::work_status::{active, finished};
 use crate::work_runtime::{ActiveStatus, FinishedStatus};
@@ -60,8 +61,9 @@ async fn preview_cancel_stops_a_scheduler_wait_and_survives_a_dropped_host_reply
     image::RgbImage::from_pixel(1, 1, image::Rgb([180, 20, 90]))
         .save(&custom)
         .expect("custom cover");
-    rig.send(SessionIntent::LoadCoverFromFile {
-        path: custom.to_string_lossy().into_owned(),
+    rig.send(SessionIntent::EditCover {
+        binding: rig.metadata().binding,
+        edit: CoverEdit::File(custom.to_string_lossy().into_owned()),
     })
     .await;
     let cover = rig.cover_shown().await.expect("accepted normalized cover");

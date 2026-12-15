@@ -8,6 +8,15 @@ use abb_media_pipeline::metadata::CueChoice;
 use abb_media_pipeline::output_artifact::{CollisionPolicy, NamingPreset};
 
 #[derive(Debug, Clone)]
+pub enum CoverEdit {
+    File(String),
+    Drop(Vec<String>),
+    Url(String),
+    Paste(String),
+    Clear,
+}
+
+#[derive(Debug, Clone)]
 pub enum SessionIntent {
     Remote {
         intent: crate::remote_source::RemoteUiIntent,
@@ -108,16 +117,10 @@ pub enum SessionIntent {
         field: MetadataField,
         action: FieldAction,
     },
-    LoadCoverFromFile {
-        path: String,
+    EditCover {
+        binding: u64,
+        edit: CoverEdit,
     },
-    LoadCoverFromDrop {
-        paths: Vec<String>,
-    },
-    LoadCoverFromUrl {
-        url: String,
-    },
-    ClearCover,
     Save,
 
     LookupOpen,

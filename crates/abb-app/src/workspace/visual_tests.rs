@@ -1,3 +1,4 @@
+use abb_engine::session::CoverEdit;
 #[path = "visual_scenes_tests.rs"]
 mod scenes;
 
@@ -352,8 +353,9 @@ pub(super) fn load_title_with_cover(rig: &Rig) {
     let wav = rig.wav("Chapter One");
     let _ = rig.import(&[wav]);
     let cover = write_magenta_cover(rig);
-    let _ = rig.reply(SessionIntent::LoadCoverFromFile {
-        path: cover.to_string_lossy().into_owned(),
+    let _ = rig.reply(SessionIntent::EditCover {
+        binding: rig.binding(),
+        edit: CoverEdit::File(cover.to_string_lossy().into_owned()),
     });
     rig.settle();
 }

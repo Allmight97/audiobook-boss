@@ -1,3 +1,4 @@
+use abb_engine::session::CoverEdit;
 mod cover_art;
 mod form;
 
@@ -74,7 +75,13 @@ impl MetadataPanel {
             cx.subscribe(cover_url.state(), |panel, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
                     let url = panel.cover_url.value(cx).to_string();
-                    panel.dispatch(SessionIntent::LoadCoverFromUrl { url }, cx);
+                    panel.dispatch(
+                        SessionIntent::EditCover {
+                            binding: panel.displayed_binding.get(),
+                            edit: CoverEdit::Url(url),
+                        },
+                        cx,
+                    );
                 }
             });
         let metadata = link.parts.metadata.clone();
