@@ -224,3 +224,15 @@ async fn settings_begin_preserves_call_order_and_wait_until_settled_completes() 
     engine.wait_until_settled().await;
     assert!(!engine.settings_snapshot().await.settings.press_quit_twice);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn opening_an_invalid_path_rejects_it_before_it_can_alias_another_file() {
+    use std::os::unix::ffi::OsStrExt;
+    let root = tempfile::TempDir::new().expect("engine root");
+    let engine = Engine::start(config(root.path())).expect("start headless engine");
+    let invalid = root
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"book-\xff.wav"));
+    assert!(engine.open_audio_files(vec![invalid]).await.is_err());
+}

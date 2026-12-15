@@ -39,10 +39,13 @@ impl WorkspaceView {
         if paths.is_empty() {
             return;
         }
-        let paths = paths
+        let Some(paths) = paths
             .iter()
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect();
+            .map(|path| self.link.path_text(path, cx))
+            .collect()
+        else {
+            return;
+        };
         self.dispatch(SessionIntent::Import { paths }, cx);
     }
 

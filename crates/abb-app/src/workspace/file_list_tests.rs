@@ -339,3 +339,20 @@ fn a_moved_title_keeps_keyboard_focus_on_its_own_row_action(cx: &mut TestAppCont
     settle_view(&rig, &mut cx);
     assert_eq!(labels(&rig, &cx), ["beta", "gamma", "alpha"]);
 }
+
+#[cfg(unix)]
+#[gpui::test]
+fn invalid_native_path_never_imports_a_different_file(cx: &mut TestAppContext) {
+    use std::os::unix::ffi::OsStrExt;
+    let rig = rig(cx);
+    let _twin = rig.wav("book-�");
+    let bad = rig
+        .folder
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"book-\xff.wav"));
+    let (view, mut cx) = open_workspace(&rig, cx);
+    cx.update(|_, cx| view.update(cx, |view, cx| view.import_paths(&[bad], cx)));
+    settle_view(&rig, &mut cx);
+    assert!(labels(&rig, &cx).is_empty());
+    assert!(cx.read(|cx| rig.link.notices.read(cx).refusal.is_some()));
+}

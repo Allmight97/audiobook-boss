@@ -123,6 +123,17 @@ impl SessionLink {
         }
     }
 
+    pub fn path_text(&self, path: &std::path::Path, cx: &mut App) -> Option<String> {
+        let Some(text) = path.to_str() else {
+            self.refuse(
+                "This path is not valid UTF-8. Rename the file or folder and try again.".into(),
+                cx,
+            );
+            return None;
+        };
+        Some(text.to_owned())
+    }
+
     pub fn refuse(&self, message: String, cx: &mut App) {
         log::warn!("Refused change: {message}");
         self.notices.update(cx, |notices, cx| {

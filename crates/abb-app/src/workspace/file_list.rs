@@ -332,11 +332,11 @@ fn row(
 
 pub fn render_row(
     view: &WorkspaceView,
+    scene: &Scene,
     index: usize,
     theme: &Theme,
     cx: &mut Context<WorkspaceView>,
 ) -> AnyElement {
-    let scene = Scene::read(&view.link, cx);
     let count = scene.titles.titles.len();
     let Some(title) = scene.titles.titles.get(index) else {
         return div().into_any_element();
@@ -350,7 +350,7 @@ pub fn render_row(
     };
     div()
         .pb(px(4.0))
-        .child(row(view, &scene, title, facts, theme, cx))
+        .child(row(view, scene, title, facts, theme, cx))
         .into_any_element()
 }
 

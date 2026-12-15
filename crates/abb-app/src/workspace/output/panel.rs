@@ -136,8 +136,10 @@ impl OutputAndTagsPanel {
             let Some(directory) = directory else {
                 return;
             };
-            let directory = directory.to_string_lossy().into_owned();
             cx.update(|cx| {
+                let Some(directory) = link.path_text(&directory, cx) else {
+                    return;
+                };
                 link.dispatch_session(SessionIntent::SetOutputDirectory { directory }, cx)
                     .detach();
             });

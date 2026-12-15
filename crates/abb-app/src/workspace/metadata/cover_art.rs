@@ -96,16 +96,15 @@ fn cover_box(
         .hover(move |style| style.border_color(accent).bg(hover_bg))
         .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(accent).bg(hover_bg))
         .on_drop(cx.listener(|panel, paths: &ExternalPaths, _, cx| {
-            panel.dispatch(
-                SessionIntent::LoadCoverFromDrop {
-                    paths: paths
-                        .paths()
-                        .iter()
-                        .map(|path| path.to_string_lossy().into_owned())
-                        .collect(),
-                },
-                cx,
-            );
+            let Some(paths) = paths
+                .paths()
+                .iter()
+                .map(|path| panel.link.path_text(path, cx))
+                .collect()
+            else {
+                return;
+            };
+            panel.dispatch(SessionIntent::LoadCoverFromDrop { paths }, cx);
         }))
         .child(content)
         .children(clear);
@@ -185,8 +184,10 @@ impl MetadataPanel {
         cx.spawn(async move |panel, cx| match picked.await {
             Ok(Ok(Some(paths))) => {
                 if let Some(path) = paths.into_iter().next() {
-                    let path = path.to_string_lossy().into_owned();
                     if let Err(error) = panel.update(cx, |panel, cx| {
+                        let Some(path) = panel.link.path_text(&path, cx) else {
+                            return;
+                        };
                         panel.dispatch(SessionIntent::LoadCoverFromFile { path }, cx)
                     }) {
                         log::warn!("Picked cover arrived after its window closed: {error}");

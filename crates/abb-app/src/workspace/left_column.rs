@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use abb_engine::app_settings::{ConcurrencyPreference, SettingsIntent};
 use abb_engine::session::{SessionIntent, SortDirection};
 use gpui::{div, prelude::*, px, relative, Context, ExternalPaths, IntoElement, SharedString};
@@ -161,12 +163,13 @@ fn list_toolbar(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> im
 
 pub fn render(
     view: &WorkspaceView,
-    scene: &Scene,
+    scene: &Rc<Scene>,
     theme: &Theme,
     cx: &mut Context<WorkspaceView>,
 ) -> impl IntoElement {
     let has_rows = !scene.titles.titles.is_empty();
     let list_theme = *theme;
+    let row_scene = Rc::clone(scene);
     let inspector_view = inspector_view(&scene.titles, &scene.selection);
     div()
         .id("left-column")
@@ -234,7 +237,7 @@ pub fn render(
                             scroll::list(
                                 &view.file_list_state,
                                 cx.processor(move |view, index, _, cx| {
-                                    file_list::render_row(view, index, &list_theme, cx)
+                                    file_list::render_row(view, &row_scene, index, &list_theme, cx)
                                 }),
                                 theme,
                                 cx,

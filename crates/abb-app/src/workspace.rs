@@ -19,6 +19,7 @@ mod text;
 mod title_extras;
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use abb_engine::app_settings::{AcquisitionLane, SettingsIntent, SettingsSnapshot};
 use abb_engine::session::{
@@ -370,7 +371,7 @@ impl WorkspaceView {
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_appearance(window.appearance());
-        let scene = Scene::read(&self.link, cx);
+        let scene = Rc::new(Scene::read(&self.link, cx));
         let title_count = scene.titles.titles.len();
         if self.file_list_state.item_count() != title_count {
             self.file_list_state.reset(title_count);
