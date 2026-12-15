@@ -4,6 +4,8 @@ All notable changes to AudioBook Boss™ will be documented in this file.
 
 ## [Unreleased]
 
+## [1.22.0] - 2026-12-15
+
 ### Changed
 
 - AudioBook Boss now uses a native GPUI desktop interface on macOS and Linux.
