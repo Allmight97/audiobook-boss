@@ -500,5 +500,47 @@ fn capture_all_scenes() {
             .capture(theme)
             .save(dir.join(format!("{theme_name}_work_history.png")))
             .expect("save history");
+        let center = measure_bounds_after(
+            theme,
+            load_title_with_cover,
+            |rig, cx| {
+                cx.update(|_, cx| {
+                    offer(
+                        &rig.link.work,
+                        crate::workspace::status::tests::full_history(),
+                        cx,
+                    )
+                });
+                settle_view(rig, cx);
+            },
+            &["work-center"],
+        )[0];
+        let mut one = crate::workspace::status::tests::full_history();
+        one.order.truncate(1);
+        one.operations.truncate(1);
+        one.revision += 1;
+        let details = measure_bounds_after(
+            theme,
+            load_title_with_cover,
+            |rig, cx| {
+                cx.update(|_, cx| offer(&rig.link.work, one.clone(), cx));
+                settle_view(rig, cx);
+            },
+            &["work-details-toggle"],
+        )[0];
+        Theme::with_override(theme, || {
+            history
+                .cx
+                .update(|cx| offer(&history.rig.link.work, one, cx))
+        });
+        history.settle(theme);
+        history.click(details.center(), theme);
+        history.settle(theme);
+        history.scroll(center.center(), 400., theme);
+        history.settle(theme);
+        history
+            .capture(theme)
+            .save(dir.join(format!("{theme_name}_work_warning.png")))
+            .expect("save expanded warning");
     });
 }

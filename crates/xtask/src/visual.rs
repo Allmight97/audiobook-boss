@@ -50,6 +50,7 @@ const REQUIRED_SCENES: &[&str] = &[
     "mixed_audio",
     "retained_rate",
     "work_history",
+    "work_warning",
 ];
 
 pub fn run(root: &Path, matches: &ArgMatches) -> Result<()> {

@@ -64,7 +64,7 @@ pub fn operation_status_text(op: &OperationSnapshot) -> String {
             ..
         } => match status {
             FinishedStatus::Completed => {
-                with_elapsed("Complete", started_at_ms, Some(finished_at_ms))
+                with_elapsed("Completed", started_at_ms, Some(finished_at_ms))
             }
             FinishedStatus::Cancelled => "Cancelled".into(),
             FinishedStatus::Failed => "Failed".into(),
@@ -96,7 +96,7 @@ pub fn child_status_text(child: &ChildJobSnapshot) -> String {
             }
         }
         ChildJobStatus::Completed { end, .. } => {
-            with_elapsed("Complete", end.started_at_ms, end.finished_at_ms)
+            with_elapsed("Completed", end.started_at_ms, end.finished_at_ms)
         }
         ChildJobStatus::Queued { .. } => "Queued".into(),
         ChildJobStatus::Skipped(_) => "Skipped".into(),

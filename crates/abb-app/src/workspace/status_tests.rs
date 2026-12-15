@@ -183,12 +183,12 @@ fn running_work_shows_eta_and_finished_work_shows_wall_time() {
     );
 
     let done = finished(running);
-    assert_eq!(operation_status_text(&done), "Complete in 02:05");
+    assert_eq!(operation_status_text(&done), "Completed in 02:05");
     assert_eq!(
         operation_progress_text(done.progress.percentage, operation_eta(&done)),
         "100%"
     );
-    assert_eq!(child_status_text(&done.children[0]), "Complete in 01:01");
+    assert_eq!(child_status_text(&done.children[0]), "Completed in 01:01");
 }
 
 #[gpui::test]
@@ -292,6 +292,7 @@ fn full_history_keeps_the_editor_and_work_center_on_screen(cx: &mut TestAppConte
     let viewport = cx.debug_bounds("left-column").expect("left-column");
     assert!(work.bottom() <= viewport.bottom(), "{work:?} {viewport:?}");
     assert!(editor.bottom() < work.top());
+    assert!(work.size.height <= gpui::px(180.), "{work:?}");
 }
 
 #[gpui::test]

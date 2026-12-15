@@ -184,7 +184,7 @@ fn operation_row(
         )
         .child(progress_row(index, op, theme))
         .child(muted(message, theme).truncate())
-        .children(op.children.iter().any(has_warning).then(|| {
+        .children((!expanded && op.children.iter().any(has_warning)).then(|| {
             muted("Warnings · See Details", theme)
                 .text_color(color(theme.text_error))
                 .debug_selector(|| "work-warning".into())
@@ -248,7 +248,7 @@ pub(super) fn render(
             .flex()
             .flex_col()
             .gap(px(8.))
-            .max_h(px(220.))
+            .max_h(px(126.))
             .children(
                 ordered
                     .into_iter()
