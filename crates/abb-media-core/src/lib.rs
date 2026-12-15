@@ -1,6 +1,5 @@
 #![deny(unsafe_code)]
 
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
@@ -16,8 +15,7 @@ fn lower_hex(bytes: &[u8]) -> String {
     encoded
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaContainerKind {
     M4b,
     M4a,
@@ -28,8 +26,7 @@ pub enum MediaContainerKind {
     Unknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaProtectionKind {
     None,
     AudibleAax,

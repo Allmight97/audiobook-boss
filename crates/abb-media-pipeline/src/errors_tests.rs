@@ -2,20 +2,13 @@ use super::*;
 use std::path::Path;
 
 #[test]
-fn cancelled_error_maps_to_dedicated_envelope_and_wire_payload() {
+fn cancelled_error_maps_to_dedicated_envelope() {
     let envelope: AppErrorEnvelope = MediaError::cancelled().into();
 
     assert_eq!(envelope.code, AppErrorCode::ProcessingCancelled);
     assert_eq!(envelope.category, AppErrorCategory::Cancellation);
     assert_eq!(envelope.message, "Processing was cancelled");
     assert_eq!(envelope.detail, None);
-
-    let payload = serde_json::to_value(&envelope).expect("serialize envelope");
-
-    assert_eq!(payload["code"], "processing_cancelled");
-    assert_eq!(payload["category"], "cancellation");
-    assert_eq!(payload["message"], "Processing was cancelled");
-    assert!(payload["detail"].is_null());
 }
 
 #[test]

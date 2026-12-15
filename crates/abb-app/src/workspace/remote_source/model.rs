@@ -156,7 +156,7 @@ fn release_matches_query(release: &RemoteRelease, normalized: &str) -> bool {
 
 fn compare_releases(left: &RemoteRelease, right: &RemoteRelease, sort: ReleaseSort) -> Ordering {
     if sort == ReleaseSort::Size {
-        let by_size = right.size_bytes.get().cmp(&left.size_bytes.get());
+        let by_size = right.size_bytes.cmp(&left.size_bytes);
         if by_size != Ordering::Equal {
             return by_size;
         }

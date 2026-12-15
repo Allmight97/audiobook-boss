@@ -1,5 +1,4 @@
 use crate::errors::{MediaError, Result};
-use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -20,32 +19,24 @@ mod settings_capabilities;
 mod settings_encoder;
 mod stream_copy;
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AudioFile {
     pub input_id: String,
     pub path: PathBuf,
     pub label: String,
     pub artist: Option<String>,
-    #[serde(skip)]
     pub tag_title: Option<String>,
-    #[serde(flatten)]
     pub status: AudioStatus,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "status", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub enum AudioStatus {
     Ready(Box<ProbedAudio>),
-    #[serde(rename_all = "camelCase")]
-    Failed {
-        error: String,
-    },
+    Failed { error: String },
     RemovedFinished,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ProbedAudio {
     pub size: f64,
     pub duration: f64,
@@ -54,7 +45,6 @@ pub struct ProbedAudio {
     pub sample_rate: Option<u32>,
     pub channels: Option<u32>,
     pub codec_label: Option<String>,
-    #[serde(skip)]
     pub preservation: AudioPreservation,
     pub selected_decoder: String,
     pub chapters: Vec<AudioChapter>,
@@ -84,8 +74,7 @@ impl AudioPreservation {
 
 pub type AudioChapter = crate::metadata::ChapterSpec;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecoderSelection {
     pub decoder_id: String,
     pub decoder_label: String,
@@ -167,8 +156,7 @@ impl AudioFile {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SampleRateConfig {
     Auto,
     Explicit(u32),
@@ -225,9 +213,6 @@ pub(crate) use processor::processing_workspace_root;
 pub fn cleanup_abandoned_processing_workspaces(cache_dir: &Path) -> crate::errors::Result<()> {
     processor::cleanup_abandoned_processing_workspaces(cache_dir)
 }
-
-#[cfg(test)]
-mod contract_tests;
 
 mod output_plan;
 pub use output_plan::{

@@ -1,15 +1,12 @@
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
 use super::metadata_form::FIELDS;
 use crate::metadata_lookup::{MetadataSource, OnlineMetadataResult};
 use abb_media_pipeline::metadata::AudiobookMetadata;
 
 pub(crate) const RESULT_LIMIT: u8 = 8;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LookupSource {
     #[default]
     Auto,
@@ -27,32 +24,27 @@ impl LookupSource {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LookupApplyMode {
     #[default]
     Current,
     Queue,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueueStep {
     Applied,
     AppliedWithoutCover,
     Skipped,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LookupStatus {
     NoValidTitle,
-    #[serde(rename_all = "camelCase")]
     QueryRequired {
         after: Option<QueueStep>,
     },
     Searching,
-    #[serde(rename_all = "camelCase")]
     Found {
         count: usize,
         partial: bool,
@@ -66,22 +58,18 @@ pub enum LookupStatus {
     Applying,
     ApplySuperseded,
     ApplyRejected,
-    #[serde(rename_all = "camelCase")]
     Applied {
         cover_failed: bool,
     },
-    #[serde(rename_all = "camelCase")]
     QueueComplete {
         cover_failed: bool,
     },
-    #[serde(rename_all = "camelCase")]
     NextTitleRejected {
         cover_failed: bool,
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LookupQueuePosition {
     pub index: usize,
     pub total: usize,
@@ -89,8 +77,7 @@ pub struct LookupQueuePosition {
     pub label: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LookupSnapshot {
     pub revision: u64,
     pub open: bool,

@@ -26,8 +26,7 @@ With no file, it uses the repository's untagged.m4b fixture.
   --json              Print every run as JSON.
 ";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EditMode {
     SameSize,
     Grow,

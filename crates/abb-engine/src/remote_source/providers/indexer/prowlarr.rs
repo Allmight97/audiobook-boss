@@ -11,7 +11,6 @@ use crate::remote_source::types::{
     RemoteReleaseProtocol, RemoteReleaseSearchRequest, RemoteSourceDiagnostic,
 };
 use crate::{AppError, Result};
-use abb_remote_source_core::{JsSafeI64, JsSafeU64};
 
 pub(super) const PROWLARR_USER_AGENT: &str = "audiobook-boss/indexer";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
@@ -451,24 +450,12 @@ fn map_release(
         });
         return None;
     }
-    let (Ok(indexer_id), Ok(size_bytes)) = (
-        JsSafeI64::try_from(raw.indexer_id),
-        JsSafeU64::try_from(raw.size.max(0).unsigned_abs()),
-    ) else {
-        diagnostics.push(RemoteSourceDiagnostic {
-            kind: RemoteAcquisitionFailureKind::ReleaseSearchFailed,
-            title_id: None,
-            message: format!(
-                "Skipped indexer hit {:?}: its indexer id or size is too large to handle exactly.",
-                raw.title
-            ),
-        });
-        return None;
-    };
+    let indexer_id = raw.indexer_id;
+    let size_bytes = raw.size.max(0).unsigned_abs();
 
     Some(RemoteRelease {
         detail_url: release_detail_url(raw.info_url.as_deref(), raw.comment_url.as_deref()),
-        key: release_key(indexer_id.get(), &raw.guid),
+        key: release_key(indexer_id, &raw.guid),
         guid: raw.guid,
         indexer_id,
         title: raw.title,

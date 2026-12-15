@@ -56,7 +56,7 @@ fn release_main(
 ) -> AnyElement {
     let select_key = release.key.clone();
     let indexer_label = release.indexer.trim();
-    let size = format_release_size_bytes(release.size_bytes.get());
+    let size = format_release_size_bytes(release.size_bytes);
     let facts = match release.seeders {
         Some(seeders) => format!("{size} · {seeders} seeders"),
         None => size,

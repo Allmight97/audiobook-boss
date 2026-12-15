@@ -3,8 +3,7 @@ use crate::errors::{MediaError, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct FileListInfo {
     pub files: Vec<AudioFile>,
     pub total_duration: f64,

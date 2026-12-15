@@ -2,8 +2,6 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
 use super::extensions::{audio_format_for_path, SUPPORTED_AUDIO_FORMATS};
 use super::path_validation::{
     validate_input_audio_path, validate_input_directory_path, validate_input_pdf_path,
@@ -30,8 +28,7 @@ pub fn supported_audio_import_support_text() -> String {
     )
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkippedImportPath {
     pub path: String,
     pub reason: String,

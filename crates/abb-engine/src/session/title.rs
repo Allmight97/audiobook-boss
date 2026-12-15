@@ -1,23 +1,19 @@
 use std::path::PathBuf;
 
-use serde::Serialize;
-
 use abb_media_pipeline::audio::{AudioFile, AudioStatus, TitleAudioRequest};
 use abb_media_pipeline::output_artifact::SupplementalProcessingAsset;
 use abb_media_pipeline::processing::{PayloadTitle, TitleSource};
 
 use super::title_totals::TitleTotals;
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TitleSnapshot {
     pub anchor: AudioFile,
     pub sources: Vec<SourceSnapshot>,
     pub totals: TitleTotals,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SourceSnapshot {
     pub file: AudioFile,
     pub companions: Vec<String>,

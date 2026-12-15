@@ -8,8 +8,7 @@ use std::path::{Path, PathBuf};
 
 const FILE_HASH_BUFFER_BYTES: usize = 64 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SupplementalProcessingAsset {
     pub path: PathBuf,
     pub file_name: String,

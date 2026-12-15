@@ -1,7 +1,5 @@
 use std::collections::BTreeMap;
 
-use serde::Serialize;
-
 use super::audio_choice::{AudioChoice, AudioChoiceFacts, AudioEdit, EditResult, EditScope};
 use super::plans::{SizeEstimate, TitlePlan};
 use crate::app_settings::EncoderDefaults;
@@ -9,16 +7,14 @@ use abb_media_pipeline::audio::{
     AudioPlanField, ChannelConfig, EncoderSettingsCapabilities, SampleRateConfig, TitleAudioRequest,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioChoiceView {
     pub choice: AudioChoice,
     pub facts: AudioChoiceFacts,
     pub request: TitleAudioRequest,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TitleAudio {
     pub choice: AudioChoice,
     pub facts: AudioChoiceFacts,
@@ -50,8 +46,7 @@ impl TitleAudio {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AudioSnapshot {
     pub revision: u64,
     pub capabilities: Option<EncoderSettingsCapabilities>,
@@ -61,8 +56,7 @@ pub struct AudioSnapshot {
     pub refusal: Option<AudioRefusal>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectionAudio {
     pub choice: AudioChoice,
     pub facts: AudioChoiceFacts,
@@ -71,15 +65,13 @@ pub struct SelectionAudio {
     pub auto_channels: AutoReading,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AutoReading {
     pub outcome: AutoOutcome,
     pub problem: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AutoOutcome {
     #[default]
     Unresolved,
@@ -91,8 +83,7 @@ pub enum AutoOutcome {
 
 macro_rules! audio_fields {
     ($($field:ident),+ $(,)?) => {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-        #[serde(rename_all = "camelCase")]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum AudioField {
             $($field),+
         }
@@ -116,11 +107,9 @@ audio_fields!(
     Channels,
 );
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioRefusal {
     Locked,
-    #[serde(rename_all = "camelCase")]
     NotAccepted {
         title_ids: Vec<String>,
         labels: Vec<String>,

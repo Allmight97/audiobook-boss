@@ -2,15 +2,12 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde::Serialize;
-
 use crate::work_runtime::OperationId;
 use abb_media_pipeline::metadata::MetadataIntentPatch;
 use abb_media_pipeline::output_artifact::OutputNamingConfig;
 use abb_media_pipeline::processing::TitleOutput;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestartOffer {
     pub title_id: String,
     pub operation_id: OperationId,
@@ -28,8 +25,7 @@ pub(crate) struct ExportLink {
     acknowledged: MetadataIntentPatch,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct OutputEdits {
     pub updated: usize,
     pub elsewhere: usize,

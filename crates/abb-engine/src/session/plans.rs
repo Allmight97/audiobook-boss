@@ -1,7 +1,5 @@
 use std::collections::HashMap;
 
-use serde::Serialize;
-
 use abb_media_pipeline::audio::{
     apply_chapter_plans, resolve_title_audio, AudioFile, AudioIntent, AudioPlanField, FileListInfo,
     TitleAudioPlan, TitleAudioRequest,
@@ -9,8 +7,7 @@ use abb_media_pipeline::audio::{
 use abb_media_pipeline::metadata::ChapterPlan;
 use abb_media_pipeline::processing::AudioHandling;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub enum TitlePlan {
     Pending,
     Resolved {
@@ -23,8 +20,7 @@ pub enum TitlePlan {
     ChoiceRequired,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SizeEstimate {
     Bytes { bytes: u64 },
     VariesWithAudio,
@@ -110,7 +106,7 @@ pub(crate) struct Plans {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 struct PlanStamp {
-    key: String,
+    inputs: Option<(TitleAudioRequest, Vec<AudioFile>)>,
     fingerprints: Vec<Option<String>>,
 }
 
@@ -118,7 +114,7 @@ impl PlanStamp {
     fn of(request: &TitleAudioRequest, sources: &[AudioFile]) -> Self {
         let read: Vec<AudioFile> = sources.iter().map(plan_read).collect();
         Self {
-            key: serde_json::to_string(&(request, read)).unwrap_or_default(),
+            inputs: Some((request.clone(), read)),
             fingerprints: sources
                 .iter()
                 .map(|source| {
@@ -131,7 +127,7 @@ impl PlanStamp {
     }
 
     fn keeps(&self, plan: &TitlePlan, next: &Self) -> bool {
-        self == next || (self.key == next.key && matches!(plan, TitlePlan::Resolved { .. }))
+        self == next || (self.inputs == next.inputs && matches!(plan, TitlePlan::Resolved { .. }))
     }
 }
 
@@ -139,6 +135,7 @@ fn plan_read(source: &AudioFile) -> AudioFile {
     let mut read = source.clone();
     read.label.clear();
     read.artist = None;
+    read.tag_title = None;
     if let Some(probed) = read.probed_mut() {
         probed.size = 0.0;
         probed.chapter_plan.source_fingerprint.clear();

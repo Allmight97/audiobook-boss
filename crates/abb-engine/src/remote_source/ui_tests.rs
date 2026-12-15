@@ -4,7 +4,6 @@ use crate::remote_source::test_support::{vault_gate, MemoryVault, Reply, StubSer
 use crate::remote_source::types::{
     release_key, RemoteTitleAvailability, RemoteTitleAvailabilityStatus,
 };
-use abb_remote_source_core::{JsSafeI64, JsSafeU64};
 
 fn title(id: &str, acquirable: bool, pdf: bool) -> RemoteTitle {
     RemoteTitle {
@@ -45,11 +44,11 @@ fn release(indexer_id: i64) -> RemoteRelease {
     RemoteRelease {
         key: release_key(indexer_id, "shared-guid"),
         guid: "shared-guid".into(),
-        indexer_id: JsSafeI64::try_from(indexer_id).expect("JS-safe test value"),
+        indexer_id,
         title: format!("Book {indexer_id}"),
         indexer: "Indexer".into(),
         detail_url: None,
-        size_bytes: JsSafeU64::try_from(100).expect("JS-safe test value"),
+        size_bytes: 100,
         protocol: super::super::types::RemoteReleaseProtocol::Torrent,
         seeders: Some(10),
         categories: vec![],
@@ -118,8 +117,7 @@ fn old_tests_cannot_replace_newer_drafts_or_expose_the_key() {
         }),
     );
     assert_eq!(ui.snapshot.connection.test, ConnectionTest::Idle);
-    let json = serde_json::to_string(&ui.snapshot()).expect("snapshot JSON");
-    assert!(!json.contains("secret"));
+    assert!(!format!("{:?}", ui.snapshot()).contains("secret"));
     assert!(!format!("{:?}", edit(Some("secret"))).contains("secret"));
 }
 

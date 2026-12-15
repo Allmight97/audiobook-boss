@@ -1,5 +1,3 @@
-use serde::{Deserialize, Serialize};
-
 use crate::app_settings::EncoderDefaults;
 use abb_media_pipeline::audio::{
     AudioIntent, AudiobookFormat, BitrateMode, BitrateModeKind, ChannelConfig, CodecFamily,
@@ -7,16 +5,14 @@ use abb_media_pipeline::audio::{
     FaacProfile, OutputAudio, SampleRateConfig, TitleAudioRequest, FORMATS,
 };
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FaacRateControl {
     #[default]
     Abr,
     Vbr,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "field", content = "value", rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioEdit {
     Format(AudiobookFormat),
     Intent(AudioIntent),
@@ -55,15 +51,13 @@ struct RateOffer {
     by_this_encoder: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioChoice {
     pub format: AudiobookFormat,
     pub intent: AudioIntent,
     pub encoder: EncoderType,
     pub aac_bitrate_kbps: u16,
     pub opus_bitrate_kbps: u16,
-    #[serde(skip)]
     pub saved_mode: BitrateMode,
     pub faac_profile: FaacProfile,
     pub faac_rate_control: FaacRateControl,
@@ -93,22 +87,19 @@ impl Default for AudioChoice {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncoderOption {
     pub encoder: EncoderType,
     pub available: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FormatOption {
     pub format: AudiobookFormat,
     pub codec_family: CodecFamily,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioChoiceFacts {
     pub format_options: Vec<FormatOption>,
     pub codec_family: CodecFamily,
@@ -127,7 +118,6 @@ pub struct AudioChoiceFacts {
     pub native_speed_options: Vec<u8>,
     pub allowed_sample_rates: Vec<u32>,
     pub sample_rate_supported: bool,
-    #[serde(skip)]
     pub estimate_kbps: Option<u16>,
 }
 

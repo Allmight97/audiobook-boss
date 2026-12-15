@@ -3,12 +3,10 @@ use crate::work_runtime::{
     new_processing_snapshot, now_ms, OperationId, OperationSnapshot, WorkRuntimeState,
 };
 use abb_media_pipeline::processing::{ProcessResultStatus, ProgressEvent};
-use serde::Serialize;
 use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PreviewSnapshot {
     pub operation: OperationSnapshot,
     pub open_ready: bool,

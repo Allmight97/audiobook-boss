@@ -1,9 +1,7 @@
 use abb_media_pipeline::processing::{OperationKind, ProcessPayload};
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OperationId(pub String);
 
 impl OperationId {
@@ -28,16 +26,13 @@ impl std::fmt::Display for OperationId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "phase", rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OperationState {
     Accepted,
-    #[serde(rename_all = "camelCase")]
     Active {
         status: ActiveStatus,
         started_at_ms: Option<i64>,
     },
-    #[serde(rename_all = "camelCase")]
     Finished {
         status: FinishedStatus,
         started_at_ms: Option<i64>,
@@ -46,15 +41,13 @@ pub enum OperationState {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveStatus {
     Running,
     Cancelling,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FinishedStatus {
     Completed,
     Cancelled,
@@ -94,38 +87,32 @@ impl OperationState {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TitleCancel {
     Unavailable,
     Offered,
     Requested,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChildEnd {
     pub started_at_ms: Option<i64>,
     pub finished_at_ms: Option<i64>,
     pub cancel_requested: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChildJobStatus {
     Queued {
         position: u32,
         of: u32,
         cancel: TitleCancel,
     },
-    #[serde(rename_all = "camelCase")]
     Running {
         started_at_ms: i64,
         cancel: TitleCancel,
     },
-    #[serde(rename_all = "camelCase")]
     Completed {
-        #[serde(flatten)]
         end: ChildEnd,
         output_path: Option<String>,
     },
@@ -195,8 +182,7 @@ impl ChildJobStatus {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkProgressStage {
     Pending,
     Analyzing,
@@ -208,8 +194,7 @@ pub enum WorkProgressStage {
     Cancelled,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ProgressSnapshot {
     pub stage: WorkProgressStage,
     pub percentage: f32,
@@ -228,8 +213,7 @@ impl ProgressSnapshot {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ChildJobSnapshot {
     pub child_job_id: String,
     pub operation_id: OperationId,
@@ -239,7 +223,6 @@ pub struct ChildJobSnapshot {
     pub source_path: Option<String>,
     pub input_index: Option<usize>,
     pub input_id: Option<String>,
-    #[serde(skip)]
     pub source_input_ids: Vec<String>,
     pub job_id: Option<String>,
     pub message: Option<String>,
@@ -248,8 +231,7 @@ pub struct ChildJobSnapshot {
     pub output_update: Option<abb_media_pipeline::processing::OutputUpdate>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OperationLogEntry {
     pub message: String,
     pub stage: Option<WorkProgressStage>,
@@ -258,8 +240,7 @@ pub struct OperationLogEntry {
 
 pub const OPERATION_LOG_TAIL_CAP: usize = 20;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ChildCounts {
     pub queued: u32,
     pub running: u32,
@@ -269,14 +250,12 @@ pub struct ChildCounts {
     pub failed: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OperationSnapshot {
     pub operation_id: OperationId,
     pub sequence: u64,
     pub revision: u64,
     pub kind: OperationKind,
-    #[serde(flatten)]
     pub state: OperationState,
     pub title: String,
     pub cancellable: bool,
@@ -286,8 +265,7 @@ pub struct OperationSnapshot {
     pub log_tail: Vec<OperationLogEntry>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WorkOperationsSnapshot {
     pub revision: u64,
     pub order: Vec<OperationId>,
@@ -295,8 +273,7 @@ pub struct WorkOperationsSnapshot {
     pub concurrency_locked: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WorkOperationsUpdate {
     pub revision: u64,
     pub order: Vec<OperationId>,

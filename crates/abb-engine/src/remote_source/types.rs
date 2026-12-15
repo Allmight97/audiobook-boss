@@ -1,42 +1,37 @@
 use std::path::PathBuf;
 
 pub use abb_remote_source_core::AcquisitionProgress;
-use abb_remote_source_core::{acquisition_progress, AcquisitionStage, JsSafeI64, JsSafeU64};
+use abb_remote_source_core::{acquisition_progress, AcquisitionStage};
 
 const PDF_LOOKUP_MESSAGE: &str = "Looking up the title for its Supplemental PDF.";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderId {
     Audible,
     Indexer,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteSourceProviderCapabilities {
     pub provider_id: ProviderId,
     pub label: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteAccountStatus {
     Connected,
     NeedsAuth,
     Error,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteSourceAccountState {
     pub provider_id: ProviderId,
     pub status: RemoteAccountStatus,
     pub message: Option<String>,
 }
 
-#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RemoteAuthStartResponse {
     pub authorization_url: String,
 }
@@ -47,8 +42,7 @@ impl std::fmt::Debug for RemoteAuthStartResponse {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteTitle {
     pub title_id: String,
     pub title: String,
@@ -59,8 +53,7 @@ pub struct RemoteTitle {
     pub availability: RemoteTitleAvailability,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteTitleAvailabilityStatus {
     Available,
     CatalogOnly,
@@ -68,8 +61,7 @@ pub enum RemoteTitleAvailabilityStatus {
     ProviderUnavailable,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteTitleAvailability {
     pub status: RemoteTitleAvailabilityStatus,
     pub acquirable: bool,
@@ -77,15 +69,13 @@ pub struct RemoteTitleAvailability {
     pub detail: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteLibraryResponse {
     pub titles: Vec<RemoteTitle>,
     pub diagnostics: Vec<RemoteSourceDiagnostic>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteReleaseProtocol {
     Usenet,
     Torrent,
@@ -96,57 +86,51 @@ pub(crate) fn release_key(indexer_id: i64, guid: &str) -> String {
     serde_json::to_string(&(indexer_id, guid)).expect("release identity is serializable")
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteReleaseCategory {
     pub id: u32,
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteRelease {
     pub key: String,
     pub guid: String,
-    pub indexer_id: JsSafeI64,
+    pub indexer_id: i64,
     pub title: String,
     pub indexer: String,
     pub detail_url: Option<String>,
-    pub size_bytes: JsSafeU64,
+    pub size_bytes: u64,
     pub protocol: RemoteReleaseProtocol,
     pub seeders: Option<u32>,
     pub categories: Vec<RemoteReleaseCategory>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteReleaseSearchRequest {
     pub author: Option<String>,
     pub title: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteReleaseSearchResponse {
     pub releases: Vec<RemoteRelease>,
     pub diagnostics: Vec<RemoteSourceDiagnostic>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteReleaseGrabRequest {
     pub release: RemoteRelease,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrabDelivery {
     Sent,
     Unconfirmed,
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteReleaseGrabResponse {
     pub delivery: GrabDelivery,
     pub message: String,
@@ -159,22 +143,19 @@ pub struct RemoteIndexerConnectionUpdate {
     pub api_key: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteIndexerConnectionTestResult {
     pub ok: bool,
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcquisitionSelection {
     pub title_id: String,
     pub include_supplemental_pdf: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcquisitionPlan {
     pub selections: Vec<AcquisitionSelection>,
 }
@@ -219,7 +200,7 @@ pub(crate) struct AcquiredJob {
     pub(crate) content: AcquiredContent,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteAcquisitionFailureKind {
     AuthRequired,
@@ -256,16 +237,14 @@ impl RemoteAcquisitionFailureKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteSourceDiagnostic {
     pub kind: RemoteAcquisitionFailureKind,
     pub title_id: Option<String>,
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MaterializedSourceFile {
     pub input_id: String,
     pub title_id: String,
@@ -273,10 +252,8 @@ pub struct MaterializedSourceFile {
     pub size_bytes: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SupplementalAsset {
-    #[serde(skip)]
     pub asset_id: String,
     pub input_id: String,
     pub title_id: String,
@@ -286,24 +263,20 @@ pub struct SupplementalAsset {
     pub sha256: String,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AcquisitionJob {
     pub job_id: String,
     pub progress: AcquisitionProgress,
     pub diagnostics: Vec<RemoteSourceDiagnostic>,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AcquisitionSnapshot {
-    #[serde(flatten)]
     pub job: AcquisitionJob,
     pub state: AcquisitionJobState,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub enum AcquisitionJobState {
     Running,
     HandingOver,
@@ -325,8 +298,7 @@ impl AcquisitionJobState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub enum JobEnding {
     Handoff { handoff: AcquisitionHandoff },
     Failed,
@@ -338,11 +310,9 @@ pub(crate) struct RemoteRevisions {
     pub(super) library: u64,
     pub(super) acquisition: u64,
 }
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct RemoteAcquisitionSnapshot {
     pub revision: u64,
-    #[serde(skip)]
     pub acquiring: bool,
     pub job: Option<Box<AcquisitionSnapshot>>,
 }
@@ -372,29 +342,25 @@ impl std::ops::Deref for AcquisitionSnapshot {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "job", content = "outcome", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AcquisitionHandoff {
     Titles(TitlesHandoff),
     Pdf(PdfHandoff),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TitlesHandoff {
     Imported { count: usize },
     Removed { reason: HandoffRefusal },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PdfHandoff {
     Saved { path: PathBuf },
     NotSaved { error: crate::AppErrorEnvelope },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandoffRefusal {
     ImportFailed { error: crate::AppErrorEnvelope },
     NothingAdded,

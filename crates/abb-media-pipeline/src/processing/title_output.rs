@@ -1,8 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use serde::{Deserialize, Serialize};
-
 use crate::errors::{MediaError, Result};
 use crate::execution::{PublishGate, PublishedOutput};
 use crate::metadata::{
@@ -11,8 +9,7 @@ use crate::metadata::{
 use crate::output_artifact::{lock_output_file, FileIdentity, OutputNamingConfig};
 use crate::processing::plan::{output_path_for, NamingInputs};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutputUpdateStatus {
     Waiting,
     Applied,
@@ -20,8 +17,7 @@ pub enum OutputUpdateStatus {
     NotApplied,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputUpdate {
     pub revision: u64,
     pub status: OutputUpdateStatus,

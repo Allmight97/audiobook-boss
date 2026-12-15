@@ -1,5 +1,3 @@
-use serde::{Deserialize, Serialize};
-
 use super::audio_choice::AudioEdit;
 use super::lookup::{LookupApplyMode, LookupSource};
 use super::metadata_form::{FieldAction, MetadataField};
@@ -9,8 +7,7 @@ use crate::AppErrorEnvelope;
 use abb_media_pipeline::metadata::CueChoice;
 use abb_media_pipeline::output_artifact::{CollisionPolicy, NamingPreset};
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub enum SessionIntent {
     Remote {
         intent: crate::remote_source::RemoteUiIntent,
@@ -18,24 +15,20 @@ pub enum SessionIntent {
     Import {
         paths: Vec<String>,
     },
-    #[serde(rename_all = "camelCase")]
     SelectFile {
         title_id: String,
         modifiers: SelectionModifiers,
     },
     SelectAll,
     ClearSelection,
-    #[serde(rename_all = "camelCase")]
     RemoveFile {
         input_id: String,
     },
     ClearAll,
-    #[serde(rename_all = "camelCase")]
     MoveFile {
         title_id: String,
         direction: MoveDirection,
     },
-    #[serde(rename_all = "camelCase")]
     ReorderFiles {
         title_id: String,
         to: usize,
@@ -43,49 +36,40 @@ pub enum SessionIntent {
     ToggleSort,
     RestoreImportOrder,
     GroupSelected,
-    #[serde(rename_all = "camelCase")]
     Ungroup {
         title_id: String,
     },
-    #[serde(rename_all = "camelCase")]
     ReorderSources {
         title_id: String,
         from: usize,
         to: usize,
     },
-    #[serde(rename_all = "camelCase")]
     ChooseCue {
         input_id: String,
         choice: CueChoice,
     },
     Submit,
     Preview,
-    #[serde(rename_all = "camelCase")]
     ChooseCollisionPolicy {
         review_id: u64,
         policy: CollisionPolicy,
     },
-    #[serde(rename_all = "camelCase")]
     CancelCollisionReview {
         review_id: u64,
     },
-    #[serde(rename_all = "camelCase")]
     RestartTitle {
         title_id: String,
         revision: u64,
     },
-    #[serde(rename_all = "camelCase")]
     KeepTitleLocation {
         title_id: String,
         revision: u64,
     },
 
-    #[serde(rename_all = "camelCase")]
     CancelPreview {
         run_id: String,
         child_job_id: Option<String>,
     },
-    #[serde(skip, rename_all = "camelCase")]
     TakePreviewOutput {
         run_id: String,
     },
@@ -96,7 +80,6 @@ pub enum SessionIntent {
     SetNamingPreset {
         preset: NamingPreset,
     },
-    #[serde(rename_all = "camelCase")]
     SetIncludeYear {
         include_year: bool,
     },
@@ -107,12 +90,10 @@ pub enum SessionIntent {
     SetDefaultAudio {
         edit: AudioEdit,
     },
-    #[serde(rename_all = "camelCase")]
     SetTitleAudio {
         title_ids: Vec<String>,
         edit: AudioEdit,
     },
-    #[serde(rename_all = "camelCase")]
     ApplyDefaultAudio {
         title_ids: Vec<String>,
     },
@@ -164,8 +145,7 @@ pub enum SessionIntent {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub enum SessionOutcome {
     Applied,
     RemoteSaved,
@@ -186,8 +166,7 @@ pub enum SessionOutcome {
     EditLost,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct SessionReply {
     pub outcome: SessionOutcome,
     pub update: SessionUpdate,

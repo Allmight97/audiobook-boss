@@ -3,6 +3,7 @@ use crate::session::metadata_form::MetadataField;
 use crate::session::state::SessionState;
 use crate::session::working_set::SelectionModifiers;
 use crate::test_cases::support::form::field_of;
+use crate::work_runtime::{OperationId, ProgressSnapshot, WorkProgressStage};
 use abb_media_pipeline::audio::{AudioFile, AudioIntent};
 
 fn path(name: &str) -> PathBuf {
@@ -29,20 +30,26 @@ pub(crate) fn completed() -> ChildJobStatus {
 pub(crate) fn exported(titles: &[(&str, ChildJobStatus, bool)]) -> Vec<ChildJobSnapshot> {
     titles
         .iter()
-        .map(|(input_id, status, warning)| {
-            let mut child: ChildJobSnapshot = serde_json::from_value(serde_json::json!({
-                "childJobId": format!("child-{input_id}"),
-                "operationId": "operation-1",
-                "label": input_id,
-                "status": status,
-                "lane": "encodeCpu",
-                "progress": { "stage": "complete", "percentage": 100.0, "message": "" },
-                "supplementalWarning": warning.then_some("PDF failed"),
-                "warnings": [],
-            }))
-            .expect("child snapshot");
-            child.source_input_ids = input_id.split('+').map(str::to_string).collect();
-            child
+        .map(|(input_id, status, warning)| ChildJobSnapshot {
+            child_job_id: format!("child-{input_id}"),
+            operation_id: OperationId("operation-1".into()),
+            label: (*input_id).to_string(),
+            status: status.clone(),
+            progress: ProgressSnapshot {
+                stage: WorkProgressStage::Complete,
+                percentage: 100.0,
+                message: String::new(),
+                eta_seconds: None,
+            },
+            source_path: None,
+            input_index: None,
+            input_id: None,
+            source_input_ids: input_id.split('+').map(str::to_string).collect(),
+            job_id: None,
+            message: None,
+            supplemental_warning: warning.then(|| "PDF failed".to_string()),
+            warnings: Vec::new(),
+            output_update: None,
         })
         .collect()
 }

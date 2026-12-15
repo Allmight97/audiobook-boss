@@ -1,8 +1,7 @@
 use std::{fmt, path::Path};
 use thiserror::Error;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppErrorCategory {
     Validation,
     Conflict,
@@ -14,8 +13,7 @@ pub enum AppErrorCategory {
     Internal,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppErrorCode {
     FileValidationFailed,
     InvalidInput,
@@ -30,8 +28,7 @@ pub enum AppErrorCode {
     ProcessingCancelled,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppErrorEnvelope {
     pub code: AppErrorCode,
     pub category: AppErrorCategory,

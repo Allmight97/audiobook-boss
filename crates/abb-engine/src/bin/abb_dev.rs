@@ -76,7 +76,6 @@ Options:
                           waits for the export and for waiting writes to land.
                           The tool fails if the export had finished before a
                           step, or if a Save did not wait for the export.
-  --json                  Print the session as JSON.
   --state-dir <dir>       Keep engine state here instead of a folder that is
                           removed when the tool exits.
 ";
@@ -98,7 +97,6 @@ struct Options {
     on_collision: Option<CollisionPolicy>,
     cancel_title: Option<usize>,
     during_export: Vec<DuringExport>,
-    json: bool,
     state_dir: Option<PathBuf>,
 }
 
@@ -195,7 +193,6 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
                     .ok_or_else(|| format!("bad title number '{title}'"))?;
                 options.cancel_title = Some(title);
             }
-            "--json" => options.json = true,
             "--set" => {
                 let edit = args.next().ok_or("--set needs <field>=<value>")?;
                 options.edits.push(parse_edit(&edit, "--set")?);
@@ -666,13 +663,7 @@ async fn drive(options: &Options, state_dir: PathBuf) -> Result<(), AbbDevStatus
 
     shut_down(&engine).await;
     let session = engine.session_snapshot();
-    if options.json {
-        let json = serde_json::to_string_pretty(&session)
-            .map_err(|error| format!("could not print the session: {error}"))?;
-        println!("{json}");
-    } else {
-        print_session(&session);
-    }
+    print_session(&session);
     if nothing_imported(&session) {
         return Err(AbbDevStatus::NothingImported);
     }

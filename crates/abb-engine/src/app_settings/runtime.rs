@@ -1,8 +1,6 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 
-use serde::{Deserialize, Serialize};
-
 use super::edit_stamp::TEMPLATE_PAUSE;
 use super::{
     storage, AcquisitionLane, AppSettings, ConcurrencyPreference, EditStamp, EncoderDefaults,
@@ -15,8 +13,7 @@ use abb_media_pipeline::audio::AacDecoder;
 use abb_media_pipeline::power::PowerManager;
 use abb_media_pipeline::processing::{JobRegistry, MaxConcurrentJobsCapabilities};
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub enum SettingsIntent {
     SetDefaultAcquisitionLane { lane: AcquisitionLane },
     SetConcurrency { preference: ConcurrencyPreference },
@@ -29,38 +26,32 @@ pub enum SettingsIntent {
     Reset,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsOutcome {
     Applied,
     Rejected { error: AppErrorEnvelope },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConcurrencySnapshot {
     pub preference: ConcurrencyPreference,
     pub effective: usize,
     pub capabilities: MaxConcurrentJobsCapabilities,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SettingsSnapshot {
     pub revision: u64,
     pub settings: AppSettings,
     pub save_error: Option<AppErrorEnvelope>,
     pub concurrency: ConcurrencySnapshot,
-    #[serde(skip)]
     pub startup_defaults: PinnedDefaults,
-    #[serde(skip)]
     pub(crate) applied_edits: EditStamp,
     pub recovery: Option<SettingsRecovery>,
     pub keep_awake_warning: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct SettingsReply {
     pub outcome: SettingsOutcome,
     pub snapshot: SettingsSnapshot,

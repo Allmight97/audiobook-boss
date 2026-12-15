@@ -23,23 +23,20 @@ pub enum NamingPreset {
     CustomTemplate,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputNamingConfig {
     pub preset: NamingPreset,
     pub include_year: bool,
     pub custom_template: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputKind {
     Final,
     Preview,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CollisionPolicy {
     Fail,
     ReplaceExisting,
@@ -47,8 +44,7 @@ pub enum CollisionPolicy {
     SkipExisting,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlannedOutputAction {
     Write,
     ReplaceExisting,
@@ -57,8 +53,7 @@ pub enum PlannedOutputAction {
     ReviewRequired,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputCollisionKind {
     ExistingFile,
     BatchDuplicate,
@@ -67,25 +62,20 @@ pub enum OutputCollisionKind {
     CaseInsensitiveMatch,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputCollisionInfo {
     pub kind: OutputCollisionKind,
-    #[serde(skip)]
     pub conflicting_path: Option<String>,
     pub detail: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputReviewRequirement {
-    #[serde(skip)]
     pub can_proceed: bool,
     pub message: String,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedOutput {
     pub input_index: usize,
     pub input_path: String,
@@ -118,15 +108,13 @@ pub enum RenameOption {
     Exhausted,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RenameRefusal {
     TooLong,
     Exhausted,
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ChoiceAvailability {
     #[default]
     Available,
@@ -144,8 +132,7 @@ impl ChoiceAvailability {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CollisionChoices {
     pub replace: ChoiceAvailability,
     pub rename: ChoiceAvailability,

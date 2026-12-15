@@ -1,4 +1,3 @@
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -22,13 +21,10 @@ impl std::fmt::Display for JobId {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MaxConcurrentJobsCapabilities {
     pub auto_effective: usize,
-    #[serde(skip)]
     pub fixed_min: usize,
-    #[serde(skip)]
     pub fixed_max: usize,
     pub fixed_options: Vec<usize>,
 }

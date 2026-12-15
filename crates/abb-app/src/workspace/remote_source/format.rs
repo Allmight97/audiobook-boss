@@ -31,10 +31,7 @@ pub fn release_protocol_name(protocol: &RemoteReleaseProtocol) -> &'static str {
 }
 
 pub fn bytes_label(progress: &AcquisitionProgress) -> Option<String> {
-    format_progress_bytes(
-        progress.bytes_downloaded.map(|bytes| bytes.get()),
-        progress.bytes_total.map(|bytes| bytes.get()),
-    )
+    format_progress_bytes(progress.bytes_downloaded, progress.bytes_total)
 }
 
 pub fn format_progress_bytes(downloaded: Option<u64>, total: Option<u64>) -> Option<String> {

@@ -2,8 +2,7 @@ use super::{AudioFile, EncoderSettings, FileListInfo, SampleRateConfig};
 use crate::errors::{MediaError, Result};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "handling", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioHandling {
     Encode { settings: EncoderSettings },
     Preserve,
@@ -42,8 +41,7 @@ pub enum AudioIntent {
 impl AudioIntent {
     pub const ALL: [Self; 3] = [Self::Auto, Self::Preserve, Self::Encode];
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "format", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutputAudio {
     M4b { settings: EncoderSettings },
     M4aOpus { settings: EncoderSettings },
@@ -72,10 +70,8 @@ impl OutputAudio {
         }
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TitleAudioRequest {
-    #[serde(flatten)]
     pub output: OutputAudio,
     pub intent: AudioIntent,
     pub sample_rate: SampleRateConfig,
@@ -85,11 +81,9 @@ impl TitleAudioRequest {
         self.output.format()
     }
 }
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TitleAudioPlan {
     pub format: AudiobookFormat,
-    #[serde(flatten)]
     pub handling: AudioHandling,
     pub sample_rate: u32,
     pub channels: u8,
@@ -97,8 +91,7 @@ pub struct TitleAudioPlan {
     pub reason: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioPlanField {
     SampleRate,
     Channels,

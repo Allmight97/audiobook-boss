@@ -53,8 +53,7 @@ impl ProcessPayload {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ProcessingPreflightPlan {
     pub preview: bool,
     pub collision_policy: CollisionPolicy,
@@ -64,8 +63,7 @@ pub struct ProcessingPreflightPlan {
     pub audio_plans: Vec<audio::TitleAudioPlan>,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ProcessResultEntry {
     pub input_index: usize,
     pub status: ProcessResultStatus,
@@ -77,8 +75,7 @@ pub struct ProcessResultEntry {
     pub warnings: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ProcessCommandResult {
     pub summary: OperationResultSummary,
     pub terminal_class: RunTerminalClass,
@@ -98,8 +95,7 @@ impl ProcessCommandResult {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum OperationKind {
     #[default]
     ProcessingBatch,
@@ -115,8 +111,7 @@ impl OperationKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperationResultSummary {
     pub total: usize,
     pub succeeded: usize,
@@ -125,8 +120,7 @@ pub struct OperationResultSummary {
     pub failed: usize,
 }
 
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcessResultStatus {
     Success,
     Skipped,
@@ -134,8 +128,7 @@ pub enum ProcessResultStatus {
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunTerminalClass {
     Empty,
     Success,

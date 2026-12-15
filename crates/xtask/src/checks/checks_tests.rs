@@ -41,7 +41,7 @@ fn file_size_ratchets_new_and_grown_files_only() {
         ("b.yml", true),
         ("c.toml", true),
         ("d.sh", true),
-        ("e.tsx", false),
+        ("e.png", false),
         ("f.md", false),
     ] {
         assert_eq!(file_size::is_source(path), source, "{path}");

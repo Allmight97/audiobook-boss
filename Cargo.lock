@@ -90,7 +90,6 @@ dependencies = [
 name = "abb-media-core"
 version = "0.1.0"
 dependencies = [
- "serde",
  "sha2",
 ]
 
@@ -123,7 +122,6 @@ dependencies = [
 name = "abb-metadata-core"
 version = "0.1.0"
 dependencies = [
- "serde",
  "thiserror 2.0.21",
 ]
 
@@ -139,10 +137,6 @@ dependencies = [
 [[package]]
 name = "abb-remote-source-core"
 version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "abb-test-fixtures"

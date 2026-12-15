@@ -1,7 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
-
 use super::submission::SubmissionStatus;
 use crate::app_settings::OutputDefaults;
 use crate::remote_source::PdfTitle;
@@ -16,8 +14,7 @@ const NO_PDF_FOLDER: &str =
 
 pub const DEFAULT_CUSTOM_TEMPLATE: &str = "{author}/{title}";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutputPreview {
     NoDirectory,
     NoTitle,
@@ -25,8 +22,7 @@ pub enum OutputPreview {
     Unavailable { message: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OutputSnapshot {
     pub revision: u64,
     pub directory: Option<String>,

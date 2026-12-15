@@ -150,11 +150,11 @@ fn sample_release(
     RemoteRelease {
         key: key.into(),
         guid: format!("guid-{key}"),
-        indexer_id: 1_i64.try_into().expect("js safe"),
+        indexer_id: 1,
         title: title.into(),
         indexer: indexer.into(),
         detail_url: None,
-        size_bytes: (size_mb * 1024 * 1024).try_into().expect("js safe"),
+        size_bytes: size_mb * 1024 * 1024,
         protocol,
         seeders,
         categories: vec![RemoteReleaseCategory {

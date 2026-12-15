@@ -282,7 +282,7 @@ fn lookup_modal_matches_wide_compact_layout_without_clipping_two_results(cx: &mu
 
     assert!(
         first.size.width >= px(640.0),
-        "lookup result cards should use Tauri-width (~720px) modal, got {:?}",
+        "lookup result cards should fill the wide (~720px) modal, got {:?}",
         first.size.width
     );
     assert!(

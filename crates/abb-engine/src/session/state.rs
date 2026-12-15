@@ -1,7 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
-
 use super::audio::{AudioDefaults, AudioRefusal, AudioSnapshot};
 use super::exports::{Exports, OutputEdits};
 use super::lookup::LookupSnapshot;
@@ -36,8 +34,7 @@ use submitting::Submission;
 use write_queue::WriteQueue;
 pub(crate) use write_queue::{SaveItem, WriteOutcome};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MetadataStatus {
     DraftInvalid {
         message: String,
@@ -47,7 +44,6 @@ pub enum MetadataStatus {
     SaveInvalid,
     NoPendingChanges,
     GroupedEditsKept,
-    #[serde(rename_all = "camelCase")]
     SaveComplete {
         succeeded: usize,
         failed: usize,
@@ -69,8 +65,7 @@ pub enum MetadataStatus {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoverNotice {
     UrlRequired,
     NotAnImageUrl,
@@ -79,8 +74,7 @@ pub enum CoverNotice {
     LoadFailed { error: AppErrorEnvelope },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoverSnapshot {
     pub image: Option<String>,
     pub custom: bool,
@@ -89,8 +83,7 @@ pub struct CoverSnapshot {
     pub notice_serial: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MetadataSnapshot {
     pub revision: u64,
     pub binding: u64,
@@ -102,8 +95,7 @@ pub struct MetadataSnapshot {
     pub has_pending_edits: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TagPreview {
     pub title: String,
     pub album: String,
@@ -119,8 +111,7 @@ pub struct TagPreview {
     pub genre: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default)]
 pub struct SessionUpdate {
     pub revision: u64,
     pub titles: Option<TitlesSnapshot>,

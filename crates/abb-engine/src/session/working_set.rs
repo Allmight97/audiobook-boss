@@ -1,8 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
 use crate::metadata_save::Rewrite;
 use crate::AppErrorEnvelope;
 use abb_media_pipeline::audio::{AudioFile, AudioStatus, TitleAudioRequest};
@@ -14,8 +12,7 @@ use super::title::{moved_index, Source, SourceSnapshot, Title, TitleSnapshot};
 use super::title_status;
 use super::title_totals::{list_totals, PreviewLength};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortDirection {
     #[default]
     None,
@@ -23,25 +20,21 @@ pub enum SortDirection {
     Descending,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SelectionModifiers {
     pub multi: bool,
     pub range: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MoveDirection {
     Up,
     Down,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputNotice {
     OrderLocked,
-    #[serde(rename_all = "camelCase")]
     NoSupportedFiles {
         formats_text: String,
     },
@@ -54,8 +47,7 @@ pub enum InputNotice {
     },
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TitlesSnapshot {
     pub revision: u64,
     pub titles: Vec<TitleSnapshot>,
@@ -67,8 +59,7 @@ pub struct TitlesSnapshot {
     pub order_differs_from_import: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectionSnapshot {
     pub revision: u64,
     pub selected_indices: Vec<usize>,
