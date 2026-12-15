@@ -75,10 +75,10 @@ fn rate_control_label(control: FaacRateControl) -> &'static str {
     }
 }
 
-fn sample_rate_label(rate: SampleRateConfig) -> String {
+pub(super) fn sample_rate_label(rate: SampleRateConfig) -> String {
     match rate {
         SampleRateConfig::Auto => "Auto (keep source)".into(),
-        SampleRateConfig::Explicit(hz) => format!("{:.1} kHz", f64::from(hz) / 1000.0),
+        SampleRateConfig::Explicit(hz) => format!("{} kHz", f64::from(hz) / 1000.0),
     }
 }
 
@@ -240,7 +240,7 @@ impl RowBuilder<'_> {
         let mixed = editor.mixed.contains(&field);
         let selected = values.iter().position(|value| !mixed && *value == current);
         let fallback = if mixed {
-            "Mixed".to_string()
+            "Differs across titles".to_string()
         } else {
             name(current)
         };
@@ -328,15 +328,6 @@ impl RowBuilder<'_> {
             );
         }
         self.profile_and_rate_rows(choice, facts, rows);
-        if !facts.sample_rate_supported {
-            rows.push(
-                muted(
-                    "Unsupported sample rate. Select Auto or another rate.",
-                    self.editor.theme,
-                )
-                .into_any_element(),
-            );
-        }
         {
             let rates = std::iter::once(SampleRateConfig::Auto).chain(
                 facts
@@ -353,6 +344,28 @@ impl RowBuilder<'_> {
                 sample_rate_label,
                 false,
             ));
+        }
+        if !facts.sample_rate_supported {
+            let theme = self.editor.theme;
+            let message = if self.editor.mixed.is_empty() {
+                let encoder = if facts.effective_encoder == EncoderType::Faac {
+                    faac_profile_label(choice.faac_profile)
+                } else {
+                    encoder_label(facts.effective_encoder)
+                };
+                format!(
+                    "{} isn’t supported by {encoder}. Choose Auto or another rate.",
+                    sample_rate_label(choice.sample_rate)
+                )
+            } else {
+                "Some sample rates aren’t supported by the selected encoders. Choose Auto or another rate.".to_owned()
+            };
+            rows.push(
+                muted(message, theme)
+                    .text_color(color(theme.text_error))
+                    .debug_selector(|| "sample-rate-warning".into())
+                    .into_any_element(),
+            );
         }
         rows.push(self.row(
             ("channels", "Channels"),

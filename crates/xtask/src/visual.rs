@@ -49,6 +49,9 @@ const REQUIRED_SCENES: &[&str] = &[
     "modal_restart",
     "mixed_audio",
     "retained_rate",
+    "sample_rates",
+    "title_bitrate",
+    "title_refusal",
     "work_history",
     "work_warning",
 ];

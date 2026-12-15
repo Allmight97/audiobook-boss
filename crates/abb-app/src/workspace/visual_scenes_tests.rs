@@ -358,15 +358,100 @@ fn mixed_titles(rig: &Rig) {
     let _ = rig.reply(SessionIntent::SelectAll);
 }
 
-fn retained_rate(rig: &Rig) {
+fn rate_edits() -> [AudioEdit; 3] {
     use abb_engine::audio::{EncoderType, FaacProfile, SampleRateConfig};
-    for edit in [
+    [
         AudioEdit::Encoder(EncoderType::Faac),
         AudioEdit::SampleRate(SampleRateConfig::Explicit(22050)),
         AudioEdit::FaacProfile(FaacProfile::HeAacV1),
-    ] {
+    ]
+}
+
+fn retained_rate(rig: &Rig) {
+    for edit in rate_edits() {
         let _ = rig.reply(SessionIntent::SetDefaultAudio { edit });
     }
+}
+
+fn title_with_rate(rig: &Rig) {
+    let _ = rig.import(&[rig.wav("Chapter One")]);
+    let id = rig
+        .link
+        .bridge
+        .session_snapshot()
+        .titles
+        .expect("titles")
+        .titles[0]
+        .anchor
+        .input_id
+        .clone();
+    for edit in std::iter::once(AudioEdit::Intent(AudioIntent::Encode)).chain(rate_edits()) {
+        let _ = rig.reply(SessionIntent::SetTitleAudio {
+            title_ids: vec![id.clone()],
+            edit,
+        });
+    }
+}
+
+fn dump_title_rate(dir: &Path, theme_name: &str, theme: &'static Theme) {
+    let badge = measure_bounds_with(theme, title_with_rate, &["audio-badge"])[0];
+    let toggle = measure_bounds_after(
+        theme,
+        title_with_rate,
+        |rig, cx| click(rig, cx, "audio-badge"),
+        &["audio-encoding-toggle"],
+    )[0];
+    let fields = measure_bounds_after(
+        theme,
+        title_with_rate,
+        |rig, cx| {
+            click(rig, cx, "audio-badge");
+            click(rig, cx, "audio-encoding-toggle");
+        },
+        &[
+            "audio-0-bitrate",
+            "sample-rate-warning",
+            "dropdown-audio-0-sample-rate",
+        ],
+    );
+    let mut view = VisualHarness::open_with(theme, title_with_rate);
+    for b in [badge, toggle, fields[0]] {
+        view.click(b.center(), theme);
+        view.settle(theme);
+    }
+    Theme::with_override(theme, || {
+        view.cx
+            .update_window(view.window, |_, window, cx| {
+                for key in [
+                    if cfg!(target_os = "macos") {
+                        "cmd-a"
+                    } else {
+                        "ctrl-a"
+                    },
+                    "9",
+                    "9",
+                    "9",
+                    "9",
+                ] {
+                    assert!(
+                        window.dispatch_keystroke(gpui::Keystroke::parse(key).expect("key"), cx),
+                        "{key}"
+                    );
+                }
+            })
+            .expect("enter bitrate");
+    });
+    view.settle(theme);
+    view.capture(theme)
+        .save(dir.join(format!("{theme_name}_title_bitrate.png")))
+        .expect("save typed bitrate");
+    view.press("enter", theme);
+    assert!(view
+        .cx
+        .update(|cx| view.rig.link.notices.read(cx).refusal.is_some()));
+    view.capture(theme)
+        .save(dir.join(format!("{theme_name}_title_refusal.png")))
+        .expect("save bitrate refusal");
 }
 
 fn dump_audio_choices(dir: &Path, theme_name: &str, theme: &'static Theme) {
@@ -394,6 +479,13 @@ fn dump_audio_choices(dir: &Path, theme_name: &str, theme: &'static Theme) {
         view.capture(theme)
             .save(dir.join(format!("{theme_name}_{name}.png")))
             .expect("save audio choice");
+        if name == "retained_rate" {
+            view.click(panel.center(), theme);
+            view.settle(theme);
+            view.capture(theme)
+                .save(dir.join(format!("{theme_name}_sample_rates.png")))
+                .expect("save sample rates");
+        }
     }
 }
 
@@ -485,6 +577,7 @@ fn capture_all_scenes() {
         dump_loaded_and_modals(&dir, theme_name, theme);
         dump_keyboard_focus(&dir, theme_name, theme);
         dump_audio_choices(&dir, theme_name, theme);
+        dump_title_rate(&dir, theme_name, theme);
         let mut history = VisualHarness::open_with(theme, load_title_with_cover);
         Theme::with_override(theme, || {
             history.cx.update(|cx| {

@@ -1,10 +1,12 @@
-use abb_engine::audio::{AudioHandling, AudioIntent, AudiobookFormat, CodecFamily};
+use abb_engine::audio::{
+    AudioHandling, AudioIntent, AudiobookFormat, CodecFamily, SampleRateConfig,
+};
 use abb_engine::session::{
     AudioChoice, AudioChoiceFacts, FormatOption, SessionIntent, SizeEstimate, TitleAudio, TitlePlan,
 };
 use gpui::{anchored, div, point, prelude::*, px, AnyElement, Context, Edges, SharedString};
 
-use super::default_audio::{AudioTarget, Disclosure, Editor};
+use super::default_audio::{sample_rate_label, AudioTarget, Disclosure, Editor};
 use super::text::{channel_label, format_file_size};
 use super::WorkspaceView;
 use crate::theme::{color, Theme};
@@ -195,7 +197,7 @@ fn plan_facts(title: &TitleAudio, kept: bool, theme: &Theme) -> Option<AnyElemen
             .child(kv_row("Source audio", handling.into(), theme))
             .child(kv_row(
                 rate_label,
-                format!("{} kHz", f64::from(plan.sample_rate) / 1000.0),
+                sample_rate_label(SampleRateConfig::Explicit(plan.sample_rate)),
                 theme,
             ))
             .child(kv_row(

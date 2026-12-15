@@ -415,6 +415,11 @@ fn invalid_retained_rate_can_be_replaced(cx: &mut TestAppContext) {
     }
     click(&rig, &mut cx, "open-settings");
     assert!(shows(&mut cx, "dropdown-settings-audio-sample-rate"));
+    let rate = cx
+        .debug_bounds("dropdown-settings-audio-sample-rate")
+        .expect("rate");
+    let warning = cx.debug_bounds("sample-rate-warning").expect("warning");
+    assert!(warning.top() >= rate.bottom());
     click(&rig, &mut cx, "dropdown-settings-audio-sample-rate");
     click(
         &rig,
@@ -468,4 +473,13 @@ fn opus_bitrate_accepts_24_and_rejects_511(cx: &mut TestAppContext) {
         );
     }
     assert!(cx.read(|cx| rig.link.notices.read(cx).refusal.is_some()));
+}
+
+#[test]
+fn sample_rate_labels_keep_the_full_rate() {
+    use abb_engine::audio::SampleRateConfig;
+    assert_eq!(
+        crate::workspace::default_audio::sample_rate_label(SampleRateConfig::Explicit(22050)),
+        "22.05 kHz"
+    );
 }
