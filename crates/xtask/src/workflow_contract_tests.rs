@@ -101,3 +101,59 @@ fn gate_requires_complete_outputs_and_success_for_selected_jobs() -> crate::Resu
     }
     Ok(())
 }
+
+#[test]
+fn pr_replacement_and_cache_saves_survive_draft_and_failure_transitions() {
+    for (before, after) in [
+        ("ready_for_review", "edited"),
+        ("converted_to_draft", "edited"),
+        (", closed]", "]"),
+        (
+            "  pull_request:",
+            "  pull_request:\n    paths-ignore: [docs]",
+        ),
+        ("  pull_request:", "  pull_request:\n    paths: [src]"),
+        ("  pull_request:", "  merge_group:\n  pull_request:"),
+        ("branches: [main]", "branches: [main, feature]"),
+        ("github.workflow", "github.ref"),
+        ("github.event.pull_request.number", "github.sha"),
+        (
+            "always() && matrix.native && steps.ffmpeg",
+            "success() && matrix.native && steps.ffmpeg",
+        ),
+    ] {
+        assert!(
+            check(&CI.replacen(before, after, 1)).is_err(),
+            "{before} -> {after}"
+        );
+    }
+    let review = include_str!("../../../.github/workflows/claude-review.yml");
+    assert!(check(&review.replace("ready_for_review, labeled", "synchronize, labeled")).is_err());
+}
+
+#[test]
+fn release_dry_run_selects_bundle_inputs() -> crate::Result<()> {
+    let workflow = include_str!("../../../.github/workflows/release.yml");
+    let filter = workflow
+        .split_once("if grep -Eq '")
+        .expect("dry-run selector")
+        .1
+        .split_once('\'')
+        .expect("filter end")
+        .0;
+    for (path, expected) in [
+        ("crates/abb-app/src/platform/identity.rs", true),
+        ("crates/abb-app/build.rs", true),
+        ("crates/abb-app/icons/icon.icns", true),
+        ("vendor/faac-sys/upstream/COPYING", true),
+        ("vendor/opus/ABB-PROVENANCE.md", true),
+        ("vendor/ffmpeg-sys-next-9.0.1/COPYING.LGPLv2.1", true),
+        ("README.md", false),
+    ] {
+        let status = std::process::Command::new("bash")
+            .args(["-c", r#"grep -Eq "$1" <<<"$2""#, "bash", filter, path])
+            .status()?;
+        assert_eq!(status.success(), expected, "{path}");
+    }
+    Ok(())
+}
