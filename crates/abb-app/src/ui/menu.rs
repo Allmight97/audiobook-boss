@@ -2,11 +2,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    anchored, canvas, div, point, prelude::*, px, Anchor, App, Bounds, Div, ElementId, FocusHandle,
+    anchored, div, point, prelude::*, px, Anchor, App, Bounds, Div, ElementId, FocusHandle,
     IntoElement, Pixels, RenderOnce, SharedString, Stateful, StyleRefinement, Window,
 };
 use gpui_base::actions::{SelectDown, SelectUp};
-use gpui_base::{A11yDisabledExt as _, Select};
+use gpui_base::{A11yDisabledExt as _, ElementExt as _, Select};
 
 use crate::theme::{color, Theme};
 use crate::ui::scroll::scroll_y;
@@ -32,14 +32,9 @@ impl MenuAnchor {
             .clone()
     }
 
-    pub fn measure(&self) -> impl IntoElement {
+    pub fn measure<E: ParentElement>(&self, element: E) -> E {
         let bounds = Rc::clone(&self.0);
-        canvas(
-            move |painted, _, _| bounds.set(Some(painted)),
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .inset_0()
+        element.on_prepaint(move |painted, _, _| bounds.set(Some(painted)))
     }
 }
 
@@ -99,8 +94,8 @@ impl RenderOnce for Menu {
         let (anchor, trigger) = match self.anchor {
             Some(anchor) => (anchor, self.trigger),
             None => {
-                let measure = own_anchor.measure();
-                (own_anchor, self.trigger.relative().child(measure))
+                let trigger = own_anchor.measure(self.trigger.relative());
+                (own_anchor, trigger)
             }
         };
         let start = self.items.iter().position(|item| item.chosen).unwrap_or(0);
@@ -188,7 +183,6 @@ fn list(
             div()
                 .id(selector.clone())
                 .debug_selector(move || selector.to_string())
-                .track_focus(row)
                 .px(px(12.0))
                 .py(px(5.0))
                 .text_size(px(BODY_TEXT))
@@ -204,7 +198,7 @@ fn list(
                     pick(index, window, cx);
                 })
                 .child(item.label)
-                .a11y_disabled(false)
+                .track_control_focus(row)
         });
     let down = rows.to_vec();
     let up = rows.to_vec();

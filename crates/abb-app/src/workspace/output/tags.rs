@@ -4,8 +4,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 use super::panel::OutputAndTagsPanel;
 use crate::theme::{color, Theme};
 use crate::ui::{
-    action_button, bind_click, button, compact, muted, section_header, styled_button, Tone,
-    LABEL_TEXT,
+    action_button, button, compact, muted, section_header, styled_button, Tone, LABEL_TEXT,
 };
 
 pub(super) fn all_tag_rows(tags: &TagPreview) -> [(&'static str, &str); 12] {
@@ -143,7 +142,7 @@ pub(super) fn render(
                         .items_center()
                         .gap(px(6.0))
                         .children(cancel_preview)
-                        .child(bind_click(
+                        .child(
                             compact(styled_button(
                                 "preview-audio",
                                 "Preview Audio",
@@ -151,10 +150,11 @@ pub(super) fn render(
                                 can_preview,
                                 theme,
                             ))
-                            .debug_selector(|| "preview-audio".into()),
-                            can_preview,
-                            cx.listener(|view, _, _, cx| view.dispatch(SessionIntent::Preview, cx)),
-                        )),
+                            .debug_selector(|| "preview-audio".into())
+                            .on_click(cx.listener(
+                                |view, _, _, cx| view.dispatch(SessionIntent::Preview, cx),
+                            )),
+                        ),
                 ),
         )
         .child(table)

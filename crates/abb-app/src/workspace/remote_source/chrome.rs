@@ -27,7 +27,6 @@ pub fn render_modal(
     let card = div()
         .id(("remote-source-modal", 0usize))
         .key_context(DIALOG_CONTEXT)
-        .track_focus(&view.focus)
         .on_action(cx.listener(|view, _: &DismissDialog, window, cx| view.close(window, cx)))
         .flex()
         .flex_col()

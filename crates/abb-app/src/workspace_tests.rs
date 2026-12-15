@@ -146,6 +146,16 @@ fn save_shortcut_sends_save_to_the_engine(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_disabled_start_button_submits_nothing(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (_view, mut cx) = open_workspace(&rig, cx);
+    click(&rig, &mut cx, "encode-disabled");
+    let status = cx.read(|cx| rig.link.parts.output.read(cx).value.submission.clone());
+    assert_eq!(status, None);
+    assert!(!shows(&mut cx, "submission-status"));
+}
+
+#[gpui::test]
 fn encode_without_an_output_folder_shows_the_submission_refusal(cx: &mut TestAppContext) {
     let rig = rig(cx);
     let book = rig.wav("book");

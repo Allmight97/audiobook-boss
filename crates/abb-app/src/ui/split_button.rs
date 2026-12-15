@@ -185,22 +185,23 @@ impl RenderOnce for SplitButton {
             style: Default::default(),
         }
         .h_full();
-        let pill = div()
-            .relative()
-            .flex_none()
-            .flex()
-            .flex_row()
-            .items_center()
-            .h(px(28.0))
-            .rounded_full()
-            .border_1()
-            .border_color(palette.border)
-            .bg(palette.fill)
-            .when(palette.shadow, |pill| pill.shadow_sm())
-            .child(main)
-            .child(div().w(px(1.0)).h_full().bg(palette.divider))
-            .child(caret_menu)
-            .child(anchor.measure());
+        let pill = anchor.measure(
+            div()
+                .relative()
+                .flex_none()
+                .flex()
+                .flex_row()
+                .items_center()
+                .h(px(28.0))
+                .rounded_full()
+                .border_1()
+                .border_color(palette.border)
+                .bg(palette.fill)
+                .when(palette.shadow, |pill| pill.shadow_sm())
+                .child(main)
+                .child(div().w(px(1.0)).h_full().bg(palette.divider))
+                .child(caret_menu),
+        );
         div().flex_none().child(pill)
     }
 }

@@ -100,7 +100,6 @@ pub fn dialog(
     let card = div()
         .id((id, 0usize))
         .key_context(DIALOG_CONTEXT)
-        .track_focus(focus)
         .on_action(move |_: &DismissDialog, window, cx| on_dismiss(window, cx))
         .flex()
         .flex_col()

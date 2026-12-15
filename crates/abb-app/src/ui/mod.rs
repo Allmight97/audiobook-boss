@@ -127,18 +127,6 @@ pub fn styled_button(
     button(id, label, tone, theme)
 }
 
-pub fn bind_click(
-    button: Button,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Button {
-    if enabled {
-        button.on_click(on_click)
-    } else {
-        button
-    }
-}
-
 pub fn button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,

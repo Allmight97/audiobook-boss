@@ -4,7 +4,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 use super::MetadataLookupModal;
 use crate::theme::Theme;
 use crate::ui::dropdown::Dropdown;
-use crate::ui::{action_button, bind_click, button, checkbox_row, muted, styled_button, Tone};
+use crate::ui::{action_button, button, checkbox_row, muted, styled_button, Tone};
 
 const SOURCE_MENU: &str = "metadata-lookup-source";
 const APPLY_MODE_MENU: &str = "metadata-lookup-apply-mode";
@@ -27,20 +27,17 @@ pub(super) fn render_controls(
             cx,
         );
     });
-    let skip = bind_click(
-        styled_button(
-            "metadata-lookup-skip",
-            "Skip",
-            Tone::Secondary,
-            lookup.is_queue_mode,
-            theme,
-        )
-        .debug_selector(|| "metadata-lookup-skip".into()),
+    let skip = styled_button(
+        "metadata-lookup-skip",
+        "Skip",
+        Tone::Secondary,
         lookup.is_queue_mode,
-        cx.listener(|view, _, _, cx| {
-            view.dispatch(SessionIntent::LookupSkip, cx);
-        }),
-    );
+        theme,
+    )
+    .debug_selector(|| "metadata-lookup-skip".into())
+    .on_click(cx.listener(|view, _, _, cx| {
+        view.dispatch(SessionIntent::LookupSkip, cx);
+    }));
     let search = action_button(
         button("metadata-lookup-search", "Search", Tone::Primary, theme)
             .debug_selector(|| "metadata-lookup-search".into()),
