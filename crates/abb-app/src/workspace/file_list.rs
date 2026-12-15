@@ -103,8 +103,9 @@ fn audio_inline(
             trigger
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
-                .on_click(cx.listener(move |view, _, _, cx| {
+                .on_click(cx.listener(move |view, _, window, cx| {
                     cx.stop_propagation();
+                    view.audio_trigger = window.focused(cx);
                     view.toggle_audio_panel(&id, cx);
                 })),
             theme,

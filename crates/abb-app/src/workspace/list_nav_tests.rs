@@ -200,3 +200,21 @@ fn removal_requires_one_confirmation_for_all_edited_titles(cx: &mut TestAppConte
     settle_view(&rig, &mut cx);
     assert!(labels(&rig, &cx).is_empty());
 }
+
+#[gpui::test]
+fn page_keys_move_ten_titles(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (_, mut cx) = open_workspace(&rig, cx);
+    let paths = (0..12)
+        .map(|i| rig.wav(&format!("chapter-{i}")))
+        .collect::<Vec<_>>();
+    let reply = rig.import(&paths);
+    cx.update(|_, cx| rig.link.apply_reply(reply, cx));
+    click(&rig, &mut cx, "title-row-0");
+    cx.simulate_keystrokes("pagedown");
+    settle_view(&rig, &mut cx);
+    assert_eq!(selected(&rig, &cx), vec![10]);
+    cx.simulate_keystrokes("pageup");
+    settle_view(&rig, &mut cx);
+    assert_eq!(selected(&rig, &cx), vec![0]);
+}

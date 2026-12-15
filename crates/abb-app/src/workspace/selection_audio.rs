@@ -24,7 +24,10 @@ pub fn selection_trigger(
         )
         .debug_selector(|| "selection-audio".into()),
         !scene.titles.order_locked,
-        cx.listener(|view, _, _, cx| view.toggle_selection_audio(cx)),
+        cx.listener(|view, _, window, cx| {
+            view.audio_trigger = window.focused(cx);
+            view.toggle_selection_audio(cx)
+        }),
     );
     let open = view.selection_audio_open && !scene.titles.order_locked;
     let popover = open

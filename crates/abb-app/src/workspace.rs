@@ -104,6 +104,7 @@ pub struct WorkspaceView {
     dialog: ModalFocus,
     open_menu: Option<SharedString>,
     expanded: HashSet<String>,
+    audio_trigger: Option<FocusHandle>,
     audio_panel: Option<String>,
     selection_audio_open: bool,
     audio_advanced_open: bool,
@@ -173,11 +174,11 @@ impl WorkspaceView {
                 let value = &output.read(cx).value;
                 let open = value.collision_review.is_some() || value.restart_prompt.is_some();
                 if open {
+                    view.open_menu = None;
                     view.dialog.open(&view.dialog_focus, window, cx);
                 } else {
                     view.dialog.close(window, cx);
                 }
-                view.open_menu = None;
                 cx.notify();
             }),
         );
@@ -199,6 +200,7 @@ impl WorkspaceView {
             dialog: ModalFocus::Closed,
             open_menu: None,
             expanded: HashSet::new(),
+            audio_trigger: None,
             audio_panel: None,
             selection_audio_open: false,
             audio_advanced_open: false,
@@ -294,6 +296,22 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    fn dismiss_audio(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.audio_panel.is_none() && !self.selection_audio_open {
+            return false;
+        }
+        if self.open_menu.is_some() {
+            self.close_menus(cx);
+            return true;
+        }
+        self.close_audio_panel(cx);
+        self.close_selection_audio(cx);
+        if let Some(trigger) = self.audio_trigger.take() {
+            trigger.focus(window, cx);
+        }
+        true
+    }
+
     pub fn toggle_audio_panel(&mut self, title_id: &str, cx: &mut Context<Self>) {
         self.open_menu = None;
         self.selection_audio_open = false;
@@ -380,7 +398,16 @@ impl Render for WorkspaceView {
             .or_else(|| collision_dialog::render_restart(self, &scene, theme, cx));
         base_text(div(), theme)
             .id("workspace")
-            .key_context("Workspace")
+            .key_context(if self.audio_panel.is_some() || self.selection_audio_open {
+                "Workspace AudioPopover"
+            } else {
+                "Workspace"
+            })
+            .on_action(
+                cx.listener(|view, _: &crate::shell::DismissAudio, window, cx| {
+                    view.dismiss_audio(window, cx);
+                }),
+            )
             .track_focus(&self.focus)
             .on_action(cx.listener(|view, _: &SaveMetadata, _, cx| view.save(cx)))
             .on_action(cx.listener(|view, _: &OpenSettings, window, cx| {

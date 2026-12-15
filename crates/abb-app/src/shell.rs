@@ -32,6 +32,9 @@ actions!(
         ExtendSelectNextTitle,
         ExtendSelectPrevTitle,
         SelectFirstTitle,
+        PageUpTitles,
+        PageDownTitles,
+        DismissAudio,
         SelectLastTitle,
         RemoveSelectedTitle,
         ClearTitleSelection
@@ -157,6 +160,17 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(
             "shift-up",
             ExtendSelectPrevTitle,
+            Some(crate::workspace::FILE_LIST_CONTEXT),
+        ),
+        KeyBinding::new("escape", DismissAudio, Some("AudioPopover")),
+        KeyBinding::new(
+            "pageup",
+            PageUpTitles,
+            Some(crate::workspace::FILE_LIST_CONTEXT),
+        ),
+        KeyBinding::new(
+            "pagedown",
+            PageDownTitles,
             Some(crate::workspace::FILE_LIST_CONTEXT),
         ),
         KeyBinding::new(

@@ -367,7 +367,7 @@ impl WorkingSet {
         }
     }
 
-    fn selected_ids(&self) -> (HashSet<String>, Option<String>) {
+    fn selected_ids(&self) -> (HashSet<String>, Option<String>, Option<String>) {
         let ids = self
             .selected_titles()
             .into_iter()
@@ -377,10 +377,19 @@ impl WorkingSet {
             .selected_anchor
             .and_then(|index| self.titles.get(index))
             .map(|title| title.id().to_string());
-        (ids, anchor)
+        let lead = self
+            .selected_lead
+            .and_then(|i| self.titles.get(i))
+            .map(|title| title.id().to_owned());
+        (ids, anchor, lead)
     }
 
-    fn restore_selection(&mut self, ids: &HashSet<String>, anchor: Option<String>) {
+    fn restore_selection(
+        &mut self,
+        ids: &HashSet<String>,
+        anchor: Option<String>,
+        lead: Option<String>,
+    ) {
         self.selected_indices = self
             .titles
             .iter()
@@ -394,7 +403,9 @@ impl WorkingSet {
                 .or_else(|| self.selected_indices.first().copied()),
             None => self.selected_indices.last().copied(),
         };
-        self.selected_lead = self.selected_anchor;
+        self.selected_lead = lead
+            .and_then(|id| self.index_of(&id))
+            .or(self.selected_anchor);
     }
 
     pub(crate) fn remove_file(&mut self, index: usize) -> Vec<AudioFile> {
@@ -492,7 +503,7 @@ impl WorkingSet {
             return;
         }
         self.touch();
-        let (ids, anchor) = self.selected_ids();
+        let (ids, anchor, lead) = self.selected_ids();
         let direction = if self.sort_direction == SortDirection::Ascending {
             SortDirection::Descending
         } else {
@@ -510,7 +521,7 @@ impl WorkingSet {
             }
         });
         self.sort_direction = direction;
-        self.restore_selection(&ids, anchor);
+        self.restore_selection(&ids, anchor, lead);
     }
 
     pub(crate) fn restore_import_order(&mut self) {
@@ -525,12 +536,12 @@ impl WorkingSet {
             return;
         }
         self.touch();
-        let (ids, anchor) = self.selected_ids();
+        let (ids, anchor, lead) = self.selected_ids();
         let ordinals = &self.import_ordinal_by_path;
         self.titles
             .sort_by_key(|title| ordinals.get(&title.anchor().path).copied().unwrap_or(0));
         self.sort_direction = SortDirection::None;
-        self.restore_selection(&ids, anchor);
+        self.restore_selection(&ids, anchor, lead);
     }
 
     pub(super) fn set_order_locked(&mut self, locked: bool) {

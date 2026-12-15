@@ -690,3 +690,20 @@ fn grouping_is_offered_for_two_selected_titles_while_the_order_is_open() {
     set.set_order_locked(true);
     assert!(!set.selection(0).can_group);
 }
+
+#[test]
+fn sorting_and_restoring_keep_both_ends_of_a_range() {
+    let mut set = set_with(&["c.m4b", "a.m4b", "b.m4b"]);
+    set.select_file(0, NO_MODIFIERS);
+    set.select_file(
+        1,
+        SelectionModifiers {
+            range: true,
+            multi: false,
+        },
+    );
+    set.toggle_sort();
+    assert_eq!(set.selection(0).selected_lead, Some(0));
+    set.restore_import_order();
+    assert_eq!(set.selection(0).selected_lead, Some(1));
+}

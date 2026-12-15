@@ -10,8 +10,9 @@ use super::text::{list_counts, sort_label};
 use super::FILE_LIST_CONTEXT;
 use super::{file_list, import, select_all_listener, selection_audio, Scene, WorkspaceView};
 use crate::shell::{
-    ClearTitleSelection, ExtendSelectNextTitle, ExtendSelectPrevTitle, RemoveSelectedTitle,
-    SelectFirstTitle, SelectLastTitle, SelectNextTitle, SelectPrevTitle,
+    ClearTitleSelection, ExtendSelectNextTitle, ExtendSelectPrevTitle, PageDownTitles,
+    PageUpTitles, RemoveSelectedTitle, SelectFirstTitle, SelectLastTitle, SelectNextTitle,
+    SelectPrevTitle,
 };
 use crate::theme::{color, Theme};
 use crate::ui::dropdown::Dropdown;
@@ -219,6 +220,12 @@ pub fn render(
                         .on_action(cx.listener(|view, _: &ExtendSelectPrevTitle, window, cx| {
                             view.navigate_list(NavTarget::Prev, true, window, cx);
                         }))
+                        .on_action(cx.listener(|view, _: &PageUpTitles, window, cx| {
+                            view.navigate_list(NavTarget::PageUp, false, window, cx)
+                        }))
+                        .on_action(cx.listener(|view, _: &PageDownTitles, window, cx| {
+                            view.navigate_list(NavTarget::PageDown, false, window, cx)
+                        }))
                         .on_action(cx.listener(|view, _: &SelectFirstTitle, window, cx| {
                             view.navigate_list(NavTarget::First, false, window, cx);
                         }))
@@ -228,8 +235,10 @@ pub fn render(
                         .on_action(cx.listener(|view, _: &RemoveSelectedTitle, _, cx| {
                             view.remove_selected_titles(cx);
                         }))
-                        .on_action(cx.listener(|view, _: &ClearTitleSelection, _, cx| {
-                            view.clear_title_selection(cx);
+                        .on_action(cx.listener(|view, _: &ClearTitleSelection, window, cx| {
+                            if !view.dismiss_audio(window, cx) {
+                                view.clear_title_selection(cx);
+                            }
                         }))
                         .when(has_rows, |list| list.flex_1())
                         .min_h(px(0.0))

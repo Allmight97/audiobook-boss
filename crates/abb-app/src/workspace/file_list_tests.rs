@@ -356,3 +356,15 @@ fn invalid_native_path_never_imports_a_different_file(cx: &mut TestAppContext) {
     assert!(labels(&rig, &cx).is_empty());
     assert!(cx.read(|cx| rig.link.notices.read(cx).refusal.is_some()));
 }
+
+#[gpui::test]
+fn escape_dismisses_audio_before_changing_selection(cx: &mut TestAppContext) {
+    let (rig, mut cx) = imported(&["alpha"], cx);
+    click(&rig, &mut cx, "title-row-0");
+    click(&rig, &mut cx, "audio-badge");
+    assert!(shows(&mut cx, "audio-panel"));
+    cx.simulate_keystrokes("escape");
+    settle_view(&rig, &mut cx);
+    assert_eq!(selected(&rig, &cx), vec![0]);
+    assert!(!shows(&mut cx, "audio-panel"));
+}

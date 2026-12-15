@@ -160,7 +160,10 @@ fn source_row(
     let focus_border = color(theme.border_focus);
     let drop_title_id = title_id.to_string();
     let mut row = div()
-        .id(("title-source-row", position))
+        .id(SharedString::from(format!(
+            "title-source-{}",
+            file.input_id
+        )))
         .debug_selector(|| "title-source".into())
         .flex()
         .flex_row()

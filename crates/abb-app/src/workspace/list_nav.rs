@@ -7,6 +7,8 @@ use super::WorkspaceView;
 pub enum NavTarget {
     Prev,
     Next,
+    PageUp,
+    PageDown,
     First,
     Last,
 }
@@ -24,6 +26,8 @@ pub fn target_index(
         .or(selection.selected_anchor)
         .or_else(|| selection.selected_indices.last().copied());
     let index = match target {
+        NavTarget::PageUp => current.unwrap_or(count - 1).saturating_sub(10),
+        NavTarget::PageDown => (current.unwrap_or(0) + 10).min(count - 1),
         NavTarget::First => 0,
         NavTarget::Last => count - 1,
         NavTarget::Next => match current {
