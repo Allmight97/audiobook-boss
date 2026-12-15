@@ -182,7 +182,6 @@ jobs:
           fi
           git cat-file -e "$BASE^{commit}" || git fetch --no-tags origin "$BASE"
           git cat-file -e "$BASE^{commit}"
-      - run: sudo apt-get install -y -q --no-install-recommends clang mold
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:

@@ -26,7 +26,6 @@ jobs:
           fetch-tags: true
           persist-credentials: false
       - run: bash scripts/setup.sh tooling
-      - run: sudo apt-get update && sudo apt-get install -y mold
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}

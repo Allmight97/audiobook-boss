@@ -16,7 +16,7 @@ Agent and CI setup for ABB. Idempotent. Never edits shell profiles; sets
 this repo's core.hooksPath so commits run .githooks/pre-commit, unless a
 Cursor wrapper already points .cursor-original-hooks-path at those hooks.
   bash scripts/setup.sh                 # tooling, rust, and supply-chain
-  bash scripts/setup.sh tooling         # actionlint, shellcheck, zizmor, git hooks
+  bash scripts/setup.sh tooling         # actionlint, shellcheck, zizmor, git hooks and Linux linkers
   bash scripts/setup.sh rust            # bundled FFmpeg build deps and source, pinned FFmpeg readback CLI, cargo fetch
   bash scripts/setup.sh supply-chain    # pinned cargo-deny
   bash scripts/setup.sh --check [mode]  # install nothing; exit nonzero if something is missing
@@ -282,7 +282,18 @@ zizmor_ready() {
 	[[ -x "${tools_bin}/zizmor" && "$("${tools_bin}/zizmor" --version)" == "zizmor ${zizmor_version}" ]]
 }
 
+linux_linkers=(clang mold)
+
 check_tooling() {
+	if is_linux; then
+		local absent
+		absent="$(missing_apt_packages "${linux_linkers[@]}")"
+		if [[ -n "${absent}" ]]; then
+			need "Linux linkers ${absent//$'\n'/ } (run: bash scripts/setup.sh tooling)"
+		else
+			ok "Linux linkers"
+		fi
+	fi
 	if zizmor_ready; then
 		ok "zizmor ${zizmor_version}"
 	else
@@ -297,7 +308,7 @@ check_tooling() {
 }
 
 linux_rust_packages=(
-	build-essential clang mold nasm pkg-config libopus-dev
+	build-essential "${linux_linkers[@]}" nasm pkg-config libopus-dev
 	libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev
 	libfontconfig1-dev libvulkan-dev
 	shellcheck
@@ -454,11 +465,11 @@ ensure_download_tools() {
 
 install_linux_packages() {
 	local missing
-	mapfile -t missing < <(missing_apt_packages "${linux_rust_packages[@]}")
+	mapfile -t missing < <(missing_apt_packages "$@")
 	if [[ ${#missing[@]} -eq 0 ]]; then
 		return
 	fi
-	log "Installing packages for the bundled FFmpeg build and GPUI host: ${missing[*]}"
+	log "Installing Linux packages: ${missing[*]}"
 	apt_install "${missing[@]}"
 }
 
@@ -472,7 +483,7 @@ install_linux_shellcheck() {
 
 install_rust_packages() {
 	if is_linux; then
-		install_linux_packages
+		install_linux_packages "${linux_rust_packages[@]}"
 	elif is_darwin; then
 		brew_pkgs opus pkg-config nasm shellcheck actionlint
 	else
@@ -712,6 +723,9 @@ require_prerequisites() {
 
 require_prerequisites
 ensure_download_tools
+if is_linux && ! want_rust; then
+	install_linux_packages "${linux_linkers[@]}"
+fi
 install_git_hooks
 
 if want_tooling; then

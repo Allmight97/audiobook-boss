@@ -339,3 +339,23 @@ fn pre_commit_runs_staged_checks_for_deletion_only_commits() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn linux_tooling_reports_missing_hook_linkers() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let (code, text) = setup(
+        r#"
+is_linux() { return 0; }
+owns_git_hooks() { return 1; }
+zizmor_ready() { return 0; }
+missing_apt_packages() { printf '%s\n' "$@"; }
+check_tooling
+exit "$missing"
+"#,
+        home.path(),
+        None,
+    )?;
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("clang mold"), "{text}");
+    Ok(())
+}
