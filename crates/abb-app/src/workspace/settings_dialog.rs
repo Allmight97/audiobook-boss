@@ -22,7 +22,7 @@ use crate::link::SessionLink;
 use crate::theme::Theme;
 use crate::ui::dialog::{dialog, DialogSlots};
 use crate::ui::dropdown::{menu_toggle, MenuToggle};
-use crate::ui::info_tip::{InfoTip, TipEvent};
+use crate::ui::info_tip::InfoTip;
 use crate::ui::text_field::TextField;
 use crate::ui::{action_button, button, Tone};
 
@@ -135,11 +135,6 @@ impl AppSettingsModal {
         cx: &Context<Self>,
     ) -> MenuToggle {
         menu_toggle(id, |view: &mut Self| &mut view.open_menu, cx)
-    }
-
-    pub(super) fn indexer_help_event(&mut self, event: TipEvent, cx: &mut Context<Self>) {
-        self.indexer_help = self.indexer_help.apply(event);
-        cx.notify();
     }
 
     pub(super) fn request_reset_confirm(&mut self, cx: &mut Context<Self>) {

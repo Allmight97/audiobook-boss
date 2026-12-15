@@ -52,7 +52,7 @@ pub struct InfoTipSlots {
 pub fn info_tip(
     slots: InfoTipSlots,
     state: InfoTip,
-    on_event: impl Fn(TipEvent, &mut Window, &mut App) + 'static,
+    on_event: impl Fn(&TipEvent, &mut Window, &mut App) + 'static,
     theme: &Theme,
 ) -> AnyElement {
     let on_event = Rc::new(on_event);
@@ -73,7 +73,7 @@ pub fn info_tip(
                 .text_color(color(theme.text_secondary))
                 .text_xs()
                 .shadow_md()
-                .on_mouse_down_out(move |_, window, cx| close(TipEvent::Dismiss, window, cx))
+                .on_mouse_down_out(move |_, window, cx| close(&TipEvent::Dismiss, window, cx))
                 .child(slots.content),
             Layer::Popup(anchored().snap_to_window_with_margin(Edges::all(px(12.0)))),
             theme,
@@ -103,8 +103,8 @@ pub fn info_tip(
                         .border_color(color(theme.accent))
                         .text_color(color(theme.text_primary))
                 })
-                .on_hover(move |hovered, window, cx| hover(TipEvent::Hover(*hovered), window, cx))
-                .on_click(move |_, window, cx| click(TipEvent::Click { shown: state }, window, cx))
+                .on_hover(move |hovered, window, cx| hover(&TipEvent::Hover(*hovered), window, cx))
+                .on_click(move |_, window, cx| click(&TipEvent::Click { shown: state }, window, cx))
                 .child("i"),
         )
         .children(card)

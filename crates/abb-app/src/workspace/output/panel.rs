@@ -75,11 +75,6 @@ impl OutputAndTagsPanel {
         self.link.dispatch_session(intent, cx).detach();
     }
 
-    fn naming_info_event(&mut self, event: TipEvent, cx: &mut Context<Self>) {
-        self.naming_info = self.naming_info.apply(event);
-        cx.notify();
-    }
-
     pub(super) fn is_menu_open(&self, id: &str) -> bool {
         self.open_menu.as_deref() == Some(id)
     }
@@ -212,7 +207,6 @@ fn naming_preset_info(
     theme: &Theme,
     cx: &Context<OutputAndTagsPanel>,
 ) -> AnyElement {
-    let on_event = cx.listener(|view, event: &TipEvent, _, cx| view.naming_info_event(*event, cx));
     info_tip(
         InfoTipSlots {
             trigger: "naming-preset-info",
@@ -226,7 +220,10 @@ fn naming_preset_info(
                 .into_any_element(),
         },
         view.naming_info,
-        move |event, window, cx| on_event(&event, window, cx),
+        cx.listener(|view, event: &TipEvent, _, cx| {
+            view.naming_info = view.naming_info.apply(*event);
+            cx.notify();
+        }),
         theme,
     )
 }

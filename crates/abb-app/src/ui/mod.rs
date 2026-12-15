@@ -57,11 +57,12 @@ pub fn overlay<E: Styled + IntoElement + 'static>(
     theme: &Theme,
 ) -> impl IntoElement {
     let content = base_text(content, theme);
-    match layer {
-        Layer::Sheet => deferred(content.into_any_element()).with_priority(0),
-        Layer::Dialog => deferred(content.into_any_element()).with_priority(1),
-        Layer::Popup(anchor) => deferred(anchor.child(content).into_any_element()).with_priority(2),
-    }
+    let (content, priority) = match layer {
+        Layer::Sheet => (content.into_any_element(), 0),
+        Layer::Dialog => (content.into_any_element(), 1),
+        Layer::Popup(anchor) => (anchor.child(content).into_any_element(), 2),
+    };
+    deferred(content).with_priority(priority)
 }
 
 fn tone_colors(tone: Tone, theme: &Theme) -> ToneColors {

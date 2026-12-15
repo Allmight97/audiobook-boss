@@ -195,7 +195,6 @@ pub(super) fn render(
         .w_full()
         .child(view.indexer_api_key_field.render(theme))
         .into_any_element();
-    let on_help = cx.listener(|view, event: &TipEvent, _, cx| view.indexer_help_event(*event, cx));
     let heading = div()
         .flex()
         .flex_row()
@@ -210,7 +209,10 @@ pub(super) fn render(
                 content: help_content(theme),
             },
             view.indexer_help,
-            move |event, window, cx| on_help(&event, window, cx),
+            cx.listener(|view, event: &TipEvent, _, cx| {
+                view.indexer_help = view.indexer_help.apply(*event);
+                cx.notify();
+            }),
             theme,
         ));
     let actions = div()
