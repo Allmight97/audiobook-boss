@@ -119,18 +119,24 @@ fn result_card(
         .filter(|address| modal.covers.read(cx).entry(address) == Some(&CoverEntry::Failed))
     {
         let address = address.clone();
-        action_button(
-            compact(button("retry-cover", "Retry", Tone::Secondary, theme))
-                .debug_selector(|| "lookup-retry-cover".into())
-                .w(px(COVER_THUMB_SIZE)),
-            true,
-            cx.listener(move |modal, _, _, cx| {
-                modal
-                    .covers
-                    .update(cx, |cache, cx| cache.retry(&address, cx));
-            }),
-        )
-        .into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(2.))
+            .child(muted("No cover", theme))
+            .child(action_button(
+                compact(button("retry-cover", "Retry", Tone::Secondary, theme))
+                    .debug_selector(|| "lookup-retry-cover".into())
+                    .w(px(COVER_THUMB_SIZE)),
+                true,
+                cx.listener(move |modal, _, _, cx| {
+                    modal
+                        .covers
+                        .update(cx, |cache, cx| cache.retry(&address, cx));
+                }),
+            ))
+            .into_any_element()
     } else {
         cover_thumb(
             &modal.covers,
