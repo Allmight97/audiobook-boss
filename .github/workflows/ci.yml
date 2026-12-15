@@ -134,8 +134,32 @@ jobs:
           cache-workspace-crates: false
           cache-on-failure: true
       - run: bash scripts/setup.sh frontend
-      - if: matrix.native
+      - id: opus
+        if: matrix.native
+        run: |
+          eval "$(scripts/setup.sh --print-env)"
+          {
+            printf 'version=%s\n' "${ABB_OPUS_VERSION:?}"
+            printf 'sha256=%s\n' "${ABB_OPUS_SHA256:?}"
+            printf 'prefix=%s\n' "${ABB_OPUS_PREFIX:?}"
+            printf 'image=%s\n' "${ImageOS:?}"
+          } >> "$GITHUB_OUTPUT"
+      - name: Restore static libopus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: opus-cache
+        if: matrix.native
+        with:
+          path: ${{ steps.opus.outputs.prefix }}
+          key: opus-${{ runner.os }}-${{ runner.arch }}-${{ steps.opus.outputs.image }}-${{ steps.opus.outputs.version }}-${{ steps.opus.outputs.sha256 }}
+      - id: rust-setup
+        if: matrix.native
         run: bash scripts/setup.sh rust
+      - name: Save static libopus
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: always() && matrix.native && steps.opus-cache.outputs.cache-hit != 'true' && steps.rust-setup.outcome == 'success'
+        with:
+          path: ${{ steps.opus.outputs.prefix }}
+          key: ${{ steps.opus-cache.outputs.cache-primary-key }}
       - id: toolchain
         if: matrix.native
         run: |

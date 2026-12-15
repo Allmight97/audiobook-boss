@@ -65,8 +65,9 @@
   `\?` literally. Fetches Bun from GitHub releases (some agent networks block
   `bun.sh`). `setup.sh rust` mirrors pinned FFmpeg source for offline runs and builds
   static libopus 1.6.1 beside the tools directory. `--print-env` exports
-  `PKG_CONFIG_PATH` and `ABB_OPUS_VERSION` from that pin. CI and release jobs
-  copy both into the job env so the bundled FFmpeg links that archive.
+  `PKG_CONFIG_PATH`, `ABB_OPUS_VERSION`, `ABB_OPUS_SHA256`, and
+  `ABB_OPUS_PREFIX` from that pin. CI and release jobs copy the version into
+  the job env, and they cache the prefix so a later job skips the build.
   Cursor cloud wraps `core.hooksPath` in `.cursor-original-hooks-path`.
 - `check-file-size.mjs`: git resolves symlinks in repo root (macOS `/tmp` is
   `/private/tmp`).

@@ -429,6 +429,8 @@ print_env() {
 		printf 'export PKG_CONFIG_PATH=%q\n' "${PKG_CONFIG_PATH}"
 	fi
 	printf 'export ABB_OPUS_VERSION=%q\n' "${opus_version}"
+	printf 'export ABB_OPUS_SHA256=%q\n' "${opus_sha256}"
+	printf 'export ABB_OPUS_PREFIX=%q\n' "$(opus_prefix)"
 	if ffmpeg="$(ffmpeg_bin)"; then
 		printf 'export ABB_FFMPEG=%q\n' "${ffmpeg}"
 		ffmpeg_dir="$(dirname "${ffmpeg}")"

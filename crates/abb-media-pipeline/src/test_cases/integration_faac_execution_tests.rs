@@ -507,6 +507,83 @@ fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
         .collect()
 }
 
+fn pcm_level(samples: &[f32]) -> (f64, f64) {
+    let peak = samples
+        .iter()
+        .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+    let rms = (samples
+        .iter()
+        .map(|sample| f64::from(*sample).powi(2))
+        .sum::<f64>()
+        / samples.len() as f64)
+        .sqrt();
+    (rms, f64::from(peak))
+}
+
+fn left_channel(samples: &[f32]) -> Vec<f32> {
+    samples.iter().step_by(2).copied().collect()
+}
+
+fn waveform_error(reference: &[f32], decoded: &[f32], lag: i32) -> f64 {
+    let mut energy = 0.0_f64;
+    let mut count = 0_usize;
+    for (index, sample) in reference.iter().enumerate() {
+        let other = index as i32 + lag;
+        if other < 0 || other as usize >= decoded.len() {
+            continue;
+        }
+        let delta = f64::from(*sample) - f64::from(decoded[other as usize]);
+        energy += delta * delta;
+        count += 1;
+    }
+    (energy / count as f64).sqrt()
+}
+
+fn closest_lag(reference: &[f32], decoded: &[f32], lags: impl Iterator<Item = i32>) -> (i32, f64) {
+    lags.map(|lag| (lag, waveform_error(reference, decoded, lag)))
+        .min_by(|left, right| left.1.total_cmp(&right.1))
+        .expect("lag window")
+}
+
+fn assert_roundtrip_audio(label: &str, source: &[f32], decoded: &[f32], recorded_samples: usize) {
+    assert!(
+        source.len().abs_diff(recorded_samples) <= 2,
+        "{label}: source sample count {} recorded {recorded_samples}",
+        source.len()
+    );
+    assert!(
+        decoded.len().abs_diff(source.len()) <= 2,
+        "{label}: sample count source={} decoded={}",
+        source.len(),
+        decoded.len()
+    );
+    let (source_rms, source_peak) = pcm_level(source);
+    let (decoded_rms, decoded_peak) = pcm_level(decoded);
+    let rms_ratio = (decoded_rms / source_rms - 1.0).abs();
+    let peak_ratio = (decoded_peak / source_peak - 1.0).abs();
+    assert!(
+        rms_ratio <= 0.05,
+        "{label}: rms {decoded_rms} vs source {source_rms}"
+    );
+    assert!(
+        peak_ratio <= 0.15,
+        "{label}: peak {decoded_peak} vs source {source_peak}"
+    );
+    let reference = left_channel(source);
+    let decoded_left = left_channel(decoded);
+    let (reference_rms, _) = pcm_level(&reference);
+    let limit = 0.2 * reference_rms;
+    let (_, aligned_error) = closest_lag(&reference, &decoded_left, -2..=2);
+    if aligned_error <= limit {
+        return;
+    }
+    let (sbr_lag, sbr_error) = closest_lag(&reference, &decoded_left, 960..=964);
+    assert!(
+        (sbr_lag - 962).abs() <= 2 && sbr_error <= limit,
+        "{label}: HE decode is not aligned within 2 samples of the source or of the 962-sample SBR delay (lag {sbr_lag}, error {sbr_error})"
+    );
+}
+
 fn pcm_s16_sha256(path: &std::path::Path) -> String {
     let path = path.to_str().expect("fixture path");
     sha256_hex(ffmpeg([
@@ -554,6 +631,10 @@ async fn committed_m4b_roundtrip_keeps_chapters_and_pcm() {
         record["source_sha256"].as_str().expect("source file hash"),
         "committed round-trip file"
     );
+    let source_pcm = decode_pcm_f32(&source);
+    let recorded_source_samples = record["lanes"]["source"]["samples"]
+        .as_u64()
+        .expect("source sample count") as usize;
     if cfg!(target_os = "linux") {
         assert_eq!(
             pcm_s16_sha256(&source),
@@ -563,6 +644,11 @@ async fn committed_m4b_roundtrip_keeps_chapters_and_pcm() {
             "committed source PCM"
         );
     }
+    assert!(
+        source_pcm.len().abs_diff(recorded_source_samples) <= 2,
+        "source sample count {} recorded {recorded_source_samples}",
+        source_pcm.len()
+    );
     let cases = [
         (
             "native_aac",
@@ -609,6 +695,15 @@ async fn committed_m4b_roundtrip_keeps_chapters_and_pcm() {
                 "{label} PCM against the recorded before/after hash"
             );
         }
+        let recorded_samples = record["lanes"][label]["samples"]
+            .as_u64()
+            .expect("lane sample count") as usize;
+        assert_roundtrip_audio(
+            label,
+            &source_pcm,
+            &decode_pcm_f32(&output),
+            recorded_samples,
+        );
     }
     assert!(ROUNDTRIP_RECORD.contains("\"before\": 0.27"));
     assert!(ROUNDTRIP_RECORD.contains("\"after\": 0.29"));

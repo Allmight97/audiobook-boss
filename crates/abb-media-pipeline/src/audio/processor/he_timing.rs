@@ -140,15 +140,14 @@ impl HeDecodeWindow {
     }
 
     fn new(priming: i64, samples: i64, rate: i32) -> Result<Self> {
-        let start_sample = priming;
-        let end_sample = start_sample
+        let end_sample = priming
             .checked_add(samples)
-            .filter(|end| *end > start_sample)
+            .filter(|end| *end > priming)
             .ok_or_else(|| {
                 MediaError::InvalidInput("HE-AAC playable interval is out of range.".into())
             })?;
         Ok(Self {
-            start_sample,
+            start_sample: priming,
             end_sample,
             rate: rate as u32,
         })

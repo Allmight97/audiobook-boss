@@ -89,7 +89,29 @@ jobs:
           cache-on-failure: true
       - run: bash scripts/setup.sh frontend
       - run: bun scripts/version-files.ts
-      - run: bash scripts/setup.sh rust
+      - id: opus
+        run: |
+          eval "$(scripts/setup.sh --print-env)"
+          {
+            printf 'version=%s\n' "${ABB_OPUS_VERSION:?}"
+            printf 'sha256=%s\n' "${ABB_OPUS_SHA256:?}"
+            printf 'prefix=%s\n' "${ABB_OPUS_PREFIX:?}"
+            printf 'image=%s\n' "${ImageOS:?}"
+          } >> "$GITHUB_OUTPUT"
+      - name: Restore static libopus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: opus-cache
+        with:
+          path: ${{ steps.opus.outputs.prefix }}
+          key: opus-${{ runner.os }}-${{ runner.arch }}-${{ steps.opus.outputs.image }}-${{ steps.opus.outputs.version }}-${{ steps.opus.outputs.sha256 }}
+      - id: rust-setup
+        run: bash scripts/setup.sh rust
+      - name: Save static libopus
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: always() && steps.opus-cache.outputs.cache-hit != 'true' && steps.rust-setup.outcome == 'success'
+        with:
+          path: ${{ steps.opus.outputs.prefix }}
+          key: ${{ steps.opus-cache.outputs.cache-primary-key }}
       - id: toolchain
         run: |
           eval "$(scripts/setup.sh --print-env)"
@@ -130,10 +152,23 @@ jobs:
             printf 'release binary links a shared libopus\n' >&2
             exit 1
           fi
-          inputs="$(find target/abb-ffmpeg-cache -path '*/dist/abb-build-inputs' -newer "$RUNNER_TEMP/ffmpeg-job-start" -print -quit)"
-          test -n "${inputs}"
-          grep -E '^opus-' "${inputs}"
-          grep -q "^opus-version=${ABB_OPUS_VERSION}$" "${inputs}"
+          found=0
+          for tree in target/abb-ffmpeg-cache/*/; do
+            [ -d "${tree}" ] || continue
+            [ -f "${tree}abb-last-used" ] || continue
+            [ "${tree}abb-last-used" -nt "$RUNNER_TEMP/ffmpeg-job-start" ] || continue
+            inputs="${tree}dist/abb-build-inputs"
+            test -f "${inputs}"
+            if [ "${inputs}" -nt "$RUNNER_TEMP/ffmpeg-job-start" ]; then
+              printf 'ffmpeg tree compiled this job %s\n' "${tree%/}"
+            else
+              printf 'ffmpeg tree reused %s\n' "${tree%/}"
+            fi
+            grep -E '^opus-' "${inputs}"
+            grep -q "^opus-version=${ABB_OPUS_VERSION}$" "${inputs}"
+            found=$((found + 1))
+          done
+          test "${found}" -gt 0
       - run: bun scripts/check-bundled-licenses.ts
       - id: dmg
         run: |
