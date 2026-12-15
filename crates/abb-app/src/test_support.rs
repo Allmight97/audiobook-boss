@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use abb_engine::session::{SessionIntent, SessionReply};
+use abb_engine::session::{OutputPreview, SessionIntent, SessionReply};
 use abb_engine::EngineEvent;
 use gpui::{AppContext as _, Entity, TestAppContext};
 
@@ -33,6 +33,25 @@ pub fn rig(cx: &mut TestAppContext) -> Rig {
 }
 
 impl Rig {
+    pub fn submit_collision(&self) {
+        let wav = self.wav("Collision Book");
+        let _ = self.import(&[wav]);
+        let out_dir = self.folder.path().join("out");
+        std::fs::create_dir_all(&out_dir).expect("out dir");
+        let directory = out_dir.to_string_lossy().into_owned();
+        let reply = self.reply(SessionIntent::SetOutputDirectory { directory });
+        if let Some(OutputPreview::Path { path }) = reply.update.output.as_ref().map(|o| &o.preview)
+        {
+            let target = Path::new(path);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).expect("target parent");
+            }
+            std::fs::write(target, b"existing").expect("existing output");
+        }
+        let _ = self.reply(SessionIntent::Submit);
+        self.settle();
+    }
+
     pub fn wav(&self, name: &str) -> PathBuf {
         let path = self.folder.path().join(format!("{name}.wav"));
         abb_test_fixtures::wav::write_wav(&path, 1, Some(name), Some("Narrator"));

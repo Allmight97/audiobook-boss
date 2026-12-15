@@ -2,7 +2,7 @@ use std::path::Path;
 
 use abb_engine::audio::AudioIntent;
 use abb_engine::metadata_lookup::{MetadataSource, OnlineMetadataResult};
-use abb_engine::session::{AudioEdit, LookupStatus, OutputPreview, RestartOffer, SessionIntent};
+use abb_engine::session::{AudioEdit, LookupStatus, RestartOffer, SessionIntent};
 use abb_engine::work_runtime::OperationId;
 use gpui::{px, size, Bounds, Point};
 
@@ -252,22 +252,7 @@ fn dump_loaded_and_modals(dir: &Path, theme_name: &str, theme: &'static Theme) {
         .expect("save remote modal");
 
     let mut collision = VisualHarness::open_with(theme, |rig| {
-        let wav = rig.wav("Collision Book");
-        let _ = rig.import(&[wav]);
-        let out_dir = rig.folder.path().join("out");
-        std::fs::create_dir_all(&out_dir).expect("out dir");
-        let directory = out_dir.to_string_lossy().into_owned();
-        let reply = rig.reply(SessionIntent::SetOutputDirectory { directory });
-        if let Some(OutputPreview::Path { path }) = reply.update.output.as_ref().map(|o| &o.preview)
-        {
-            let target = Path::new(path);
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent).expect("target parent");
-            }
-            std::fs::write(target, b"existing").expect("existing output");
-        }
-        let _ = rig.reply(SessionIntent::Submit);
-        rig.settle();
+        rig.submit_collision();
     });
     collision
         .capture(theme)

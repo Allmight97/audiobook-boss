@@ -108,7 +108,7 @@ impl SessionLink {
                     "Unsaved metadata changes will be discarded. Source files will stay on disk.";
                 let answer =
                     cx.update(|cx| crate::shell::ask(&title, message, "Remove", "Cancel", cx));
-                if answer.await {
+                if answer.await == Some(true) {
                     cx.update(|cx| {
                         link.dispatch_session(SessionIntent::ConfirmRemoval(review), cx)
                             .detach()

@@ -8,6 +8,7 @@ use gpui::{
 
 use crate::link::SessionLink;
 use crate::quit::{quit_prompt, quit_when_saved, Quit, QuitAction, QuitInput};
+use gpui_base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 
 actions!(
     abb,
@@ -18,12 +19,6 @@ actions!(
         ShowAll,
         Minimize,
         Zoom,
-        Undo,
-        Redo,
-        Cut,
-        Copy,
-        Paste,
-        SelectAll,
         SaveMetadata,
         OpenSettings,
         SelectAllTitles,
@@ -252,7 +247,7 @@ pub fn ask(
     yes: &'static str,
     no: &'static str,
     cx: &mut App,
-) -> impl Future<Output = bool> + use<> {
+) -> impl Future<Output = Option<bool>> + use<> {
     let window = cx.active_window().or_else(|| cx.windows().first().copied());
     let answer = window.and_then(|window| {
         window
@@ -262,12 +257,19 @@ pub fn ask(
             .ok()
     });
     if answer.is_none() {
-        log::warn!("ABB had no window to ask \"{title}\", so it took \"{no}\"");
+        log::warn!("ABB had no window to ask \"{title}\", so neither choice was made");
     }
     async move {
         match answer {
-            Some(answer) => answer.await.is_ok_and(|choice| choice == 0),
-            None => false,
+            Some(answer) => match answer.await {
+                Ok(0) => Some(true),
+                Ok(1) => Some(false),
+                _ => {
+                    log::warn!("The prompt closed without a decision");
+                    None
+                }
+            },
+            None => None,
         }
     }
 }
@@ -286,7 +288,7 @@ fn ask_to_quit(shell: &Shell, running: &RunningWork, cx: &mut App) {
                 cx,
             )
         });
-        if answer.await {
+        if answer.await == Some(true) {
             cx.update(|cx| advance_quit(QuitInput::QuitAnyway(consent), cx));
         } else {
             quit.keep_open();
@@ -295,13 +297,21 @@ fn ask_to_quit(shell: &Shell, running: &RunningWork, cx: &mut App) {
     .detach();
 }
 
+async fn keep_saving(answer: impl Future<Output = Option<bool>>) -> bool {
+    if let Some(retry) = answer.await {
+        return retry;
+    }
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    true
+}
+
 fn shut_down_then_exit(shell: Shell, cx: &mut App) {
     cx.spawn(async move |cx| {
         let (waiting, saving) = (cx.clone(), cx.clone());
         quit_when_saved(
             || shell.link.shutdown(),
             || {
-                waiting.update(|cx| {
+                keep_saving(waiting.update(|cx| {
                     ask(
                         "Still finishing",
                         "ABB is still finishing: metadata changes are being written and running \
@@ -310,16 +320,16 @@ fn shut_down_then_exit(shell: Shell, cx: &mut App) {
                         "Quit Now",
                         cx,
                     )
-                })
+                }))
             },
             |reason| {
-                saving.update(|cx| {
+                keep_saving(saving.update(|cx| {
                     let message = format!(
                         "ABB could not save your settings: {reason} Quitting now loses the \
                          changes made since they were last saved."
                     );
                     ask("Settings not saved", &message, "Retry", "Quit Anyway", cx)
-                })
+                }))
             },
         )
         .await;
