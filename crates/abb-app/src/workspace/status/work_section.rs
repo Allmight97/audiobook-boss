@@ -1,4 +1,5 @@
-use abb_engine::work_runtime::{OperationSnapshot, WorkOperationsSnapshot};
+use abb_engine::processing::OutputUpdateStatus;
+use abb_engine::work_runtime::{ChildJobSnapshot, OperationSnapshot, WorkOperationsSnapshot};
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
 
 use super::operation_message;
@@ -66,6 +67,59 @@ fn progress_row(index: usize, op: &OperationSnapshot, theme: &Theme) -> gpui::Di
         )
 }
 
+fn update_text(child: &ChildJobSnapshot) -> Option<String> {
+    Some(match &child.output_update.as_ref()?.status {
+        OutputUpdateStatus::Applied => "Output metadata updated.".into(),
+        OutputUpdateStatus::Waiting => "Waiting to update output metadata.".into(),
+        OutputUpdateStatus::Failed { message } => {
+            format!("Output metadata update failed. {message}")
+        }
+        OutputUpdateStatus::NotApplied => "Output metadata changes were not applied.".into(),
+    })
+}
+
+fn has_warning(child: &ChildJobSnapshot) -> bool {
+    !child.warnings.is_empty()
+        || child.supplemental_warning.is_some()
+        || matches!(
+            child.output_update.as_ref().map(|u| &u.status),
+            Some(OutputUpdateStatus::Failed { .. } | OutputUpdateStatus::NotApplied)
+        )
+}
+
+fn child_details(child: &ChildJobSnapshot, theme: &Theme) -> gpui::Div {
+    let warning = |text: &String| muted(text.clone(), theme).text_color(color(theme.text_error));
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .child(muted(
+            format!("{} · {}", child.label, child_status_text(child)),
+            theme,
+        ))
+        .children(
+            child.message.as_ref().map(|message| {
+                muted(message.clone(), theme).debug_selector(|| "child-message".into())
+            }),
+        )
+        .children(
+            child
+                .warnings
+                .iter()
+                .map(|text| warning(text).debug_selector(|| "child-warning".into())),
+        )
+        .children(
+            child
+                .supplemental_warning
+                .as_ref()
+                .map(|text| warning(text).debug_selector(|| "child-supplemental-warning".into())),
+        )
+        .children(
+            update_text(child)
+                .map(|text| muted(text, theme).debug_selector(|| "child-output-update".into())),
+        )
+}
+
 fn operation_row(
     view: &StatusAndWorkPanel,
     index: usize,
@@ -107,6 +161,8 @@ fn operation_row(
         )
     });
     div()
+        .id(SharedString::from(op_id.as_str().to_owned()))
+        .flex_none()
         .debug_selector(|| "work-row".into())
         .flex()
         .flex_col()
@@ -128,6 +184,11 @@ fn operation_row(
         )
         .child(progress_row(index, op, theme))
         .child(muted(message, theme).truncate())
+        .children(op.children.iter().any(has_warning).then(|| {
+            muted("Warnings · See Details", theme)
+                .text_color(color(theme.text_error))
+                .debug_selector(|| "work-warning".into())
+        }))
         .children(expanded.then(|| {
             div()
                 .debug_selector(|| "work-details-panel".into())
@@ -135,12 +196,7 @@ fn operation_row(
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
-                .children(op.children.iter().map(|child| {
-                    muted(
-                        format!("{} · {}", child.label, child_status_text(child)),
-                        theme,
-                    )
-                }))
+                .children(op.children.iter().map(|child| child_details(child, theme)))
                 .children(op.log_tail.iter().enumerate().map(|(log_index, entry)| {
                     selectable_text(
                         ("work-log", index * 64 + log_index),
@@ -186,11 +242,20 @@ pub(super) fn render(
                 theme,
             )),
     );
-    card.children(
-        ordered
-            .into_iter()
-            .enumerate()
-            .map(|(index, op)| operation_row(view, index, op, theme, cx)),
-    )
+    card.child(crate::ui::scroll::scroll_y(
+        "work-history",
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .max_h(px(220.))
+            .children(
+                ordered
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, op)| operation_row(view, index, op, theme, cx)),
+            ),
+        theme,
+    ))
     .into_any_element()
 }

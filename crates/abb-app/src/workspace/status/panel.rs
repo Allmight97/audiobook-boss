@@ -27,7 +27,6 @@ impl StatusAndWorkPanel {
     ) -> Self {
         let parts = &link.parts;
         let subscriptions = vec![
-            cx.observe(&parts.titles, |_, _, cx| cx.notify()),
             cx.observe(&parts.output, |_, _, cx| cx.notify()),
             cx.observe(&parts.metadata, |_, _, cx| cx.notify()),
             cx.observe(&link.work, |_, _, cx| cx.notify()),
@@ -100,7 +99,6 @@ impl StatusAndWorkPanel {
 impl Render for StatusAndWorkPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_appearance(window.appearance());
-        let has_titles = !self.link.parts.titles.read(cx).value.titles.is_empty();
         let output = self.link.parts.output.read(cx).value.clone();
         let cover = self.link.parts.metadata.read(cx).value.cover.image.clone();
         let work = self.link.work.read(cx).value.clone();
@@ -112,7 +110,6 @@ impl Render for StatusAndWorkPanel {
             .child(status_section::render(
                 self,
                 status_section::StatusInput {
-                    has_titles,
                     output: &output,
                     work: &work,
                     settings: &settings,

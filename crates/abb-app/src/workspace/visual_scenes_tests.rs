@@ -444,5 +444,20 @@ fn capture_all_scenes() {
         dump_indexer_help(&dir, theme_name, theme);
         dump_loaded_and_modals(&dir, theme_name, theme);
         dump_keyboard_focus(&dir, theme_name, theme);
+        let mut history = VisualHarness::open_with(theme, load_title_with_cover);
+        Theme::with_override(theme, || {
+            history.cx.update(|cx| {
+                offer(
+                    &history.rig.link.work,
+                    crate::workspace::status::tests::full_history(),
+                    cx,
+                )
+            })
+        });
+        history.settle(theme);
+        history
+            .capture(theme)
+            .save(dir.join(format!("{theme_name}_work_history.png")))
+            .expect("save history");
     });
 }

@@ -84,7 +84,6 @@ pub(super) fn render(
     view: &OutputAndTagsPanel,
     tags: &TagPreview,
     output: &OutputSnapshot,
-    has_titles: bool,
     theme: &Theme,
     cx: &Context<OutputAndTagsPanel>,
 ) -> AnyElement {
@@ -92,7 +91,7 @@ pub(super) fn render(
         .preview_run
         .as_ref()
         .filter(|run| !run.operation.state.is_finished());
-    let can_preview = has_titles && !output.submission_in_progress && active.is_none();
+    let can_preview = output.can_submit;
     let cancel_preview = active.map(|run| {
         let run_id = run.operation.operation_id.as_str().to_string();
         action_button(

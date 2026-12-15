@@ -1,5 +1,4 @@
 use abb_engine::app_settings::SettingsSnapshot;
-use abb_engine::processing::OperationKind;
 use abb_engine::session::{OutputSnapshot, SessionIntent, SubmissionStatus};
 use abb_engine::work_runtime::{
     ChildJobSnapshot, ChildJobStatus, OperationId, OperationSnapshot, TitleCancel,
@@ -125,6 +124,7 @@ fn child_row(
         }
     });
     div()
+        .flex_none()
         .debug_selector(|| "queue-job-row".into())
         .flex()
         .flex_row()
@@ -163,7 +163,6 @@ fn step_is_error(submission: &SubmissionStatus) -> bool {
 }
 
 pub(super) struct StatusInput<'a> {
-    pub has_titles: bool,
     pub output: &'a OutputSnapshot,
     pub work: &'a WorkOperationsSnapshot,
     pub settings: &'a SettingsSnapshot,
@@ -186,18 +185,6 @@ fn focused_operation<'a>(
         (Some(op), None) => (Some(op), true),
         (None, None) => (None, false),
     }
-}
-
-pub(super) fn is_processing(output: &OutputSnapshot, work: &WorkOperationsSnapshot) -> bool {
-    let preview_running = output
-        .preview_run
-        .as_ref()
-        .is_some_and(|run| !run.operation.state.is_finished());
-    let batch_running = work
-        .operations
-        .iter()
-        .any(|op| op.kind == OperationKind::ProcessingBatch && !op.state.is_finished());
-    output.submission_in_progress || preview_running || batch_running
 }
 
 fn action_buttons(
@@ -301,7 +288,6 @@ pub(super) fn render(
     cx: &mut Context<StatusAndWorkPanel>,
 ) -> AnyElement {
     let StatusInput {
-        has_titles,
         output,
         work,
         settings,
@@ -325,7 +311,7 @@ pub(super) fn render(
     } else {
         format!("{} concurrent jobs", settings.concurrency.effective)
     };
-    let can_start = has_titles && !is_processing(output, work);
+    let can_start = output.can_submit;
     let cancel_target = focused_op
         .filter(|op| op.cancellable && !op.state.is_finished())
         .map(|op| (op.operation_id.clone(), is_preview));
@@ -377,9 +363,15 @@ pub(super) fn render(
     if let Some(op) = focused_op.filter(|_| has_children) {
         card = card.child(queue_chips(op, view.queue_expanded(), theme, cx));
         if view.queue_expanded() {
-            card = card.children(op.children.iter().enumerate().map(|(index, child)| {
-                child_row(&op.operation_id, index, child, is_preview, theme, cx)
-            }));
+            card = card.child(crate::ui::scroll::scroll_y(
+                "work-queue",
+                div().flex().flex_col().max_h(px(144.)).children(
+                    op.children.iter().enumerate().map(|(index, child)| {
+                        child_row(&op.operation_id, index, child, is_preview, theme, cx)
+                    }),
+                ),
+                theme,
+            ));
         }
     }
     card.into_any_element()

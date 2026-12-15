@@ -48,7 +48,9 @@ pub mod output_artifact {
     };
 }
 pub mod processing {
-    pub use abb_media_pipeline::processing::{OperationKind, RunTerminalClass};
+    pub use abb_media_pipeline::processing::{
+        OperationKind, OutputUpdate, OutputUpdateStatus, RunTerminalClass,
+    };
 }
 mod quit_press;
 pub mod remote_source;

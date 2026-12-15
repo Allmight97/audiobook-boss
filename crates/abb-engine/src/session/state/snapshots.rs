@@ -166,7 +166,9 @@ impl SessionState {
         });
         let preview = self.output.preview(title);
         OutputSnapshot {
-            submission_in_progress: self.submitting.in_progress(),
+            can_submit: !self.working_set.titles().is_empty()
+                && !self.submitting.in_progress()
+                && !self.writes.is_writing(),
             collision_review: self.submitting.review().map(|review| review.view.clone()),
             restart_offers: self.exports.offers(),
             restart_prompt: self.next_restart_prompt(),

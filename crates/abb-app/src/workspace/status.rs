@@ -30,4 +30,4 @@ pub(super) fn operation_message(op: &OperationSnapshot) -> String {
 
 #[cfg(test)]
 #[path = "status_tests.rs"]
-mod tests;
+pub(super) mod tests;

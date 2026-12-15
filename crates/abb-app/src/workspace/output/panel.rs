@@ -56,7 +56,6 @@ impl OutputAndTagsPanel {
             }),
             cx.observe(&parts.audio, |_, _, cx| cx.notify()),
             cx.observe(&parts.metadata, |_, _, cx| cx.notify()),
-            cx.observe(&parts.titles, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
         ];
         Self {
@@ -334,7 +333,6 @@ impl Render for OutputAndTagsPanel {
         let output = self.link.parts.output.read(cx).value.clone();
         let audio = self.link.parts.audio.read(cx).value.clone();
         let metadata = self.link.parts.metadata.read(cx).value.clone();
-        let has_titles = !self.link.parts.titles.read(cx).value.titles.is_empty();
         self.template_field.sync(&output.template, window, cx);
         panel(theme)
             .debug_selector(|| "output-section".into())
@@ -359,14 +357,7 @@ impl Render for OutputAndTagsPanel {
                             .flex_grow(1.0)
                             .flex_basis(px(0.0))
                             .min_w(px(0.0))
-                            .child(tags::render(
-                                self,
-                                &metadata.tags,
-                                &output,
-                                has_titles,
-                                theme,
-                                cx,
-                            )),
+                            .child(tags::render(self, &metadata.tags, &output, theme, cx)),
                     ),
             )
     }

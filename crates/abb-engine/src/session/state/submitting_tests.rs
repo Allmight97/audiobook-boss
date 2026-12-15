@@ -69,7 +69,7 @@ fn a_refused_second_submission_does_not_let_a_third_through() {
 
     let snapshot = desk.state.output_snapshot(0);
     assert_eq!(snapshot.collision_review, Some(review.clone()));
-    assert!(snapshot.submission_in_progress);
+    assert!(!snapshot.can_submit);
     assert!(desk.state.cancel_review_named(review.review_id));
     assert!(!desk.state.list_locked());
     assert!(desk.state.begin_submission(false).is_some());
@@ -109,7 +109,7 @@ fn collision_answers_are_scoped_to_the_question_even_after_rereview_cancel_and_c
     })
     .expect("clear all");
     assert!(desk.state.submitting.sources().is_empty());
-    assert!(!desk.state.output_snapshot(0).submission_in_progress);
+    assert!(desk.state.output_snapshot(0).can_submit);
     let request = desk.state.audio.request();
     desk.state.working_set.append_analyzed(
         vec![{
@@ -410,7 +410,7 @@ fn gate(desk: &Desk) -> Gate {
     let output = desk.state.output_snapshot(0);
     Gate {
         locked: desk.state.working_set.snapshot(0).order_locked,
-        in_progress: output.submission_in_progress,
+        in_progress: !output.can_submit,
         review_shown: output.collision_review.is_some(),
         import_waits: desk.state.list_locked(),
     }

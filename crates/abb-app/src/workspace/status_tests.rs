@@ -207,7 +207,7 @@ fn the_panels_show_eta_while_running_and_drop_it_when_finished(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn start_processing_is_disabled_while_a_batch_runs(cx: &mut TestAppContext) {
+fn start_processing_remains_available_after_submission_is_accepted(cx: &mut TestAppContext) {
     let rig = rig(cx);
     let book = rig.wav("book");
     let imported = rig.import(&[book]);
@@ -216,8 +216,7 @@ fn start_processing_is_disabled_while_a_batch_runs(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("encode-enabled").is_some());
 
     offer_operation(&rig, &mut cx, active_operation(), 10);
-    assert!(cx.debug_bounds("encode-disabled").is_some());
-    assert!(cx.debug_bounds("encode-enabled").is_none());
+    assert!(cx.debug_bounds("encode-enabled").is_some());
 
     offer_operation(&rig, &mut cx, finished(active_operation()), 11);
     assert!(cx.debug_bounds("encode-enabled").is_some());
@@ -253,4 +252,70 @@ fn child_cancel_requires_explicit_offered_capability() {
         finished_at_ms: None,
         cancel_requested: true,
     })));
+}
+
+pub(crate) fn full_history() -> WorkOperationsSnapshot {
+    let operations: Vec<_> = (0..20)
+        .map(|i| {
+            let mut op = finished(active_operation());
+            op.operation_id = OperationId(format!("op-{i}"));
+            op.title = format!("Export {}", i + 1);
+            op.progress.message = "Completed".into();
+            op.progress.stage = WorkProgressStage::Complete;
+            op.counts.running = 0;
+            op.counts.completed = 1;
+            op.children[0]
+                .warnings
+                .push("The source cover is too large and was omitted.".into());
+            op
+        })
+        .collect();
+    WorkOperationsSnapshot {
+        revision: 100,
+        order: operations
+            .iter()
+            .map(|op| op.operation_id.clone())
+            .collect(),
+        operations,
+        concurrency_locked: false,
+    }
+}
+
+#[gpui::test]
+fn full_history_keeps_the_editor_and_work_center_on_screen(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (_, mut cx) = crate::test_support::open_workspace(&rig, cx);
+    cx.update(|_, cx| offer(&rig.link.work, full_history(), cx));
+    cx.run_until_parked();
+    let editor = cx.debug_bounds("metadata-panel").expect("metadata-panel");
+    let work = cx.debug_bounds("work-center").expect("work-center");
+    let viewport = cx.debug_bounds("left-column").expect("left-column");
+    assert!(work.bottom() <= viewport.bottom(), "{work:?} {viewport:?}");
+    assert!(editor.bottom() < work.top());
+}
+
+#[gpui::test]
+fn completed_export_surfaces_child_diagnostics(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (_, mut cx) = open_panel(&rig, cx);
+    let mut op = full_history().operations.remove(0);
+    op.children[0].message = Some("Export complete".into());
+    op.children[0].output_update = Some(abb_engine::processing::OutputUpdate {
+        revision: 2,
+        status: abb_engine::processing::OutputUpdateStatus::Failed {
+            message: "Tags could not be saved".into(),
+        },
+    });
+    op.children[0].supplemental_warning = Some("Missing PDF".into());
+    offer_operation(&rig, &mut cx, op, 10);
+    assert!(cx.debug_bounds("work-warning").is_some());
+    crate::test_support::click(&rig, &mut cx, "work-details-toggle");
+    for selector in [
+        "child-warning",
+        "child-message",
+        "child-supplemental-warning",
+        "child-output-update",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
 }
