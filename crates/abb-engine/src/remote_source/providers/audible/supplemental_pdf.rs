@@ -7,7 +7,6 @@ use abb_audible_core::{audible_website_base_url, title_ref};
 use abb_media_core::{
     SupplementalPdfIdentity, SupplementalPdfIdentityBuilder, MAX_SUPPLEMENTAL_PDF_BYTES,
 };
-use u64;
 
 use super::acquisition::generated_staging_path;
 use super::http::no_redirect_client;

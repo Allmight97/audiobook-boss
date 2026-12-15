@@ -27,6 +27,7 @@ tokio = { version = "1.53.3", features = ["rt-multi-thread", "sync", "time"] }
 url = "2"
 
 [dev-dependencies]
+abb-engine = { path = "../abb-engine", features = ["test-support"] }
 abb-test-fixtures = { path = "../abb-test-fixtures" }
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }

@@ -342,6 +342,7 @@ impl Engine {
         self.inner.session.snapshot()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn wait_until_settled(&self) {
         self.inner.tasks.wait_until_idle().await;
     }
