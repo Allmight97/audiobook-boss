@@ -23,7 +23,6 @@ exceptions = [{ allow = ["LGPL-2.1-or-later"], crate = "faac-sys" }]
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-allow-git = ["https://github.com/longbridge/gpui-kit"]
 
 [bans]
 multiple-versions = "allow"

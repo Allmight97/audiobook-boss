@@ -159,16 +159,17 @@ fn guidance_keeps_markdown_in_its_homes() {
 }
 
 #[test]
-fn guidance_checks_gpui_kit_upstream_rev_matches_cargo_toml() {
-    let cargo = "gpui-base = { git = \"https://github.com/longbridge/gpui-kit\", rev = \"243d1a42e1aadb7af1addfb6c149e9af45ad81c2\" }\n";
-    let expected = guidance::gpui_base_rev(cargo).expect("gpui-base rev");
-    assert_eq!(expected, "243d1a42e1aadb7af1addfb6c149e9af45ad81c2");
-    let text = "Good: https://github.com/longbridge/gpui-kit/tree/243d1a42e1aadb7af1addfb6c149e9af45ad81c2/skills\nStale: https://github.com/longbridge/gpui-kit/blob/deadbeef/skills/gpui-kit/SKILL.md\n";
+fn guidance_checks_gpui_kit_upstream_links_match_the_gpui_base_release() {
+    let locked = "[[package]]\nname = \"gpui-base\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+    assert_eq!(guidance::gpui_base_tag(locked).as_deref(), Some("v1.0.0"));
+    let git = "[[package]]\nname = \"gpui-base\"\nversion = \"0.13.0\"\nsource = \"git+https://github.com/longbridge/gpui-kit?rev=243d1a4#243d1a4\"\n";
+    assert_eq!(guidance::gpui_base_tag(git), None);
+    let text = "Good: https://github.com/longbridge/gpui-kit/tree/v1.0.0/skills\nStale: https://github.com/longbridge/gpui-kit/blob/243d1a42e1aadb7af1addfb6c149e9af45ad81c2/skills/gpui-kit/SKILL.md\n";
     let findings =
-        guidance::gpui_kit_rev_findings(".agents/skills/abb-gpui/SKILL.md", text, &expected);
+        guidance::gpui_kit_ref_findings(".agents/skills/abb-gpui/SKILL.md", text, "v1.0.0");
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].line, 2);
-    assert!(findings[0].message.contains("deadbeef"));
+    assert!(findings[0].message.contains("243d1a42e"));
 }
 
 #[test]
@@ -214,6 +215,13 @@ fn guidance_checks_script_commands_and_relative_links() -> Result<()> {
     fs::create_dir(root.join("scripts"))?;
     fs::write(root.join("scripts/setup.sh"), "")?;
     fs::write(root.join("AGENTS.md"), "")?;
+    let lock = |source: &str| {
+        format!("[[package]]\nname = \"gpui-base\"\nversion = \"1.0.0\"\nsource = \"{source}\"\n")
+    };
+    fs::write(
+        root.join("Cargo.lock"),
+        lock("registry+https://github.com/rust-lang/crates.io-index"),
+    )?;
     let guide = root.join("scripts/AGENTS.md");
     fs::write(&guide, "")?;
     git_in(root, &["add", "."]);
@@ -226,10 +234,27 @@ fn guidance_checks_script_commands_and_relative_links() -> Result<()> {
         ("[root](../AGENTS.md#proof)", true),
         ("[missing](../gone.md)", false),
         ("[external](https://example.org/docs)", true),
+        (
+            "<https://github.com/longbridge/gpui-kit/tree/v1.0.0/skills>",
+            true,
+        ),
+        (
+            "<https://github.com/longbridge/gpui-kit/tree/v0.13.0/skills>",
+            false,
+        ),
     ] {
         fs::write(&guide, text)?;
         assert_eq!(guidance::run(root).is_ok(), valid, "{text}");
     }
+    fs::write(&guide, "")?;
+    fs::write(
+        root.join("Cargo.lock"),
+        lock("git+https://github.com/longbridge/gpui-kit?rev=243d1a4#243d1a4"),
+    )?;
+    assert!(
+        guidance::run(root).is_err(),
+        "a git pin turns the link check off"
+    );
     fs::write(&guide, [0xff])?;
     assert!(guidance::run(root).is_err());
     Ok(())

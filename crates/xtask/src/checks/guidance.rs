@@ -17,11 +17,11 @@ static MARKDOWN_HOMES: LazyLock<Regex> = LazyLock::new(|| {
         r"^(?:vendor|docs/specs)/|(^|/)(AGENTS|CLAUDE|REVIEW)\.md$|^(README|CHANGELOG)\.md$|^docs/(DECISIONS|claude-on-github)\.md$|^\.agents/skills/[a-z0-9]+(?:-[a-z0-9]+)*/[A-Z][A-Z0-9-]*\.md$",
     )
 });
-static GPUI_BASE_REV: LazyLock<Regex> =
-    LazyLock::new(|| regex(r#"gpui-base\s*=\s*\{[^}]*\brev\s*=\s*"([0-9a-f]{7,40})""#));
-static GPUI_KIT_URL_REV: LazyLock<Regex> = LazyLock::new(|| {
-    regex(r"https://github\.com/longbridge/gpui-kit/(?:tree|blob)/([0-9a-f]{7,40})(?:/|\b)")
+static GPUI_BASE_LOCKED: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r#"(?m)^name = "gpui-base"\nversion = "([^"]+)"\nsource = "registry\+"#)
 });
+static GPUI_KIT_URL_REF: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"https://github\.com/longbridge/gpui-kit/(?:tree|blob)/([^/\s)]+)"));
 static COMMAND_COPY: LazyLock<Regex> =
     LazyLock::new(|| regex(r"\bcargo (test|clippy|fmt|run|build|check|audit|deny)\b|--features\b"));
 static CI_TRIGGERS: LazyLock<Regex> = LazyLock::new(|| {
@@ -167,23 +167,22 @@ pub fn check_guidance(file: &str, text: &str, context: &Context<'_>) -> Vec<Find
     findings
 }
 
-pub fn gpui_base_rev(cargo_toml: &str) -> Option<String> {
-    GPUI_BASE_REV
-        .captures(cargo_toml)
-        .map(|cap| cap[1].to_owned())
+pub fn gpui_base_tag(cargo_lock: &str) -> Option<String> {
+    let cap = GPUI_BASE_LOCKED.captures(cargo_lock)?;
+    Some(format!("v{}", &cap[1]))
 }
 
-pub fn gpui_kit_rev_findings(file: &str, text: &str, expected_rev: &str) -> Vec<Finding> {
+pub fn gpui_kit_ref_findings(file: &str, text: &str, expected_tag: &str) -> Vec<Finding> {
     let mut findings = Vec::new();
     for (index, line) in text.split('\n').enumerate() {
-        for cap in GPUI_KIT_URL_REV.captures_iter(line) {
+        for cap in GPUI_KIT_URL_REF.captures_iter(line) {
             let found = &cap[1];
-            if found != expected_rev {
+            if found != expected_tag {
                 findings.push(Finding::new(
                     file,
                     index + 1,
                     format!(
-                        "links longbridge/gpui-kit at `{found}`, but Cargo.toml pins gpui-base at `{expected_rev}`. Fix: re-read the adapted upstream sections at `{expected_rev}` and update the link."
+                        "links longbridge/gpui-kit at `{found}`, but Cargo.lock resolves gpui-base release `{expected_tag}`. Fix: re-read the adapted upstream sections at `{expected_tag}` and update the link."
                     ),
                 ));
             }
@@ -195,9 +194,9 @@ pub fn gpui_kit_rev_findings(file: &str, text: &str, expected_rev: &str) -> Vec<
 pub fn run(root: &Path) -> Result<()> {
     let tracked = git::tracked(root)?;
     let exists = |path: &str| root.join(path).exists();
-    let expected_gpui_rev = fs::read_to_string(root.join("Cargo.toml"))
-        .ok()
-        .and_then(|text| gpui_base_rev(&text));
+    let cargo_lock = fs::read_to_string(root.join("Cargo.lock"))
+        .map_err(|error| format!("cannot read Cargo.lock: {error}"))?;
+    let gpui_base_tag = gpui_base_tag(&cargo_lock);
     let context = Context {
         top_level: tracked
             .iter()
@@ -207,12 +206,19 @@ pub fn run(root: &Path) -> Result<()> {
         exists: &exists,
     };
     let mut findings = markdown_home_findings(&tracked);
+    if gpui_base_tag.is_none() {
+        findings.push(Finding::new(
+            "Cargo.lock",
+            1,
+            "resolves no crates.io release of gpui-base, so the gpui-kit link check cannot run. Fix: depend on a published gpui-base release.".to_owned(),
+        ));
+    }
     for file in tracked.iter().filter(|file| GUIDANCE_FILE.is_match(file)) {
         let text = fs::read_to_string(root.join(file))
             .map_err(|error| format!("cannot read guidance {file}: {error}"))?;
         findings.extend(check_guidance(file, &text, &context));
-        if let Some(rev) = expected_gpui_rev.as_deref() {
-            findings.extend(gpui_kit_rev_findings(file, &text, rev));
+        if let Some(tag) = gpui_base_tag.as_deref() {
+            findings.extend(gpui_kit_ref_findings(file, &text, tag));
         }
     }
     report("guidance", &findings)

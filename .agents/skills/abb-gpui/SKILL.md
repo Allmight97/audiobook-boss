@@ -35,11 +35,11 @@ Run these steps for any change a user can see:
 
 ## Upstream
 
-Adapted from `longbridge/gpui-kit` skills at the `gpui-base` rev pinned in `Cargo.toml` (Apache-2.0; design-guide prose CC BY 4.0). That rev also targets `gpui` 0.3.0; ignore `gpui_kit::` styled-component paths.
+Adapted from `longbridge/gpui-kit` skills at the `gpui-base` release pinned in `Cargo.toml` (Apache-2.0; design-guide prose CC BY 4.0). That release also targets `gpui` 0.3.0; ignore `gpui_kit::` styled-component paths.
 
 - GPUI mechanics (actions, async, contexts, entities, events, focus, `ElementId`, layout):
-  https://github.com/longbridge/gpui-kit/tree/243d1a42e1aadb7af1addfb6c149e9af45ad81c2/skills/gpui-kit/references/gpui
+  https://github.com/longbridge/gpui-kit/tree/v1.0.0/skills/gpui-kit/references/gpui
 - Coding guides (`Choose the right unit`, `State ownership`, `Stable identity`, `Events, actions, and focus`, `Common failure modes`):
-  https://github.com/longbridge/gpui-kit/blob/243d1a42e1aadb7af1addfb6c149e9af45ad81c2/skills/gpui-kit/references/coding-guides.md
+  https://github.com/longbridge/gpui-kit/blob/v1.0.0/skills/gpui-kit/references/coding-guides.md
 - Design guides for new screens (`Start from the task`, `Interaction states`, `Feedback and overlays`, `Interface language`, `Design review checklist`):
-  https://github.com/longbridge/gpui-kit/blob/243d1a42e1aadb7af1addfb6c149e9af45ad81c2/skills/gpui-kit-design-guides/references/design-guides.md
+  https://github.com/longbridge/gpui-kit/blob/v1.0.0/skills/gpui-kit-design-guides/references/design-guides.md
