@@ -103,11 +103,27 @@ impl SessionLink {
             cx.spawn(async move |cx| {
                 let count = review.count();
                 let noun = if count == 1 { "title" } else { "titles" };
-                let title = format!("Remove {count} {noun} with unsaved edits?");
-                let message =
+                let edited = review.edited_count();
+                let warning =
                     "Unsaved metadata changes will be discarded. Source files will stay on disk.";
+                let (title, message) = if edited == count {
+                    (
+                        format!("Remove {count} {noun} with unsaved edits?"),
+                        warning.to_owned(),
+                    )
+                } else {
+                    let subject = if edited == 1 {
+                        "title has"
+                    } else {
+                        "titles have"
+                    };
+                    (
+                        format!("Remove {count} titles?"),
+                        format!("{edited} {subject} unsaved edits. {warning}"),
+                    )
+                };
                 let answer =
-                    cx.update(|cx| crate::shell::ask(&title, message, "Remove", "Cancel", cx));
+                    cx.update(|cx| crate::shell::ask(&title, &message, "Remove", "Cancel", cx));
                 if answer.await == Some(true) {
                     cx.update(|cx| {
                         link.dispatch_session(SessionIntent::ConfirmRemoval(review), cx)

@@ -218,3 +218,26 @@ fn page_keys_move_ten_titles(cx: &mut TestAppContext) {
     settle_view(&rig, &mut cx);
     assert_eq!(selected(&rig, &cx), vec![0]);
 }
+
+#[gpui::test]
+fn clear_all_distinguishes_titles_removed_from_titles_with_edits(cx: &mut TestAppContext) {
+    use abb_engine::session::{MetadataField, SessionIntent};
+    let rig = rig(cx);
+    let (_, mut cx) = open_workspace(&rig, cx);
+    let reply = rig.import(&[rig.wav("alpha"), rig.wav("beta")]);
+    cx.update(|_, cx| rig.link.apply_reply(reply, cx));
+    click(&rig, &mut cx, "title-row-0");
+    let reply = rig.reply(SessionIntent::SetField {
+        binding: rig.binding(),
+        field: MetadataField::Genre,
+        value: "Mystery".into(),
+    });
+    cx.update(|_, cx| rig.link.apply_reply(reply, cx));
+    click(&rig, &mut cx, "clear-all");
+    let (question, detail) = cx.pending_prompt().expect("confirm");
+    assert_eq!(question, "Remove 2 titles?");
+    assert!(detail.contains("1 title has unsaved edits"), "{detail}");
+    cx.simulate_prompt_answer("Cancel");
+    settle_view(&rig, &mut cx);
+    assert_eq!(labels(&rig, &cx).len(), 2);
+}

@@ -12,12 +12,17 @@ pub struct RemovalReview {
     request: Removal,
     list: u64,
     count: usize,
+    edited: usize,
     edits: Vec<u64>,
 }
 
 impl RemovalReview {
     pub(crate) fn request(&self) -> Removal {
         self.request.clone()
+    }
+
+    pub fn edited_count(&self) -> usize {
+        self.edited
     }
 
     pub fn count(&self) -> usize {
@@ -38,6 +43,7 @@ impl SessionState {
         };
         let mut indices = Vec::new();
         let mut edits = Vec::new();
+        let mut edited = 0;
         for (index, title) in self.working_set.titles().iter().enumerate() {
             if targets
                 .as_ref()
@@ -46,6 +52,7 @@ impl SessionState {
                 continue;
             }
             indices.push(index);
+            let before = edits.len();
             for path in title.source_paths() {
                 if let Some(pending) = self.tags.pending(path) {
                     if !self.writes.accepted(path, pending.revision) {
@@ -53,11 +60,13 @@ impl SessionState {
                     }
                 }
             }
+            edited += usize::from(edits.len() > before);
         }
         let review = RemovalReview {
             request,
             list: self.working_set.titles_changes(),
             count: indices.len(),
+            edited,
             edits,
         };
         if consent.is_some_and(|approved| approved != &review) {
