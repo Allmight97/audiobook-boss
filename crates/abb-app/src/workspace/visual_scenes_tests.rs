@@ -11,7 +11,7 @@ use super::{
     measure_bounds_after, measure_bounds_with, save_crop, scroll_down, VisualHarness,
 };
 use crate::store::offer;
-use crate::test_support::{click, settle_view};
+use crate::test_support::{click, settle_view, Rig};
 use crate::theme::Theme;
 use crate::ui::Ring;
 
@@ -342,6 +342,61 @@ fn populate_lookup_results(loaded: &mut VisualHarness, theme: &'static Theme) {
     loaded.settle(theme);
 }
 
+fn mixed_titles(rig: &Rig) {
+    let _ = rig.import(&[rig.wav("North"), rig.wav("South")]);
+    let titles = rig.link.bridge.session_snapshot().titles.expect("titles");
+    for (title, intent) in titles
+        .titles
+        .into_iter()
+        .zip([AudioIntent::Encode, AudioIntent::Preserve])
+    {
+        let _ = rig.reply(SessionIntent::SetTitleAudio {
+            title_ids: vec![title.anchor.input_id],
+            edit: AudioEdit::Intent(intent),
+        });
+    }
+    let _ = rig.reply(SessionIntent::SelectAll);
+}
+
+fn retained_rate(rig: &Rig) {
+    use abb_engine::audio::{EncoderType, FaacProfile, SampleRateConfig};
+    for edit in [
+        AudioEdit::Encoder(EncoderType::Faac),
+        AudioEdit::SampleRate(SampleRateConfig::Explicit(22050)),
+        AudioEdit::FaacProfile(FaacProfile::HeAacV1),
+    ] {
+        let _ = rig.reply(SessionIntent::SetDefaultAudio { edit });
+    }
+}
+
+fn dump_audio_choices(dir: &Path, theme_name: &str, theme: &'static Theme) {
+    for (setup, trigger, selector, name) in [
+        (
+            mixed_titles as fn(&Rig),
+            "selection-audio",
+            "mixed-audio-handling",
+            "mixed_audio",
+        ),
+        (
+            retained_rate,
+            "open-settings",
+            "dropdown-settings-audio-sample-rate",
+            "retained_rate",
+        ),
+    ] {
+        let button = measure_bounds_with(theme, setup, &[trigger])[0];
+        let panel =
+            measure_bounds_after(theme, setup, |rig, cx| click(rig, cx, trigger), &[selector])[0];
+        assert!(panel.size.width > px(0.) && panel.size.height > px(0.));
+        let mut view = VisualHarness::open_with(theme, setup);
+        view.click(button.center(), theme);
+        view.settle(theme);
+        view.capture(theme)
+            .save(dir.join(format!("{theme_name}_{name}.png")))
+            .expect("save audio choice");
+    }
+}
+
 fn dump_keyboard_focus(dir: &Path, theme_name: &str, theme: &'static Theme) {
     let measured = measure_bounds(theme, &["open-settings", "dropdown-concurrency"]);
     let (settings, jobs) = (measured[0], measured[1]);
@@ -429,6 +484,7 @@ fn capture_all_scenes() {
         dump_indexer_help(&dir, theme_name, theme);
         dump_loaded_and_modals(&dir, theme_name, theme);
         dump_keyboard_focus(&dir, theme_name, theme);
+        dump_audio_choices(&dir, theme_name, theme);
         let mut history = VisualHarness::open_with(theme, load_title_with_cover);
         Theme::with_override(theme, || {
             history.cx.update(|cx| {

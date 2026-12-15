@@ -47,6 +47,9 @@ const REQUIRED_SCENES: &[&str] = &[
     "modal_remote",
     "modal_collision",
     "modal_restart",
+    "mixed_audio",
+    "retained_rate",
+    "work_history",
 ];
 
 pub fn run(root: &Path, matches: &ArgMatches) -> Result<()> {
