@@ -219,7 +219,7 @@ pub(super) fn not_read(error: &std::io::Error) -> AppError {
     ))
 }
 
-fn not_kept(error: &std::io::Error) -> AppError {
+pub(super) fn not_kept(error: &std::io::Error) -> AppError {
     AppError::General(format!(
         "ABB couldn't read settings.toml or keep a copy of it, so it won't save over it: {error}"
     ))
@@ -250,34 +250,25 @@ impl SettingsRuntime {
         );
         power.set_enabled(accepted.keep_awake_while_working);
         let mut state = State::default();
-        let mut reset = loaded.reset;
-        if matches!(accepted.startup_behavior, StartupBehavior::PinnedDefaults)
-            && accepted.pinned_defaults.is_some()
-        {
-            reset.retain(|unit| !unit.launch_default());
-        }
-        let mut recovery = SettingsRecovery {
-            reset,
-            set_aside_as: None,
-        };
-        match loaded.issue {
-            Some(storage::LoadIssue::CorruptSetAside(Ok(kept))) => recovery.set_aside_as = kept,
+        let set_aside_as = match loaded.issue {
+            Some(storage::LoadIssue::CorruptSetAside(Ok(kept))) => kept,
             Some(storage::LoadIssue::CorruptSetAside(Err(error))) => {
                 state.persistence = Persistence::Pending {
                     error: Some(AppErrorEnvelope::from(&not_kept(&error))),
                     aside: Aside::Needed,
                 };
+                None
             }
             Some(storage::LoadIssue::ReadFailed(error)) => {
                 state.source = SaveSource::Recover(Default::default());
                 state.persistence = Persistence::Unreadable {
                     error: AppErrorEnvelope::from(&not_read(&error)),
                 };
+                None
             }
-            None => {}
-        }
-        state.recovery =
-            (!recovery.reset.is_empty() || recovery.set_aside_as.is_some()).then_some(recovery);
+            None => None,
+        };
+        state.recovery = SettingsRecovery::found(&accepted, loaded.reset, set_aside_as);
         let current = RwLock::new(Arc::new(accepted.clone()));
         state.accepted = accepted;
         let runtime = Self {
@@ -542,13 +533,13 @@ impl SettingsRuntime {
                 if matches!(state.persistence, Persistence::Unreadable { .. }) {
                     let dir = self.inner.config_dir.clone();
                     #[expect(clippy::disallowed_methods, reason = "joined by settings retry")]
-                    let result = tokio::task::spawn_blocking(move || storage::reread(&dir))
+                    let result = tokio::task::spawn_blocking(move || storage::readable(&dir))
                         .await
                         .unwrap_or_else(|error| {
                             Err(AppError::General(format!("Settings read failed: {error}")))
                         });
                     state.persistence = match result {
-                        Ok(_) => Persistence::Saved,
+                        Ok(()) => Persistence::Saved,
                         Err(error) => Persistence::Unreadable {
                             error: AppErrorEnvelope::from(&error),
                         },
@@ -606,7 +597,7 @@ impl SettingsRuntime {
             };
             let saved = source
                 .target(&config_dir, settings)
-                .and_then(|target| storage::save(&config_dir, &target));
+                .and_then(|(target, found)| storage::save(&config_dir, &target).map(|()| found));
             (aside, saved)
         })
         .await
@@ -616,9 +607,14 @@ impl SettingsRuntime {
                 Err(AppError::General(format!("Settings write failed: {error}"))),
             )
         });
-        if saved.is_ok() && matches!(state.source, SaveSource::Reset) {
-            state.source = SaveSource::Session;
-        }
+        let saved = saved.map(|found| {
+            if found.is_some() {
+                state.recovery = found;
+            }
+            if matches!(state.source, SaveSource::Reset) {
+                state.source = SaveSource::Session;
+            }
+        });
         state.settle_write(aside, saved);
     }
 

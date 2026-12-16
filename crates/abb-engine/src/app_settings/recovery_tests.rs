@@ -65,21 +65,71 @@ async fn recovering_a_delayed_template_and_an_audio_edit_keeps_the_other_default
 }
 
 #[tokio::test]
-async fn recovery_keeps_unsaved_edits_until_the_original_can_be_read() {
+async fn a_corrupt_original_is_kept_as_a_copy_before_recovered_edits_are_saved() {
     let (rig, path) = interrupted_launch().await;
-    let original = std::fs::read(&path).expect("fixture");
     std::fs::write(&path, b"[invalid").expect("unusable file");
-    rig.send(SettingsIntent::SetPressQuitTwice { enabled: false })
+    let enabled = !AppSettings::default().press_quit_twice;
+    let reply = rig
+        .send(SettingsIntent::SetPressQuitTwice { enabled })
         .await;
-    rig.send(SettingsIntent::SetPressQuitTwice { enabled: true })
-        .await;
-    assert!(rig.settings.flush().await.is_some());
-    assert_eq!(std::fs::read(&path).expect("preserved"), b"[invalid");
-    std::fs::write(&path, original).expect("restore original");
-    let mut expected = rig.on_disk();
-    expected.press_quit_twice = true;
-    assert!(rig.settings.flush().await.is_none());
+    assert_eq!(reply.snapshot.status, SettingsStatus::Recovered);
+    let kept = reply
+        .snapshot
+        .recovery
+        .and_then(|recovery| recovery.set_aside_as)
+        .expect("original kept");
+    assert_eq!(
+        std::fs::read(path.with_file_name(kept)).expect("kept copy"),
+        b"[invalid"
+    );
+    let expected = AppSettings {
+        press_quit_twice: enabled,
+        ..AppSettings::default()
+    };
     assert_eq!(rig.on_disk(), expected);
+}
+
+#[tokio::test]
+async fn an_unusable_saved_field_falls_back_to_its_default_as_at_launch() {
+    let (rig, path) = interrupted_launch().await;
+    let sample = include_str!("saved_settings/press-quit-twice.toml");
+    assert!(sample.contains("aac_decoder = \"faad\""));
+    std::fs::write(
+        &path,
+        sample.replace("aac_decoder = \"faad\"", "aac_decoder = \"bogus\""),
+    )
+    .expect("file with an unusable field");
+    let reply = rig
+        .send(SettingsIntent::SetKeepAwake { enabled: true })
+        .await;
+    assert_eq!(reply.snapshot.status, SettingsStatus::Recovered);
+    assert_eq!(
+        reply.snapshot.recovery.map(|recovery| recovery.reset),
+        Some(vec![SettingsUnit::AacDecoder])
+    );
+    let saved = rig.on_disk();
+    assert!(!saved.press_quit_twice, "other saved choices survive");
+    assert!(saved.keep_awake_while_working);
+    assert_eq!(saved.aac_decoder, AppSettings::default().aac_decoder);
+}
+
+#[tokio::test]
+async fn reset_replaces_a_corrupt_original_after_keeping_a_copy() {
+    let (rig, path) = interrupted_launch().await;
+    std::fs::write(&path, b"[invalid").expect("unusable file");
+    let reply = rig.send(SettingsIntent::Reset).await;
+    assert_eq!(reply.outcome, SettingsOutcome::Applied);
+    assert_eq!(reply.snapshot.status, SettingsStatus::Current);
+    let kept = reply
+        .snapshot
+        .recovery
+        .and_then(|recovery| recovery.set_aside_as)
+        .expect("original kept");
+    assert_eq!(
+        std::fs::read(path.with_file_name(kept)).expect("kept copy"),
+        b"[invalid"
+    );
+    assert_eq!(rig.on_disk(), AppSettings::default());
 }
 
 #[cfg(unix)]

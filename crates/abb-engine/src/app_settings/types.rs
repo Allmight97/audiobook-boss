@@ -233,6 +233,24 @@ impl ConcurrencyPreference {
     }
 }
 
+impl SettingsRecovery {
+    pub(super) fn found(
+        settings: &AppSettings,
+        mut reset: Vec<SettingsUnit>,
+        set_aside_as: Option<String>,
+    ) -> Option<Self> {
+        if matches!(settings.startup_behavior, StartupBehavior::PinnedDefaults)
+            && settings.pinned_defaults.is_some()
+        {
+            reset.retain(|unit| !unit.launch_default());
+        }
+        (!reset.is_empty() || set_aside_as.is_some()).then_some(Self {
+            reset,
+            set_aside_as,
+        })
+    }
+}
+
 impl EncoderDefaults {
     pub(super) fn validate(&mut self) -> Result<()> {
         if !self

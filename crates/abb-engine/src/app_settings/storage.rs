@@ -478,21 +478,10 @@ impl From<Output> for OutputDefaults {
     }
 }
 
-pub(super) fn reread(config_dir: &Path) -> Result<AppSettings> {
-    let content = match std::fs::read_to_string(settings_path(config_dir)) {
-        Ok(content) => content,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(AppSettings::default()),
-        Err(error) => return Err(super::runtime::not_read(&error)),
-    };
-    let invalid = || {
-        AppError::General(
-            "ABB couldn't recover all saved settings. The original file is unchanged.".into(),
-        )
-    };
-    let table = toml::from_str(&content).map_err(|_| invalid())?;
-    let loaded = recover(&table);
-    if !loaded.reset.is_empty() {
-        return Err(invalid());
+pub(super) fn readable(config_dir: &Path) -> Result<()> {
+    match std::fs::read(settings_path(config_dir)) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(super::runtime::not_read(&error)),
     }
-    Ok(loaded.settings)
 }

@@ -1,4 +1,6 @@
-use super::{AppSettings, SettingsUnit};
+use super::runtime::{not_kept, not_read};
+use super::storage::{self, LoadIssue};
+use super::{AppSettings, SettingsRecovery, SettingsUnit};
 
 #[derive(Clone, Default)]
 pub(super) enum SaveSource {
@@ -66,24 +68,44 @@ impl SaveSource {
         &self,
         dir: &std::path::Path,
         live: AppSettings,
-    ) -> crate::Result<AppSettings> {
+    ) -> crate::Result<(AppSettings, Option<SettingsRecovery>)> {
         match self {
-            Self::Session => Ok(live),
+            Self::Session => Ok((live, None)),
             Self::Reset => {
-                super::storage::reread(dir)?;
-                Ok(live)
+                let (_, found) = reload(dir)?;
+                let kept =
+                    found
+                        .and_then(|found| found.set_aside_as)
+                        .map(|name| SettingsRecovery {
+                            reset: Vec::new(),
+                            set_aside_as: Some(name),
+                        });
+                Ok((live, kept))
             }
             Self::Recover(edits) => {
-                let saved = super::storage::reread(dir)?;
-                saved.changed(|s| {
+                let (saved, found) = reload(dir)?;
+                let merged = saved.changed(|s| {
                     edits.apply(s, &live);
                     if s.encoder_defaults.clone().validate().is_err() {
                         s.encoder_defaults.clone_from(&live.encoder_defaults);
                     }
-                })
+                })?;
+                Ok((merged, found))
             }
         }
     }
+}
+
+fn reload(dir: &std::path::Path) -> crate::Result<(AppSettings, Option<SettingsRecovery>)> {
+    let loaded = storage::load(dir);
+    let set_aside_as = match loaded.issue {
+        None => None,
+        Some(LoadIssue::CorruptSetAside(Ok(kept))) => kept,
+        Some(LoadIssue::CorruptSetAside(Err(error))) => return Err(not_kept(&error)),
+        Some(LoadIssue::ReadFailed(error)) => return Err(not_read(&error)),
+    };
+    let found = SettingsRecovery::found(&loaded.settings, loaded.reset, set_aside_as);
+    Ok((loaded.settings, found))
 }
 
 impl Edits {
