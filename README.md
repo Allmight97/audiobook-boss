@@ -69,6 +69,11 @@ Run `cargo xtask verify` after setup. For focused verification use
 `cargo xtask verify --changed origin/main`. To see which lanes cover a file,
 run `cargo xtask plan --explain <path>`.
 
+Every push runs `cargo xtask verify --changed origin/main` through the
+pre-push hook that `bash scripts/setup.sh` installs. GitHub CI only tests the
+Linux lanes a push to main affects, checks advisories daily, and publishes
+releases.
+
 Debug builds log to `.logs/app/abb.log`. Running `cargo xtask dev` also
 captures stderr in `.logs/app/native.log`. For a headless session with
 separate state, run `bash scripts/abb-dev.sh --help`.

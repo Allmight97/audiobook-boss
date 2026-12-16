@@ -51,6 +51,9 @@ needed split in commits touching over-budget files.
 - Review with [REVIEW.md](REVIEW.md). For work beyond this session use
   `issue-hygiene`. Publish issues only on request. Verify open plans against main.
 - Push verified slices to main unless a PR serves a named technical need.
-  If refused, report the exact error and stop. Check CI and fix failures.
+  If refused, report the exact error and stop. The pre-push hook is the
+  merge gate; GitHub CI adds only what a Mac cannot prove
+  ([workflows](.github/workflows/AGENTS.md)). Check it and fix failures.
+  Land bot PRs by pushing them from a local checkout so the hook runs.
 - For releases follow [the release policy](docs/DECISIONS.md#releases)
   before bumping. Hold further main pushes until publication finishes.
