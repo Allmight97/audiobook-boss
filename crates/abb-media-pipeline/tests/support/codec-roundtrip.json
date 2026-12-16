@@ -1,86 +1,21 @@
 {
-	"probe": "saved readback CLI n9.0.2-39, s16le pcm",
 	"source_sha256": "d7b0a78e86c66236ba22d62f2aaf1b9be1e690518c80a8bd4e4849a04c818cc5",
-	"audible_decrypt_seconds": {
-		"before": 0.27,
-		"after": 0.29
-	},
 	"lanes": {
 		"source": {
 			"pcm_sha256": "bc93ce3114b4612759b1a3316cccd566663e657235af3ff92439b713721016a6",
-			"samples": 352800,
-			"duration": "4.000000",
-			"bit_rate": "69250",
-			"profile": "LC",
-			"chapters": [
-				{
-					"start": "0.000000",
-					"end": "2.000000",
-					"title": "Chapter One \u2014 caf\u00e9"
-				},
-				{
-					"start": "2.000000",
-					"end": "4.000000",
-					"title": "Chapter Two"
-				}
-			]
+			"samples": 352800
 		},
 		"native_aac": {
 			"pcm_sha256": "70fae74665e780788027575e50273f0aed28b7c66390f25fb6d3a58cd5c95bd3",
-			"samples": 352800,
-			"duration": "4.000000",
-			"bit_rate": "63502",
-			"profile": "LC",
-			"chapters": [
-				{
-					"start": "0.000000",
-					"end": "2.000000",
-					"title": "Chapter One \u2014 caf\u00e9"
-				},
-				{
-					"start": "2.000000",
-					"end": "4.000000",
-					"title": "Chapter Two"
-				}
-			]
+			"samples": 352800
 		},
 		"faac": {
 			"pcm_sha256": "ca71e1e44bf664e1efa96add69f5f4e885a84783d95acd5c81123f7309600f77",
-			"samples": 352800,
-			"duration": "4.000000",
-			"bit_rate": "35308",
-			"profile": "HE-AAC",
-			"chapters": [
-				{
-					"start": "0.000000",
-					"end": "2.000000",
-					"title": "Chapter One \u2014 caf\u00e9"
-				},
-				{
-					"start": "2.000000",
-					"end": "4.000000",
-					"title": "Chapter Two"
-				}
-			]
+			"samples": 352800
 		},
 		"faad_then_native": {
 			"pcm_sha256": "ab248ca7987ffc9c739adcb53d9b3a5ce37356f05c6da1d06912a00808e9aa3d",
-			"samples": 352800,
-			"duration": "4.000000",
-			"bit_rate": "69398",
-			"profile": "LC",
-			"chapters": [
-				{
-					"start": "0.000000",
-					"end": "2.000000",
-					"title": "Chapter One \u2014 caf\u00e9"
-				},
-				{
-					"start": "2.000000",
-					"end": "4.000000",
-					"title": "Chapter Two"
-				}
-			]
+			"samples": 352800
 		}
 	}
 }

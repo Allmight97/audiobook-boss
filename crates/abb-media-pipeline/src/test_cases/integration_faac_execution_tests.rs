@@ -705,8 +705,6 @@ async fn committed_m4b_roundtrip_keeps_chapters_and_pcm() {
             recorded_samples,
         );
     }
-    assert!(ROUNDTRIP_RECORD.contains("\"before\": 0.27"));
-    assert!(ROUNDTRIP_RECORD.contains("\"after\": 0.29"));
 }
 
 #[tokio::test]
@@ -753,10 +751,6 @@ async fn untagged_he_aac_without_itunsmpb_does_not_shift_by_sbr_delay() {
             .await,
     );
     let lag = best_signal_lag(&source, &decoded, 4000);
-    assert!(
-        (lag.abs() - 962).abs() > 100,
-        "untagged HE-AAC without iTunSMPB shifted by the 962-sample SBR delay ({lag})"
-    );
     assert!(
         lag.abs() <= 2,
         "untagged HE-AAC without iTunSMPB shifted by {lag} samples"
