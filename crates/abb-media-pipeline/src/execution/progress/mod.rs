@@ -1,7 +1,5 @@
 mod emitter;
 
-use serde::Serialize;
-
 pub const PROGRESS_ANALYZING_START: f32 = 0.0;
 
 pub const PROGRESS_CONVERTING_START: f32 = 10.0;
@@ -13,8 +11,7 @@ pub const PROGRESS_COMPLETE: f32 = 100.0;
 
 const PROGRESS_CONVERTING_SPAN: f32 = PROGRESS_CONVERTING_MAX - PROGRESS_CONVERTING_START;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventStage {
     Analyzing,
     Converting,

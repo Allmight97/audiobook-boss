@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -21,6 +23,8 @@ use abb_engine::{Engine, EngineConfig, EngineEvent, EventSink};
 mod audible;
 #[path = "abb_dev/audible_outcome.rs"]
 mod audible_outcome;
+#[path = "abb_dev/bench_metadata.rs"]
+mod bench_metadata;
 #[path = "abb_dev/during_export.rs"]
 mod during_export;
 #[path = "abb_dev/parity.rs"]
@@ -31,9 +35,10 @@ const USAGE: &str = "\
 Usage: abb-dev <file-or-folder>... [options]
        abb-dev audible <sign-in|library|acquire|save-pdf> --state-dir <dir> [options]
        abb-dev parity <record|check> <file>... --reference <json> [--bytes]
+       abb-dev bench-metadata [<file>...] [--runs <n>] [--target-dir <dir>]
 
-Imports audio into an engine session and prints the session. The audible
-and parity commands are listed after these options.
+Imports audio into an engine session and prints the session. The audible,
+parity, and bench-metadata commands are listed after these options.
 
 Options:
   --merge                 Join every imported file into one title.
@@ -71,7 +76,6 @@ Options:
                           waits for the export and for waiting writes to land.
                           The tool fails if the export had finished before a
                           step, or if a Save did not wait for the export.
-  --json                  Print the session as JSON.
   --state-dir <dir>       Keep engine state here instead of a folder that is
                           removed when the tool exits.
 ";
@@ -93,7 +97,6 @@ struct Options {
     on_collision: Option<CollisionPolicy>,
     cancel_title: Option<usize>,
     during_export: Vec<DuringExport>,
-    json: bool,
     state_dir: Option<PathBuf>,
 }
 
@@ -190,7 +193,6 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
                     .ok_or_else(|| format!("bad title number '{title}'"))?;
                 options.cancel_title = Some(title);
             }
-            "--json" => options.json = true,
             "--set" => {
                 let edit = args.next().ok_or("--set needs <field>=<value>")?;
                 options.edits.push(parse_edit(&edit, "--set")?);
@@ -661,13 +663,7 @@ async fn drive(options: &Options, state_dir: PathBuf) -> Result<(), AbbDevStatus
 
     shut_down(&engine).await;
     let session = engine.session_snapshot();
-    if options.json {
-        let json = serde_json::to_string_pretty(&session)
-            .map_err(|error| format!("could not print the session: {error}"))?;
-        println!("{json}");
-    } else {
-        print_session(&session);
-    }
+    print_session(&session);
     if nothing_imported(&session) {
         return Err(AbbDevStatus::NothingImported);
     }
@@ -720,9 +716,7 @@ fn nothing_imported(session: &SessionUpdate) -> bool {
 enum AbbDevStatus {
     Success,
     Help,
-    Usage(String),
-    AudibleUsage(String),
-    ParityUsage(String),
+    Usage(String, &'static str),
     NothingImported,
     SaveFailed(String),
     PendingReview(String),
@@ -744,44 +738,35 @@ impl From<&str> for AbbDevStatus {
 fn exit_code(status: AbbDevStatus) -> ExitCode {
     match status {
         AbbDevStatus::Help => {
-            print!("{USAGE}\n{}\n{}", audible::USAGE, parity::USAGE);
+            print!(
+                "{USAGE}\n{}\n{}\n{}",
+                audible::USAGE,
+                parity::USAGE,
+                bench_metadata::USAGE
+            );
             ExitCode::SUCCESS
         }
         AbbDevStatus::Success => ExitCode::SUCCESS,
-        AbbDevStatus::Usage(message) => {
-            eprintln!("abb-dev: {message}\n\n{USAGE}");
-            ExitCode::from(2)
-        }
-        AbbDevStatus::AudibleUsage(message) => {
-            eprintln!("abb-dev: {message}\n\n{}", audible::USAGE);
-            ExitCode::from(2)
-        }
-        AbbDevStatus::ParityUsage(message) => {
-            eprintln!("abb-dev: {message}\n\n{}", parity::USAGE);
+        AbbDevStatus::Usage(message, usage) => {
+            eprintln!("abb-dev: {message}\n\n{usage}");
             ExitCode::from(2)
         }
         AbbDevStatus::NothingImported => {
             eprintln!("abb-dev: nothing imported");
             ExitCode::FAILURE
         }
-        AbbDevStatus::SaveFailed(message) => {
-            eprintln!("abb-dev: {message}");
-            ExitCode::FAILURE
-        }
-        AbbDevStatus::PendingReview(message) => {
-            eprintln!("abb-dev: {message}");
-            ExitCode::FAILURE
-        }
-        AbbDevStatus::Failed(message) => {
+        AbbDevStatus::SaveFailed(message)
+        | AbbDevStatus::PendingReview(message)
+        | AbbDevStatus::Failed(message) => {
             eprintln!("abb-dev: {message}");
             ExitCode::FAILURE
         }
     }
 }
 
-async fn import_command(args: Vec<String>) -> AbbDevStatus {
-    let options = match parse(args.into_iter()) {
-        Err(message) => return AbbDevStatus::Usage(message),
+async fn import_command(args: impl Iterator<Item = String>) -> AbbDevStatus {
+    let options = match parse(args) {
+        Err(message) => return AbbDevStatus::Usage(message, USAGE),
         Ok(options) => options,
     };
     let temporary = options.state_dir.is_none();
@@ -800,23 +785,31 @@ async fn import_command(args: Vec<String>) -> AbbDevStatus {
     status
 }
 
-async fn audible_command(args: Vec<String>) -> AbbDevStatus {
-    match audible::parse(args.into_iter()) {
-        Err(message) => AbbDevStatus::AudibleUsage(message),
-        Ok(options) => match audible::run(options).await {
-            Ok(()) => AbbDevStatus::Success,
-            Err(status) => status,
-        },
+async fn command(args: Vec<String>) -> AbbDevStatus {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        return AbbDevStatus::Help;
     }
-}
-
-fn parity_command(args: Vec<String>) -> AbbDevStatus {
-    match parity::parse(args.into_iter()) {
-        Err(message) => AbbDevStatus::ParityUsage(message),
-        Ok(options) => match parity::run(&options) {
-            Ok(()) => AbbDevStatus::Success,
-            Err(message) => AbbDevStatus::Failed(message),
+    let mut args = args.into_iter().peekable();
+    match args.peek().map(String::as_str) {
+        Some("audible") => match audible::parse(args.skip(1)) {
+            Err(message) => AbbDevStatus::Usage(message, audible::USAGE),
+            Ok(options) => audible::run(options)
+                .await
+                .err()
+                .unwrap_or(AbbDevStatus::Success),
         },
+        Some("parity") => match parity::parse(args.skip(1)) {
+            Err(message) => AbbDevStatus::Usage(message, parity::USAGE),
+            Ok(options) => {
+                parity::run(&options).map_or_else(AbbDevStatus::Failed, |()| AbbDevStatus::Success)
+            }
+        },
+        Some("bench-metadata") => match bench_metadata::parse(args.skip(1)) {
+            Err(message) => AbbDevStatus::Usage(message, bench_metadata::USAGE),
+            Ok(options) => bench_metadata::run(&options)
+                .map_or_else(AbbDevStatus::Failed, |()| AbbDevStatus::Success),
+        },
+        _ => import_command(args).await,
     }
 }
 
@@ -825,17 +818,7 @@ async fn main() -> ExitCode {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"))
         .target(env_logger::Target::Stderr)
         .init();
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let status = if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        AbbDevStatus::Help
-    } else if args.first().is_some_and(|arg| arg == "audible") {
-        audible_command(args[1..].to_vec()).await
-    } else if args.first().is_some_and(|arg| arg == "parity") {
-        parity_command(args[1..].to_vec())
-    } else {
-        import_command(args).await
-    };
-    exit_code(status)
+    exit_code(command(std::env::args().skip(1).collect()).await)
 }
 
 #[cfg(test)]

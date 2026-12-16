@@ -24,9 +24,8 @@ pub(super) enum CoverRequest {
 }
 
 impl CoverRequest {
-    pub(super) fn parse(request: &str) -> Result<Self> {
-        let decoded = decode(request.trim_start_matches('/'))?;
-        let mut parts = decoded.splitn(3, '/');
+    pub(super) fn parse(address: &str) -> Result<Self> {
+        let mut parts = address.splitn(3, '/');
         let (Some(kind), Some(revision), Some(value)) = (parts.next(), parts.next(), parts.next())
         else {
             return Err(unknown());

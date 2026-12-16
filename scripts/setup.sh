@@ -3,9 +3,8 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tools_bin="${ABB_TOOLS_BIN:-$HOME/.local/share/audiobook-boss/bin}"
-export BUN_INSTALL="${BUN_INSTALL:-$HOME/.bun}"
 cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
-export PATH="${BUN_INSTALL}/bin:${tools_bin}:${HOME}/.cargo/bin:${cargo_bin}:${PATH}"
+export PATH="${tools_bin}:${HOME}/.cargo/bin:${cargo_bin}:${PATH}"
 
 check_only=0
 print_env_only=0
@@ -14,19 +13,19 @@ mode="all"
 usage() {
 	cat <<'USAGE'
 Agent and CI setup for ABB. Idempotent. Never edits shell profiles; sets
-this repo's core.hooksPath so commits run .githooks/pre-commit, unless a
+this repo's core.hooksPath so commits and pushes run .githooks, unless a
 Cursor wrapper already points .cursor-original-hooks-path at those hooks.
-  bash scripts/setup.sh                 # frontend, rust, and supply-chain
-  bash scripts/setup.sh frontend        # locked Bun, Node, frozen install, actionlint, shellcheck, uv, zizmor
-  bash scripts/setup.sh rust            # bundled FFmpeg build deps and source, pinned FFmpeg readback CLI, uv, cargo fetch
+  bash scripts/setup.sh                 # tooling, rust, and supply-chain
+  bash scripts/setup.sh tooling         # actionlint, shellcheck, zizmor, git hooks and Linux linkers
+  bash scripts/setup.sh rust            # bundled FFmpeg build deps and source, pinned FFmpeg readback CLI, cargo fetch
   bash scripts/setup.sh supply-chain    # pinned cargo-deny
   bash scripts/setup.sh --check [mode]  # install nothing; exit nonzero if something is missing
-                                        # (no mode checks frontend and rust, not supply-chain)
+                                        # (no mode checks tooling and rust, not supply-chain)
   bash scripts/setup.sh --print-env     # eval-able PATH and toolchain exports
 
-rust installs nasm and builds static libopus 1.6.1 for the engine's bundled FFmpeg
+rust installs nasm and builds static libopus for the engine's bundled FFmpeg
 (cargo compiles the vendored revision on first use and caches it in target/),
-Tauri's GTK/WebKit packages on Linux, and the pinned FFmpeg command-line build
+GPUI's X11, Wayland, and Vulkan packages on Linux, and the pinned FFmpeg command-line build
 for media-lane fixture readback.
 USAGE
 }
@@ -35,9 +34,9 @@ while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--check) check_only=1 ;;
 		--print-env) print_env_only=1 ;;
-		frontend | rust | supply-chain)
+		tooling | rust | supply-chain)
 			if [[ "${mode}" != all ]]; then
-				printf 'error: pass one mode (frontend, rust, or supply-chain), or none for all\n' >&2
+				printf 'error: pass one mode (tooling, rust, or supply-chain), or none for all\n' >&2
 				exit 1
 			fi
 			mode="$1"
@@ -47,7 +46,7 @@ while [[ $# -gt 0 ]]; do
 			exit 0
 			;;
 		*)
-			printf 'error: unknown argument %s (expected frontend, rust, supply-chain, --check, or --print-env)\n' "$1" >&2
+			printf 'error: unknown argument %s (expected tooling, rust, supply-chain, --check, or --print-env)\n' "$1" >&2
 			exit 1
 			;;
 	esac
@@ -125,20 +124,6 @@ fetch_verified() {
 	fi
 }
 
-pinned_node_version() {
-	local file="${repo_root}/.node-version" version
-	if [[ ! -f "${file}" ]]; then
-		printf 'error: missing %s\n' "${file}" >&2
-		exit 1
-	fi
-	version="$(tr -d ' \t\r\nvV' <"${file}")"
-	if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-		printf 'error: %s must pin an exact Node version (x.y.z), got %s\n' "${file}" "${version}" >&2
-		exit 1
-	fi
-	printf '%s\n' "${version}"
-}
-
 pinned_rust_channel() {
 	local file="${repo_root}/rust-toolchain.toml" channel
 	if [[ ! -f "${file}" ]]; then
@@ -151,26 +136,6 @@ pinned_rust_channel() {
 		exit 1
 	fi
 	printf '%s\n' "${channel}"
-}
-
-node_major() {
-	local version
-	version="$("$@" --version 2>/dev/null | awk 'NR==1 {print; exit}')"
-	version="${version#v}"
-	printf '%s\n' "${version%%.*}"
-}
-
-pinned_node_major() {
-	local version
-	version="$(pinned_node_version)"
-	printf '%s\n' "${version%%.*}"
-}
-
-node_meets_pinned_major() {
-	local major
-	have node || return 1
-	major="$(node_major node)"
-	[[ "${major}" =~ ^[0-9]+$ && "${major}" -ge "$(pinned_node_major)" ]]
 }
 
 ffmpeg_major() {
@@ -257,8 +222,8 @@ need() {
 	missing=1
 }
 
-want_frontend() {
-	[[ "${mode}" == all || "${mode}" == frontend ]]
+want_tooling() {
+	[[ "${mode}" == all || "${mode}" == tooling ]]
 }
 
 want_rust() {
@@ -281,6 +246,11 @@ check_supply_chain() {
 	else
 		need "cargo-deny ${cargo_deny_version} (run: bash scripts/setup.sh supply-chain)"
 	fi
+}
+
+owns_git_hooks() {
+	[[ -e "${repo_root}/.git" ]] &&
+		[[ "$(git -C "${repo_root}" rev-parse --show-toplevel)" == "$(cd "${repo_root}" && pwd -P)" ]]
 }
 
 git_hooks_installed() {
@@ -306,42 +276,41 @@ git_hooks_installed() {
 	[[ "${original}" == "${root}/.githooks" ]]
 }
 
-check_frontend() {
-	local required_bun required_node bun_ver
-	required_bun="$(bash "${repo_root}/scripts/locked-bun-version.sh")"
-	required_node="$(pinned_node_version)"
-	if have bun; then
-		bun_ver="$(bun --version)"
-		if [[ "${bun_ver}" == "${required_bun}" ]]; then
-			ok "bun ${bun_ver}"
+zizmor_version=1.33.1
+
+zizmor_ready() {
+	[[ -x "${tools_bin}/zizmor" && "$("${tools_bin}/zizmor" --version)" == "zizmor ${zizmor_version}" ]]
+}
+
+linux_linkers=(clang mold)
+
+check_tooling() {
+	if is_linux; then
+		local absent
+		absent="$(missing_apt_packages "${linux_linkers[@]}")"
+		if [[ -n "${absent}" ]]; then
+			need "Linux linkers ${absent//$'\n'/ } (run: bash scripts/setup.sh tooling)"
 		else
-			need "bun ${required_bun} (found ${bun_ver})"
+			ok "Linux linkers"
 		fi
-	else
-		need "bun ${required_bun}"
 	fi
-	if node_meets_pinned_major; then
-		ok "node $(node --version) (pin ${required_node})"
-	elif have node; then
-		need "node ${required_node%%.*} or newer (found $(node --version); pin ${required_node})"
+	if zizmor_ready; then
+		ok "zizmor ${zizmor_version}"
 	else
-		need "node ${required_node}"
+		need "zizmor ${zizmor_version} (run: bash scripts/setup.sh tooling)"
 	fi
-	if [[ -d "${repo_root}/node_modules" ]]; then
-		ok "node_modules"
-	else
-		need "node_modules (run: bash scripts/setup.sh frontend)"
-	fi
+	owns_git_hooks || return 0
 	if git_hooks_installed "${repo_root}"; then
 		ok "git hooks"
 	else
-		need "git hooks (run: bash scripts/setup.sh frontend)"
+		need "git hooks (run: bash scripts/setup.sh tooling)"
 	fi
 }
 
 linux_rust_packages=(
-	build-essential clang mold nasm pkg-config
-	libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev librsvg2-dev
+	build-essential "${linux_linkers[@]}" nasm pkg-config
+	libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev
+	libfontconfig1-dev libvulkan-dev
 	shellcheck
 )
 
@@ -379,19 +348,12 @@ check_rust() {
 	else
 		need "clippy (rust-toolchain.toml component)"
 	fi
-	if have uvx; then
-		ok "uvx"
-	else
-		need "uvx (run: bash scripts/setup.sh rust)"
-	fi
 	if have nasm; then
 		ok "nasm"
 	else
 		need "nasm (run: bash scripts/setup.sh rust)"
 	fi
-	if have pkg-config && PKG_CONFIG_PATH="$(opus_pkgconfig_path)" pkg-config --exists opus &&
-		[[ "$(PKG_CONFIG_PATH="$(opus_pkgconfig_path)" pkg-config --modversion opus)" == "${opus_version}" ]] &&
-		[[ -f "$(opus_prefix)/lib/libopus.a" ]]; then
+	if opus_installed; then
 		ok "libopus ${opus_version}"
 	else
 		need "libopus ${opus_version} (run: bash scripts/setup.sh rust)"
@@ -410,7 +372,7 @@ check_rust() {
 		local missing_packages
 		mapfile -t missing_packages < <(missing_apt_packages "${linux_rust_packages[@]}")
 		if [[ ${#missing_packages[@]} -eq 0 ]]; then
-			ok "Linux build and Tauri packages"
+			ok "Linux build and GPUI packages"
 		else
 			need "Linux packages ${missing_packages[*]} (run as root or with sudo: bash scripts/setup.sh rust)"
 		fi
@@ -419,14 +381,9 @@ check_rust() {
 
 print_env() {
 	local ffmpeg ffprobe ffmpeg_dir opus_pc
-	opus_pc="$(opus_pkgconfig_path)"
-	if [[ -d "${opus_pc}" && ":${PKG_CONFIG_PATH:-}:" != *":${opus_pc}:"* ]]; then
-		if [[ -n "${PKG_CONFIG_PATH:-}" ]]; then
-			PKG_CONFIG_PATH="${opus_pc}:${PKG_CONFIG_PATH}"
-		else
-			PKG_CONFIG_PATH="${opus_pc}"
-		fi
-		printf 'export PKG_CONFIG_PATH=%q\n' "${PKG_CONFIG_PATH}"
+	opus_pc="$(opus_prefix)/lib/pkgconfig"
+	if [[ ":${PKG_CONFIG_PATH:-}:" != *":${opus_pc}:"* ]]; then
+		printf 'export PKG_CONFIG_PATH=%q\n' "${opus_pc}${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
 	fi
 	printf 'export ABB_OPUS_VERSION=%q\n' "${opus_version}"
 	printf 'export ABB_OPUS_SHA256=%q\n' "${opus_sha256}"
@@ -441,7 +398,6 @@ print_env() {
 	if ffprobe="$(ffprobe_bin)"; then
 		printf 'export ABB_FFPROBE=%q\n' "${ffprobe}"
 	fi
-	printf 'export BUN_INSTALL=%q\n' "${BUN_INSTALL}"
 	printf 'export PATH=%q\n' "${PATH}"
 }
 
@@ -450,7 +406,7 @@ print_path_line() {
 	printf '\nAdd to PATH (this script never edits shell profiles):\n'
 	printf '  eval "$(scripts/setup.sh --print-env)"\n'
 	if [[ -n "${GITHUB_PATH:-}" ]]; then
-		printf '%s\n' "${BUN_INSTALL}/bin" "${tools_bin}" >>"${GITHUB_PATH}"
+		printf '%s\n' "${tools_bin}" >>"${GITHUB_PATH}"
 		if [[ -x "${rustup_bin}/rustup" || -x "${rustup_bin}/rustc" ]]; then
 			printf '%s\n' "${rustup_bin}" >>"${GITHUB_PATH}"
 		fi
@@ -470,50 +426,12 @@ opus_prefix() {
 	printf '%s\n' "$(dirname "${tools_bin}")/opus-${opus_version}"
 }
 
-opus_pkgconfig_path() {
-	printf '%s\n' "$(opus_prefix)/lib/pkgconfig"
-}
-
-ensure_opus() {
-	local prefix actual tmp jobs
-	prefix="$(opus_prefix)"
-	if [[ -f "${prefix}/lib/libopus.a" ]] && have pkg-config &&
-		PKG_CONFIG_PATH="$(opus_pkgconfig_path)" pkg-config --exists opus &&
-		[[ "$(PKG_CONFIG_PATH="$(opus_pkgconfig_path)" pkg-config --modversion opus)" == "${opus_version}" ]]; then
-		log "Using libopus ${opus_version}"
-		return
-	fi
-	tmp="$(mktemp -d)"
-	log "Building libopus ${opus_version} into ${prefix}"
-	opus_build_status=0
-	curl -fsSL --connect-timeout 20 --max-time 600 --retry 3 --retry-all-errors \
-		-o "${tmp}/opus.tar.gz" "https://downloads.xiph.org/releases/opus/opus-${opus_version}.tar.gz" || opus_build_status=$?
-	if [[ "${opus_build_status}" -eq 0 ]]; then
-		actual="$(sha256_of "${tmp}/opus.tar.gz")" || opus_build_status=$?
-	fi
-	if [[ "${opus_build_status}" -eq 0 && "${actual}" != "${opus_sha256}" ]]; then
-		printf 'error: checksum mismatch for libopus %s\n' "${opus_version}" >&2
-		opus_build_status=1
-	fi
-	if [[ "${opus_build_status}" -eq 0 ]]; then
-		tar -xzf "${tmp}/opus.tar.gz" -C "${tmp}" || opus_build_status=$?
-	fi
-	if [[ "${opus_build_status}" -eq 0 ]]; then
-		jobs="$(getconf _NPROCESSORS_ONLN || printf 1)"
-		(
-			cd "${tmp}/opus-${opus_version}"
-			CFLAGS="-O2" ./configure --disable-shared --enable-static --disable-doc --prefix="${prefix}" --libdir="${prefix}/lib"
-			make -j"${jobs}"
-			make install
-		) || opus_build_status=$?
-	fi
-	if [[ "${opus_build_status}" -eq 0 ]]; then
-		strip -S "${prefix}/lib/libopus.a" || opus_build_status=$?
-	fi
-	rm -rf "${tmp}"
-	if [[ "${opus_build_status}" -ne 0 ]]; then
-		exit "${opus_build_status}"
-	fi
+opus_installed() {
+	local pc
+	pc="$(opus_prefix)/lib/pkgconfig"
+	[[ -f "$(opus_prefix)/lib/libopus.a" ]] && have pkg-config &&
+		PKG_CONFIG_PATH="${pc}" pkg-config --exists opus &&
+		[[ "$(PKG_CONFIG_PATH="${pc}" pkg-config --modversion opus)" == "${opus_version}" ]]
 }
 
 if [[ "${print_env_only}" -eq 1 ]]; then
@@ -522,8 +440,8 @@ if [[ "${print_env_only}" -eq 1 ]]; then
 fi
 
 if [[ "${check_only}" -eq 1 ]]; then
-	if want_frontend; then
-		check_frontend
+	if want_tooling; then
+		check_tooling
 	fi
 	if want_rust; then
 		check_rust
@@ -543,79 +461,6 @@ if [[ "${check_only}" -eq 1 ]]; then
 	exit 0
 fi
 
-ensure_node() {
-	local required asset tmp prefix
-	required="$(pinned_node_version)"
-	if node_meets_pinned_major; then
-		log "Using Node $(node --version)"
-		return
-	fi
-	case "$(uname -s)-$(uname -m)" in
-		Linux-x86_64) asset="node-v${required}-linux-x64.tar.xz" ;;
-		Linux-aarch64 | Linux-arm64) asset="node-v${required}-linux-arm64.tar.xz" ;;
-		Darwin-arm64) asset="node-v${required}-darwin-arm64.tar.xz" ;;
-		*)
-			printf 'error: no Node release for %s %s\n' "$(uname -s)" "$(uname -m)" >&2
-			exit 1
-			;;
-	esac
-	tmp="$(mktemp -d)"
-	log "Installing Node ${required} (${asset})"
-	fetch_verified "https://nodejs.org/dist/v${required}" "${asset}" SHASUMS256.txt "${tmp}"
-	tar -xJf "${tmp}/${asset}" -C "${tmp}"
-	prefix="${tmp}/${asset%.tar.xz}"
-	mkdir -p "${tools_bin}"
-	install -m 755 "${prefix}/bin/node" "${tools_bin}/node"
-	rm -rf "${tmp}"
-	hash -r 2>/dev/null || true
-	if [[ "$(node --version)" != "v${required}" ]]; then
-		printf 'error: need Node %s; found %s\n' "${required}" "$(node --version)" >&2
-		exit 1
-	fi
-}
-
-ensure_bun() {
-	local required_bun_version asset tmp
-	required_bun_version="$(bash "${repo_root}/scripts/locked-bun-version.sh")"
-	if have bun && [[ "$(bun --version)" == "${required_bun_version}" ]]; then
-		log "Using Bun ${required_bun_version}"
-		return
-	fi
-
-	case "$(uname -s)-$(uname -m)" in
-		Linux-x86_64)
-			asset=bun-linux-x64
-			if [[ -r /proc/cpuinfo ]] && ! grep -q avx2 /proc/cpuinfo; then
-				asset=bun-linux-x64-baseline
-			fi
-			;;
-		Linux-aarch64 | Linux-arm64) asset=bun-linux-aarch64 ;;
-		Darwin-arm64) asset=bun-darwin-aarch64 ;;
-		*)
-			printf 'error: no Bun release for %s %s\n' "$(uname -s)" "$(uname -m)" >&2
-			exit 1
-			;;
-	esac
-
-	tmp="$(mktemp -d)"
-	log "Installing Bun ${required_bun_version} (${asset})"
-	fetch_verified "https://github.com/oven-sh/bun/releases/download/bun-v${required_bun_version}" \
-		"${asset}.zip" SHASUMS256.txt "${tmp}"
-	if ! have unzip; then
-		printf 'error: unzip is required to install Bun\n' >&2
-		exit 1
-	fi
-	unzip -oq "${tmp}/${asset}.zip" -d "${tmp}"
-	mkdir -p "${BUN_INSTALL}/bin"
-	install -m 755 "${tmp}/${asset}/bun" "${BUN_INSTALL}/bin/bun"
-	rm -rf "${tmp}"
-	hash -r 2>/dev/null || true
-	if [[ "$(bun --version)" != "${required_bun_version}" ]]; then
-		printf 'error: need Bun %s; found %s\n' "${required_bun_version}" "$(bun --version)" >&2
-		exit 1
-	fi
-}
-
 brew_pkgs() {
 	export HOMEBREW_NO_AUTO_UPDATE=1
 	export HOMEBREW_NO_ANALYTICS=1
@@ -632,21 +477,20 @@ apt_install() {
 
 ensure_download_tools() {
 	is_linux || return 0
-	if have curl && have unzip && have xz && [[ -s /etc/ssl/certs/ca-certificates.crt ]] &&
-		grep -q 'libatomic\.so\.1' < <(/sbin/ldconfig -p); then
+	if have curl && have xz && [[ -s /etc/ssl/certs/ca-certificates.crt ]]; then
 		return
 	fi
 	log "Installing download tools"
-	apt_install ca-certificates curl unzip xz-utils libatomic1
+	apt_install ca-certificates curl xz-utils
 }
 
 install_linux_packages() {
 	local missing
-	mapfile -t missing < <(missing_apt_packages "${linux_rust_packages[@]}")
+	mapfile -t missing < <(missing_apt_packages "$@")
 	if [[ ${#missing[@]} -eq 0 ]]; then
 		return
 	fi
-	log "Installing packages for the bundled FFmpeg build and Tauri host: ${missing[*]}"
+	log "Installing Linux packages: ${missing[*]}"
 	apt_install "${missing[@]}"
 }
 
@@ -660,14 +504,40 @@ install_linux_shellcheck() {
 
 install_rust_packages() {
 	if is_linux; then
-		install_linux_packages
+		install_linux_packages "${linux_rust_packages[@]}"
 	elif is_darwin; then
 		brew_pkgs pkg-config nasm shellcheck actionlint
 	else
 		printf 'error: setup.sh supports Linux and macOS\n' >&2
 		exit 1
 	fi
-	ensure_opus
+}
+
+ensure_opus() {
+	local prefix tmp
+	if opus_installed; then
+		log "Using libopus ${opus_version}"
+		return
+	fi
+	prefix="$(opus_prefix)"
+	tmp="$(mktemp -d)"
+	log "Building libopus ${opus_version} into ${prefix}"
+	curl -fsSL --connect-timeout 20 --max-time 600 --retry 3 --retry-all-errors \
+		-o "${tmp}/opus.tar.gz" "https://downloads.xiph.org/releases/opus/opus-${opus_version}.tar.gz"
+	if [[ "$(sha256_of "${tmp}/opus.tar.gz")" != "${opus_sha256}" ]]; then
+		printf 'error: checksum mismatch for libopus %s\n' "${opus_version}" >&2
+		exit 1
+	fi
+	tar -xzf "${tmp}/opus.tar.gz" -C "${tmp}"
+	(
+		cd "${tmp}/opus-${opus_version}"
+		CFLAGS="-O2" ./configure --disable-shared --enable-static --disable-doc \
+			--prefix="${prefix}" --libdir="${prefix}/lib"
+		make -j"$(getconf _NPROCESSORS_ONLN || printf 1)"
+		make install
+	)
+	strip -S "${prefix}/lib/libopus.a"
+	rm -rf "${tmp}"
 }
 
 pinned_readback_installed() {
@@ -768,7 +638,7 @@ ensure_shellcheck() {
 	fi
 	if is_linux; then
 		if ! can_run_as_root; then
-			log "Skipping shellcheck: apt needs root or sudo. Only verify.sh tooling uses it."
+			log "Skipping shellcheck: apt needs root or sudo. Only the tooling lane uses it."
 			return
 		fi
 		install_linux_shellcheck
@@ -780,39 +650,40 @@ ensure_shellcheck() {
 	fi
 }
 
-uv_version=0.13.10
-
-ensure_uv() {
-	if have uvx; then
-		log "Using uv $(uvx --version | awk 'NR == 1 {print $2; exit}')"
+ensure_zizmor() {
+	local triple sha256
+	if zizmor_ready; then
+		log "Using zizmor ${zizmor_version}"
 		return
 	fi
-	local triple asset tmp
 	case "$(uname -s)-$(uname -m)" in
-		Linux-x86_64) triple=x86_64-unknown-linux-gnu ;;
-		Linux-aarch64 | Linux-arm64) triple=aarch64-unknown-linux-gnu ;;
-		Darwin-arm64) triple=aarch64-apple-darwin ;;
+		Darwin-arm64)
+			triple=aarch64-apple-darwin
+			sha256=68516d45723aac36e9c87c47d56e8418009fcb919c6ceb44514d85b9d0c1c011
+			;;
+		Darwin-x86_64)
+			triple=x86_64-apple-darwin
+			sha256=8b609d38243c6dd6ddd29bf93d02d886eb507383fe4735b1cde73e66e4de4f29
+			;;
+		Linux-x86_64)
+			triple=x86_64-unknown-linux-gnu
+			sha256=3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+			;;
+		Linux-aarch64 | Linux-arm64)
+			triple=aarch64-unknown-linux-gnu
+			sha256=aa487c792a7cbbe86e4f8dccd3b66de33b3b51813c090aaa0842d7ea08a3fc35
+			;;
 		*)
-			printf 'error: no uv release for %s %s\n' "$(uname -s)" "$(uname -m)" >&2
+			printf 'error: no zizmor release for %s %s\n' "$(uname -s)" "$(uname -m)" >&2
 			exit 1
 			;;
 	esac
-	asset="uv-${triple}.tar.gz"
-	tmp="$(mktemp -d)"
-	log "Installing uv ${uv_version} into ${tools_bin}"
-	fetch_verified "https://github.com/astral-sh/uv/releases/download/${uv_version}" \
-		"${asset}" sha256.sum "${tmp}"
-	tar -xzf "${tmp}/${asset}" -C "${tmp}"
-	mkdir -p "${tools_bin}"
-	if [[ -x "${tmp}/uv-${triple}/uv" ]]; then
-		install -m 755 "${tmp}/uv-${triple}/uv" "${tmp}/uv-${triple}/uvx" "${tools_bin}/"
-	else
-		install -m 755 "${tmp}/uv" "${tmp}/uvx" "${tools_bin}/"
-	fi
-	rm -rf "${tmp}"
+	install_pinned_binary zizmor "${zizmor_version}" \
+		"https://github.com/zizmorcore/zizmor/releases/download/v${zizmor_version}/zizmor-${triple}.tar.gz" \
+		"${sha256}"
 }
 
-install_cargo_tool() {
+install_pinned_binary() {
 	local tool="$1" version="$2" url="$3" sha256="$4" tmp
 	tmp="$(mktemp -d)"
 	log "Installing ${tool} ${version} into ${tools_bin}"
@@ -851,7 +722,7 @@ ensure_cargo_deny() {
 			exit 1
 			;;
 	esac
-	install_cargo_tool cargo-deny "${cargo_deny_version}" \
+	install_pinned_binary cargo-deny "${cargo_deny_version}" \
 		"https://github.com/EmbarkStudios/cargo-deny/releases/download/${cargo_deny_version}/cargo-deny-${cargo_deny_version}-${triple}.tar.gz" \
 		"${sha256}"
 }
@@ -876,6 +747,7 @@ ensure_ffmpeg_source() {
 }
 
 install_git_hooks() {
+	owns_git_hooks || return 0
 	if ! git_hooks_installed "${repo_root}"; then
 		log "Installing git hooks (core.hooksPath .githooks)"
 		git -C "${repo_root}" config core.hooksPath .githooks
@@ -899,27 +771,21 @@ require_prerequisites() {
 
 require_prerequisites
 ensure_download_tools
+if is_linux && ! want_rust; then
+	install_linux_packages "${linux_linkers[@]}"
+fi
 install_git_hooks
 
-if want_frontend; then
-	ensure_node
-	ensure_bun
-	log "Installing frontend dependencies"
-	(cd "${repo_root}" && bun install --frozen-lockfile)
+if want_tooling; then
 	ensure_actionlint
 	ensure_shellcheck
-	ensure_uv
-	log "Prefetching zizmor for the workflow check"
-	bash "${repo_root}/scripts/check-workflows.sh" --prefetch
+	ensure_zizmor
 fi
 
 if want_rust; then
 	install_rust_packages
+	ensure_opus
 	ensure_readback_cli
-	ensure_bun
-	ensure_uv
-	log "Prefetching lizard for the complexity check"
-	bash "${repo_root}/scripts/check-rust-complexity.sh" --prefetch
 	log "Fetching Cargo crates"
 	(cd "${repo_root}" && cargo fetch --locked)
 	ensure_ffmpeg_source

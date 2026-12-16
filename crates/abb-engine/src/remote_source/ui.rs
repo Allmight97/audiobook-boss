@@ -9,14 +9,11 @@ use super::{
 };
 use crate::app_settings::IndexerConnection;
 use crate::{AppError, AppErrorEnvelope, Result};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Deserialize, specta::Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Clone)]
 pub enum RemoteUiIntent {
     StartAuth,
-    #[serde(rename_all = "camelCase")]
     CompleteAuth {
         response_url_handoff_path: Option<String>,
     },
@@ -25,41 +22,33 @@ pub enum RemoteUiIntent {
     SelectLane {
         lane: ProviderId,
     },
-    #[serde(rename_all = "camelCase")]
     ToggleTitle {
         title_id: String,
     },
     ClearTitles,
-    #[serde(rename_all = "camelCase")]
     TogglePdf {
         title_id: String,
     },
     AcquireSelected,
-    #[serde(rename_all = "camelCase")]
     SavePdf {
         title_id: String,
     },
-    #[serde(rename_all = "camelCase")]
     CancelAcquisition {
         job_id: String,
     },
-    #[serde(rename_all = "camelCase")]
     SearchReleases {
         author: String,
         title: String,
     },
-    #[serde(rename_all = "camelCase")]
     SelectRelease {
         key: String,
         multi: bool,
     },
     GrabSelected,
-    #[serde(rename_all = "camelCase")]
     GrabRelease {
         key: String,
     },
     LoadConnection,
-    #[serde(rename_all = "camelCase")]
     EditConnection {
         base_url: Option<String>,
         category_ids: Option<Vec<u32>>,
@@ -75,8 +64,7 @@ impl std::fmt::Debug for RemoteUiIntent {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum RemoteDraftStatus {
     #[default]
     Idle,
@@ -87,8 +75,7 @@ pub enum RemoteDraftStatus {
     },
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum ConnectionTest {
     #[default]
     Idle,
@@ -102,16 +89,14 @@ pub enum ConnectionTest {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexerCategoryOption {
     pub id: u32,
     pub label: String,
     pub recommended: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexerDraftSnapshot {
     pub base_url: String,
     pub uses_http: bool,
@@ -125,22 +110,19 @@ pub struct IndexerDraftSnapshot {
     pub empty_categories_refused: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseGrabSnapshot {
     pub status: ReleaseGrabStatus,
     pub message: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReleaseGrabStatus {
     Queued,
     Sending,
     Sent,
     Error,
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IndexerWorkSnapshot {
     pub releases: Vec<RemoteRelease>,
     pub selected_release_keys: Vec<String>,
@@ -150,24 +132,19 @@ pub struct IndexerWorkSnapshot {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RemoteLibrarySnapshot {
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
     pub titles: Vec<RemoteTitle>,
     pub diagnostics: Vec<super::RemoteSourceDiagnostic>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RemoteUiSnapshot {
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
     pub lane: ProviderId,
     pub providers: Vec<super::RemoteSourceProviderCapabilities>,
     pub account: Option<super::RemoteSourceAccountState>,
-    #[serde(skip)]
     pub account_status: RemoteDraftStatus,
     pub selected_title_ids: Vec<String>,
     pub include_pdf_by_title_id: BTreeMap<String, bool>,

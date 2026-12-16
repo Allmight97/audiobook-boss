@@ -1,21 +1,16 @@
-use serde::Serialize;
-
 use abb_media_pipeline::audio::{AudioFile, ProbedAudio};
 use abb_media_pipeline::metadata::{join_chapters, JoinedSource};
 use abb_media_pipeline::processing::preview_config::title_seconds;
 use abb_media_pipeline::processing::PREVIEW_SECONDS;
 
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TitleTotals {
-    #[specta(type = specta_typescript::Number)]
     pub chapter_count: usize,
     pub duration_seconds: f64,
     pub size_bytes: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PreviewLength {
     pub shortest_seconds: u32,
     pub longest_seconds: u32,

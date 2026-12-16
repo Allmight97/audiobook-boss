@@ -87,3 +87,87 @@ fn parse_child_slices_strict_rejects_zero_truncated_and_out_of_bounds_children()
     oversized.extend_from_slice(b"short");
     assert!(parse_child_slices_strict(&oversized).is_err());
 }
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn mp4_file(parts: &[Vec<u8>]) -> NamedTempFile {
+    let mut tmp = NamedTempFile::new().expect("temp mp4");
+    for part in parts {
+        tmp.write_all(part).expect("write box");
+    }
+    tmp.flush().expect("flush");
+    tmp
+}
+
+#[test]
+fn media_data_digest_hashes_every_mdat_in_order_past_sixty_four_boxes() {
+    let mut parts = vec![encode_box(*b"ftyp", b"M4A \0\0\0\0")];
+    parts.extend((0..70).map(|_| encode_box(*b"free", &[0u8; 4])));
+    parts.push(encode_box(*b"mdat", b"first-audio"));
+    parts.push(encode_box(*b"moov", &[1u8; 16]));
+    let mut open_ended = 0u32.to_be_bytes().to_vec();
+    open_ended.extend_from_slice(b"mdat");
+    open_ended.extend_from_slice(b"second-audio");
+    parts.push(open_ended);
+    let tmp = mp4_file(&parts);
+
+    let digest = digest_media_data(tmp.path()).expect("digest");
+
+    assert_eq!(
+        digest.mdat_sha256,
+        [sha256_hex(b"first-audio"), sha256_hex(b"second-audio")]
+    );
+    assert_eq!(digest.boxes.len(), 74);
+    assert_eq!(digest.boxes[72].fourcc, "moov");
+    assert_eq!(digest.boxes[71].size, 8 + b"first-audio".len() as u64);
+}
+
+#[test]
+fn media_data_digest_changes_when_audio_bytes_change() {
+    let before = mp4_file(&[
+        encode_box(*b"ftyp", b"M4A \0\0\0\0"),
+        encode_box(*b"mdat", b"audio-one"),
+    ]);
+    let after = mp4_file(&[
+        encode_box(*b"ftyp", b"M4A \0\0\0\0"),
+        encode_box(*b"moov", &[2u8; 8]),
+        encode_box(*b"mdat", b"audio-two"),
+    ]);
+    assert_ne!(
+        digest_media_data(before.path())
+            .expect("digest")
+            .mdat_sha256,
+        digest_media_data(after.path()).expect("digest").mdat_sha256
+    );
+}
+
+#[test]
+fn media_data_digest_refuses_missing_empty_or_malformed_mdat() {
+    let missing = mp4_file(&[
+        encode_box(*b"ftyp", b"M4A \0\0\0\0"),
+        encode_box(*b"moov", &[1u8; 8]),
+    ]);
+    let empty = mp4_file(&[
+        encode_box(*b"ftyp", b"M4A \0\0\0\0"),
+        encode_box(*b"mdat", b""),
+    ]);
+    let mut truncated = encode_box(*b"mdat", b"audio");
+    truncated[3] = 200;
+    let past_end = mp4_file(&[encode_box(*b"ftyp", b"M4A \0\0\0\0"), truncated]);
+    let trailing = mp4_file(&[encode_box(*b"mdat", b"audio"), vec![0u8; 3]]);
+
+    for (name, file, expected) in [
+        ("missing", &missing, "no mdat"),
+        ("empty", &empty, "no payload"),
+        ("past end", &past_end, "past end of file"),
+        ("trailing", &trailing, "trailing byte"),
+    ] {
+        let error = digest_media_data(file.path()).expect_err(name).to_string();
+        assert!(error.contains(expected), "{name}: {error}");
+    }
+}

@@ -1,19 +1,14 @@
 use crate::MetadataCoreError;
-use serde::{Deserialize, Serialize};
 type Result<T> = std::result::Result<T, MetadataCoreError>;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChapterSpec {
     pub title: Option<String>,
-    #[specta(type = specta_typescript::Number)]
     pub start_ms: i64,
-    #[specta(type = specta_typescript::Number)]
     pub end_ms: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CueInterpretation {
     Frames75,
     Hundredths,

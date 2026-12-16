@@ -137,7 +137,7 @@ fn the_offered_covers_parse_back_to_the_sources_and_the_cover_on_screen() {
     desk.save(&[]).expect("cover save");
 
     for (source, cover) in desk.source_covers() {
-        let request = CoverRequest::parse(&host_request(&cover.expect("a valid source")));
+        let request = CoverRequest::parse(&cover.expect("a valid source"));
         assert_eq!(
             request.expect("parses"),
             CoverRequest::Audio { path: source }
@@ -145,7 +145,7 @@ fn the_offered_covers_parse_back_to_the_sources_and_the_cover_on_screen() {
     }
     let image = desk.metadata().cover.image.expect("a cover shows");
     assert!(matches!(
-        CoverRequest::parse(&host_request(&image)),
+        CoverRequest::parse(&image),
         Ok(CoverRequest::Session { .. })
     ));
 }

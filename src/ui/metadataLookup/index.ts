@@ -1,1 +1,0 @@
-export { MetadataLookupView } from './MetadataLookupView';

@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 use abb_metadata_core::{publication_year_from_date, validate_series_part, NamingMetadata};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -14,30 +16,27 @@ pub enum OutputArtifactCoreError {
 
 pub type Result<T> = std::result::Result<T, OutputArtifactCoreError>;
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum NamingPreset {
     AbsDefault,
     CustomTemplate,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputNamingConfig {
     pub preset: NamingPreset,
     pub include_year: bool,
     pub custom_template: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputKind {
     Final,
     Preview,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CollisionPolicy {
     Fail,
     ReplaceExisting,
@@ -45,8 +44,7 @@ pub enum CollisionPolicy {
     SkipExisting,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlannedOutputAction {
     Write,
     ReplaceExisting,
@@ -55,8 +53,7 @@ pub enum PlannedOutputAction {
     ReviewRequired,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputCollisionKind {
     ExistingFile,
     BatchDuplicate,
@@ -65,27 +62,21 @@ pub enum OutputCollisionKind {
     CaseInsensitiveMatch,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputCollisionInfo {
     pub kind: OutputCollisionKind,
-    #[serde(skip)]
     pub conflicting_path: Option<String>,
     pub detail: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputReviewRequirement {
-    #[serde(skip)]
     pub can_proceed: bool,
     pub message: String,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedOutput {
-    #[specta(type = specta_typescript::Number)]
     pub input_index: usize,
     pub input_path: String,
     pub kind: OutputKind,
@@ -117,15 +108,13 @@ pub enum RenameOption {
     Exhausted,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RenameRefusal {
     TooLong,
     Exhausted,
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ChoiceAvailability {
     #[default]
     Available,
@@ -143,8 +132,7 @@ impl ChoiceAvailability {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CollisionChoices {
     pub replace: ChoiceAvailability,
     pub rename: ChoiceAvailability,

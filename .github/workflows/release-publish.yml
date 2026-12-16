@@ -25,11 +25,11 @@ jobs:
         with:
           fetch-tags: true
           persist-credentials: false
-      - run: bash scripts/setup.sh frontend
+      - run: bash scripts/setup.sh tooling
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/github-release.sh plan
+        run: cargo xtask release plan
 
   ci-gate:
     name: Wait for CI on this commit
@@ -74,7 +74,7 @@ jobs:
     name: Publish GitHub release
     needs: [plan, ci-gate]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.publish == 'true' && needs.ci-gate.result == 'success'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 180
     permissions:
       contents: write
@@ -96,39 +96,31 @@ jobs:
         with:
           cache-workspace-crates: false
           cache-on-failure: true
-      - run: bash scripts/setup.sh frontend
-      - run: bun scripts/version-files.ts
+      - run: bash scripts/setup.sh tooling
+      - run: cargo xtask release version-check
       - id: opus
         run: |
-          eval "$(scripts/setup.sh --print-env)"
+          eval "$(bash scripts/setup.sh --print-env)"
           {
-            printf 'version=%s\n' "${ABB_OPUS_VERSION:?}"
-            printf 'sha256=%s\n' "${ABB_OPUS_SHA256:?}"
             printf 'prefix=%s\n' "${ABB_OPUS_PREFIX:?}"
-            printf 'image=%s\n' "${ImageOS:?}"
+            printf 'key=opus-%s-%s-%s-%s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" "${ImageOS:?}" "${ABB_OPUS_VERSION:?}" "${ABB_OPUS_SHA256:?}"
           } >> "$GITHUB_OUTPUT"
-      - name: Restore static libopus
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: opus-cache
         with:
           path: ${{ steps.opus.outputs.prefix }}
-          key: opus-${{ runner.os }}-${{ runner.arch }}-${{ steps.opus.outputs.image }}-${{ steps.opus.outputs.version }}-${{ steps.opus.outputs.sha256 }}
+          key: ${{ steps.opus.outputs.key }}
       - id: rust-setup
         run: bash scripts/setup.sh rust
-      - name: Save static libopus
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: always() && steps.opus-cache.outputs.cache-hit != 'true' && steps.rust-setup.outcome == 'success'
         with:
           path: ${{ steps.opus.outputs.prefix }}
-          key: ${{ steps.opus-cache.outputs.cache-primary-key }}
+          key: ${{ steps.opus.outputs.key }}
       - id: toolchain
         run: |
-          eval "$(scripts/setup.sh --print-env)"
+          eval "$(bash scripts/setup.sh --print-env)"
           echo "id=$( (cc --version; xcrun --show-sdk-version; pkg-config --modversion opus) | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
-          if [ -n "${PKG_CONFIG_PATH:-}" ]; then
-            printf 'PKG_CONFIG_PATH=%s\n' "${PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
-          fi
-          printf 'ABB_OPUS_VERSION=%s\n' "${ABB_OPUS_VERSION:?}" >> "$GITHUB_ENV"
       - run: touch "$RUNNER_TEMP/ffmpeg-job-start"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: ffmpeg
@@ -138,52 +130,13 @@ jobs:
           restore-keys: |
             ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('vendor/ffmpeg-sys-next-*/**', 'vendor/opus/**') }}-
             ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-
-      - run: bun run app:build:dmg
-      - name: Prove the app links pinned static libopus
-        run: |
-          eval "$(scripts/setup.sh --print-env)"
-          version="$(pkg-config --modversion opus)"
-          printf 'pkg-config opus %s\n' "${version}"
-          test "${version}" = "${ABB_OPUS_VERSION}"
-          app="target/release/bundle/macos/AudioBook Boss.app/Contents/MacOS"
-          bin=""
-          for candidate in "${app}"/*; do
-            if [ -f "${candidate}" ] && [ -x "${candidate}" ]; then
-              bin="${candidate}"
-              break
-            fi
-          done
-          test -n "${bin}"
-          printf 'binary %s\n' "${bin}"
-          links="$(otool -L "${bin}")"
-          printf '%s\n' "${links}"
-          if printf '%s\n' "${links}" | grep -Ei 'libopus|Cellar/opus|homebrew/.*/opus'; then
-            printf 'release binary links a shared libopus\n' >&2
-            exit 1
-          fi
-          found=0
-          for tree in target/abb-ffmpeg-cache/*/; do
-            [ -d "${tree}" ] || continue
-            [ -f "${tree}abb-last-used" ] || continue
-            [ "${tree}abb-last-used" -nt "$RUNNER_TEMP/ffmpeg-job-start" ] || continue
-            inputs="${tree}dist/abb-build-inputs"
-            test -f "${inputs}"
-            if [ "${inputs}" -nt "$RUNNER_TEMP/ffmpeg-job-start" ]; then
-              printf 'ffmpeg tree compiled this job %s\n' "${tree%/}"
-            else
-              printf 'ffmpeg tree reused %s\n' "${tree%/}"
-            fi
-            grep -E '^opus-' "${inputs}"
-            grep -q "^opus-version=${ABB_OPUS_VERSION}$" "${inputs}"
-            found=$((found + 1))
-          done
-          test "${found}" -gt 0
-      - run: bun scripts/check-bundled-licenses.ts
+      - run: cargo xtask bundle --release --dmg
+      - run: cargo xtask bundle --check-licenses
       - id: dmg
         run: |
           dir="$RUNNER_TEMP/release-assets"
-          version="$(bun scripts/version-files.ts --print)"
-          bun scripts/resolve-release-dmg.ts --version "$version" --stage "$dir" > "$RUNNER_TEMP/release-stage.txt"
+          version="$(cargo xtask release version-check --print)"
+          cargo xtask release stage-dmg --version "$version" --stage "$dir" > "$RUNNER_TEMP/release-stage.txt"
           while IFS= read -r line; do
             printf '%s\n' "$line"
             printf '%s\n' "$line" >> "$GITHUB_OUTPUT"
@@ -200,7 +153,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/github-release.sh create "$RUNNER_TEMP/release-assets"
+        run: cargo xtask release create "$RUNNER_TEMP/release-assets"
       - id: ffmpeg-trees
         if: always()
         run: |

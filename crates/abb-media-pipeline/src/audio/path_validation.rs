@@ -20,6 +20,7 @@ pub fn validate_input_audio_path(path: &Path) -> Result<PathBuf> {
         ))
     })?;
 
+    validate_path_characters(&canonical)?;
     Ok(canonical)
 }
 
@@ -37,6 +38,7 @@ pub fn validate_input_image_path(path: &Path) -> Result<PathBuf> {
         ))
     })?;
 
+    validate_path_characters(&canonical)?;
     Ok(canonical)
 }
 
@@ -110,6 +112,11 @@ fn validate_path_characters(path: &Path) -> Result<()> {
     if path_contains_invalid_character(path) {
         return Err(MediaError::FileValidation(
             "Path contains invalid characters (CR/LF/NUL)".to_string(),
+        ));
+    }
+    if path.to_str().is_none() {
+        return Err(MediaError::FileValidation(
+            "Path is not valid UTF-8. Rename the file or folder and try again.".into(),
         ));
     }
     Ok(())

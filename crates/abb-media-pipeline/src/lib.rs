@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 pub mod audio;
 pub mod diagnostics;
 pub mod errors;

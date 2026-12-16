@@ -93,6 +93,29 @@ enum StoppedWork {
     Acquisition(String),
 }
 
+pub struct EngineSettingsRun {
+    engine: Engine,
+    outcome: std::result::Result<tokio::task::JoinHandle<SettingsReply>, AppError>,
+}
+
+impl EngineSettingsRun {
+    pub async fn finish(self) -> SettingsReply {
+        match self.outcome {
+            Ok(reply) => match reply.await {
+                Ok(reply) => reply,
+                Err(error) => {
+                    self.engine
+                        .settings_rejected(AppError::General(format!(
+                            "Settings work failed: {error}"
+                        )))
+                        .await
+                }
+            },
+            Err(error) => self.engine.settings_rejected(error).await,
+        }
+    }
+}
+
 impl Engine {
     pub fn start(config: EngineConfig) -> Result<Self> {
         Self::start_with_power(config, PowerManager::default())
@@ -256,17 +279,22 @@ impl Engine {
         }
     }
 
-    pub async fn settings_dispatch(&self, intent: SettingsIntent) -> SettingsReply {
+    pub fn settings_begin(&self, intent: SettingsIntent) -> EngineSettingsRun {
         let reset = matches!(intent, SettingsIntent::Reset);
         let reset_lease = if reset {
             match self.inner.remote_source.reset_lease() {
                 Ok(lease) => Some(lease),
-                Err(error) => return self.settings_rejected(error).await,
+                Err(error) => {
+                    return EngineSettingsRun {
+                        engine: self.clone(),
+                        outcome: Err(error),
+                    };
+                }
             }
         } else {
             None
         };
-        let accepted = self.inner.tasks.admit(|| {
+        let outcome = self.inner.tasks.admit(|| {
             let run = self.inner.settings.begin(intent, &self.inner.tasks);
             let engine = self.clone();
             self.inner.tasks.spawn(async move {
@@ -279,18 +307,14 @@ impl Engine {
                 reply
             })
         });
-        match accepted {
-            Ok(reply) => match reply.await {
-                Ok(reply) => reply,
-                Err(error) => {
-                    self.settings_rejected(AppError::General(format!(
-                        "Settings work failed: {error}"
-                    )))
-                    .await
-                }
-            },
-            Err(error) => self.settings_rejected(error).await,
+        EngineSettingsRun {
+            engine: self.clone(),
+            outcome,
         }
+    }
+
+    pub async fn settings_dispatch(&self, intent: SettingsIntent) -> SettingsReply {
+        self.settings_begin(intent).finish().await
     }
 
     async fn settings_rejected(&self, error: AppError) -> SettingsReply {
@@ -318,10 +342,15 @@ impl Engine {
         self.inner.session.snapshot()
     }
 
-    pub async fn cover(&self, request: &str) -> Result<Option<std::sync::Arc<[u8]>>> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn wait_until_settled(&self) {
+        self.inner.tasks.wait_until_idle().await;
+    }
+
+    pub async fn cover(&self, address: &str) -> Result<Option<std::sync::Arc<[u8]>>> {
         self.inner
             .tasks
-            .until_closing(self.inner.session.cover(request))
+            .until_closing(self.inner.session.cover(address))
             .await
     }
 

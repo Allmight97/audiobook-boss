@@ -1,3 +1,4 @@
+use crate::session::CoverEdit;
 use crate::test_cases::support::work_status::finished;
 use crate::work_runtime::FinishedStatus;
 use std::fs;
@@ -265,8 +266,9 @@ async fn a_cover_loaded_and_then_cleared_through_the_session_is_on_and_then_off_
         .save(&custom)
         .expect("custom cover");
     assert_eq!(
-        desk.send(SessionIntent::LoadCoverFromFile {
-            path: custom.to_string_lossy().into_owned(),
+        desk.send(SessionIntent::EditCover {
+            binding: desk.metadata().binding,
+            edit: CoverEdit::File(custom.to_string_lossy().into_owned())
         })
         .await,
         SessionOutcome::Applied
@@ -283,7 +285,11 @@ async fn a_cover_loaded_and_then_cleared_through_the_session_is_on_and_then_off_
         "a saved cover moves the cover address"
     );
 
-    desk.send(SessionIntent::ClearCover).await;
+    desk.send(SessionIntent::EditCover {
+        binding: desk.metadata().binding,
+        edit: CoverEdit::Clear,
+    })
+    .await;
     assert_eq!(
         desk.send(SessionIntent::Save).await,
         SessionOutcome::Applied

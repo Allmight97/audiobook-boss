@@ -4,10 +4,8 @@ use super::settings_encoder::{
     BitrateMode, BitrateModeKind, ChannelConfig, EncoderType, FaacProfile, ALL_ENCODER_TYPES,
     AUTO_ENCODER,
 };
-use serde::Serialize;
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncoderAvailability {
     pub aac_at_available: bool,
     pub native_aac_available: bool,
@@ -22,34 +20,27 @@ pub fn detect_encoder_availability() -> EncoderAvailability {
     }
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncoderConfigurationCapability {
     pub encoder_type: EncoderType,
     pub bitrate_kbps_min: u16,
     pub bitrate_kbps_max: u16,
     pub allowed_modes: Vec<BitrateModeKind>,
-    #[serde(skip)]
     pub default_mode: BitrateMode,
     pub explicit_sample_rates: Vec<u32>,
     pub faac_profiles: Vec<FaacProfileCapability>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FaacProfileCapability {
     pub profile: FaacProfile,
     pub explicit_sample_rates: Vec<u32>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncoderSettingsCapabilities {
-    #[serde(skip)]
     pub availability: EncoderAvailability,
-    #[serde(skip)]
     pub encoder_types: Vec<EncoderType>,
-    #[serde(skip)]
     pub encoder_configurations: Vec<EncoderConfigurationCapability>,
     pub native_speed_max: u8,
     pub faac_quality_presets: Vec<u16>,

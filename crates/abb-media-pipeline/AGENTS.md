@@ -1,16 +1,7 @@
 # Media pipeline
 
-- Owns audio, metadata, processing, execution, and output artifacts; knows
-  nothing of sessions, settings, providers, HTTP, or credentials
-  (`check-rust-tiers.sh` enforces this). Hosts reach it only via `abb-engine`
-  re-exports.
-- Logging, lock-poisoning, and test-helper rules in
-  `crates/abb-engine/AGENTS.md` apply here too.
-- Callers request a metadata outcome; metadata picks MP4 vs FFmpeg handling
-  from the actual media. Diagnostic records never change an operation result.
-- `power::PowerManager` holds idle sleep off via macOS power assertion or
-  Linux logind inhibitor (logging and continuing without D-Bus). Active
-  processing/acquisition holds `ActiveWork` after scheduler wait through final
-  writes and cleanup; opening ABB and browsing do not.
-- Private media proofs live under `src/test_cases`; `abb-engine` tests build
-  fixtures through this crate's public API.
+- Keep private integration proofs in src/test_cases. Share engine-free
+  fixtures through abb-test-fixtures. Recover poisoned locks and keep
+  diagnostics from changing outcomes or exposing tag values.
+- Choose tag handling by actual media. Hold idle sleep off from scheduler
+  admission through final writes and cleanup, never for browsing.

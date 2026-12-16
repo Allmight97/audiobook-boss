@@ -159,9 +159,3 @@ impl From<&AppError> for AppErrorEnvelope {
         }
     }
 }
-
-impl specta::Type for AppError {
-    fn definition(types: &mut specta::Types) -> specta::datatype::DataType {
-        <String as specta::Type>::definition(types)
-    }
-}

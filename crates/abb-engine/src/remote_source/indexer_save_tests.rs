@@ -5,7 +5,6 @@ use crate::remote_source::test_support::{vault_unavailable, MemoryVault, Reply, 
 use crate::remote_source::tests::{test_runtime, test_runtime_with};
 use crate::remote_source::types::release_key;
 use crate::remote_source::types::RemoteReleaseSearchResponse;
-use abb_remote_source_core::{JsSafeI64, JsSafeU64};
 use secrecy::ExposeSecret;
 use tempfile::TempDir;
 
@@ -426,11 +425,11 @@ fn release(indexer_id: i64) -> crate::remote_source::types::RemoteRelease {
     crate::remote_source::types::RemoteRelease {
         key: release_key(indexer_id, "shared-guid"),
         guid: "shared-guid".into(),
-        indexer_id: JsSafeI64::try_from(indexer_id).expect("JS-safe test value"),
+        indexer_id,
         title: format!("Book {indexer_id}"),
         indexer: "Indexer".into(),
         detail_url: None,
-        size_bytes: JsSafeU64::try_from(100).expect("JS-safe test value"),
+        size_bytes: 100,
         protocol: crate::remote_source::types::RemoteReleaseProtocol::Torrent,
         seeders: Some(10),
         categories: vec![],

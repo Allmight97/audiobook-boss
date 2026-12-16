@@ -1,44 +1,21 @@
-# Audio Processor
+# Processor
 
-- Re-check source fingerprints before creating workspaces (and again at the
-  copy boundary after scheduler waits in Preserve) so queued replacements
-  cannot reuse stale plans or cached validity.
-- Source bytes are never the metadata writer's target; every route stages
-  locally and commits through the shared final commit. Recheck cancel right
-  before commit because publishing may wait on the output lock first.
-- Drop FFmpeg probe/inspection/remux contexts before reopening the same path.
-- Auto sample rate resolves at planning (`audio/output_plan.rs`), never at
-  execution. Previews carry export metadata without chapters.
-- Accumulator flush keeps real tail length so encoders mark their own padding
-  non-playable instead of turning ABB's zero pad into audio.
-- Never log user cancel as ERROR (`dev-log-analysis.ts` flags ERROR as
-  degradation).
+Recheck fingerprints before staging and after scheduler waits because queued
+sources can change. Close media contexts before reopening a path. Stage away
+from source bytes and recheck cancellation after waiting for the output lock.
+Flush the real tail length so encoder padding stays non-playable. User
+cancellation is a normal outcome.
 
-## HE-AAC timing
+## Timing
 
-- ABB's FAAC HE files are identified by encoding-tool tag (`he_timing.rs`:
-  2079 priming for original tag, 2080 for `timing-2`); upstream priming
-  changes get a new tag keeping both. FAAC LC uses a distinct tag and encoder
-  delay.
-- Third-party HE/HE v2 files get a window only when `iTunSMPB` is present
-  (Apple and upstream `faac` omit SBR delay from priming); files with only an
-  edit list or no gapless metadata keep FFmpeg's trimming.
-- The native HE decoder and FAAD3 both trim the 962-sample SBR delay, so the
-  window applies encoder priming only. Windowed inputs set `ignore_editlist`
-  so edit lists cannot drop the final delayed-tail unit.
-- `he_timing.rs` parses `iTunSMPB` per FFmpeg's MP4 reader (four <=16-digit
-  hex fields, counts <=2^40, priming 1..16384, positive length). HE's half-rate
-  timeline cannot express odd full-rate durations.
-- FAAC HE postroll packets are retained and marked discard (`encoder/write.rs`
-  `retain_postroll`). Backward-compatible HE AudioSpecificConfig starts with
-  LC object type; only demuxer-probed profile sees SBR/PS (`streams.rs`).
-
-## FAAD3 and packet joins
-
-- `faad_decoder.rs` shifts by FAAD's delay before FFmpeg packet trimming
-  (matching `faad` and libavcodec `discard_samples()`, tested against
-  `api-skip-samples`). Build the resampler after FAAD's first PCM (implicit
-  SBR/ADTS reveals format only then).
-- Packet-copy joins accept only AAC sources with complete, contiguous frames
-  (`preserve_merge.rs`); one stream cannot carry interior priming, padding, or
-  decoder resets.
+- Encoding-tool tags identify ABB HE priming. A delay change needs a new tag
+  while preserving prior tags. Half-rate HE clocks cannot express odd
+  full-rate durations. Retain discard-marked postroll.
+- Apple and upstream FAAC omit SBR delay from iTunSMPB priming. Leave
+  third-party files without usable iTunSMPB to FFmpeg. For windowed files
+  an edit list can drop the delayed tail. Native HE and FAAD3 both remove
+  SBR delay, so windows apply priming only. Backward-compatible HE headers
+  can look like LC until demuxer probing.
+- Apply FAAD delay before packet trimming. Wait for first PCM to configure
+  resampling because implicit SBR and ADTS can change the format.
+  Packet-copy joins cannot carry interior priming, padding or decoder resets.

@@ -345,6 +345,10 @@ fn an_encode_stopped_part_way_removes_its_file() {
     output
         .set_stream_time_base(stream, encoder.time_base())
         .expect("time base");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tests abb_ffmpeg encoder failure handling directly"
+    )]
     let (mut muxer, unused) = output.write_header(&none).expect("header");
     assert!(unused.is_empty());
     let out_base = muxer.stream_time_base(stream).expect("out base");

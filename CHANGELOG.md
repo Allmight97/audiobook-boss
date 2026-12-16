@@ -4,6 +4,15 @@ All notable changes to AudioBook Boss™ will be documented in this file.
 
 ## [Unreleased]
 
+## [1.22.0] - 2026-12-15
+
+### Changed
+
+- AudioBook Boss now uses a native GPUI desktop interface on macOS and Linux.
+- Enter a bitrate supported by the selected encoder, including 24 kbps for Opus. When selected titles use different audio settings, choose how to handle them before editing shared encoding options.
+- Removing titles with unsaved metadata asks for confirmation and shows how many titles have edits.
+- Work Center keeps long lists scrollable and shows warnings for completed exports.
+
 ## [1.21.0] - 2026-12-07
 
 ### Added

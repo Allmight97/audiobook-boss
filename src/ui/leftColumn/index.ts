@@ -1,1 +1,0 @@
-export { FileInspectorView } from './FileInspectorView';

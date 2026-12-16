@@ -1,3 +1,4 @@
+use crate::session::CoverEdit;
 use crate::work_runtime::FinishedStatus;
 use abb_test_fixtures::wav::SAMPLE_RATE;
 use std::fs;
@@ -119,8 +120,9 @@ async fn an_edited_grouped_title_exports_every_field_and_the_chosen_cover() {
         })
         .await;
     }
-    desk.send(SessionIntent::LoadCoverFromFile {
-        path: png.to_string_lossy().into_owned(),
+    desk.send(SessionIntent::EditCover {
+        binding: desk.metadata().binding,
+        edit: CoverEdit::File(png.to_string_lossy().into_owned()),
     })
     .await;
     desk.wait_until("the chosen cover shows", |desk| {
@@ -223,7 +225,11 @@ async fn cleared_cover_export(
         value: "Bare Cover".to_string(),
     })
     .await;
-    desk.send(SessionIntent::ClearCover).await;
+    desk.send(SessionIntent::EditCover {
+        binding: desk.metadata().binding,
+        edit: CoverEdit::Clear,
+    })
+    .await;
     let cover = desk.metadata().cover;
     assert!(cover.image.is_none());
     let out = export_to(desk, folder, edits).await;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::session::CoverEdit;
 
 #[tokio::test]
 async fn a_cover_url_is_required_before_anything_loads() {
@@ -7,8 +8,9 @@ async fn a_cover_url_is_required_before_anything_loads() {
     rig.select(&[0]).await;
 
     let outcome = rig
-        .send(SessionIntent::LoadCoverFromUrl {
-            url: "   ".to_string(),
+        .send(SessionIntent::EditCover {
+            binding: rig.metadata().binding,
+            edit: CoverEdit::Url("   ".to_string()),
         })
         .await;
 
@@ -28,8 +30,9 @@ async fn a_cover_loaded_from_a_url_is_staged_on_the_selected_title() {
     rig.select(&[0]).await;
 
     let outcome = rig
-        .send(SessionIntent::LoadCoverFromUrl {
-            url: " https://example.com/cover.jpg ".to_string(),
+        .send(SessionIntent::EditCover {
+            binding: rig.metadata().binding,
+            edit: CoverEdit::Url(" https://example.com/cover.jpg ".to_string()),
         })
         .await;
 
@@ -49,10 +52,15 @@ async fn a_cover_cleared_while_loading_is_not_replaced_by_the_load() {
     rig.load(&["alpha"]);
     rig.select(&[0]).await;
 
-    let load = rig.session.begin(SessionIntent::LoadCoverFromUrl {
-        url: "https://example.com/cover.jpg".to_string(),
+    let load = rig.session.begin(SessionIntent::EditCover {
+        binding: rig.metadata().binding,
+        edit: CoverEdit::Url("https://example.com/cover.jpg".to_string()),
     });
-    rig.send(SessionIntent::ClearCover).await;
+    rig.send(SessionIntent::EditCover {
+        binding: rig.metadata().binding,
+        edit: CoverEdit::Clear,
+    })
+    .await;
 
     assert_eq!(load.finish().await.outcome, SessionOutcome::Superseded);
     assert_eq!(rig.pending("alpha").and_then(|patch| patch.cover_art), None);
@@ -67,8 +75,9 @@ async fn a_cover_loaded_for_a_form_that_was_replaced_reports_the_lost_edit() {
     rig.load(&["alpha", "beta"]);
     rig.select(&[0]).await;
 
-    let load = rig.session.begin(SessionIntent::LoadCoverFromUrl {
-        url: "https://example.com/cover.jpg".to_string(),
+    let load = rig.session.begin(SessionIntent::EditCover {
+        binding: rig.metadata().binding,
+        edit: CoverEdit::Url("https://example.com/cover.jpg".to_string()),
     });
     rig.select(&[1]).await;
     release.send(Ok(downloaded_cover())).expect("release cover");
@@ -85,12 +94,14 @@ async fn a_cover_overtaken_by_a_newer_choice_on_the_same_form_is_superseded() {
     rig.load(&["alpha"]);
     rig.select(&[0]).await;
 
-    let first = rig.session.begin(SessionIntent::LoadCoverFromUrl {
-        url: "https://example.com/first.jpg".to_string(),
+    let first = rig.session.begin(SessionIntent::EditCover {
+        binding: rig.metadata().binding,
+        edit: CoverEdit::Url("https://example.com/first.jpg".to_string()),
     });
     let second = rig
-        .send(SessionIntent::LoadCoverFromUrl {
-            url: "https://example.com/second.jpg".to_string(),
+        .send(SessionIntent::EditCover {
+            binding: rig.metadata().binding,
+            edit: CoverEdit::Url("https://example.com/second.jpg".to_string()),
         })
         .await;
     release.send(Ok(downloaded_cover())).expect("release cover");
@@ -111,7 +122,7 @@ async fn covers_are_served_only_for_what_the_session_shows() {
     .await;
     let request = |path: &std::path::Path| {
         let canonical = path.canonicalize().expect("canonical");
-        host_request(&cover_address::audio(&canonical, 0))
+        cover_address::audio(&canonical, 0)
     };
 
     assert_eq!(
@@ -122,14 +133,14 @@ async fn covers_are_served_only_for_what_the_session_shows() {
     assert!(rig.session.cover(&request(&unlisted)).await.is_err());
     assert!(rig
         .session
-        .cover(&host_request(&cover_address::remote(
+        .cover(&cover_address::remote(
             "https://covers.test/never-shown.jpg"
-        )))
+        ))
         .await
         .is_err());
     assert_eq!(
         rig.session
-            .cover(&host_request(&cover_address::session(0)))
+            .cover(&cover_address::session(0))
             .await
             .expect("session"),
         None
@@ -143,8 +154,9 @@ async fn an_unsupported_cover_drop_publishes_the_ingestion_diagnostic() {
     let file = rig._config.path().join("cover.gif");
     std::fs::write(&file, b"GIF89a").expect("unsupported image fixture");
     assert_eq!(
-        rig.send(SessionIntent::LoadCoverFromDrop {
-            paths: vec![file.to_string_lossy().into_owned()]
+        rig.send(SessionIntent::EditCover {
+            binding: rig.metadata().binding,
+            edit: CoverEdit::Drop(vec![file.to_string_lossy().into_owned()])
         })
         .await,
         SessionOutcome::CoverLoadFailed
@@ -172,8 +184,9 @@ async fn text_that_is_not_a_web_address_is_refused_without_a_fetch() {
         rig.select(&[0]).await;
 
         let outcome = rig
-            .send(SessionIntent::LoadCoverFromUrl {
-                url: text.to_string(),
+            .send(SessionIntent::EditCover {
+                binding: rig.metadata().binding,
+                edit: CoverEdit::Url(text.to_string()),
             })
             .await;
 
@@ -197,14 +210,16 @@ async fn a_cover_with_no_single_title_to_own_it_reports_failure_for_url_and_file
     std::fs::write(&file, downloaded_cover()).expect("cover file");
 
     let from_url = rig
-        .send(SessionIntent::LoadCoverFromUrl {
-            url: "https://example.com/cover.jpg".to_string(),
+        .send(SessionIntent::EditCover {
+            binding: rig.metadata().binding,
+            edit: CoverEdit::Url("https://example.com/cover.jpg".to_string()),
         })
         .await;
     let url_cover = rig.metadata().cover;
     let from_file = rig
-        .send(SessionIntent::LoadCoverFromFile {
-            path: file.to_string_lossy().into_owned(),
+        .send(SessionIntent::EditCover {
+            binding: rig.metadata().binding,
+            edit: CoverEdit::File(file.to_string_lossy().into_owned()),
         })
         .await;
 

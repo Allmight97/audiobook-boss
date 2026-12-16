@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use serde::Serialize;
-
 use super::plans::review_cues;
 use super::title::Title;
 use crate::work_runtime::OperationId;
@@ -14,46 +12,47 @@ use abb_media_pipeline::output_artifact::{
 };
 use abb_media_pipeline::processing::{PayloadTitle, ProcessCommandResult, ProcessPayload};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubmitRefusal {
     NoTitles,
     NoValidTitles,
     NoOutputDirectory,
     InvalidSource,
     AudioChoiceRequired,
-    ChapterReview {
-        message: String,
-    },
-    DraftInvalid {
-        message: String,
-    },
+    ChapterReview { message: String },
+    DraftInvalid { message: String },
     NoTarget,
     SaveInProgress,
     Busy,
-    #[serde(rename_all = "camelCase")]
-    MissingTitle {
-        title_id: String,
-        label: String,
-    },
+    MissingTitle { title_id: String, label: String },
     SourceRemoved,
     Closing,
     RestartStale,
 }
 
 impl SubmitRefusal {
-    pub(crate) fn kind(&self) -> String {
-        serde_json::to_value(self)
-            .ok()
-            .and_then(|value| value.get("kind")?.as_str().map(str::to_string))
-            .unwrap_or_default()
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Self::NoTitles => "noTitles",
+            Self::NoValidTitles => "noValidTitles",
+            Self::NoOutputDirectory => "noOutputDirectory",
+            Self::InvalidSource => "invalidSource",
+            Self::AudioChoiceRequired => "audioChoiceRequired",
+            Self::ChapterReview { .. } => "chapterReview",
+            Self::DraftInvalid { .. } => "draftInvalid",
+            Self::NoTarget => "noTarget",
+            Self::SaveInProgress => "saveInProgress",
+            Self::Busy => "busy",
+            Self::MissingTitle { .. } => "missingTitle",
+            Self::SourceRemoved => "sourceRemoved",
+            Self::Closing => "closing",
+            Self::RestartStale => "restartStale",
+        }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CollisionReview {
-    #[specta(type = specta_typescript::Number)]
     pub review_id: u64,
     pub outputs: Vec<PlannedOutput>,
     pub choices: abb_output_artifact_core::CollisionChoices,
@@ -64,8 +63,7 @@ pub(crate) struct PendingReview {
     pub(crate) draft: Draft,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub enum SubmissionStatus {
     Preparing {
         preview: bool,
@@ -80,11 +78,9 @@ pub enum SubmissionStatus {
     Failed {
         error: AppErrorEnvelope,
     },
-    #[serde(rename_all = "camelCase")]
     Submitted {
         operation_id: OperationId,
         title: String,
-        #[specta(type = specta_typescript::Number)]
         left_out: usize,
     },
     Previewing,

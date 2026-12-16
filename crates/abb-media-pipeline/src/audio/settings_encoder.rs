@@ -2,7 +2,7 @@ use crate::errors::{MediaError, Result};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum EncoderType {
     Auto,
@@ -25,7 +25,7 @@ impl fmt::Display for EncoderType {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum FaacProfile {
     #[default]
@@ -37,8 +37,7 @@ pub enum FaacProfile {
 pub const FAAC_QUALITY_PRESETS: &[u16] = &[50, 100, 200];
 pub const DEFAULT_FAAC_QUALITY: u16 = 100;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
-#[serde(tag = "mode", content = "value", rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BitrateMode {
     Cbr,
     Cvbr,
@@ -56,8 +55,7 @@ impl BitrateMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BitrateModeKind {
     Cbr,
     Cvbr,
@@ -76,7 +74,7 @@ impl BitrateModeKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ChannelConfig {
     Auto,
@@ -94,16 +92,13 @@ impl ChannelConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncoderSettings {
     pub encoder_type: EncoderType,
     pub bitrate_kbps: u16,
     pub bitrate_mode: BitrateMode,
     pub channels: ChannelConfig,
-    #[serde(default)]
     pub native_aac_speed: u8,
-    #[serde(default)]
     pub faac_profile: FaacProfile,
 }
 

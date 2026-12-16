@@ -1,9 +1,7 @@
 use abb_media_pipeline::processing::{OperationKind, ProcessPayload};
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
-#[serde(transparent)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OperationId(pub String);
 
 impl OperationId {
@@ -28,36 +26,28 @@ impl std::fmt::Display for OperationId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(tag = "phase", rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OperationState {
     Accepted,
-    #[serde(rename_all = "camelCase")]
     Active {
         status: ActiveStatus,
-        #[specta(type = Option<specta_typescript::Number>)]
         started_at_ms: Option<i64>,
     },
-    #[serde(rename_all = "camelCase")]
     Finished {
         status: FinishedStatus,
-        #[specta(type = Option<specta_typescript::Number>)]
         started_at_ms: Option<i64>,
-        #[specta(type = specta_typescript::Number)]
         finished_at_ms: i64,
         cancel_requested: bool,
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveStatus {
     Running,
     Cancelling,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FinishedStatus {
     Completed,
     Cancelled,
@@ -97,41 +87,32 @@ impl OperationState {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TitleCancel {
     Unavailable,
     Offered,
     Requested,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChildEnd {
-    #[specta(type = Option<specta_typescript::Number>)]
     pub started_at_ms: Option<i64>,
-    #[specta(type = Option<specta_typescript::Number>)]
     pub finished_at_ms: Option<i64>,
     pub cancel_requested: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChildJobStatus {
     Queued {
         position: u32,
         of: u32,
         cancel: TitleCancel,
     },
-    #[serde(rename_all = "camelCase")]
     Running {
-        #[specta(type = specta_typescript::Number)]
         started_at_ms: i64,
         cancel: TitleCancel,
     },
-    #[serde(rename_all = "camelCase")]
     Completed {
-        #[serde(flatten)]
         end: ChildEnd,
         output_path: Option<String>,
     },
@@ -201,8 +182,7 @@ impl ChildJobStatus {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkProgressStage {
     Pending,
     Analyzing,
@@ -214,11 +194,9 @@ pub enum WorkProgressStage {
     Cancelled,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ProgressSnapshot {
     pub stage: WorkProgressStage,
-    #[specta(type = specta_typescript::Number)]
     pub percentage: f32,
     pub message: String,
     pub eta_seconds: Option<f64>,
@@ -235,8 +213,7 @@ impl ProgressSnapshot {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ChildJobSnapshot {
     pub child_job_id: String,
     pub operation_id: OperationId,
@@ -244,10 +221,8 @@ pub struct ChildJobSnapshot {
     pub status: ChildJobStatus,
     pub progress: ProgressSnapshot,
     pub source_path: Option<String>,
-    #[specta(type = Option<specta_typescript::Number>)]
     pub input_index: Option<usize>,
     pub input_id: Option<String>,
-    #[serde(skip)]
     pub source_input_ids: Vec<String>,
     pub job_id: Option<String>,
     pub message: Option<String>,
@@ -256,8 +231,7 @@ pub struct ChildJobSnapshot {
     pub output_update: Option<abb_media_pipeline::processing::OutputUpdate>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OperationLogEntry {
     pub message: String,
     pub stage: Option<WorkProgressStage>,
@@ -266,8 +240,7 @@ pub struct OperationLogEntry {
 
 pub const OPERATION_LOG_TAIL_CAP: usize = 20;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ChildCounts {
     pub queued: u32,
     pub running: u32,
@@ -277,16 +250,12 @@ pub struct ChildCounts {
     pub failed: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OperationSnapshot {
     pub operation_id: OperationId,
-    #[specta(type = specta_typescript::Number)]
     pub sequence: u64,
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
     pub kind: OperationKind,
-    #[serde(flatten)]
     pub state: OperationState,
     pub title: String,
     pub cancellable: bool,
@@ -296,20 +265,16 @@ pub struct OperationSnapshot {
     pub log_tail: Vec<OperationLogEntry>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WorkOperationsSnapshot {
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
     pub order: Vec<OperationId>,
     pub operations: Vec<OperationSnapshot>,
     pub concurrency_locked: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WorkOperationsUpdate {
-    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
     pub order: Vec<OperationId>,
     pub changed: Option<OperationSnapshot>,

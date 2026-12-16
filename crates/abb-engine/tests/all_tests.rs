@@ -44,7 +44,7 @@ fn the_developer_tool_imports_edits_and_saves_a_real_file() {
     let source = book(root.path());
     let result = Command::new(env!("CARGO_BIN_EXE_abb-dev"))
         .arg(&source)
-        .args(["--set", "genre=Mystery", "--save", "--json", "--state-dir"])
+        .args(["--set", "genre=Mystery", "--save", "--state-dir"])
         .arg(root.path().join("tool-state"))
         .output()
         .expect("run developer host");
@@ -53,8 +53,6 @@ fn the_developer_tool_imports_edits_and_saves_a_real_file() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    let session: serde_json::Value = serde_json::from_slice(&result.stdout).expect("snapshot");
-    assert_eq!(session["metadata"]["status"]["succeeded"], 1);
     assert_eq!(genre(&source).as_deref(), Some("Mystery"));
 }
 
@@ -142,7 +140,7 @@ fn the_developer_tool_exits_nonzero_when_importing_an_empty_directory() {
     std::fs::create_dir(&empty).expect("empty import dir");
     let result = Command::new(env!("CARGO_BIN_EXE_abb-dev"))
         .arg(&empty)
-        .args(["--json", "--state-dir"])
+        .arg("--state-dir")
         .arg(root.path().join("tool-state"))
         .output()
         .expect("run developer host");

@@ -210,6 +210,7 @@ fn refusal(outcome: SessionOutcome) -> String {
         | SessionOutcome::CoverLoadFailed
         | SessionOutcome::PreviewOutput { .. }
         | SessionOutcome::Superseded
+        | SessionOutcome::ReviewRemoval(_)
         | SessionOutcome::EditLost) => panic!("expected a refusal, got {other:?}"),
     }
 }

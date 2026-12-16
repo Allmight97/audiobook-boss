@@ -130,7 +130,8 @@ fn selection_supports_single_toggle_and_range() {
     set.select_file(1, NO_MODIFIERS);
     set.select_file(3, RANGE);
     assert_eq!(set.selection(0).selected_indices, [1, 2, 3]);
-    assert_eq!(set.selection(0).selected_anchor, Some(3));
+    assert_eq!(set.selection(0).selected_anchor, Some(1));
+    assert_eq!(set.selection(0).selected_lead, Some(3));
 
     set.select_file(2, MULTI);
     assert_eq!(set.selection(0).selected_indices, [1, 3]);
@@ -165,7 +166,8 @@ fn range_selection_resolves_anchor_and_target_by_id_after_reorder() {
     assert_eq!(names(&set), ["b", "c", "d", "a"]);
     set.select_title("d", RANGE);
     assert_eq!(selected_names(&set), ["b", "c", "d"]);
-    assert_eq!(set.selection(0).selected_anchor, Some(2));
+    assert_eq!(set.selection(0).selected_anchor, Some(0));
+    assert_eq!(set.selection(0).selected_lead, Some(2));
 }
 
 #[test]
@@ -178,7 +180,7 @@ fn removing_a_title_above_the_anchor_keeps_shift_click_extending_from_the_same_t
     set.remove_file(0);
     set.select_title("e", RANGE);
 
-    assert_eq!(selected_names(&set), ["b", "c", "d", "e"]);
+    assert_eq!(selected_names(&set), ["d", "e"]);
 }
 
 #[test]
@@ -687,4 +689,21 @@ fn grouping_is_offered_for_two_selected_titles_while_the_order_is_open() {
 
     set.set_order_locked(true);
     assert!(!set.selection(0).can_group);
+}
+
+#[test]
+fn sorting_and_restoring_keep_both_ends_of_a_range() {
+    let mut set = set_with(&["c.m4b", "a.m4b", "b.m4b"]);
+    set.select_file(0, NO_MODIFIERS);
+    set.select_file(
+        1,
+        SelectionModifiers {
+            range: true,
+            multi: false,
+        },
+    );
+    set.toggle_sort();
+    assert_eq!(set.selection(0).selected_lead, Some(0));
+    set.restore_import_order();
+    assert_eq!(set.selection(0).selected_lead, Some(1));
 }

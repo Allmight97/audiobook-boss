@@ -138,12 +138,13 @@ async fn a_name_in_either_unicode_form_survives_import_export_and_reimport() {
         "each form is kept as its own bytes"
     );
 
-    desk.export().await;
-    desk.wait_until("both books are published", |desk| {
-        files_under(&desk.root.path().join("exports")).len() == 2
-    })
-    .await;
+    let operation = desk.export_and_finish().await;
+    assert_eq!(
+        desk.export_status(&operation),
+        Some(FinishedStatus::Completed)
+    );
     let outputs = files_under(&desk.root.path().join("exports"));
+    assert_eq!(outputs.len(), 2, "{outputs:?}");
     let mut output_titles: Vec<_> = outputs
         .iter()
         .map(|path| {
@@ -191,13 +192,15 @@ async fn odd_names_and_a_wrong_extension_still_import_and_export() {
     assert_eq!(files.len(), 4, "{files:?}");
     assert!(files.iter().all(|file| file.is_ready()), "{files:?}");
 
-    desk.export().await;
-    desk.wait_until("every book is published", |desk| {
-        files_under(&desk.root.path().join("exports")).len() == 4
-    })
-    .await;
+    let operation = desk.export_and_finish().await;
+    assert_eq!(
+        desk.export_status(&operation),
+        Some(FinishedStatus::Completed)
+    );
     let exports = desk.root.path().join("exports");
-    let mut published: Vec<_> = files_under(&exports)
+    let outputs = files_under(&exports);
+    assert_eq!(outputs.len(), 4, "{outputs:?}");
+    let mut published: Vec<_> = outputs
         .iter()
         .map(|path| {
             assert!(path.starts_with(&exports), "{path:?}");

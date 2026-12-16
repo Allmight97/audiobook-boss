@@ -83,3 +83,11 @@ fn missing_audio_input_is_a_file_validation_error() {
         "unexpected error: {error}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn rejects_unrepresentable_file_names_before_analysis() {
+    use std::os::unix::ffi::OsStrExt;
+    let path = Path::new(std::ffi::OsStr::from_bytes(b"book-\xff.wav"));
+    assert!(validate_path_characters(path).is_err());
+}

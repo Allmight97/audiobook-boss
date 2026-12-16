@@ -1,29 +1,20 @@
-# Decisions
+# Delivery decisions
 
-The why behind choices no single owner can enforce. Enforceable facts stay in
-the owner named here.
+Direct pushes suit a single owner. Linux CI provides an independent clean
+build. PR-only agent review limits subscription usage. See
+[Claude on GitHub](claude-on-github.md) for review controls.
 
-## Landing and CI policy
+## Releases
 
-Work lands as commits pushed straight to `main` after local proof. One person
-owns the repo, so a pull request adds ritual without a second reader. CI is
-the independent check on a clean Linux runner after the push
-(`.github/workflows/ci.yml`, `scripts/check-pr-workflow-policy.ts`).
+A push to main with an untagged version starts publication after CI succeeds
+for that commit. Another push can displace the queued publish run. Wait for
+the release to finish.
 
-The `main` ruleset requires `gate`, which the owner's Admin role bypasses on
-direct push. A skipped `gate` counts as a successful required check.
+Use patch for fixes, minor for capabilities and major for broken contracts.
+Guidance, tests and plans alone need no release. Describe user-visible effects
+under the matching version heading in [CHANGELOG.md](../CHANGELOG.md).
 
-Agent review (`.github/workflows/claude-review.yml`) runs only on pull
-requests because it is the costliest check; a review that posts nothing fails
-its job so silence never reads as a pass. Triggers and controls live in
-`docs/claude-on-github.md`.
-
-Only `main`'s own runs can save caches that pull requests restore (GitHub
-gives PRs read-only access to `main`'s cache scope). Pushes to `main` save
-changed-lane caches, and Monday/Thursday full runs prevent GitHub's 7-day
-unused-cache eviction. Because GitHub caps repo caches at 10 GB, closed PR
-runs delete their own caches before they evict `main`'s.
-
-Pull request runs cancel older runs for the same PR; pushes to `main` and
-scheduled runs never cancel an in-progress run (though GitHub still replaces a
-queued pending run when a third push arrives before the second starts).
+Before bumping, verify recipients can obtain matching source and rebuild the
+statically linked codecs from the [FAAC and FAAD3](../vendor/faac-sys/ABB-PROVENANCE.md),
+[FFmpeg](../vendor/ffmpeg-sys-next-9.0.1/ABB-PROVENANCE.md) and
+[Opus](../vendor/opus/ABB-PROVENANCE.md) instructions.

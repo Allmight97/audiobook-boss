@@ -29,8 +29,8 @@ impl Session {
     pub(crate) fn import_opened(&self, paths: Vec<PathBuf>) -> Result<()> {
         let paths = paths
             .into_iter()
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect();
+            .map(|path| path.into_os_string().into_string().map_err(|_| crate::AppError::InvalidInput("An opened path is not valid UTF-8. Rename the file or folder and try again.".into())))
+            .collect::<Result<Vec<_>>>()?;
         self.inner.deps.tasks.admit(|| {
             let rest = Rest::Import {
                 paths,
