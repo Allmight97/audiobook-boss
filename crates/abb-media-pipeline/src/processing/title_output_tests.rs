@@ -93,7 +93,7 @@ fn an_edit_accepted_before_publication_is_written_to_the_staged_file() {
     assert_eq!(
         title.update(1, &genre("Mystery")).expect("update"),
         UpdateReply::Accepted {
-            published: false,
+            write: TagWrite::Queued,
             elsewhere: false
         }
     );
@@ -168,11 +168,10 @@ fn a_naming_edit_moves_an_unpublished_output_and_only_retags_a_published_one() {
     assert_eq!(
         title.update(2, &renamed).expect("update"),
         UpdateReply::Accepted {
-            published: true,
+            write: TagWrite::Written,
             elsewhere: true
         }
     );
-    title.apply_published();
     assert_eq!(writes.lock().expect("writes")[0].0, published);
 }
 
@@ -184,7 +183,6 @@ fn a_published_file_changed_by_someone_else_is_not_written_and_the_next_save_ret
     std::fs::write(&published, b"replaced by another program").expect("replace");
 
     title.update(1, &genre("Mystery")).expect("update");
-    title.apply_published();
     assert!(writes.lock().expect("writes").is_empty());
     assert!(matches!(
         title.update_state().map(|update| update.status),
@@ -193,7 +191,10 @@ fn a_published_file_changed_by_someone_else_is_not_written_and_the_next_save_ret
 
     assert!(matches!(
         title.update(2, &genre("Mystery")).expect("update"),
-        UpdateReply::Accepted { .. }
+        UpdateReply::Accepted {
+            write: TagWrite::Failed(_),
+            ..
+        }
     ));
 }
 
@@ -215,7 +216,6 @@ fn a_cover_clear_is_written_even_when_the_planned_tags_already_lack_a_cover() {
     title
         .update(2, &MetadataIntentPatch::default())
         .expect("update");
-    title.apply_published();
     assert!(matches!(
         &writes.lock().expect("writes")[1].1.cover_art,
         Some(PatchOp::Set(bytes)) if !bytes.is_empty()
@@ -262,7 +262,10 @@ fn keeping_the_location_publishes_the_latest_tags_at_the_original_path() {
         title.keep_location(1).is_err(),
         "an old offer cannot select old tags"
     );
-    assert!(!title.keep_location(2).expect("keep pending path"));
+    assert_eq!(
+        title.keep_location(2).expect("keep pending path"),
+        TagWrite::Queued
+    );
     let staged = folder.path().join("staged.m4b");
     let published = publish(&title, &staged);
     assert_eq!(published, title.plan.requested);
@@ -287,11 +290,10 @@ fn keeping_the_location_after_publication_writes_tags_to_the_published_file() {
     ));
     let staged = folder.path().join("staged.m4b");
     let published = publish(&title, &staged);
-    assert!(
+    assert_eq!(
         title.keep_location(1).expect("keep after publish"),
-        "keep_location must still succeed after publication and report published=true"
+        TagWrite::Written
     );
-    title.apply_published();
     let written = writes.lock().expect("writes");
     assert_eq!(written.len(), 1);
     assert_eq!(written[0].0, published);
@@ -313,14 +315,89 @@ async fn unreadable_publication_identity_still_settles_as_published_and_refuses_
     assert!(matches!(
         title.update(1, &genre("Mystery")).expect("accept"),
         UpdateReply::Accepted {
-            published: true,
+            write: TagWrite::Failed(_),
             ..
         }
     ));
-    title.apply_published();
     assert!(writes.lock().expect("writes").is_empty());
     assert!(matches!(
         title.update_state().map(|update| update.status),
         Some(OutputUpdateStatus::Failed { .. })
     ));
+}
+
+#[test]
+fn overlapping_saves_report_only_their_own_tag_result() {
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+    let timeout = Duration::from_secs(5);
+    for (keep, fail_newer) in [(false, true), (false, false), (true, true)] {
+        let folder = tempfile::TempDir::new().unwrap();
+        let plan = title(folder.path()).0.plan.clone();
+        let (started, writing) = channel();
+        let (release, wait) = channel();
+        let wait = Mutex::new(wait);
+        let title = TitleOutput::with_writer(
+            plan,
+            Box::new(move |_, patch| {
+                let first = patch.genre == set("Mystery");
+                if first {
+                    started.send(()).unwrap();
+                    wait.lock().unwrap().recv_timeout(timeout).unwrap();
+                }
+                if first != fail_newer {
+                    return Err(MediaError::InvalidInput("write refused".into()));
+                }
+                Ok(())
+            }),
+        )
+        .unwrap();
+        let mut old = genre("Mystery");
+        if keep {
+            old.title = set("Beta");
+            assert!(matches!(
+                title.update(1, &old).unwrap(),
+                UpdateReply::MovesOutput { .. }
+            ));
+        }
+        publish(&title, &folder.path().join("staged.m4b"));
+        let (queued, accepted) = channel();
+        title.on_change(Box::new(move |update| {
+            if matches!(
+                update,
+                Some(OutputUpdate {
+                    revision: 2,
+                    status: OutputUpdateStatus::Waiting
+                })
+            ) {
+                queued.send(()).unwrap();
+            }
+        }));
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                if keep {
+                    return title.keep_location(1).unwrap();
+                }
+                let UpdateReply::Accepted { write, .. } = title.update(1, &old).unwrap() else {
+                    panic!("first edit refused")
+                };
+                write
+            });
+            writing.recv_timeout(timeout).unwrap();
+            let second = scope.spawn(|| title.update(2, &genre("Horror")).unwrap());
+            accepted.recv_timeout(timeout).unwrap();
+            release.send(()).unwrap();
+            assert_eq!(first.join().unwrap(), TagWrite::Superseded);
+            let UpdateReply::Accepted { write, .. } = second.join().unwrap() else {
+                panic!("second edit refused")
+            };
+            if fail_newer {
+                assert!(
+                    matches!(write,TagWrite::Failed(reason) if reason.contains("write refused"))
+                );
+            } else {
+                assert_eq!(write, TagWrite::Written);
+            }
+        });
+    }
 }

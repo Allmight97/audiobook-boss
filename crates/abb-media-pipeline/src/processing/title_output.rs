@@ -24,9 +24,17 @@ pub struct OutputUpdate {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TagWrite {
+    Queued,
+    Written,
+    Superseded,
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateReply {
     Unchanged,
-    Accepted { published: bool, elsewhere: bool },
+    Accepted { write: TagWrite, elsewhere: bool },
     MovesOutput { from: PathBuf, to: PathBuf },
     NoOutput,
 }
@@ -135,7 +143,7 @@ impl TitleOutput {
         let _ = self.on_change.set(listener);
     }
 
-    pub fn update_state(&self) -> Option<OutputUpdate> {
+    fn update_state(&self) -> Option<OutputUpdate> {
         self.lock().update.clone()
     }
 
@@ -150,9 +158,9 @@ impl TitleOutput {
             .wanted
             .as_ref()
             .map_or(&state.carried, |(_, tags)| tags);
-        let reply = match &state.phase {
-            Phase::Ended => UpdateReply::NoOutput,
-            _ if *target == tags => UpdateReply::Unchanged,
+        match &state.phase {
+            Phase::Ended => Ok(UpdateReply::NoOutput),
+            _ if *target == tags => Ok(UpdateReply::Unchanged),
             Phase::Pending
                 if location != self.plan.requested
                     && state.kept_location.as_ref() != Some(&location) =>
@@ -162,34 +170,22 @@ impl TitleOutput {
                     tags,
                     location: location.clone(),
                 });
-                UpdateReply::MovesOutput {
+                Ok(UpdateReply::MovesOutput {
                     from: self.plan.requested.clone(),
                     to: location,
-                }
+                })
             }
-            phase @ (Phase::Pending | Phase::Published { .. }) => {
-                let published = matches!(phase, Phase::Published { .. });
+            Phase::Pending | Phase::Published { .. } => {
                 state.moving = None;
-                state.wanted = Some((revision, tags));
-                state.update = Some(OutputUpdate {
-                    revision,
-                    status: OutputUpdateStatus::Waiting,
-                });
-                UpdateReply::Accepted {
-                    published,
+                Ok(UpdateReply::Accepted {
+                    write: self.accept(state, revision, tags),
                     elsewhere: location != self.plan.requested,
-                }
+                })
             }
-        };
-        let changed = matches!(reply, UpdateReply::Accepted { .. });
-        drop(state);
-        if changed {
-            self.notify();
         }
-        Ok(reply)
     }
 
-    pub fn keep_location(&self, revision: u64) -> Result<bool> {
+    pub fn keep_location(&self, revision: u64) -> Result<TagWrite> {
         let mut state = self.lock();
         if matches!(state.phase, Phase::Ended) {
             return Err(MediaError::InvalidInput(
@@ -208,19 +204,45 @@ impl TitleOutput {
             ));
         }
         state.kept_location = Some(offer.location);
+        Ok(self.accept(state, revision, offer.tags))
+    }
+
+    fn accept(
+        &self,
+        mut state: std::sync::MutexGuard<'_, State>,
+        revision: u64,
+        tags: Tags,
+    ) -> TagWrite {
         let published = matches!(state.phase, Phase::Published { .. });
-        state.wanted = Some((revision, offer.tags));
+        state.wanted = Some((revision, tags));
         state.update = Some(OutputUpdate {
             revision,
             status: OutputUpdateStatus::Waiting,
         });
         drop(state);
         self.notify();
-        Ok(published)
+        if !published {
+            return TagWrite::Queued;
+        }
+        let _title = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        self.write_published();
+        let state = self.lock();
+        match state
+            .update
+            .as_ref()
+            .filter(|update| update.revision == revision)
+            .map(|update| &update.status)
+        {
+            Some(OutputUpdateStatus::Applied) => TagWrite::Written,
+            Some(OutputUpdateStatus::Failed { message }) => TagWrite::Failed(message.clone()),
+            None => TagWrite::Superseded,
+            Some(OutputUpdateStatus::Waiting | OutputUpdateStatus::NotApplied) => {
+                TagWrite::Failed("ABB could not confirm the tag update.".into())
+            }
+        }
     }
 
-    pub fn apply_published(&self) {
-        let _title = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+    fn write_published(&self) {
         let (path, identity) = match &self.lock().phase {
             Phase::Published { path, identity } => (path.clone(), *identity),
             Phase::Pending | Phase::Ended => return,
