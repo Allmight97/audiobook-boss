@@ -12,24 +12,27 @@ use std::path::PathBuf;
 const METADATA_SAVE_CANCELLED_MESSAGE: &str = "Metadata save cancelled.";
 
 #[derive(Debug, Clone)]
-pub(crate) struct MetadataSaveRequest {
-    pub file_path: String,
-    pub metadata_patch: MetadataIntentPatch,
+pub(crate) struct SaveItem {
+    pub(crate) path: PathBuf,
+    pub(crate) patch: MetadataIntentPatch,
+    pub(crate) revision: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MetadataSaveResultStatus {
-    Success,
-    Cancelled,
-    Failed,
+#[derive(Debug, Clone)]
+pub(crate) struct WriteOutcome {
+    pub(crate) item: SaveItem,
+    pub(crate) written: bool,
+    pub(crate) rewrite: Option<Rewrite>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MetadataSaveResultEntry {
-    pub input_index: usize,
-    pub file_path: String,
-    pub status: MetadataSaveResultStatus,
-    pub rewrite: Option<Rewrite>,
+impl WriteOutcome {
+    pub(crate) fn failed(item: SaveItem) -> Self {
+        Self {
+            item,
+            written: false,
+            rewrite: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,39 +42,10 @@ pub(crate) struct Rewrite {
     pub after_bytes: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MetadataSaveBatchResult {
     pub summary: OperationResultSummary,
-    pub results: Vec<MetadataSaveResultEntry>,
-}
-
-struct SavedMetadataBatch {
-    result: MetadataSaveBatchResult,
+    pub outcomes: Vec<WriteOutcome>,
     children: Vec<(usize, ProcessResultStatus, String)>,
-}
-
-impl SavedMetadataBatch {
-    fn new(outcomes: Vec<(MetadataSaveResultEntry, String)>) -> Self {
-        let children = outcomes
-            .iter()
-            .map(|(entry, reason)| (entry.input_index, entry.status.into(), reason.clone()))
-            .collect();
-        let entries = outcomes.into_iter().map(|(entry, _)| entry).collect();
-        Self {
-            result: MetadataSaveBatchResult::new(entries),
-            children,
-        }
-    }
-}
-
-impl From<MetadataSaveResultStatus> for ProcessResultStatus {
-    fn from(status: MetadataSaveResultStatus) -> Self {
-        match status {
-            MetadataSaveResultStatus::Success => ProcessResultStatus::Success,
-            MetadataSaveResultStatus::Cancelled => ProcessResultStatus::Cancelled,
-            MetadataSaveResultStatus::Failed => ProcessResultStatus::Failed,
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -83,22 +57,11 @@ struct MetadataSaveProgress {
     message: String,
 }
 
-impl MetadataSaveBatchResult {
-    fn new(results: Vec<MetadataSaveResultEntry>) -> Self {
-        let summary = abb_media_pipeline::processing::summarize_result_statuses(
-            results
-                .iter()
-                .map(|result| ProcessResultStatus::from(result.status)),
-        );
-        Self { summary, results }
-    }
-}
-
 pub(crate) async fn save_metadata_batch(
     host: &Host,
     runtime: &WorkRuntime,
     registry: &crate::ManagedJobRegistry,
-    items: Vec<MetadataSaveRequest>,
+    items: &[SaveItem],
 ) -> Result<MetadataSaveBatchResult> {
     if items.is_empty() {
         return Err(AppError::InvalidInput(
@@ -106,14 +69,17 @@ pub(crate) async fn save_metadata_batch(
         ));
     }
 
-    let file_paths: Vec<String> = items.iter().map(|item| item.file_path.clone()).collect();
+    let file_paths: Vec<String> = items
+        .iter()
+        .map(|item| item.path.to_string_lossy().into_owned())
+        .collect();
     let (operation_id, cancel_token) = runtime.begin_metadata_save_operation(host, &file_paths)?;
 
     let job = abb_media_pipeline::processing::RegisteredJob::without_permit(registry);
     let _active_work = host.begin_active_work();
     let cancellation = CancellationChecker::new(cancel_token);
 
-    let result = save_metadata_batch_impl(items, cancellation, |progress| {
+    let batch = save_metadata_batch_impl(items, cancellation, save_metadata_item, |progress| {
         runtime.record_metadata_save_progress(
             host,
             &operation_id,
@@ -122,126 +88,109 @@ pub(crate) async fn save_metadata_batch(
     })
     .await;
 
-    match &result {
-        Ok(_) => job.complete(),
-        Err(error) => job.fail(error.to_string()),
+    job.complete();
+    let run = InlineRunTerminal {
+        summary: &batch.summary,
+        children: &batch.children,
+    };
+    if let Err(error) = runtime.finish_metadata_save_operation(host, &operation_id, run) {
+        log::error!("Could not report metadata save results: {error}");
     }
-
-    match result {
-        Ok(batch) => {
-            let run = InlineRunTerminal {
-                summary: &batch.result.summary,
-                children: &batch.children,
-            };
-            runtime.finish_metadata_save_operation(host, &operation_id, Ok(run))?;
-            Ok(batch.result)
-        }
-        Err(error) => {
-            runtime.finish_metadata_save_operation(host, &operation_id, Err(&error))?;
-            Err(error)
-        }
-    }
+    Ok(batch)
 }
 
 async fn save_metadata_batch_impl<F>(
-    items: Vec<MetadataSaveRequest>,
+    items: &[SaveItem],
     cancellation: CancellationChecker,
+    writer: fn(&str, MetadataIntentPatch) -> Result<Option<Rewrite>>,
     mut emit_progress: F,
-) -> Result<SavedMetadataBatch>
+) -> MetadataSaveBatchResult
 where
     F: FnMut(MetadataSaveProgress),
 {
     let total = items.len();
     let mut outcomes = Vec::with_capacity(total);
 
-    for (index, item) in items.into_iter().enumerate() {
-        if cancellation.is_cancelled() {
-            let message = METADATA_SAVE_CANCELLED_MESSAGE.to_string();
+    let mut children = Vec::with_capacity(total);
+    for (index, item) in items.iter().enumerate() {
+        let file_path = item.path.to_string_lossy().into_owned();
+        let (status, stage, rewrite, message) = if cancellation.is_cancelled() {
+            (
+                ProcessResultStatus::Cancelled,
+                EventStage::Cancelled,
+                None,
+                format!(
+                    "{} {}/{}",
+                    METADATA_SAVE_CANCELLED_MESSAGE,
+                    index + 1,
+                    total
+                ),
+            )
+        } else {
+            let name = sanitize_path_str_for_display(&file_path);
             emit_progress(MetadataSaveProgress {
                 input_index: index,
-                file_path: item.file_path.clone(),
-                stage: EventStage::Cancelled,
+                file_path: file_path.clone(),
+                stage: EventStage::Writing,
                 percentage: 0.0,
-                message: format!("{} {}/{}", message, index + 1, total),
+                message: format!("Saving metadata {}/{}: {}", index + 1, total, name),
             });
-            outcomes.push((
-                MetadataSaveResultEntry {
-                    input_index: index,
-                    file_path: item.file_path,
-                    status: MetadataSaveResultStatus::Cancelled,
-                    rewrite: None,
-                },
-                message,
-            ));
-            continue;
-        }
-
-        let display_name = sanitize_path_str_for_display(&item.file_path);
+            let path = file_path.clone();
+            let patch = item.patch.clone();
+            #[expect(clippy::disallowed_methods, reason = "joined before moving to the next file")]
+            let written = tokio::task::spawn_blocking(move || writer(&path, patch))
+                .await
+                .unwrap_or_else(|error| {
+                    log::error!("Metadata worker stopped for {name}: {error}");
+                    Err(AppError::General(format!(
+                        "Saving {name} stopped unexpectedly. The file may have changed. Check its tags before retrying."
+                    )))
+                });
+            match written {
+                Ok(rewrite) => (
+                    ProcessResultStatus::Success,
+                    EventStage::Completed,
+                    rewrite,
+                    format!("Saved metadata: {name}"),
+                ),
+                Err(error) => {
+                    let reason = AppErrorEnvelope::from(error).message;
+                    log::error!("Failed metadata save: {name}: {reason}");
+                    (
+                        ProcessResultStatus::Failed,
+                        EventStage::Failed,
+                        None,
+                        reason,
+                    )
+                }
+            }
+        };
         emit_progress(MetadataSaveProgress {
             input_index: index,
-            file_path: item.file_path.clone(),
-            stage: EventStage::Writing,
-            percentage: 0.0,
-            message: format!("Saving metadata {}/{}: {}", index + 1, total, display_name),
+            file_path,
+            stage,
+            percentage: if status == ProcessResultStatus::Cancelled {
+                0.0
+            } else {
+                100.0
+            },
+            message: message.clone(),
         });
-
-        let file_path = item.file_path;
-        let metadata_patch = item.metadata_patch;
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "joined by save_metadata_batch_impl"
-        )]
-        let item_result = tokio::task::spawn_blocking({
-            let file_path = file_path.clone();
-            move || save_metadata_item(&file_path, metadata_patch)
-        })
-        .await
-        .map_err(|error| AppError::General(format!("Metadata save task failed: {error}")))?;
-
-        match item_result {
-            Ok(rewrite) => {
-                let message = format!("Saved metadata: {}", display_name);
-                emit_progress(MetadataSaveProgress {
-                    input_index: index,
-                    file_path: file_path.clone(),
-                    stage: EventStage::Completed,
-                    percentage: 100.0,
-                    message: message.clone(),
-                });
-                outcomes.push((
-                    MetadataSaveResultEntry {
-                        input_index: index,
-                        file_path,
-                        status: MetadataSaveResultStatus::Success,
-                        rewrite,
-                    },
-                    message,
-                ));
-            }
-            Err(error) => {
-                let reason = AppErrorEnvelope::from(error).message;
-                log::error!("Failed metadata save: {display_name}: {reason}");
-                emit_progress(MetadataSaveProgress {
-                    input_index: index,
-                    file_path: file_path.clone(),
-                    stage: EventStage::Failed,
-                    percentage: 100.0,
-                    message: reason.clone(),
-                });
-                outcomes.push((
-                    MetadataSaveResultEntry {
-                        input_index: index,
-                        file_path,
-                        status: MetadataSaveResultStatus::Failed,
-                        rewrite: None,
-                    },
-                    reason,
-                ));
-            }
-        }
+        children.push((index, status, message));
+        outcomes.push(WriteOutcome {
+            item: item.clone(),
+            written: status == ProcessResultStatus::Success,
+            rewrite,
+        });
     }
-
-    Ok(SavedMetadataBatch::new(outcomes))
+    let summary = abb_media_pipeline::processing::summarize_result_statuses(
+        children.iter().map(|(_, status, _)| *status),
+    );
+    MetadataSaveBatchResult {
+        summary,
+        outcomes,
+        children,
+    }
 }
 
 fn save_metadata_item(

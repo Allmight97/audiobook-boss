@@ -26,6 +26,7 @@ mod snapshots;
 mod submitting;
 mod title_audio;
 mod write_queue;
+pub(crate) use crate::metadata_save::{SaveItem, WriteOutcome};
 pub(crate) use bound_form::GateBlock;
 use bound_form::{BoundTitle, StageOutcome};
 use cover::{Cover, SourceCovers};
@@ -35,7 +36,6 @@ pub(crate) use save::{SavePlan, WriteBatch};
 use snapshots::Parts;
 use submitting::Submission;
 use write_queue::WriteQueue;
-pub(crate) use write_queue::{SaveItem, WriteOutcome};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MetadataStatus {

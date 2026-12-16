@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::{blocking, Rest, Session};
-use crate::metadata_save::{save_metadata_batch, MetadataSaveRequest, MetadataSaveResultStatus};
+use crate::metadata_save::save_metadata_batch;
 use crate::session::exports::{OutputEdit, OutputEdits};
 use crate::session::intent::SessionOutcome;
 use crate::session::state::{SaveItem, SavePlan, WriteBatch, WriteOutcome};
@@ -32,27 +32,13 @@ pub(super) fn output_update_failure(title: &TitleOutput) -> Option<String> {
 impl Session {
     async fn write(&self, items: &[SaveItem]) -> Result<WriteBatch> {
         let deps = &self.inner.deps;
-        let requests = items
-            .iter()
-            .map(|item| MetadataSaveRequest {
-                file_path: item.path.to_string_lossy().into_owned(),
-                metadata_patch: item.patch.clone(),
-            })
-            .collect();
-        let result = save_metadata_batch(&deps.host, &deps.work, &deps.jobs, requests).await?;
-        let mut written = WriteBatch {
-            outcomes: items.iter().cloned().map(WriteOutcome::failed).collect(),
+        let result = save_metadata_batch(&deps.host, &deps.work, &deps.jobs, items).await?;
+        Ok(WriteBatch {
+            outcomes: result.outcomes,
             succeeded: result.summary.succeeded,
             failed: result.summary.failed,
             cancelled: result.summary.cancelled,
-        };
-        for entry in result.results {
-            if let Some(outcome) = written.outcomes.get_mut(entry.input_index) {
-                outcome.written = entry.status == MetadataSaveResultStatus::Success;
-                outcome.rewrite = entry.rewrite;
-            }
-        }
-        Ok(written)
+        })
     }
 
     fn ensure_deferred_writer(&self) {
