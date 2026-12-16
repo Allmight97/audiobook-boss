@@ -67,7 +67,7 @@ pub(super) fn persistence_notice(
         )),
         SettingsStatus::Recovered => Some((
             "Settings recovered",
-            "Your edits apply now. Restart ABB to use the other saved settings.".into(),
+            "ABB can read settings.toml again. Changes you make now are saved into it. Restart ABB to use your other saved settings.".into(),
             None,
         )),
     };
