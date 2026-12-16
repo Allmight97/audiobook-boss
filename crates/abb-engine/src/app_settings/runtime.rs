@@ -42,10 +42,35 @@ pub struct ConcurrencySnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum SettingsStatus {
+    Current,
+    ReadFailed(AppErrorEnvelope),
+    SaveFailed(AppErrorEnvelope),
+    Recovered,
+}
+
+impl State {
+    fn status(&self) -> SettingsStatus {
+        match &self.persistence {
+            Persistence::Unreadable { error } => SettingsStatus::ReadFailed(error.clone()),
+            Persistence::Pending {
+                error: Some(error), ..
+            } => SettingsStatus::SaveFailed(error.clone()),
+            Persistence::Saved if matches!(self.source, SaveSource::Recover(_)) => {
+                SettingsStatus::Recovered
+            }
+            Persistence::Saved | Persistence::Pending { error: None, .. } => {
+                SettingsStatus::Current
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct SettingsSnapshot {
     pub revision: u64,
     pub settings: AppSettings,
-    pub save_error: Option<AppErrorEnvelope>,
+    pub status: SettingsStatus,
     pub concurrency: ConcurrencySnapshot,
     pub startup_defaults: PinnedDefaults,
     pub(crate) applied_edits: EditStamp,
@@ -143,14 +168,6 @@ impl Persistence {
         }
     }
 
-    fn error(&self) -> Option<&AppErrorEnvelope> {
-        match self {
-            Self::Saved => None,
-            Self::Unreadable { error } => Some(error),
-            Self::Pending { error, .. } => error.as_ref(),
-        }
-    }
-
     fn aside(&self) -> Aside {
         match self {
             Self::Saved | Self::Unreadable { .. } => Aside::NotNeeded,
@@ -198,7 +215,7 @@ fn startup_defaults(settings: &AppSettings) -> PinnedDefaults {
 
 pub(super) fn not_read(error: &std::io::Error) -> AppError {
     AppError::General(format!(
-        "ABB couldn't read settings.toml, so it kept the file in place and used defaults: {error}"
+        "ABB couldn't read settings.toml. Your file is unchanged. Check access and try again. {error}"
     ))
 }
 
@@ -311,7 +328,7 @@ impl SettingsRuntime {
         SettingsSnapshot {
             revision: state.revision,
             settings: state.accepted.clone(),
-            save_error: state.persistence.error().cloned(),
+            status: state.status(),
             concurrency: ConcurrencySnapshot {
                 preference: state.accepted.max_concurrent_jobs,
                 effective: self.inner.jobs.max_concurrent(),

@@ -116,9 +116,9 @@ fn a_failed_settings_save_offers_retry_until_settings_open(cx: &mut TestAppConte
     let (view, mut cx) = open_workspace(&rig, cx);
     let mut snapshot = cx.read(|cx| rig.link.settings.read(cx).value.clone());
     snapshot.revision = u64::MAX;
-    snapshot.save_error = Some(AppErrorEnvelope::from(AppError::General(
-        "The disk is full.".into(),
-    )));
+    snapshot.status = abb_engine::app_settings::SettingsStatus::SaveFailed(AppErrorEnvelope::from(
+        AppError::General("The disk is full.".into()),
+    ));
     cx.update(|_, cx| offer(&rig.link.settings, snapshot, cx));
     assert!(shows(&mut cx, "settings-notice"));
     assert!(shows(&mut cx, "retry-settings-save"));

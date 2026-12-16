@@ -675,3 +675,79 @@ fn a_focused_checkbox_wears_its_ring_inside_without_filling() {
         }
     });
 }
+
+#[test]
+fn settings_recovery_keeps_retry_inside_the_notice() {
+    use abb_engine::app_settings::SettingsStatus;
+    use abb_engine::{AppError, AppErrorEnvelope};
+    for_each_theme(|name, theme| {
+        let error = AppErrorEnvelope::from(AppError::General(
+            "ABB couldn't read your settings. Check file access and try again.".into(),
+        ));
+        for (state, status, action) in [
+            (
+                "read",
+                SettingsStatus::ReadFailed(error),
+                Some("retry-settings-read"),
+            ),
+            (
+                "save",
+                SettingsStatus::SaveFailed(AppErrorEnvelope::from(AppError::General(
+                    "The disk is full.".into(),
+                ))),
+                Some("retry-settings-save"),
+            ),
+            ("recovered", SettingsStatus::Recovered, None),
+        ] {
+            let offer = |rig: &Rig, cx: &mut gpui::App| {
+                let mut snapshot = rig.link.settings.read(cx).value.clone();
+                snapshot.revision = u64::MAX;
+                snapshot.status = status.clone();
+                crate::store::offer(&rig.link.settings, snapshot, cx);
+            };
+            for (surface, selector) in [
+                ("workspace", "settings-notice"),
+                ("dialog", "app-settings-persistence-notice"),
+            ] {
+                let dialog = surface == "dialog";
+                let mut selectors = vec![selector, "open-settings"];
+                selectors.extend(action);
+                let bounds = measure_bounds_after(
+                    theme,
+                    |_| {},
+                    |rig, cx| {
+                        cx.update(|_, cx| offer(rig, cx));
+                        settle_view(rig, cx);
+                        if dialog {
+                            click(rig, cx, "open-settings");
+                        }
+                    },
+                    &selectors,
+                );
+                if let Some(button) = bounds.get(2) {
+                    assert!(
+                        bounds[0].contains(&button.origin)
+                            && bounds[0].contains(&button.bottom_right())
+                    );
+                }
+                if let Some(dir) = dump_dir() {
+                    let mut harness = VisualHarness::open(theme);
+                    Theme::with_override(theme, || harness.cx.update(|cx| offer(&harness.rig, cx)));
+                    harness.settle(theme);
+                    if dialog {
+                        harness.click(bounds[1].center(), theme);
+                        harness.settle(theme);
+                    }
+                    save_crop(
+                        &dir,
+                        &format!("{name}_settings_{surface}_{state}"),
+                        &harness.capture(theme),
+                        bounds[0],
+                        4.,
+                        1,
+                    );
+                }
+            }
+        }
+    });
+}

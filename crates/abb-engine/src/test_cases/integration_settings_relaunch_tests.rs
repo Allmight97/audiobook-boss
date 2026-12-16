@@ -1,3 +1,4 @@
+use crate::app_settings::SettingsStatus;
 use std::fs;
 use std::path::Path;
 
@@ -103,7 +104,7 @@ async fn settings_chosen_before_quitting_are_in_effect_after_relaunch_and_shape_
         ConcurrencyPreference::Fixed(2)
     );
     assert_eq!(snapshot.concurrency.effective, 2);
-    assert_eq!(snapshot.save_error, None);
+    assert_eq!(snapshot.status, SettingsStatus::Current);
     assert_eq!(snapshot.recovery, None);
 
     let book = desk.audiobook(&library.join("alpha.m4b"), 0.2).await;
@@ -212,7 +213,10 @@ async fn quitting_with_a_failed_save_reports_it_and_quitting_again_after_the_fol
         },
     )
     .await;
-    assert!(snapshot.save_error.is_some(), "the failure is reported");
+    assert!(
+        matches!(snapshot.status, SettingsStatus::SaveFailed(_)),
+        "the failure is reported"
+    );
     assert_eq!(
         snapshot.concurrency.effective, 2,
         "the choice stays in effect"
@@ -259,11 +263,11 @@ async fn a_retry_after_a_failed_save_writes_every_choice_made_while_it_failed() 
         },
     )
     .await;
-    assert!(failing.save_error.is_some());
+    assert!(matches!(failing.status, SettingsStatus::SaveFailed(_)));
 
     desk.restore_config_folder();
     let retried = settings(&desk, SettingsIntent::Retry).await;
-    assert_eq!(retried.save_error, None);
+    assert_eq!(retried.status, SettingsStatus::Current);
     quit(&desk).await;
 
     let desk = desk.relaunch();

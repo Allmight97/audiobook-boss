@@ -5,7 +5,10 @@ async fn interrupted_launch() -> (Rig, PathBuf) {
     let path = config_dir(&root).join("settings.toml");
     std::fs::create_dir_all(&path).expect("deny initial read");
     let rig = start_in(root);
-    assert!(rig.settings.snapshot().await.save_error.is_some());
+    assert!(matches!(
+        rig.settings.snapshot().await.status,
+        SettingsStatus::ReadFailed(_)
+    ));
     std::fs::remove_dir(&path).expect("restore access");
     std::fs::write(&path, include_str!("saved_settings/press-quit-twice.toml"))
         .expect("restore file");
@@ -17,7 +20,7 @@ async fn retry_reads_the_original_without_rewriting_or_switching_live_choices() 
     let (rig, path) = interrupted_launch().await;
     let before = std::fs::read(&path).expect("read original");
     let retry = rig.send(SettingsIntent::Retry).await;
-    assert!(retry.snapshot.save_error.is_none());
+    assert!(matches!(retry.snapshot.status, SettingsStatus::Recovered));
     assert_eq!(std::fs::read(path).expect("read after retry"), before);
     assert!(rig.settings.press_quit_twice());
     assert_eq!(
@@ -77,4 +80,37 @@ async fn recovery_keeps_unsaved_edits_until_the_original_can_be_read() {
     expected.press_quit_twice = true;
     assert!(rig.settings.flush().await.is_none());
     assert_eq!(rig.on_disk(), expected);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_writable_parent_does_not_allow_replacing_an_unreadable_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = TempDir::new().expect("tempdir");
+    let dir = config_dir(&root);
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("settings.toml");
+    let original = include_bytes!("saved_settings/press-quit-twice.toml");
+    std::fs::write(&path, original).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0)).unwrap();
+    if std::fs::read(&path).is_ok() {
+        return;
+    }
+    let rig = start_in(root);
+    let reply = rig
+        .send(SettingsIntent::SetKeepAwake { enabled: false })
+        .await;
+    assert!(matches!(
+        reply.snapshot.status,
+        SettingsStatus::SaveFailed(_)
+    ));
+    assert!(rig.settings.flush().await.is_some());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    let retry = rig.send(SettingsIntent::Retry).await;
+    assert_eq!(retry.snapshot.status, SettingsStatus::Recovered);
+    let (relaunched, _, _) = SettingsRuntime::start(dir, PowerManager::default());
+    let saved = relaunched.snapshot().await.settings;
+    assert!(!saved.press_quit_twice);
+    assert!(!saved.keep_awake_while_working);
 }

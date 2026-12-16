@@ -1,3 +1,4 @@
+use abb_engine::app_settings::SettingsStatus;
 use std::path::Path;
 
 use abb_engine::session::{
@@ -385,7 +386,7 @@ fn the_bridge_blocks_on_its_runtime_while_the_main_thread_has_entered_it() {
     let settings = bridge.settings_snapshot();
     let settled = bridge.shutdown_within(crate::quit::SHUTDOWN_WAIT);
 
-    assert!(settings.save_error.is_none());
+    assert!(matches!(settings.status, SettingsStatus::Current));
     assert_eq!(settled, Some(abb_engine::ShutdownOutcome::Settled));
 }
 

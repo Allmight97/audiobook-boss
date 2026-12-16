@@ -1,4 +1,4 @@
-use abb_engine::app_settings::SettingsIntent;
+use abb_engine::app_settings::{SettingsIntent, SettingsSnapshot, SettingsStatus};
 use gpui::{div, prelude::*, px, AnyElement, Context};
 
 use super::text::recovery_text;
@@ -30,42 +30,73 @@ pub fn settings_notice(
     if view.settings_modal.read(cx).is_open() {
         return None;
     }
-    let settings = &scene.settings;
+    persistence_notice(
+        &scene.settings,
+        theme,
+        "settings-notice",
+        cx.listener(|view, _, _, cx| view.dispatch_settings(SettingsIntent::Retry, cx)),
+    )
+}
+
+pub(super) fn persistence_notice(
+    settings: &SettingsSnapshot,
+    theme: &Theme,
+    id: &'static str,
+    on_retry: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> Option<AnyElement> {
     let recovery = settings
         .recovery
         .as_ref()
         .map(recovery_text)
         .filter(|text| !text.is_empty());
     let keep_awake = settings.keep_awake_warning.clone();
-    let save_error = settings
-        .save_error
-        .as_ref()
-        .map(|error| error.message.clone());
-    if recovery.is_none() && keep_awake.is_none() && save_error.is_none() {
+    let notice = match &settings.status {
+        SettingsStatus::Current => None,
+        SettingsStatus::ReadFailed(error) => Some((
+            "Using defaults",
+            error.message.clone(),
+            Some(("retry-settings-read", "Retry read")),
+        )),
+        SettingsStatus::SaveFailed(error) => Some((
+            "Settings haven't been saved",
+            format!(
+                "Your current choices still apply for this session. {}",
+                error.message
+            ),
+            Some(("retry-settings-save", "Retry save")),
+        )),
+        SettingsStatus::Recovered => Some((
+            "Settings recovered",
+            "Your edits apply now. Restart ABB to use the other saved settings.".into(),
+            None,
+        )),
+    };
+    if recovery.is_none() && keep_awake.is_none() && notice.is_none() {
         return None;
     }
-    let retry = save_error.map(|message| {
+    let retry = notice.map(|(heading, message, action)| {
         div()
             .flex()
             .flex_row()
             .items_end()
             .gap(px(12.0))
-            .child(div().flex_1().child(titled(
+            .child(div().flex_1().min_w(px(0.)).child(titled(
                 "settings-save-error-text",
-                "Settings haven't been saved",
-                format!("Your current choices still apply for this session. {message}"),
+                heading,
+                message,
                 theme,
             )))
-            .child(action_button(
-                button("retry-settings-save", "Retry save", Tone::Primary, theme)
-                    .debug_selector(|| "retry-settings-save".into()),
-                true,
-                cx.listener(|view, _, _, cx| view.dispatch_settings(SettingsIntent::Retry, cx)),
-            ))
+            .children(action.map(|(key, label)| {
+                action_button(
+                    button(key, label, Tone::Primary, theme).debug_selector(move || key.into()),
+                    true,
+                    on_retry,
+                )
+            }))
     });
     Some(
         panel(theme)
-            .debug_selector(|| "settings-notice".into())
+            .debug_selector(move || id.into())
             .border_color(color(theme.border_focus))
             .children(
                 recovery.map(|text| {
