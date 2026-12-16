@@ -2,6 +2,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 
 use super::edit_stamp::TEMPLATE_PAUSE;
+use super::recovery::SaveSource;
+use super::SettingsUnit;
 use super::{
     storage, AcquisitionLane, AppSettings, ConcurrencyPreference, EditStamp, EncoderDefaults,
     IndexerConnection, LatestEdit, OutputDefaults, PinnedDefaults, SettingsRecovery,
@@ -159,6 +161,7 @@ impl Persistence {
 
 #[derive(Default)]
 struct State {
+    source: SaveSource,
     revision: u64,
     accepted: AppSettings,
     persistence: Persistence,
@@ -193,7 +196,7 @@ fn startup_defaults(settings: &AppSettings) -> PinnedDefaults {
     }
 }
 
-fn not_read(error: &std::io::Error) -> AppError {
+pub(super) fn not_read(error: &std::io::Error) -> AppError {
     AppError::General(format!(
         "ABB couldn't read settings.toml, so it kept the file in place and used defaults: {error}"
     ))
@@ -249,6 +252,7 @@ impl SettingsRuntime {
                 };
             }
             Some(storage::LoadIssue::ReadFailed(error)) => {
+                state.source = SaveSource::Recover(Default::default());
                 state.persistence = Persistence::Unreadable {
                     error: AppErrorEnvelope::from(&not_read(&error)),
                 };
@@ -470,7 +474,17 @@ impl SettingsRuntime {
                 if output_defaults.is_some() {
                     state.applied.output = state.applied.output.max(stamp.output);
                 }
-                self.accept(&mut state, |settings| {
+                let units = encoder_defaults
+                    .as_ref()
+                    .map(|_| SettingsUnit::EncoderDefaults)
+                    .into_iter()
+                    .chain(
+                        output_defaults
+                            .as_ref()
+                            .map(|_| SettingsUnit::OutputDefaults),
+                    )
+                    .collect::<Vec<_>>();
+                self.accept(&mut state, &units, |settings| {
                     if let Some(encoder_defaults) = encoder_defaults {
                         settings.encoder_defaults = encoder_defaults;
                     }
@@ -481,7 +495,7 @@ impl SettingsRuntime {
                 .await
             }
             Change::IndexerConnection(connection) => {
-                self.accept(&mut state, |settings| {
+                self.accept(&mut state, &[SettingsUnit::IndexerConnection], |settings| {
                     settings.indexer_connection = connection
                 })
                 .await
@@ -497,33 +511,57 @@ impl SettingsRuntime {
     async fn apply(&self, state: &mut State, intent: SettingsIntent) -> SettingsOutcome {
         match intent {
             SettingsIntent::SetDefaultAcquisitionLane { lane } => {
-                self.accept(state, |settings| settings.default_acquisition_lane = lane)
-                    .await
+                self.accept(state, &[SettingsUnit::AcquisitionLane], |settings| {
+                    settings.default_acquisition_lane = lane
+                })
+                .await
             }
             SettingsIntent::SetConcurrency { preference } => {
                 self.set_concurrency(state, preference).await
             }
             SettingsIntent::SetKeepAwake { enabled } => {
-                self.accept(state, |settings| {
+                self.accept(state, &[SettingsUnit::KeepAwake], |settings| {
                     settings.keep_awake_while_working = enabled
                 })
                 .await
             }
             SettingsIntent::SetPressQuitTwice { enabled } => {
-                self.accept(state, |settings| settings.press_quit_twice = enabled)
-                    .await
+                self.accept(state, &[SettingsUnit::PressQuitTwice], |settings| {
+                    settings.press_quit_twice = enabled
+                })
+                .await
             }
             SettingsIntent::SetAacDecoder { decoder } => {
-                self.accept(state, |settings| settings.aac_decoder = decoder)
-                    .await
+                self.accept(state, &[SettingsUnit::AacDecoder], |settings| {
+                    settings.aac_decoder = decoder
+                })
+                .await
             }
             SettingsIntent::SetStartupBehavior { behavior } => {
-                self.accept(state, |settings| settings.startup_behavior = behavior)
-                    .await
+                self.accept(state, &[SettingsUnit::StartupBehavior], |settings| {
+                    settings.startup_behavior = behavior
+                })
+                .await
             }
             SettingsIntent::PinCurrentDefaults => self.pin_current_defaults(state).await,
             SettingsIntent::Retry => {
-                self.write(state).await;
+                if matches!(state.persistence, Persistence::Unreadable { .. }) {
+                    let dir = self.inner.config_dir.clone();
+                    #[expect(clippy::disallowed_methods, reason = "joined by settings retry")]
+                    let result = tokio::task::spawn_blocking(move || storage::reread(&dir))
+                        .await
+                        .unwrap_or_else(|error| {
+                            Err(AppError::General(format!("Settings read failed: {error}")))
+                        });
+                    state.persistence = match result {
+                        Ok(_) => Persistence::Saved,
+                        Err(error) => Persistence::Unreadable {
+                            error: AppErrorEnvelope::from(&error),
+                        },
+                    };
+                } else {
+                    self.write(state).await;
+                }
                 SettingsOutcome::Applied
             }
             SettingsIntent::Reset => self.reset(state).await,
@@ -533,10 +571,16 @@ impl SettingsRuntime {
     async fn accept(
         &self,
         state: &mut State,
+        units: &[SettingsUnit],
         change: impl FnOnce(&mut AppSettings),
     ) -> SettingsOutcome {
         match state.accepted.changed(change) {
-            Ok(next) => state.accepted = next,
+            Ok(next) => {
+                for unit in units {
+                    state.source.record(*unit, &state.accepted, &next);
+                }
+                state.accepted = next;
+            }
             Err(error) => return rejected(&error),
         }
         state.recovery = None;
@@ -555,6 +599,7 @@ impl SettingsRuntime {
         }
         let config_dir = self.inner.config_dir.clone();
         let settings = state.accepted.clone();
+        let source = state.source.clone();
         let aside = state.persistence.aside();
         let before = aside.clone();
         #[expect(clippy::disallowed_methods, reason = "joined by write")]
@@ -567,7 +612,9 @@ impl SettingsRuntime {
                 },
                 kept @ (Aside::NotNeeded | Aside::Kept(_)) => kept,
             };
-            let saved = storage::save(&config_dir, &settings);
+            let saved = source
+                .target(&config_dir, settings)
+                .and_then(|target| storage::save(&config_dir, &target));
             (aside, saved)
         })
         .await
@@ -577,6 +624,9 @@ impl SettingsRuntime {
                 Err(AppError::General(format!("Settings write failed: {error}"))),
             )
         });
+        if saved.is_ok() && matches!(state.source, SaveSource::Reset) {
+            state.source = SaveSource::Session;
+        }
         state.settle_write(aside, saved);
     }
 
@@ -614,14 +664,18 @@ impl SettingsRuntime {
             Err(error) => return rejected(&AppError::from(error)),
         };
         let accepted = preference.accepted(effective);
-        self.accept(state, |settings| settings.max_concurrent_jobs = accepted)
-            .await
+        self.accept(state, &[SettingsUnit::JobLimit], |settings| {
+            settings.max_concurrent_jobs = accepted
+        })
+        .await
     }
 
     async fn pin_current_defaults(&self, state: &mut State) -> SettingsOutcome {
         let pinned = state.accepted.launch();
-        self.accept(state, |settings| settings.pinned_defaults = Some(pinned))
-            .await
+        self.accept(state, &[SettingsUnit::PinnedDefaults], |settings| {
+            settings.pinned_defaults = Some(pinned)
+        })
+        .await
     }
 
     async fn reset(&self, state: &mut State) -> SettingsOutcome {
@@ -633,6 +687,10 @@ impl SettingsRuntime {
         }
         let settings = AppSettings::default();
         *state = State {
+            source: match state.source {
+                SaveSource::Session => SaveSource::Session,
+                SaveSource::Recover(_) | SaveSource::Reset => SaveSource::Reset,
+            },
             revision: state.revision,
             accepted: settings,
             persistence: Persistence::Pending {

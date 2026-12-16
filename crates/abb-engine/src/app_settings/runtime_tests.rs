@@ -695,6 +695,7 @@ async fn an_unreadable_settings_file_stays_untouched_across_flush_and_retry() {
     let retry = rig.send(SettingsIntent::Retry).await;
     assert!(retry.snapshot.save_error.is_some());
 
+    assert!(rig.settings.flush().await.is_none());
     assert!(path.is_dir(), "unreadable entry must stay in place");
     assert!(kept_aside(&rig).is_empty());
 }
@@ -861,4 +862,42 @@ fn a_file_kept_aside_before_a_failed_save_is_still_named_when_the_retry_saves() 
         state.recovery.expect("recovery").set_aside_as.as_deref(),
         Some("settings.toml.unusable-1")
     );
+}
+
+async fn interrupted_launch() -> (Rig, PathBuf) {
+    let root = TempDir::new().expect("tempdir");
+    let path = config_dir(&root).join("settings.toml");
+    std::fs::create_dir_all(&path).expect("deny initial read");
+    let rig = start_in(root);
+    assert!(rig.settings.snapshot().await.save_error.is_some());
+    std::fs::remove_dir(&path).expect("restore access");
+    std::fs::write(&path, include_str!("saved_settings/press-quit-twice.toml"))
+        .expect("restore file");
+    (rig, path)
+}
+
+#[tokio::test]
+async fn retry_reads_the_original_without_rewriting_or_switching_live_choices() {
+    let (rig, path) = interrupted_launch().await;
+    let before = std::fs::read(&path).expect("read original");
+    let retry = rig.send(SettingsIntent::Retry).await;
+    assert!(retry.snapshot.save_error.is_none());
+    assert_eq!(std::fs::read(path).expect("read after retry"), before);
+    assert!(rig.settings.press_quit_twice());
+    assert_eq!(
+        rig.settings.indexer_connection(),
+        IndexerConnection::default()
+    );
+}
+
+#[tokio::test]
+async fn edits_after_a_failed_read_preserve_other_saved_choices() {
+    let (rig, _) = interrupted_launch().await;
+    let mut expected = rig.on_disk();
+    rig.send(SettingsIntent::SetKeepAwake { enabled: false })
+        .await;
+    assert_eq!(rig.on_disk(), expected);
+    rig.remember_output("/new").await;
+    expected.output_defaults.output_directory = Some("/new".into());
+    assert_eq!(rig.on_disk(), expected);
 }

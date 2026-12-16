@@ -1,5 +1,6 @@
 mod edit_stamp;
 mod indexer_connection;
+mod recovery;
 mod runtime;
 mod storage;
 mod types;
