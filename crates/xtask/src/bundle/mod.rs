@@ -90,7 +90,6 @@ pub(crate) fn run(root: &Path, m: &ArgMatches) -> Result<()> {
 }
 
 fn build(root: &Path, debug: bool) -> Result<()> {
-    crate::checks::apply_setup_env(root)?;
     let mut cargo = Command::new("cargo");
     cargo
         .current_dir(root)

@@ -586,7 +586,6 @@ fn summarize(run_dir: &Path, results: &[(String, Result<Receipt>)]) -> Result<bo
 }
 
 pub fn run(root: &Path, matches: &ArgMatches) -> Result<()> {
-    checks::apply_setup_env(root)?;
     let lanes = select(root, matches)?;
     clean::run_auto(root)?;
     let [y, mo, d, h, mi, s] = now();

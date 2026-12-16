@@ -45,8 +45,9 @@ What ABB relies on in that source:
   not enabled.
 - No FFmpeg seek call: every input decodes from its first packet, so priming
   arrives as first-packet skip-samples side data.
-- The native HE-AAC decoder compensates its 962-sample SBR delay, as FAAD3
-  does, so ABB's HE window applies encoder priming only.
+- The native HE-AAC decoder compensates its SBR delay (962 samples, 481 for
+  downsampled SBR), as FAAD3 does, so ABB's HE window applies encoder
+  priming only.
 - `discard_samples()` in `libavcodec/decode.c`, which the FAAD3 adapter
   mirrors (`faad_decoder_tests.rs` holds upstream's `api-skip-samples` table).
 - `patches/mov-chapter-start.patch` (below).

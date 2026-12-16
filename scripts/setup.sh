@@ -514,7 +514,7 @@ install_rust_packages() {
 }
 
 ensure_opus() {
-	local prefix tmp
+	local prefix tmp stage
 	if opus_installed; then
 		log "Using libopus ${opus_version}"
 		return
@@ -529,14 +529,18 @@ ensure_opus() {
 		exit 1
 	fi
 	tar -xzf "${tmp}/opus.tar.gz" -C "${tmp}"
+	stage="${tmp}/stage"
 	(
 		cd "${tmp}/opus-${opus_version}"
 		CFLAGS="-O2" ./configure --disable-shared --enable-static --disable-doc \
 			--prefix="${prefix}" --libdir="${prefix}/lib"
 		make -j"$(getconf _NPROCESSORS_ONLN || printf 1)"
-		make install
+		make install DESTDIR="${stage}"
 	)
-	strip -S "${prefix}/lib/libopus.a"
+	strip -S "${stage}${prefix}/lib/libopus.a"
+	rm -rf "${prefix}"
+	mkdir -p "$(dirname "${prefix}")"
+	mv "${stage}${prefix}" "${prefix}"
 	rm -rf "${tmp}"
 }
 

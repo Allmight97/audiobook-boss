@@ -191,24 +191,19 @@ fn current_trees(root: &Path, pin: &str) -> Result<BTreeSet<PathBuf>> {
     Ok(trees)
 }
 
-fn compiled_files(tree: &Path) -> Result<(BTreeSet<String>, HashSet<String>)> {
-    let sources = fs::read_dir(tree)?
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<std::io::Result<Vec<_>>>()?
-        .into_iter()
-        .filter(|path| {
-            path.file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with("ffmpeg-"))
-        })
-        .collect::<Vec<_>>();
-    let [source] = sources.as_slice() else {
-        return Err(format!(
-            "{} has {} FFmpeg source directories, expected one",
-            tree.display(),
-            sources.len()
-        )
-        .into());
-    };
+fn source_dir_name(sys: &Path) -> Result<String> {
+    let manifest: toml::Table = fs::read_to_string(sys.join("Cargo.toml"))?.parse()?;
+    let version = manifest["package"]["version"]
+        .as_str()
+        .ok_or("ffmpeg-sys-next Cargo.toml has no package version")?;
+    let mut parts = version.split('.');
+    match (parts.next(), parts.next()) {
+        (Some(major), Some(minor)) => Ok(format!("ffmpeg-{major}.{minor}")),
+        _ => Err(format!("ffmpeg-sys-next version {version} lacks major.minor").into()),
+    }
+}
+
+fn compiled_files(source: &Path) -> Result<(BTreeSet<String>, HashSet<String>)> {
     let tracked: HashSet<String> = git(source, &["ls-files"])?
         .lines()
         .map(str::to_owned)
@@ -242,8 +237,9 @@ pub(super) fn run(root: &Path, write: bool) -> Result<String> {
     let listed = parse_used_files(&fs::read_to_string(&file)?);
     let mut used = BTreeSet::new();
     let mut tracked = HashSet::new();
+    let source = source_dir_name(&sys)?;
     for tree in &trees {
-        let (compiled, names) = compiled_files(tree)?;
+        let (compiled, names) = compiled_files(&tree.join(&source))?;
         used.extend(compiled);
         tracked = names;
     }

@@ -62,6 +62,7 @@ fn dispatch() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()?;
+    checks::apply_setup_env(&root)?;
     match args.subcommand() {
         Some(("bundle", m)) => bundle::run(&root, m),
         Some(("check", m)) => checks::run(&root, m),
