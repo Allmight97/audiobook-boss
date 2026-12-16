@@ -101,7 +101,7 @@ impl<'ast> Visit<'ast> for Scores {
 
     fn visit_arm(&mut self, arm: &'ast syn::Arm) {
         if !test_only(&arm.attrs) {
-            self.current += 1 + usize::from(arm.guard.is_some());
+            self.current += 1 + usize::from(matches!(arm.pat, syn::Pat::Guard(_)));
             visit::visit_arm(self, arm);
         }
     }
