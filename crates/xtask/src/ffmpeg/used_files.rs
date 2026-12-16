@@ -11,7 +11,7 @@ use walkdir::WalkDir;
 use super::{pinned, SYS_CRATE};
 use crate::{git, output, Result};
 
-const USED_FILES: &str = "vendor/ffmpeg-sys-next-9.0.1/ffmpeg-used-files.txt";
+const USED_FILES: &str = "vendor/ffmpeg-sys-next/ffmpeg-used-files.txt";
 
 pub(super) fn dependency_paths(text: &str) -> Vec<String> {
     text.replace("\\\r\n", " ")

@@ -737,7 +737,7 @@ ensure_ffmpeg_source() {
 		return
 	fi
 	local commit mirror
-	commit="$(tr -d '[:space:]' <"$(echo "${repo_root}"/vendor/ffmpeg-sys-next-*/ffmpeg-revision)")"
+	commit="$(tr -d '[:space:]' <"${repo_root}/vendor/ffmpeg-sys-next/ffmpeg-revision")"
 	mirror="${CARGO_TARGET_DIR:-${repo_root}/target}/abb-ffmpeg-source/${commit}.git"
 	if git -C "${mirror}" cat-file -e "${commit}^{commit}" 2>/dev/null; then
 		log "Using FFmpeg source ${commit}"

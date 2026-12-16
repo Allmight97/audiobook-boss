@@ -126,9 +126,9 @@ jobs:
         id: ffmpeg
         with:
           path: target/abb-ffmpeg-cache
-          key: ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('vendor/ffmpeg-sys-next-*/**', 'vendor/opus/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('vendor/ffmpeg-sys-next/**', 'vendor/opus/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('vendor/ffmpeg-sys-next-*/**', 'vendor/opus/**') }}-
+            ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('vendor/ffmpeg-sys-next/**', 'vendor/opus/**') }}-
             ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-
       - run: cargo xtask bundle --release --dmg
       - run: cargo xtask bundle --check-licenses

@@ -89,10 +89,9 @@ const UNREAD_PICTURE_CODECS: [&str; 1] = ["JPEGXL"];
 
 fn ffmpeg_id3_picture_codecs() -> Vec<String> {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let pin = std::fs::read_to_string(
-        manifest.join("../../vendor/ffmpeg-sys-next-9.0.1/ffmpeg-revision"),
-    )
-    .expect("read ffmpeg-revision");
+    let pin =
+        std::fs::read_to_string(manifest.join("../../vendor/ffmpeg-sys-next/ffmpeg-revision"))
+            .expect("read ffmpeg-revision");
     let exe = std::env::current_exe().expect("test binary path");
     let cache = exe
         .ancestors()

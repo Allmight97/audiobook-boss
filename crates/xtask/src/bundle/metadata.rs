@@ -10,11 +10,11 @@ const LICENSE_RESOURCES: [(&str, &str); 6] = [
     ("vendor/faac-sys/upstream/COPYING", "FAAC-LGPL-2.1.txt"),
     ("vendor/faac-sys/ABB-PROVENANCE.md", "FAAC-source.md"),
     (
-        "vendor/ffmpeg-sys-next-9.0.1/COPYING.LGPLv2.1",
+        "vendor/ffmpeg-sys-next/COPYING.LGPLv2.1",
         "FFmpeg-LGPL-2.1.txt",
     ),
     (
-        "vendor/ffmpeg-sys-next-9.0.1/ABB-PROVENANCE.md",
+        "vendor/ffmpeg-sys-next/ABB-PROVENANCE.md",
         "FFmpeg-source.md",
     ),
     ("vendor/opus/COPYING", "Opus-BSD.txt"),
@@ -150,7 +150,7 @@ pub(super) fn licenses(root: &Path, path: &Path) -> Result<()> {
             return Err(format!("{} missing or differs from {source}", shipped.display()).into());
         }
     }
-    let pin = fs::read_to_string(root.join("vendor/ffmpeg-sys-next-9.0.1/ffmpeg-revision"))?;
+    let pin = fs::read_to_string(root.join("vendor/ffmpeg-sys-next/ffmpeg-revision"))?;
     if pin.trim().is_empty()
         || !fs::read_to_string(dir.join("FFmpeg-source.md"))?.contains(pin.trim())
     {

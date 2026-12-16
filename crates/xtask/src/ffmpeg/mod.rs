@@ -16,7 +16,7 @@ use clap::{arg, ArgMatches, Command as Cli};
 
 use crate::{output, Result};
 
-const SYS_CRATE: &str = "vendor/ffmpeg-sys-next-9.0.1";
+const SYS_CRATE: &str = "vendor/ffmpeg-sys-next";
 
 pub(crate) trait Gh {
     fn call(&self, args: &[String], input: Option<&str>) -> Result<String>;
