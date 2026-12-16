@@ -75,7 +75,12 @@ impl SaveSource {
             }
             Self::Recover(edits) => {
                 let saved = super::storage::reread(dir)?;
-                saved.changed(|s| edits.apply(s, &live))
+                saved.changed(|s| {
+                    edits.apply(s, &live);
+                    if s.encoder_defaults.clone().validate().is_err() {
+                        s.encoder_defaults.clone_from(&live.encoder_defaults);
+                    }
+                })
             }
         }
     }

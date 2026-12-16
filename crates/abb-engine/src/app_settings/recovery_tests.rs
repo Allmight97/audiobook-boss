@@ -117,3 +117,23 @@ async fn a_writable_parent_does_not_allow_replacing_an_unreadable_file() {
     assert!(!saved.press_quit_twice);
     assert!(!saved.keep_awake_while_working);
 }
+
+#[tokio::test]
+async fn an_encoder_edit_that_conflicts_with_the_recovered_format_saves_the_shown_audio_defaults() {
+    let (rig, path) = interrupted_launch().await;
+    let mut expected = rig.on_disk();
+    expected.encoder_defaults = expected
+        .pinned_defaults
+        .clone()
+        .expect("fixture pins Opus")
+        .encoder_defaults;
+    storage::save(path.parent().expect("config dir"), &expected).expect("Opus defaults on disk");
+    let mut shown = EncoderDefaults::default();
+    shown.settings.encoder_type = abb_media_pipeline::audio::EncoderType::Faac;
+    shown.settings.bitrate_mode = abb_media_pipeline::audio::BitrateMode::Abr;
+    let reply = rig.remember(Some(shown.clone()), None).await;
+    assert_eq!(reply.snapshot.status, SettingsStatus::Recovered);
+    expected.encoder_defaults = shown;
+    assert_eq!(rig.on_disk(), expected);
+    assert!(!expected.press_quit_twice, "other saved choices survive");
+}
