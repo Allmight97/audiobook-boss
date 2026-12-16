@@ -68,8 +68,10 @@ impl Session {
         );
         let host = self.inner.deps.host.clone();
         self.inner.deps.tasks.spawn(async move {
-            if let Ok(Some(reply)) = run.await {
-                host.emit(EngineEvent::Settings(Box::new(reply.snapshot)));
+            match run.await {
+                Ok(Some(reply)) => host.emit(EngineEvent::Settings(Box::new(reply.snapshot))),
+                Ok(None) => {}
+                Err(error) => log::error!("Could not finish saving the naming template: {error}"),
             }
         });
         Rest::Done(SessionOutcome::Applied)

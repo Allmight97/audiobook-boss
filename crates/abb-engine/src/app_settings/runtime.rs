@@ -376,24 +376,9 @@ impl SettingsRuntime {
         latest: LatestEdit,
         tasks: &crate::engine_tasks::EngineTasks,
     ) -> tokio::task::JoinHandle<Option<SettingsReply>> {
-        let (done, next) = tokio::sync::oneshot::channel();
-        let previous = self
-            .inner
-            .turn
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .replace(next);
-        let settings = self.clone();
         let closing = tasks.clone();
         let deadline = tokio::time::Instant::now() + TEMPLATE_PAUSE;
-        tasks.spawn(async move {
-            if let Some(previous) = previous {
-                #[expect(
-                    clippy::let_underscore_must_use,
-                    reason = "only the order matters; the previous run replies to its own caller"
-                )]
-                let _ = previous.await;
-            }
+        self.ordered(tasks, |settings| async move {
             if latest.is_current() {
                 #[expect(
                     clippy::let_underscore_must_use,
@@ -406,7 +391,7 @@ impl SettingsRuntime {
                     })
                     .await;
             }
-            let reply = if latest.is_current() {
+            if latest.is_current() {
                 Some(
                     settings
                         .apply_ordered(Change::Defaults {
@@ -418,17 +403,24 @@ impl SettingsRuntime {
                 )
             } else {
                 None
-            };
-            #[expect(
-                clippy::let_underscore_must_use,
-                reason = "the receiver is gone once nobody waits for completion"
-            )]
-            let _ = done.send(());
-            reply
+            }
         })
     }
 
     fn enqueue(&self, change: Change, tasks: &crate::engine_tasks::EngineTasks) -> SettingsRun {
+        SettingsRun {
+            settings: self.clone(),
+            reply: self.ordered(tasks, |settings| async move {
+                settings.apply_ordered(change).await
+            }),
+        }
+    }
+
+    fn ordered<T: Send + 'static, F: std::future::Future<Output = T> + Send + 'static>(
+        &self,
+        tasks: &crate::engine_tasks::EngineTasks,
+        work: impl FnOnce(Self) -> F,
+    ) -> tokio::task::JoinHandle<T> {
         let (done, next) = tokio::sync::oneshot::channel();
         let previous = self
             .inner
@@ -437,7 +429,8 @@ impl SettingsRuntime {
             .unwrap_or_else(PoisonError::into_inner)
             .replace(next);
         let settings = self.clone();
-        let reply = tasks.spawn(async move {
+        let work = work(settings);
+        tasks.spawn(async move {
             if let Some(previous) = previous {
                 #[expect(
                     clippy::let_underscore_must_use,
@@ -445,18 +438,10 @@ impl SettingsRuntime {
                 )]
                 let _ = previous.await;
             }
-            let reply = settings.apply_ordered(change).await;
-            #[expect(
-                clippy::let_underscore_must_use,
-                reason = "the receiver is gone once nobody waits for completion"
-            )]
-            let _ = done.send(());
+            let reply = work.await;
+            let _receiver = done.send(());
             reply
-        });
-        SettingsRun {
-            settings: self.clone(),
-            reply,
-        }
+        })
     }
 
     async fn apply_ordered(&self, change: Change) -> SettingsReply {
@@ -474,17 +459,7 @@ impl SettingsRuntime {
                 if output_defaults.is_some() {
                     state.applied.output = state.applied.output.max(stamp.output);
                 }
-                let units = encoder_defaults
-                    .as_ref()
-                    .map(|_| SettingsUnit::EncoderDefaults)
-                    .into_iter()
-                    .chain(
-                        output_defaults
-                            .as_ref()
-                            .map(|_| SettingsUnit::OutputDefaults),
-                    )
-                    .collect::<Vec<_>>();
-                self.accept(&mut state, &units, |settings| {
+                self.accept(&mut state, None, |settings| {
                     if let Some(encoder_defaults) = encoder_defaults {
                         settings.encoder_defaults = encoder_defaults;
                     }
@@ -495,9 +470,11 @@ impl SettingsRuntime {
                 .await
             }
             Change::IndexerConnection(connection) => {
-                self.accept(&mut state, &[SettingsUnit::IndexerConnection], |settings| {
-                    settings.indexer_connection = connection
-                })
+                self.accept(
+                    &mut state,
+                    Some(SettingsUnit::IndexerConnection),
+                    |settings| settings.indexer_connection = connection,
+                )
                 .await
             }
         };
@@ -511,7 +488,7 @@ impl SettingsRuntime {
     async fn apply(&self, state: &mut State, intent: SettingsIntent) -> SettingsOutcome {
         match intent {
             SettingsIntent::SetDefaultAcquisitionLane { lane } => {
-                self.accept(state, &[SettingsUnit::AcquisitionLane], |settings| {
+                self.accept(state, Some(SettingsUnit::AcquisitionLane), |settings| {
                     settings.default_acquisition_lane = lane
                 })
                 .await
@@ -520,25 +497,25 @@ impl SettingsRuntime {
                 self.set_concurrency(state, preference).await
             }
             SettingsIntent::SetKeepAwake { enabled } => {
-                self.accept(state, &[SettingsUnit::KeepAwake], |settings| {
+                self.accept(state, Some(SettingsUnit::KeepAwake), |settings| {
                     settings.keep_awake_while_working = enabled
                 })
                 .await
             }
             SettingsIntent::SetPressQuitTwice { enabled } => {
-                self.accept(state, &[SettingsUnit::PressQuitTwice], |settings| {
+                self.accept(state, Some(SettingsUnit::PressQuitTwice), |settings| {
                     settings.press_quit_twice = enabled
                 })
                 .await
             }
             SettingsIntent::SetAacDecoder { decoder } => {
-                self.accept(state, &[SettingsUnit::AacDecoder], |settings| {
+                self.accept(state, Some(SettingsUnit::AacDecoder), |settings| {
                     settings.aac_decoder = decoder
                 })
                 .await
             }
             SettingsIntent::SetStartupBehavior { behavior } => {
-                self.accept(state, &[SettingsUnit::StartupBehavior], |settings| {
+                self.accept(state, Some(SettingsUnit::StartupBehavior), |settings| {
                     settings.startup_behavior = behavior
                 })
                 .await
@@ -571,14 +548,12 @@ impl SettingsRuntime {
     async fn accept(
         &self,
         state: &mut State,
-        units: &[SettingsUnit],
+        unit: Option<SettingsUnit>,
         change: impl FnOnce(&mut AppSettings),
     ) -> SettingsOutcome {
         match state.accepted.changed(change) {
             Ok(next) => {
-                for unit in units {
-                    state.source.record(*unit, &state.accepted, &next);
-                }
+                state.source.record(unit, &state.accepted, &next);
                 state.accepted = next;
             }
             Err(error) => return rejected(&error),
@@ -664,7 +639,7 @@ impl SettingsRuntime {
             Err(error) => return rejected(&AppError::from(error)),
         };
         let accepted = preference.accepted(effective);
-        self.accept(state, &[SettingsUnit::JobLimit], |settings| {
+        self.accept(state, Some(SettingsUnit::JobLimit), |settings| {
             settings.max_concurrent_jobs = accepted
         })
         .await
@@ -672,7 +647,7 @@ impl SettingsRuntime {
 
     async fn pin_current_defaults(&self, state: &mut State) -> SettingsOutcome {
         let pinned = state.accepted.launch();
-        self.accept(state, &[SettingsUnit::PinnedDefaults], |settings| {
+        self.accept(state, Some(SettingsUnit::PinnedDefaults), |settings| {
             settings.pinned_defaults = Some(pinned)
         })
         .await

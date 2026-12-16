@@ -901,3 +901,44 @@ async fn edits_after_a_failed_read_preserve_other_saved_choices() {
     expected.output_defaults.output_directory = Some("/new".into());
     assert_eq!(rig.on_disk(), expected);
 }
+
+#[tokio::test]
+async fn recovering_a_delayed_template_and_an_audio_edit_keeps_the_other_defaults() {
+    let (rig, _) = interrupted_launch().await;
+    let mut expected = rig.on_disk();
+    let tasks = crate::engine_tasks::EngineTasks::default();
+    let mut output = OutputDefaults::default();
+    output.output_naming.custom_template = Some("{title}".into());
+    expected.output_defaults.output_naming.custom_template = Some("{title}".into());
+    let pending = rig.settings.remember_output_after_pause(
+        output,
+        EditStamp {
+            audio: 0,
+            output: 1,
+        },
+        LatestEdit(Arc::new(std::sync::atomic::AtomicU64::new(1)), 1),
+        &tasks,
+    );
+    rig.remember(Some(kept_audio_defaults()), None).await;
+    assert!(pending.await.expect("template task").is_some());
+    expected.encoder_defaults.intent = AudioIntent::Preserve;
+    assert_eq!(rig.on_disk(), expected);
+}
+
+#[tokio::test]
+async fn recovery_keeps_unsaved_edits_until_the_original_can_be_read() {
+    let (rig, path) = interrupted_launch().await;
+    let original = std::fs::read(&path).expect("fixture");
+    std::fs::write(&path, b"[invalid").expect("unusable file");
+    rig.send(SettingsIntent::SetPressQuitTwice { enabled: false })
+        .await;
+    rig.send(SettingsIntent::SetPressQuitTwice { enabled: true })
+        .await;
+    assert!(rig.settings.flush().await.is_some());
+    assert_eq!(std::fs::read(&path).expect("preserved"), b"[invalid");
+    std::fs::write(&path, original).expect("restore original");
+    let mut expected = rig.on_disk();
+    expected.press_quit_twice = true;
+    assert!(rig.settings.flush().await.is_none());
+    assert_eq!(rig.on_disk(), expected);
+}

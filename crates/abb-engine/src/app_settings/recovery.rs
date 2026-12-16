@@ -1,5 +1,4 @@
 use super::{AppSettings, SettingsUnit};
-use abb_media_pipeline::output_artifact::NamingPreset;
 
 #[derive(Clone, Default)]
 pub(super) enum SaveSource {
@@ -12,34 +11,54 @@ pub(super) enum SaveSource {
 #[derive(Clone, Default)]
 pub(super) struct Edits {
     units: Vec<SettingsUnit>,
-    directory: Option<Option<String>>,
-    template: Option<Option<String>>,
-    preset: Option<NamingPreset>,
-    year: Option<bool>,
+    defaults: DefaultEdits,
+}
+
+macro_rules! default_edits {
+    ($($name:ident => $($field:ident).+),+ $(,)?) => {
+        #[derive(Clone, Default)]
+        struct DefaultEdits { $($name: bool),+ }
+
+        impl DefaultEdits {
+            fn record(&mut self, old: &AppSettings, new: &AppSettings) {
+                $(self.$name |= old.$($field).+ != new.$($field).+;)+
+            }
+
+            fn apply(&self, saved: &mut AppSettings, live: &AppSettings) {
+                $(if self.$name {saved.$($field).+.clone_from(&live.$($field).+);})+
+            }
+        }
+    };
+}
+
+default_edits! {
+    folder => output_defaults.output_directory,
+    preset => output_defaults.output_naming.preset,
+    year => output_defaults.output_naming.include_year,
+    template => output_defaults.output_naming.custom_template,
+    intent => encoder_defaults.intent,
+    rate => encoder_defaults.sample_rate,
+    format => encoder_defaults.format,
+    encoder => encoder_defaults.settings.encoder_type,
+    bitrate => encoder_defaults.settings.bitrate_kbps,
+    mode => encoder_defaults.settings.bitrate_mode,
+    profile => encoder_defaults.settings.faac_profile,
+    channels => encoder_defaults.settings.channels,
+    speed => encoder_defaults.settings.native_aac_speed,
 }
 
 impl SaveSource {
-    pub(super) fn record(&mut self, unit: SettingsUnit, old: &AppSettings, new: &AppSettings) {
+    pub(super) fn record(
+        &mut self,
+        unit: Option<SettingsUnit>,
+        old: &AppSettings,
+        new: &AppSettings,
+    ) {
         let Self::Recover(edits) = self else { return };
-        if !edits.units.contains(&unit) {
-            edits.units.push(unit);
-        }
-        if unit == SettingsUnit::OutputDefaults {
-            let before = &old.output_defaults;
-            let after = &new.output_defaults;
-            if before.output_directory != after.output_directory {
-                edits.directory = Some(after.output_directory.clone());
-            }
-            let (a, b) = (&before.output_naming, &after.output_naming);
-            if a.custom_template != b.custom_template {
-                edits.template = Some(b.custom_template.clone());
-            }
-            if a.preset != b.preset {
-                edits.preset = Some(b.preset);
-            }
-            if a.include_year != b.include_year {
-                edits.year = Some(b.include_year);
-            }
+        match unit {
+            Some(unit) if !edits.units.contains(&unit) => edits.units.push(unit),
+            Some(_) => {}
+            None => edits.defaults.record(old, new),
         }
     }
 
@@ -78,29 +97,13 @@ impl Edits {
                 SettingsUnit::IndexerConnection => saved
                     .indexer_connection
                     .clone_from(&live.indexer_connection),
-                SettingsUnit::EncoderDefaults => {
-                    saved.encoder_defaults.clone_from(&live.encoder_defaults)
-                }
+                SettingsUnit::EncoderDefaults | SettingsUnit::OutputDefaults => {}
                 SettingsUnit::StartupBehavior => saved.startup_behavior = live.startup_behavior,
                 SettingsUnit::PinnedDefaults => {
                     saved.pinned_defaults.clone_from(&live.pinned_defaults)
                 }
-                SettingsUnit::OutputDefaults => {
-                    let output = &mut saved.output_defaults;
-                    if let Some(dir) = &self.directory {
-                        output.output_directory.clone_from(dir);
-                    }
-                    if let Some(template) = &self.template {
-                        output.output_naming.custom_template.clone_from(template);
-                    }
-                    if let Some(preset) = self.preset {
-                        output.output_naming.preset = preset;
-                    }
-                    if let Some(year) = self.year {
-                        output.output_naming.include_year = year;
-                    }
-                }
             }
         }
+        self.defaults.apply(saved, live);
     }
 }
