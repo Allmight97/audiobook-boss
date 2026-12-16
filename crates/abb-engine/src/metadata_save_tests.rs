@@ -186,7 +186,14 @@ async fn stopped_writer_preserves_completed_rewrites_and_reports_each_file() {
     .await;
     assert_eq!(batch.summary.succeeded, 2);
     assert_eq!(batch.summary.failed, 1);
-    assert_eq!(batch.outcomes[0].rewrite.as_ref().unwrap().after, "A-new");
+    assert_eq!(
+        batch.outcomes[0]
+            .rewrite
+            .as_ref()
+            .expect("earlier rewrite")
+            .after,
+        "A-new"
+    );
     assert_eq!(batch.children[1].1, ProcessResultStatus::Failed);
     assert!(batch.children[1].2.contains("may have changed"));
     assert!(stages.contains(&(1, EventStage::Failed)));

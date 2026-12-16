@@ -327,7 +327,7 @@ async fn a_file_that_is_not_toml_is_kept_aside_and_saves_never_touch_it() {
 }
 
 #[tokio::test]
-async fn a_file_that_cannot_be_kept_aside_is_never_saved_over_and_the_block_is_reported() {
+async fn a_failed_read_blocks_writes_until_retry_can_confirm_the_file_is_gone() {
     let root = TempDir::new().expect("temp dir");
     let unreadable = config_dir(&root).join("settings.toml");
     std::fs::create_dir_all(&unreadable).expect("a folder where the file belongs");
@@ -352,8 +352,7 @@ async fn a_file_that_cannot_be_kept_aside_is_never_saved_over_and_the_block_is_r
 }
 
 #[tokio::test]
-async fn a_reset_while_the_file_cannot_be_kept_aside_waits_for_it_and_a_failed_retry_stays_pending()
-{
+async fn reset_after_a_failed_read_keeps_later_edits_and_retries_in_order() {
     let root = TempDir::new().expect("temp dir");
     let unreadable = config_dir(&root).join("settings.toml");
     std::fs::create_dir_all(&unreadable).expect("a folder where the file belongs");
@@ -367,23 +366,32 @@ async fn a_reset_while_the_file_cannot_be_kept_aside_waits_for_it_and_a_failed_r
     ));
     assert!(unreadable.is_dir());
 
+    rig.remember_output("/later").await;
     let reply = rig.send(SettingsIntent::Retry).await;
-    assert!(matches!(
-        reply.snapshot.status,
-        SettingsStatus::SaveFailed(_)
-    ));
+    let SettingsStatus::SaveFailed(error) = reply.snapshot.status else {
+        panic!("expected failed save")
+    };
     assert!(unreadable.is_dir());
-    assert_eq!(rig.settings.flush().await.map(|error| error.code), {
-        match reply.snapshot.status {
-            SettingsStatus::SaveFailed(error) => Some(error.code),
-            _ => panic!("expected failed save"),
-        }
-    });
+    assert_eq!(
+        rig.settings.flush().await.map(|error| error.code),
+        Some(error.code)
+    );
 
-    std::fs::remove_dir(&unreadable).expect("the user removes it");
+    std::fs::remove_dir(&unreadable).expect("restore access");
+    std::fs::write(
+        &unreadable,
+        include_str!("saved_settings/press-quit-twice.toml"),
+    )
+    .expect("restore original settings");
     let reply = rig.send(SettingsIntent::Retry).await;
-    assert!(matches!(reply.snapshot.status, SettingsStatus::Current));
-    assert_eq!(rig.on_disk(), AppSettings::default());
+    assert_eq!(reply.snapshot.status, SettingsStatus::Current);
+    assert_eq!(
+        rig.on_disk(),
+        AppSettings {
+            output_defaults: output_in("/later"),
+            ..Default::default()
+        }
+    );
     assert_eq!(rig.settings.flush().await, None);
 }
 

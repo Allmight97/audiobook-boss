@@ -332,7 +332,7 @@ fn overlapping_saves_report_only_their_own_tag_result() {
     use std::time::Duration;
     let timeout = Duration::from_secs(5);
     for (keep, fail_newer) in [(false, true), (false, false), (true, true)] {
-        let folder = tempfile::TempDir::new().unwrap();
+        let folder = tempfile::TempDir::new().expect("folder");
         let plan = title(folder.path()).0.plan.clone();
         let (started, writing) = channel();
         let (release, wait) = channel();
@@ -342,8 +342,11 @@ fn overlapping_saves_report_only_their_own_tag_result() {
             Box::new(move |_, patch| {
                 let first = patch.genre == set("Mystery");
                 if first {
-                    started.send(()).unwrap();
-                    wait.lock().unwrap().recv_timeout(timeout).unwrap();
+                    started.send(()).expect("signal first write");
+                    wait.lock()
+                        .expect("writer lock")
+                        .recv_timeout(timeout)
+                        .expect("release first write");
                 }
                 if first != fail_newer {
                     return Err(MediaError::InvalidInput("write refused".into()));
@@ -351,12 +354,12 @@ fn overlapping_saves_report_only_their_own_tag_result() {
                 Ok(())
             }),
         )
-        .unwrap();
+        .expect("title output");
         let mut old = genre("Mystery");
         if keep {
             old.title = set("Beta");
             assert!(matches!(
-                title.update(1, &old).unwrap(),
+                title.update(1, &old).expect("move offer"),
                 UpdateReply::MovesOutput { .. }
             ));
         }
@@ -370,30 +373,34 @@ fn overlapping_saves_report_only_their_own_tag_result() {
                     status: OutputUpdateStatus::Waiting
                 })
             ) {
-                queued.send(()).unwrap();
+                queued.send(()).expect("signal second edit");
             }
         }));
         std::thread::scope(|scope| {
             let first = scope.spawn(|| {
                 if keep {
-                    return title.keep_location(1).unwrap();
+                    return title.keep_location(1).expect("keep location");
                 }
-                let UpdateReply::Accepted { write, .. } = title.update(1, &old).unwrap() else {
+                let UpdateReply::Accepted { write, .. } =
+                    title.update(1, &old).expect("first update")
+                else {
                     panic!("first edit refused")
                 };
                 write
             });
-            writing.recv_timeout(timeout).unwrap();
-            let second = scope.spawn(|| title.update(2, &genre("Horror")).unwrap());
-            accepted.recv_timeout(timeout).unwrap();
-            release.send(()).unwrap();
-            assert_eq!(first.join().unwrap(), TagWrite::Superseded);
-            let UpdateReply::Accepted { write, .. } = second.join().unwrap() else {
+            writing.recv_timeout(timeout).expect("first write started");
+            let second = scope.spawn(|| title.update(2, &genre("Horror")).expect("second update"));
+            accepted
+                .recv_timeout(timeout)
+                .expect("second edit accepted");
+            release.send(()).expect("release first write");
+            assert_eq!(first.join().expect("first reply"), TagWrite::Superseded);
+            let UpdateReply::Accepted { write, .. } = second.join().expect("second reply") else {
                 panic!("second edit refused")
             };
             if fail_newer {
                 assert!(
-                    matches!(write,TagWrite::Failed(reason) if reason.contains("write refused"))
+                    matches!(write, TagWrite::Failed(reason) if reason.contains("write refused"))
                 );
             } else {
                 assert_eq!(write, TagWrite::Written);

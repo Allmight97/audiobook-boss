@@ -85,17 +85,20 @@ async fn recovery_keeps_unsaved_edits_until_the_original_can_be_read() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_writable_parent_does_not_allow_replacing_an_unreadable_file() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
     let root = TempDir::new().expect("tempdir");
     let dir = config_dir(&root);
-    std::fs::create_dir(&dir).unwrap();
+    std::fs::create_dir(&dir).expect("create config");
     let path = dir.join("settings.toml");
-    let original = include_bytes!("saved_settings/press-quit-twice.toml");
-    std::fs::write(&path, original).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0)).unwrap();
-    if std::fs::read(&path).is_ok() {
-        return;
-    }
+    let sample = include_str!("saved_settings/press-quit-twice.toml").replace(
+        "keep_awake_while_working = false",
+        "keep_awake_while_working = true",
+    );
+    let original = sample.as_bytes();
+    let saved = dir.join("original.toml");
+    std::fs::write(&saved, original).expect("seed settings");
+    let listener = UnixListener::bind(&path).expect("replaceable but unreadable settings path");
+    assert!(std::fs::read(&path).is_err());
     let rig = start_in(root);
     let reply = rig
         .send(SettingsIntent::SetKeepAwake { enabled: false })
@@ -105,8 +108,9 @@ async fn a_writable_parent_does_not_allow_replacing_an_unreadable_file() {
         SettingsStatus::SaveFailed(_)
     ));
     assert!(rig.settings.flush().await.is_some());
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-    assert_eq!(std::fs::read(&path).unwrap(), original);
+    drop(listener);
+    assert!(std::fs::read(&path).is_err());
+    std::fs::rename(&saved, &path).expect("restore original file");
     let retry = rig.send(SettingsIntent::Retry).await;
     assert_eq!(retry.snapshot.status, SettingsStatus::Recovered);
     let (relaunched, _, _) = SettingsRuntime::start(dir, PowerManager::default());
