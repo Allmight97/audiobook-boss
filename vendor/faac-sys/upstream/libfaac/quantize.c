@@ -626,7 +626,7 @@ static void assign_band_codebooks(CoderInfo * __restrict ci, const float * __res
          * in both channels, decided on the mid. Its flag isn't restored on a
          * retry, so the fallback sticks. A side band left under M/S drops to
          * zero instead, leaving the band mono. */
-        if (target[sb] < pns_threshold || (ci->msEl[band] > 0.0f && ci->msUsed && !ci->msUsed[band]))
+        if (target[sb] < pns_threshold || (ci->msEl[band] > 0.0f && ci->bandFlags && !(ci->bandFlags[band] & BAND_MS)))
         {
             if (ci->msEl[band] > 0.0f)
             {
@@ -636,7 +636,7 @@ static void assign_band_codebooks(CoderInfo * __restrict ci, const float * __res
                     ci->book[band] = HCB_ZERO;
                     continue;
                 }
-                ci->msUsed[band] = 0;
+                ci->bandFlags[band] &= (uint8_t)~BAND_MS;
                 sf_enrg_avg = log10f(ci->msEl[band] / (float)gsize) * SF_STEP_ENRG;
                 r->book[band] = HCB_PNS;
                 r->sf[band] += lrintf(log10f(r->msEl[band] / (float)gsize) * SF_STEP_ENRG);
@@ -706,7 +706,7 @@ void ResetCoderSections(CoderInfo *coder)
     coder->partner = NULL;
     coder->zeroFrom = MAX_SCFAC_BANDS;
     coder->useRef = 0;
-    coder->msUsed = NULL;
+    coder->bandFlags = NULL;
     coder->msPeer = NULL;
     /* msEl[] is only read below n. */
     memset(coder->msEl, 0, n * sizeof(coder->msEl[0]));

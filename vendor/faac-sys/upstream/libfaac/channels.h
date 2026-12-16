@@ -21,6 +21,7 @@
 #include "faac_internal.h"
 #include "bitstream.h"
 #include "coder.h"
+#include "huff2.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -89,8 +90,7 @@ enum {
 };
 
 typedef struct {
-    bool is_present;
-    uint8_t ms_used[MAX_SCFAC_BANDS];
+    uint8_t flags[MAX_SCFAC_BANDS];  /* BAND_* per band */
 } MSInfo;
 
 typedef struct {
@@ -100,6 +100,27 @@ typedef struct {
     bool common_window;
     MSInfo msInfo;
 } AACElement;
+
+/* A decoder fills each noise band with its own random numbers, so noise in both
+ * channels of a band that is nearly mono in the source comes out independent and
+ * the band loses its image. ISO/IEC 14496-3 4.6.13.3 lets the encoder mark such a
+ * band as correlated noise by setting its M/S bit, which a decoder that does
+ * not implement it ignores on a noise band and so decodes as before. Only
+ * in-phase bands qualify: the shared vector is scaled by a positive gain. */
+static inline int SharedNoise(const AACElement *elem, const CoderInfo *left, const CoderInfo *right, int band)
+{
+    return (elem->msInfo.flags[band] & BAND_COHERENT) && left->book[band] == HCB_PNS && right->book[band] == HCB_PNS;
+}
+
+/* Whether a frame carries an M/S mask: only when some band really uses M/S.
+ * Shared noise rides on a mask that is there anyway; adding one just for it
+ * would cost every decoder the bits, including those that ignore the mark. */
+static inline bool MsMaskPresent(const AACElement *elem, int bands)
+{
+    for (int i = 0; i < bands; i++)
+        if (elem->msInfo.flags[i] & BAND_MS) return true;
+    return false;
+}
 
 /**
  * Maps channel count to ISO/IEC 14496-3 Table 1.19 channelConfiguration value.

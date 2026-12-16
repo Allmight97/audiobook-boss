@@ -4,6 +4,10 @@ All notable changes to AudioBook Boss™ will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the bundled FFmpeg, FAAC, and Opus encoders. Opus exports on Linux now use libopus 1.6.1, the same version as macOS.
+
 ## [1.22.0] - 2026-12-15
 
 ### Changed

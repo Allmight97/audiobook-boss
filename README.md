@@ -107,7 +107,7 @@ release DMG on Apple Silicon with macOS 27 or later, run
 
 The app includes license and source notices. Start from the matching release
 source archive and follow the [FAAC and FAAD3](vendor/faac-sys/ABB-PROVENANCE.md),
-[FFmpeg](vendor/ffmpeg-sys-next-9.0.1/ABB-PROVENANCE.md) and
+[FFmpeg](vendor/ffmpeg-sys-next/ABB-PROVENANCE.md) and
 [Opus](vendor/opus/ABB-PROVENANCE.md) build instructions.
 `cargo xtask bundle --verify-rebuild` checks setup and bundle assembly from an unpacked source archive without Git.
 

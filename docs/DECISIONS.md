@@ -16,5 +16,5 @@ under the matching version heading in [CHANGELOG.md](../CHANGELOG.md).
 
 Before bumping, verify recipients can obtain matching source and rebuild the
 statically linked codecs from the [FAAC and FAAD3](../vendor/faac-sys/ABB-PROVENANCE.md),
-[FFmpeg](../vendor/ffmpeg-sys-next-9.0.1/ABB-PROVENANCE.md) and
+[FFmpeg](../vendor/ffmpeg-sys-next/ABB-PROVENANCE.md) and
 [Opus](../vendor/opus/ABB-PROVENANCE.md) instructions.

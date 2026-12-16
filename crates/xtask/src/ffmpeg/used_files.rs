@@ -11,7 +11,7 @@ use walkdir::WalkDir;
 use super::{pinned, SYS_CRATE};
 use crate::{git, output, Result};
 
-const USED_FILES: &str = "vendor/ffmpeg-sys-next-9.0.1/ffmpeg-used-files.txt";
+const USED_FILES: &str = "vendor/ffmpeg-sys-next/ffmpeg-used-files.txt";
 
 pub(super) fn dependency_paths(text: &str) -> Vec<String> {
     text.replace("\\\r\n", " ")
@@ -191,14 +191,25 @@ fn current_trees(root: &Path, pin: &str) -> Result<BTreeSet<PathBuf>> {
     Ok(trees)
 }
 
-fn compiled_files(tree: &Path) -> Result<(BTreeSet<String>, HashSet<String>)> {
-    let source = tree.join("ffmpeg-9.0");
-    let tracked: HashSet<String> = git(&source, &["ls-files"])?
+fn source_dir_name(sys: &Path) -> Result<String> {
+    let manifest: toml::Table = fs::read_to_string(sys.join("Cargo.toml"))?.parse()?;
+    let version = manifest["package"]["version"]
+        .as_str()
+        .ok_or("ffmpeg-sys-next Cargo.toml has no package version")?;
+    let mut parts = version.split('.');
+    match (parts.next(), parts.next()) {
+        (Some(major), Some(minor)) => Ok(format!("ffmpeg-{major}.{minor}")),
+        _ => Err(format!("ffmpeg-sys-next version {version} lacks major.minor").into()),
+    }
+}
+
+fn compiled_files(source: &Path) -> Result<(BTreeSet<String>, HashSet<String>)> {
+    let tracked: HashSet<String> = git(source, &["ls-files"])?
         .lines()
         .map(str::to_owned)
         .collect();
     let mut used = BTreeSet::new();
-    for entry in WalkDir::new(&source) {
+    for entry in WalkDir::new(source) {
         let entry = entry?;
         if entry.path().extension().is_some_and(|ext| ext == "d") {
             let text = fs::read_to_string(entry.path())?;
@@ -226,8 +237,9 @@ pub(super) fn run(root: &Path, write: bool) -> Result<String> {
     let listed = parse_used_files(&fs::read_to_string(&file)?);
     let mut used = BTreeSet::new();
     let mut tracked = HashSet::new();
+    let source = source_dir_name(&sys)?;
     for tree in &trees {
-        let (compiled, names) = compiled_files(tree)?;
+        let (compiled, names) = compiled_files(&tree.join(&source))?;
         used.extend(compiled);
         tracked = names;
     }

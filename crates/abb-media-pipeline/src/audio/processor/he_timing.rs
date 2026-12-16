@@ -3,7 +3,6 @@ use abb_ffmpeg::{CodecId, Input, Packet, Rational, SkipSamples};
 
 pub(super) const ENCODING_TOOL: &str = "AudioBook Boss FAAC HE-AAC timing-2";
 pub(super) const CORE_PRIMING: i64 = 2080;
-pub(super) const SBR_DELAY: i64 = 962;
 
 fn core_priming(tool: Option<&str>) -> Option<i64> {
     match tool {
@@ -19,12 +18,6 @@ fn tag(input: &Input, key: &str) -> Option<String> {
 
 pub(super) fn is_abb_faac_he(encoder_tag: Option<&str>) -> bool {
     core_priming(encoder_tag).is_some()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SbrDelayOwner {
-    Window,
-    Decoder,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,13 +88,9 @@ pub(super) struct HeDecodeWindow {
 }
 
 impl HeDecodeWindow {
-    pub fn from_input(
-        input: &Input,
-        he: bool,
-        sbr_delay_owner: SbrDelayOwner,
-    ) -> Result<Option<Self>> {
+    pub fn from_input(input: &Input, he: bool) -> Result<Option<Self>> {
         if let Some(priming) = core_priming(tag(input, "encoder").as_deref()) {
-            return Self::abb_faac(input, priming, sbr_delay_owner).map(Some);
+            return Self::abb_faac(input, priming).map(Some);
         }
         if !he {
             return Ok(None);
@@ -113,14 +102,10 @@ impl HeDecodeWindow {
             log::warn!("he_gapless status=ignored reason=unreadable_itunsmpb");
             return Ok(None);
         };
-        Self::itunes(input, gapless, sbr_delay_owner)
+        Self::itunes(input, gapless)
     }
 
-    fn itunes(
-        input: &Input,
-        gapless: Gapless,
-        sbr_delay_owner: SbrDelayOwner,
-    ) -> Result<Option<Self>> {
+    fn itunes(input: &Input, gapless: Gapless) -> Result<Option<Self>> {
         let clock = audio_clock(input)?;
         let to_output =
             |ticks: i64| Rational::rescale(ticks, clock.time_base, Rational::new(1, clock.rate));
@@ -130,16 +115,16 @@ impl HeDecodeWindow {
             log::warn!("he_gapless status=ignored reason=itunsmpb_disagrees_with_duration");
             return Ok(None);
         }
-        let window = Self::new(priming, samples, clock.rate, sbr_delay_owner)?;
+        let window = Self::new(priming, samples, clock.rate)?;
         log::info!(
-            "he_gapless status=applied source=itunsmpb start_sample={} end_sample={} sbr_delay_owner={sbr_delay_owner:?}",
+            "he_gapless status=applied source=itunsmpb start_sample={} end_sample={}",
             window.start_sample,
             window.end_sample
         );
         Ok(Some(window))
     }
 
-    fn abb_faac(input: &Input, priming: i64, sbr_delay_owner: SbrDelayOwner) -> Result<Self> {
+    fn abb_faac(input: &Input, priming: i64) -> Result<Self> {
         let clock = audio_clock(input)?;
         if clock.duration <= 0 {
             return Err(MediaError::InvalidInput(
@@ -151,22 +136,18 @@ impl HeDecodeWindow {
             clock.time_base,
             Rational::new(1, clock.rate),
         );
-        Self::new(priming, samples, clock.rate, sbr_delay_owner)
+        Self::new(priming, samples, clock.rate)
     }
 
-    fn new(priming: i64, samples: i64, rate: i32, sbr_delay_owner: SbrDelayOwner) -> Result<Self> {
-        let start_sample = match sbr_delay_owner {
-            SbrDelayOwner::Window => priming + SBR_DELAY,
-            SbrDelayOwner::Decoder => priming,
-        };
-        let end_sample = start_sample
+    fn new(priming: i64, samples: i64, rate: i32) -> Result<Self> {
+        let end_sample = priming
             .checked_add(samples)
-            .filter(|end| *end > start_sample)
+            .filter(|end| *end > priming)
             .ok_or_else(|| {
                 MediaError::InvalidInput("HE-AAC playable interval is out of range.".into())
             })?;
         Ok(Self {
-            start_sample,
+            start_sample: priming,
             end_sample,
             rate: rate as u32,
         })

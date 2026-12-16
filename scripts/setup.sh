@@ -23,7 +23,7 @@ Cursor wrapper already points .cursor-original-hooks-path at those hooks.
                                         # (no mode checks tooling and rust, not supply-chain)
   bash scripts/setup.sh --print-env     # eval-able PATH and toolchain exports
 
-rust installs nasm and static libopus for the engine's bundled FFmpeg
+rust installs nasm and builds static libopus for the engine's bundled FFmpeg
 (cargo compiles the vendored revision on first use and caches it in target/),
 GPUI's X11, Wayland, and Vulkan packages on Linux, and the pinned FFmpeg command-line build
 for media-lane fixture readback.
@@ -308,7 +308,7 @@ check_tooling() {
 }
 
 linux_rust_packages=(
-	build-essential "${linux_linkers[@]}" nasm pkg-config libopus-dev
+	build-essential "${linux_linkers[@]}" nasm pkg-config
 	libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev
 	libfontconfig1-dev libvulkan-dev
 	shellcheck
@@ -353,10 +353,10 @@ check_rust() {
 	else
 		need "nasm (run: bash scripts/setup.sh rust)"
 	fi
-	if have pkg-config && pkg-config --exists opus; then
-		ok "libopus ($(pkg-config --modversion opus))"
+	if opus_installed; then
+		ok "libopus ${opus_version}"
 	else
-		need "libopus / pkg-config opus (run: bash scripts/setup.sh rust)"
+		need "libopus ${opus_version} (run: bash scripts/setup.sh rust)"
 	fi
 	if ffmpeg_path="$(ffmpeg_bin)"; then
 		ok "ffmpeg readback (${ffmpeg_path})"
@@ -380,7 +380,14 @@ check_rust() {
 }
 
 print_env() {
-	local ffmpeg ffprobe ffmpeg_dir
+	local ffmpeg ffprobe ffmpeg_dir opus_pc
+	opus_pc="$(opus_prefix)/lib/pkgconfig"
+	if [[ ":${PKG_CONFIG_PATH:-}:" != *":${opus_pc}:"* ]]; then
+		printf 'export PKG_CONFIG_PATH=%q\n' "${opus_pc}${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
+	fi
+	printf 'export ABB_OPUS_VERSION=%q\n' "${opus_version}"
+	printf 'export ABB_OPUS_SHA256=%q\n' "${opus_sha256}"
+	printf 'export ABB_OPUS_PREFIX=%q\n' "$(opus_prefix)"
 	if ffmpeg="$(ffmpeg_bin)"; then
 		printf 'export ABB_FFMPEG=%q\n' "${ffmpeg}"
 		ffmpeg_dir="$(dirname "${ffmpeg}")"
@@ -409,9 +416,23 @@ print_path_line() {
 	fi
 }
 
-ffmpeg_cli_release=autobuild-2026-10-31-12-59
-ffmpeg_cli_build=n9.0.2-39-g7adfbe40dc
-ffmpeg_cli_branch=9.0
+ffmpeg_cli_release=autobuild-2026-11-30-12-45
+ffmpeg_cli_build=n9.1-7-gb19b76de55
+ffmpeg_cli_branch=9.1
+opus_version=1.6.1
+opus_sha256=6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
+
+opus_prefix() {
+	printf '%s\n' "$(dirname "${tools_bin}")/opus-${opus_version}"
+}
+
+opus_installed() {
+	local pc
+	pc="$(opus_prefix)/lib/pkgconfig"
+	[[ -f "$(opus_prefix)/lib/libopus.a" ]] && have pkg-config &&
+		PKG_CONFIG_PATH="${pc}" pkg-config --exists opus &&
+		[[ "$(PKG_CONFIG_PATH="${pc}" pkg-config --modversion opus)" == "${opus_version}" ]]
+}
 
 if [[ "${print_env_only}" -eq 1 ]]; then
 	print_env
@@ -485,11 +506,42 @@ install_rust_packages() {
 	if is_linux; then
 		install_linux_packages "${linux_rust_packages[@]}"
 	elif is_darwin; then
-		brew_pkgs opus pkg-config nasm shellcheck actionlint
+		brew_pkgs pkg-config nasm shellcheck actionlint
 	else
 		printf 'error: setup.sh supports Linux and macOS\n' >&2
 		exit 1
 	fi
+}
+
+ensure_opus() {
+	local prefix tmp stage
+	if opus_installed; then
+		log "Using libopus ${opus_version}"
+		return
+	fi
+	prefix="$(opus_prefix)"
+	tmp="$(mktemp -d)"
+	log "Building libopus ${opus_version} into ${prefix}"
+	curl -fsSL --connect-timeout 20 --max-time 600 --retry 3 --retry-all-errors \
+		-o "${tmp}/opus.tar.gz" "https://downloads.xiph.org/releases/opus/opus-${opus_version}.tar.gz"
+	if [[ "$(sha256_of "${tmp}/opus.tar.gz")" != "${opus_sha256}" ]]; then
+		printf 'error: checksum mismatch for libopus %s\n' "${opus_version}" >&2
+		exit 1
+	fi
+	tar -xzf "${tmp}/opus.tar.gz" -C "${tmp}"
+	stage="${tmp}/stage"
+	(
+		cd "${tmp}/opus-${opus_version}"
+		CFLAGS="-O2" ./configure --disable-shared --enable-static --disable-doc \
+			--prefix="${prefix}" --libdir="${prefix}/lib"
+		make -j"$(getconf _NPROCESSORS_ONLN || printf 1)"
+		make install DESTDIR="${stage}"
+	)
+	strip -S "${stage}${prefix}/lib/libopus.a"
+	rm -rf "${prefix}"
+	mkdir -p "$(dirname "${prefix}")"
+	mv "${stage}${prefix}" "${prefix}"
+	rm -rf "${tmp}"
 }
 
 pinned_readback_installed() {
@@ -685,7 +737,7 @@ ensure_ffmpeg_source() {
 		return
 	fi
 	local commit mirror
-	commit="$(tr -d '[:space:]' <"$(echo "${repo_root}"/vendor/ffmpeg-sys-next-*/ffmpeg-revision)")"
+	commit="$(tr -d '[:space:]' <"${repo_root}/vendor/ffmpeg-sys-next/ffmpeg-revision")"
 	mirror="${CARGO_TARGET_DIR:-${repo_root}/target}/abb-ffmpeg-source/${commit}.git"
 	if git -C "${mirror}" cat-file -e "${commit}^{commit}" 2>/dev/null; then
 		log "Using FFmpeg source ${commit}"
@@ -736,6 +788,7 @@ fi
 
 if want_rust; then
 	install_rust_packages
+	ensure_opus
 	ensure_readback_cli
 	log "Fetching Cargo crates"
 	(cd "${repo_root}" && cargo fetch --locked)

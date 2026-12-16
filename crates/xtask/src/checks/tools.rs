@@ -28,7 +28,7 @@ pub fn setup_env(root: &Path) -> Result<Vec<(String, String)>> {
             let changed = env::var(key).ok().as_deref() != Some(value);
             changed.then(|| (key.to_owned(), value.to_owned()))
         })
-        .filter(|(key, _)| key == "PATH" || key.starts_with("ABB_"))
+        .filter(|(key, _)| key == "PATH" || key == "PKG_CONFIG_PATH" || key.starts_with("ABB_"))
         .collect())
 }
 

@@ -98,17 +98,37 @@ jobs:
           cache-on-failure: true
       - run: bash scripts/setup.sh tooling
       - run: cargo xtask release version-check
-      - run: bash scripts/setup.sh rust
+      - id: opus
+        run: |
+          eval "$(bash scripts/setup.sh --print-env)"
+          {
+            printf 'prefix=%s\n' "${ABB_OPUS_PREFIX:?}"
+            printf 'key=opus-%s-%s-%s-%s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" "${ImageOS:?}" "${ABB_OPUS_VERSION:?}" "${ABB_OPUS_SHA256:?}"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: opus-cache
+        with:
+          path: ${{ steps.opus.outputs.prefix }}
+          key: ${{ steps.opus.outputs.key }}
+      - id: rust-setup
+        run: bash scripts/setup.sh rust
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: always() && steps.opus-cache.outputs.cache-hit != 'true' && steps.rust-setup.outcome == 'success'
+        with:
+          path: ${{ steps.opus.outputs.prefix }}
+          key: ${{ steps.opus.outputs.key }}
       - id: toolchain
-        run: echo "id=$( (cc --version; xcrun --show-sdk-version; pkg-config --modversion opus) | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+        run: |
+          eval "$(bash scripts/setup.sh --print-env)"
+          echo "id=$( (cc --version; xcrun --show-sdk-version; pkg-config --modversion opus) | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - run: touch "$RUNNER_TEMP/ffmpeg-job-start"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: ffmpeg
         with:
           path: target/abb-ffmpeg-cache
-          key: ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('vendor/ffmpeg-sys-next-*/**', 'vendor/opus/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('vendor/ffmpeg-sys-next/**', 'vendor/opus/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('vendor/ffmpeg-sys-next-*/**', 'vendor/opus/**') }}-
+            ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('vendor/ffmpeg-sys-next/**', 'vendor/opus/**') }}-
             ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-
       - run: cargo xtask bundle --release --dmg
       - run: cargo xtask bundle --check-licenses

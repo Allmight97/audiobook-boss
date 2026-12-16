@@ -4,7 +4,7 @@ use super::media_fixtures::{
 use super::support::encoders::{faac_encoder_settings, native_encoder_settings};
 use crate::audio::{
     execute_audio_engine, get_file_list_info, AacDecoder, AudioExecutionRequest, BitrateMode,
-    ChannelConfig, EncoderSettings, SampleRateConfig,
+    ChannelConfig, EncoderSettings, EncoderType, FaacProfile, SampleRateConfig,
 };
 use crate::metadata::{
     read_metadata, save_metadata_intent, AudiobookMetadata, CoverArtPassthroughPolicy,
@@ -271,7 +271,7 @@ async fn apple_he_aac_with_itunsmpb_reimports_aligned_and_full_length_with_both_
         let lag = best_signal_lag(&source, &decoded, 1200);
         assert!(
             lag.abs() <= 2,
-            "{aac_decoder:?}: audio shifted by {lag} samples (962 is the untrimmed SBR delay)"
+            "{aac_decoder:?}: audio shifted by {lag} samples"
         );
     }
 }
@@ -488,4 +488,271 @@ async fn faad_keeps_center_dialogue_when_a_surround_source_is_downmixed_to_stere
             );
         }
     }
+}
+
+const ROUNDTRIP_SOURCE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/support/codec-roundtrip-source.m4b"
+);
+const ROUNDTRIP_RECORD: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/support/codec-roundtrip.json"
+));
+
+fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn pcm_level(samples: &[f32]) -> (f64, f64) {
+    let peak = samples
+        .iter()
+        .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+    let rms = (samples
+        .iter()
+        .map(|sample| f64::from(*sample).powi(2))
+        .sum::<f64>()
+        / samples.len() as f64)
+        .sqrt();
+    (rms, f64::from(peak))
+}
+
+fn left_channel(samples: &[f32]) -> Vec<f32> {
+    samples.iter().step_by(2).copied().collect()
+}
+
+fn waveform_error(reference: &[f32], decoded: &[f32], lag: i32) -> f64 {
+    let mut energy = 0.0_f64;
+    let mut count = 0_usize;
+    for (index, sample) in reference.iter().enumerate() {
+        let other = index as i32 + lag;
+        if other < 0 || other as usize >= decoded.len() {
+            continue;
+        }
+        let delta = f64::from(*sample) - f64::from(decoded[other as usize]);
+        energy += delta * delta;
+        count += 1;
+    }
+    (energy / count as f64).sqrt()
+}
+
+fn closest_lag(reference: &[f32], decoded: &[f32], lags: impl Iterator<Item = i32>) -> (i32, f64) {
+    lags.map(|lag| (lag, waveform_error(reference, decoded, lag)))
+        .min_by(|left, right| left.1.total_cmp(&right.1))
+        .expect("lag window")
+}
+
+fn assert_roundtrip_audio(label: &str, source: &[f32], decoded: &[f32], recorded_samples: usize) {
+    assert!(
+        source.len().abs_diff(recorded_samples) <= 2,
+        "{label}: source sample count {} recorded {recorded_samples}",
+        source.len()
+    );
+    assert!(
+        decoded.len().abs_diff(source.len()) <= 2,
+        "{label}: sample count source={} decoded={}",
+        source.len(),
+        decoded.len()
+    );
+    let (source_rms, source_peak) = pcm_level(source);
+    let (decoded_rms, decoded_peak) = pcm_level(decoded);
+    let rms_ratio = (decoded_rms / source_rms - 1.0).abs();
+    let peak_ratio = (decoded_peak / source_peak - 1.0).abs();
+    assert!(
+        rms_ratio <= 0.05,
+        "{label}: rms {decoded_rms} vs source {source_rms}"
+    );
+    assert!(
+        peak_ratio <= 0.15,
+        "{label}: peak {decoded_peak} vs source {source_peak}"
+    );
+    let reference = left_channel(source);
+    let decoded_left = left_channel(decoded);
+    let (reference_rms, _) = pcm_level(&reference);
+    let limit = 0.2 * reference_rms;
+    let (_, aligned_error) = closest_lag(&reference, &decoded_left, -2..=2);
+    if aligned_error <= limit {
+        return;
+    }
+    let (sbr_lag, sbr_error) = closest_lag(&reference, &decoded_left, 960..=964);
+    assert!(
+        (sbr_lag - 962).abs() <= 2 && sbr_error <= limit,
+        "{label}: HE decode is not aligned within 2 samples of the source or of the 962-sample SBR delay (lag {sbr_lag}, error {sbr_error})"
+    );
+}
+
+fn pcm_s16_sha256(path: &std::path::Path) -> String {
+    let path = path.to_str().expect("fixture path");
+    sha256_hex(ffmpeg([
+        "-v",
+        "error",
+        "-i",
+        path,
+        "-map",
+        "0:a:0",
+        "-f",
+        "s16le",
+        "-acodec",
+        "pcm_s16le",
+        "-",
+    ]))
+}
+
+fn roundtrip_settings(encoder: EncoderType) -> EncoderSettings {
+    let faac = encoder == EncoderType::Faac;
+    EncoderSettings {
+        encoder_type: encoder,
+        bitrate_kbps: 64,
+        bitrate_mode: if faac {
+            BitrateMode::Abr
+        } else {
+            BitrateMode::Cbr
+        },
+        channels: ChannelConfig::Auto,
+        faac_profile: if faac {
+            FaacProfile::Auto
+        } else {
+            FaacProfile::AacLc
+        },
+        ..native_encoder_settings()
+    }
+}
+
+#[tokio::test]
+async fn committed_m4b_roundtrip_keeps_chapters_and_pcm() {
+    let record: serde_json::Value =
+        serde_json::from_str(ROUNDTRIP_RECORD).expect("round-trip record");
+    let source = std::path::PathBuf::from(ROUNDTRIP_SOURCE);
+    assert_eq!(
+        sha256_hex(fs::read(&source).expect("round-trip source")),
+        record["source_sha256"].as_str().expect("source file hash"),
+        "committed round-trip file"
+    );
+    let source_pcm = decode_pcm_f32(&source);
+    let recorded_source_samples = record["lanes"]["source"]["samples"]
+        .as_u64()
+        .expect("source sample count") as usize;
+    if cfg!(target_os = "linux") {
+        assert_eq!(
+            pcm_s16_sha256(&source),
+            record["lanes"]["source"]["pcm_sha256"]
+                .as_str()
+                .expect("source hash"),
+            "committed source PCM"
+        );
+    }
+    assert!(
+        source_pcm.len().abs_diff(recorded_source_samples) <= 2,
+        "source sample count {} recorded {recorded_source_samples}",
+        source_pcm.len()
+    );
+    let cases = [
+        (
+            "native_aac",
+            roundtrip_settings(EncoderType::NativeAac),
+            AacDecoder::Auto,
+        ),
+        (
+            "faac",
+            roundtrip_settings(EncoderType::Faac),
+            AacDecoder::Auto,
+        ),
+        (
+            "faad_then_native",
+            roundtrip_settings(EncoderType::NativeAac),
+            AacDecoder::Faad,
+        ),
+    ];
+    let metadata = read_metadata(&source).expect("source metadata");
+    assert_eq!(metadata.title.as_deref(), Some("Before Original"));
+    assert_eq!(metadata.artist.as_deref(), Some("Before Author"));
+    assert_eq!(metadata.genre.as_deref(), Some("Proof"));
+    for (label, settings, decoder) in cases {
+        let lane = MediaLane::for_inputs(vec![source.clone()])
+            .with_encoder(settings)
+            .with_aac_decoder(decoder);
+        let output = lane.process(Some(metadata.clone())).await;
+        let tags = read_metadata(&output).expect("encoded metadata");
+        assert_eq!(tags.title.as_deref(), Some("Before Original"), "{label}");
+        assert_eq!(tags.artist.as_deref(), Some("Before Author"), "{label}");
+        assert_eq!(tags.genre.as_deref(), Some("Proof"), "{label}");
+        let chapters = chapters_of(&output);
+        assert_eq!(chapters.len(), 2, "{label} chapters");
+        assert_eq!(chapters[0].0.as_deref(), Some("Chapter One — café"));
+        assert_eq!(chapters[0].1, 0, "{label} chapter start");
+        assert_eq!(chapters[1].0.as_deref(), Some("Chapter Two"));
+        assert_eq!(chapters[1].1, 2_000, "{label} chapter start");
+        if cfg!(target_os = "linux") {
+            let pcm = pcm_s16_sha256(&output);
+            let expected = record["lanes"][label]["pcm_sha256"]
+                .as_str()
+                .expect("lane hash");
+            assert_eq!(
+                pcm, expected,
+                "{label} PCM against the recorded before/after hash"
+            );
+        }
+        let recorded_samples = record["lanes"][label]["samples"]
+            .as_u64()
+            .expect("lane sample count") as usize;
+        assert_roundtrip_audio(
+            label,
+            &source_pcm,
+            &decode_pcm_f32(&output),
+            recorded_samples,
+        );
+    }
+}
+
+#[tokio::test]
+async fn untagged_he_aac_without_itunsmpb_does_not_shift_by_sbr_delay() {
+    let samples = 44_100_u32;
+    let lane = MediaLane::with_fixtures(&[f64::from(samples) / f64::from(SAMPLE_RATE)])
+        .with_encoder(faac_encoder_settings());
+    let mut wav = fs::read(&lane.inputs[0]).expect("fixture value");
+    fill_with_filtered_noise(&mut wav[44..]);
+    fs::write(&lane.inputs[0], wav).expect("fixture value");
+    let source = decode_pcm_f32(&lane.inputs[0]);
+    let faac_output = lane.process(None).await;
+    let stripped = lane.tmp.path().join("untagged-he.m4b");
+    let faac_output = faac_output.to_str().expect("fixture path");
+    let stripped_arg = stripped.to_str().expect("fixture path");
+    ffmpeg([
+        "-y",
+        "-i",
+        faac_output,
+        "-map",
+        "0:a",
+        "-c",
+        "copy",
+        "-map_metadata",
+        "-1",
+        stripped_arg,
+    ]);
+    let tags = ffprobe_format_tags(&stripped);
+    assert_ne!(
+        tags.get("encoder").and_then(|value| value.as_str()),
+        Some("AudioBook Boss FAAC HE-AAC timing-2"),
+        "stripped file must not keep the ABB HE window tag"
+    );
+    assert!(
+        tags.keys()
+            .all(|key| !key.to_ascii_lowercase().contains("itunsmpb")),
+        "Nero-style HE file has no iTunSMPB: {tags:?}"
+    );
+    let decoded = decode_pcm_f32(
+        &MediaLane::for_inputs(vec![stripped])
+            .with_encoder(native_encoder_settings())
+            .with_aac_decoder(AacDecoder::Auto)
+            .process(None)
+            .await,
+    );
+    let lag = best_signal_lag(&source, &decoded, 4000);
+    assert!(
+        lag.abs() <= 2,
+        "untagged HE-AAC without iTunSMPB shifted by {lag} samples"
+    );
 }

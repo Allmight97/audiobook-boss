@@ -13,9 +13,9 @@ cancellation is a normal outcome.
   full-rate durations. Retain discard-marked postroll.
 - Apple and upstream FAAC omit SBR delay from iTunSMPB priming. Leave
   third-party files without usable iTunSMPB to FFmpeg. For windowed files
-  an edit list can drop the delayed tail. Native HE leaves SBR delay in
-  PCM while FAAD3 removes it. Backward-compatible HE headers can look like
-  LC until demuxer probing.
+  an edit list can drop the delayed tail. Native HE and FAAD3 both remove
+  SBR delay, so windows apply priming only. Backward-compatible HE headers
+  can look like LC until demuxer probing.
 - Apply FAAD delay before packet trimming. Wait for first PCM to configure
   resampling because implicit SBR and ADTS can change the format.
   Packet-copy joins cannot carry interior priming, padding or decoder resets.

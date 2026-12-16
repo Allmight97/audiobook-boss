@@ -92,7 +92,7 @@ impl Lane {
                 "**/*.md",
                 "!CHANGELOG.md",
                 "!site/**",
-                "vendor/ffmpeg-sys-next-*/build.rs",
+                "vendor/ffmpeg-sys-next/build.rs",
             ],
         }
     }

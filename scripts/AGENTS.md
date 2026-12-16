@@ -3,7 +3,9 @@
 - Keep CI planning std-only. CI compiles it before Cargo setup. Put other
   repository tooling in xtask. For CI speed changes cite before/after lane
   times from `.logs/verification/` in the commit.
-- For direct tool invocations use `eval "$(scripts/setup.sh --print-env)"`.
+- For direct tool invocations, including Cargo builds of FFmpeg, use
+  `eval "$(scripts/setup.sh --print-env)"`. The FFmpeg build refuses any
+  libopus but the version `setup.sh` pins.
   RUSTFLAGS replaces Cargo's Linux linker flags. GCC before 12 rejects mold.
 - Debug logs and launch commands are in [README](../README.md#development).
   Release builds share the installed app's settings, credentials and caches
