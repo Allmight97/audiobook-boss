@@ -95,8 +95,6 @@ async fn a_writable_parent_does_not_allow_replacing_an_unreadable_file() {
         "keep_awake_while_working = true",
     );
     let original = sample.as_bytes();
-    let saved = dir.join("original.toml");
-    std::fs::write(&saved, original).expect("seed settings");
     let listener = UnixListener::bind(&path).expect("replaceable but unreadable settings path");
     assert!(std::fs::read(&path).is_err());
     let rig = start_in(root);
@@ -110,7 +108,8 @@ async fn a_writable_parent_does_not_allow_replacing_an_unreadable_file() {
     assert!(rig.settings.flush().await.is_some());
     drop(listener);
     assert!(std::fs::read(&path).is_err());
-    std::fs::rename(&saved, &path).expect("restore original file");
+    abb_media_pipeline::file_replace::write_atomically(&path, original)
+        .expect("restore original file");
     let retry = rig.send(SettingsIntent::Retry).await;
     assert_eq!(retry.snapshot.status, SettingsStatus::Recovered);
     let (relaunched, _, _) = SettingsRuntime::start(dir, PowerManager::default());
