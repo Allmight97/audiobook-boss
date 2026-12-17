@@ -1,4 +1,3 @@
-use super::save_flow::{apply_published, output_update_failure};
 use super::{blocking, Rest, Session};
 use crate::session::exports::ExportLink;
 use crate::session::intent::SessionOutcome;
@@ -10,6 +9,7 @@ use crate::work_runtime::SubmitProcessingOperationRequest;
 use crate::{AppError, AppErrorEnvelope};
 use abb_media_pipeline::output_artifact::CollisionPolicy;
 use abb_media_pipeline::processing::run::{inspect_processing_plan, InspectedRun};
+use abb_media_pipeline::processing::title_output::TagWrite;
 use abb_output_artifact_core::CollisionChoices;
 
 impl Session {
@@ -250,27 +250,20 @@ impl Session {
         revision: u64,
         link: ExportLink,
     ) -> SessionOutcome {
-        let published = match link.title.keep_location(revision) {
-            Ok(published) => published,
+        let write = match blocking(move || Ok(link.title.keep_location(revision)?)).await {
+            Ok(write) => write,
             Err(error) => {
                 return SessionOutcome::Rejected {
                     error: AppErrorEnvelope::from(&error),
                 }
             }
         };
-        if published {
-            if let Err(error) = apply_published(&link.title).await {
-                return SessionOutcome::Rejected {
-                    error: AppErrorEnvelope::from(&error),
-                };
-            }
-        }
         self.transition(|state| state.kept_location(&title_id, revision));
-        match output_update_failure(&link.title) {
-            Some(message) => SessionOutcome::Rejected {
+        match write {
+            TagWrite::Failed(message) => SessionOutcome::Rejected {
                 error: AppErrorEnvelope::from(&AppError::General(message)),
             },
-            None => SessionOutcome::Applied,
+            TagWrite::Written | TagWrite::Queued | TagWrite::Superseded => SessionOutcome::Applied,
         }
     }
 

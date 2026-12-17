@@ -268,12 +268,12 @@ fn persistence_notice_shows_retry_and_audio_dropdown_updates_defaults(cx: &mut T
 
     let mut snapshot = cx.read(|cx| rig.link.settings.read(cx).value.clone());
     snapshot.revision = u64::MAX - 1;
-    snapshot.save_error = Some(AppErrorEnvelope::from(AppError::General(
-        "The disk is full.".into(),
-    )));
+    snapshot.status = abb_engine::app_settings::SettingsStatus::SaveFailed(AppErrorEnvelope::from(
+        AppError::General("The disk is full.".into()),
+    ));
     cx.update(|_, cx| offer(&rig.link.settings, snapshot, cx));
     assert!(shows(&mut cx, "app-settings-persistence-notice"));
-    assert!(shows(&mut cx, "app-settings-retry-save"));
+    assert!(shows(&mut cx, "retry-settings-save"));
 
     click(&rig, &mut cx, "dropdown-settings-audio-intent");
     assert!(shows(&mut cx, "dropdown-settings-audio-intent-option-1"));

@@ -11,30 +11,33 @@ fn title_patch(title: &str) -> MetadataIntentPatch {
 #[tokio::test]
 async fn metadata_batch_returns_ordered_per_file_failures_without_aborting() {
     let items = vec![
-        MetadataSaveRequest {
-            file_path: "/definitely/missing-a.m4b".to_string(),
-            metadata_patch: title_patch("A"),
+        SaveItem {
+            revision: 1,
+            path: "/definitely/missing-a.m4b".into(),
+            patch: title_patch("A"),
         },
-        MetadataSaveRequest {
-            file_path: "/definitely/missing-b.m4b".to_string(),
-            metadata_patch: title_patch("B"),
+        SaveItem {
+            revision: 1,
+            path: "/definitely/missing-b.m4b".into(),
+            patch: title_patch("B"),
         },
     ];
     let mut progress = Vec::new();
     let cancellation = CancellationChecker::new(tokio_util::sync::CancellationToken::new());
 
-    let batch = save_metadata_batch_impl(items, cancellation, |event| progress.push(event))
-        .await
-        .expect("batch should report per-file failures");
-    let result = &batch.result;
+    let batch = save_metadata_batch_impl(&items, cancellation, save_metadata_item, |event| {
+        progress.push(event)
+    })
+    .await;
+    let result = &batch;
 
     assert_eq!(result.summary.total, 2);
     assert_eq!(result.summary.succeeded, 0);
     assert_eq!(result.summary.failed, 2);
-    assert_eq!(result.results[0].input_index, 0);
-    assert_eq!(result.results[1].input_index, 1);
-    assert_eq!(result.results[0].status, MetadataSaveResultStatus::Failed);
-    assert_eq!(result.results[1].status, MetadataSaveResultStatus::Failed);
+    assert_eq!(result.children[0].0, 0);
+    assert_eq!(result.children[1].0, 1);
+    assert_eq!(result.children[0].1, ProcessResultStatus::Failed);
+    assert_eq!(result.children[1].1, ProcessResultStatus::Failed);
     assert_eq!(progress.len(), 4);
     assert_eq!(progress[0].stage, EventStage::Writing);
     assert_eq!(progress[1].stage, EventStage::Failed);
@@ -57,32 +60,34 @@ async fn metadata_batch_returns_ordered_per_file_failures_without_aborting() {
 #[tokio::test]
 async fn metadata_batch_cancels_remaining_items_between_writes() {
     let items = vec![
-        MetadataSaveRequest {
-            file_path: "/definitely/missing-a.m4b".to_string(),
-            metadata_patch: title_patch("A"),
+        SaveItem {
+            revision: 1,
+            path: "/definitely/missing-a.m4b".into(),
+            patch: title_patch("A"),
         },
-        MetadataSaveRequest {
-            file_path: "/definitely/missing-b.m4b".to_string(),
-            metadata_patch: title_patch("B"),
+        SaveItem {
+            revision: 1,
+            path: "/definitely/missing-b.m4b".into(),
+            patch: title_patch("B"),
         },
     ];
     let cancellation =
         CancellationChecker::new(crate::test_cases::support::session::cancelled_token());
     let mut progress = Vec::new();
 
-    let result = save_metadata_batch_impl(items, cancellation, |event| progress.push(event))
-        .await
-        .expect("cancelled batch should return terminal item results")
-        .result;
+    let result = save_metadata_batch_impl(&items, cancellation, save_metadata_item, |event| {
+        progress.push(event)
+    })
+    .await;
 
     assert_eq!(result.summary.total, 2);
     assert_eq!(result.summary.succeeded, 0);
     assert_eq!(result.summary.failed, 0);
     assert_eq!(result.summary.cancelled, 2);
     assert!(result
-        .results
+        .children
         .iter()
-        .all(|entry| entry.status == MetadataSaveResultStatus::Cancelled));
+        .all(|entry| entry.1 == ProcessResultStatus::Cancelled));
     assert!(progress
         .iter()
         .all(|event| event.stage == EventStage::Cancelled));
@@ -102,10 +107,11 @@ impl crate::EventSink for LockProbe {
     }
 }
 
-fn missing_file(title: &str) -> Vec<MetadataSaveRequest> {
-    vec![MetadataSaveRequest {
-        file_path: "/definitely/missing.m4b".to_string(),
-        metadata_patch: title_patch(title),
+fn missing_file(title: &str) -> Vec<SaveItem> {
+    vec![SaveItem {
+        revision: 1,
+        path: "/definitely/missing.m4b".into(),
+        patch: title_patch(title),
     }]
 }
 
@@ -123,7 +129,7 @@ async fn a_save_runs_while_every_export_slot_is_held_and_stays_a_tracked_job() {
 
     let saved = tokio::time::timeout(
         std::time::Duration::from_secs(2),
-        save_metadata_batch(&quiet, &runtime, &registry, missing_file("A")),
+        save_metadata_batch(&quiet, &runtime, &registry, &missing_file("A")),
     )
     .await
     .expect("a save does not wait for an export slot")
@@ -140,7 +146,7 @@ async fn a_save_runs_while_every_export_slot_is_held_and_stays_a_tracked_job() {
         probe.clone(),
         abb_media_pipeline::power::PowerManager::default(),
     );
-    save_metadata_batch(&host, &runtime, &registry, missing_file("B"))
+    save_metadata_batch(&host, &runtime, &registry, &missing_file("B"))
         .await
         .expect("the save reports its files");
     let seen = probe.locked.lock().expect("probe lock").clone();
@@ -154,4 +160,42 @@ async fn a_save_runs_while_every_export_slot_is_held_and_stays_a_tracked_job() {
             .expect("the finished save is no longer tracked"),
         2
     );
+}
+
+#[tokio::test]
+async fn stopped_writer_preserves_completed_rewrites_and_reports_each_file() {
+    let items = ["A", "B", "C"].map(|name| SaveItem {
+        revision: 1,
+        path: name.into(),
+        patch: title_patch(name),
+    });
+    let mut stages = Vec::new();
+    let batch = save_metadata_batch_impl(
+        &items,
+        CancellationChecker::new(tokio_util::sync::CancellationToken::new()),
+        |path, _| {
+            assert_ne!(path, "B", "worker stopped");
+            Ok(Some(Rewrite {
+                before: path.into(),
+                after: format!("{path}-new"),
+                after_bytes: 42,
+            }))
+        },
+        |event| stages.push((event.input_index, event.stage)),
+    )
+    .await;
+    assert_eq!(batch.summary.succeeded, 2);
+    assert_eq!(batch.summary.failed, 1);
+    assert_eq!(
+        batch.outcomes[0]
+            .rewrite
+            .as_ref()
+            .expect("earlier rewrite")
+            .after,
+        "A-new"
+    );
+    assert_eq!(batch.children[1].1, ProcessResultStatus::Failed);
+    assert!(batch.children[1].2.contains("may have changed"));
+    assert!(stages.contains(&(1, EventStage::Failed)));
+    assert_eq!(batch.children[2].1, ProcessResultStatus::Success);
 }

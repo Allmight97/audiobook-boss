@@ -1,6 +1,7 @@
 use super::super::{ReleaseGrabSnapshot, ReleaseGrabStatus, RemoteUiIntent};
 use super::*;
 use crate::app_settings::SettingsIntent;
+use crate::app_settings::SettingsStatus;
 use crate::remote_source::test_support::{vault_unavailable, MemoryVault, Reply, StubServer};
 use crate::remote_source::tests::{test_runtime, test_runtime_with};
 use crate::remote_source::types::release_key;
@@ -661,7 +662,10 @@ async fn a_save_with_a_key_stores_it_when_the_config_folder_cannot_be_written() 
     let result = save(&runtime, "https://indexer.test", Some("typed-key")).await;
 
     assert!(matches!(result, Ok(RemoteUiResult::Saved)));
-    assert!(runtime.inner.settings.snapshot().await.save_error.is_some());
+    assert!(matches!(
+        runtime.inner.settings.snapshot().await.status,
+        SettingsStatus::SaveFailed(_)
+    ));
     assert_eq!(
         runtime
             .inner

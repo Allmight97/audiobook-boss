@@ -1,74 +1,26 @@
 use abb_engine::app_settings::{AcquisitionLane, SettingsIntent, SettingsSnapshot};
 use abb_engine::audio::AacDecoder;
-use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Context};
 
 use super::{checkbox_option, radio_option, section, AppSettingsModal};
-use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, muted, panel, Tone};
-use crate::workspace::text::recovery_text;
+use crate::theme::Theme;
+use crate::ui::muted;
 
 #[cfg(target_os = "macos")]
 const QUIT_SHORTCUT: &str = "⌘Q";
 #[cfg(not(target_os = "macos"))]
 const QUIT_SHORTCUT: &str = "Ctrl+Q";
 
-fn notice_block(heading: &'static str, body: String) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(heading))
-        .child(div().text_sm().child(SharedString::from(body)))
-}
-
 pub(super) fn persistence_notice(
     settings: &SettingsSnapshot,
     theme: &Theme,
     cx: &Context<AppSettingsModal>,
 ) -> Option<AnyElement> {
-    let recovery = settings
-        .recovery
-        .as_ref()
-        .map(recovery_text)
-        .filter(|text| !text.is_empty());
-    let keep_awake = settings.keep_awake_warning.clone();
-    let save_error = settings
-        .save_error
-        .as_ref()
-        .map(|error| error.message.clone());
-    if recovery.is_none() && keep_awake.is_none() && save_error.is_none() {
-        return None;
-    }
-    let retry = save_error.map(|message| {
-        div()
-            .flex()
-            .flex_row()
-            .items_end()
-            .gap(px(12.0))
-            .child(div().flex_1().child(notice_block(
-                "Settings haven't been saved",
-                format!("Your current choices still apply for this session. {message}"),
-            )))
-            .child(action_button(
-                button(
-                    "app-settings-retry-save",
-                    "Retry save",
-                    Tone::Primary,
-                    theme,
-                )
-                .debug_selector(|| "app-settings-retry-save".into()),
-                true,
-                cx.listener(|view, _, _, cx| view.dispatch_settings(SettingsIntent::Retry, cx)),
-            ))
-    });
-    Some(
-        panel(theme)
-            .debug_selector(|| "app-settings-persistence-notice".into())
-            .border_color(color(theme.border_focus))
-            .children(recovery.map(|text| notice_block("Settings were reset", text)))
-            .children(keep_awake.map(|text| notice_block("Keep-awake unavailable", text)))
-            .children(retry)
-            .into_any_element(),
+    crate::workspace::notices::persistence_notice(
+        settings,
+        theme,
+        "app-settings-persistence-notice",
+        cx.listener(|view, _, _, cx| view.dispatch_settings(SettingsIntent::Retry, cx)),
     )
 }
 

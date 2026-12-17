@@ -2,57 +2,21 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::{blocking, Rest, Session};
-use crate::metadata_save::{save_metadata_batch, MetadataSaveRequest, MetadataSaveResultStatus};
+use crate::metadata_save::save_metadata_batch;
 use crate::session::exports::{OutputEdit, OutputEdits};
 use crate::session::intent::SessionOutcome;
 use crate::session::state::{SaveItem, SavePlan, WriteBatch, WriteOutcome};
 use crate::Result;
-use abb_media_pipeline::processing::title_output::TitleOutput;
-use abb_media_pipeline::processing::title_output::UpdateReply;
-use abb_media_pipeline::processing::OutputUpdateStatus;
-
-pub(super) async fn apply_published(title: &Arc<TitleOutput>) -> Result<()> {
-    let title = Arc::clone(title);
-    blocking(move || {
-        title.apply_published();
-        Ok(())
-    })
-    .await
-}
-
-pub(super) fn output_update_failure(title: &TitleOutput) -> Option<String> {
-    match title.update_state()?.status {
-        OutputUpdateStatus::Failed { message } => Some(message),
-        OutputUpdateStatus::Waiting
-        | OutputUpdateStatus::Applied
-        | OutputUpdateStatus::NotApplied => None,
-    }
-}
-
 impl Session {
     async fn write(&self, items: &[SaveItem]) -> Result<WriteBatch> {
         let deps = &self.inner.deps;
-        let requests = items
-            .iter()
-            .map(|item| MetadataSaveRequest {
-                file_path: item.path.to_string_lossy().into_owned(),
-                metadata_patch: item.patch.clone(),
-            })
-            .collect();
-        let result = save_metadata_batch(&deps.host, &deps.work, &deps.jobs, requests).await?;
-        let mut written = WriteBatch {
-            outcomes: items.iter().cloned().map(WriteOutcome::failed).collect(),
+        let result = save_metadata_batch(&deps.host, &deps.work, &deps.jobs, items).await?;
+        Ok(WriteBatch {
+            outcomes: result.outcomes,
             succeeded: result.summary.succeeded,
             failed: result.summary.failed,
             cancelled: result.summary.cancelled,
-        };
-        for entry in result.results {
-            if let Some(outcome) = written.outcomes.get_mut(entry.input_index) {
-                outcome.written = entry.status == MetadataSaveResultStatus::Success;
-                outcome.rewrite = entry.rewrite;
-            }
-        }
-        Ok(written)
+        })
     }
 
     fn ensure_deferred_writer(&self) {
@@ -143,30 +107,13 @@ impl Session {
             return OutputEdits::default();
         }
         let mut replies = Vec::with_capacity(edits.len());
-        for edit in edits {
-            let mut reply = edit
-                .title
-                .update(edit.revision, &edit.intent)
+        for mut edit in edits {
+            let title = Arc::clone(&edit.title);
+            let revision = edit.revision;
+            let intent = std::mem::take(&mut edit.intent);
+            let reply = blocking(move || Ok(title.update(revision, &intent)?))
+                .await
                 .map_err(|error| error.to_string());
-            if matches!(
-                reply,
-                Ok(UpdateReply::Accepted {
-                    published: true,
-                    ..
-                })
-            ) {
-                match apply_published(&edit.title).await {
-                    Err(error) => {
-                        log::warn!("Output update did not finish: {error}");
-                        reply = Err(error.to_string());
-                    }
-                    Ok(()) => {
-                        if let Some(message) = output_update_failure(&edit.title) {
-                            reply = Err(message);
-                        }
-                    }
-                }
-            }
             replies.push((edit, reply));
         }
         self.transition(|state| state.record_output_edits(replies))

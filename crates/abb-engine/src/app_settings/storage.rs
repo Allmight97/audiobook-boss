@@ -477,3 +477,11 @@ impl From<Output> for OutputDefaults {
         defaults
     }
 }
+
+pub(super) fn readable(config_dir: &Path) -> Result<()> {
+    match std::fs::read(settings_path(config_dir)) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(super::runtime::not_read(&error)),
+    }
+}

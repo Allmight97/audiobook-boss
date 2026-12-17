@@ -12,7 +12,7 @@ use crate::work_runtime::OperationId;
 use abb_media_pipeline::audio::AudioFile;
 use abb_media_pipeline::metadata::PatchOp;
 use abb_media_pipeline::output_artifact::PlannedOutput;
-use abb_media_pipeline::processing::title_output::UpdateReply;
+use abb_media_pipeline::processing::title_output::{TagWrite, UpdateReply};
 use abb_media_pipeline::processing::TitleOutput;
 
 pub(super) enum Submission {
@@ -190,7 +190,14 @@ impl SessionState {
             }
             match reply {
                 Ok(UpdateReply::Unchanged) => self.exports.withdraw(&edit.title_id),
-                Ok(UpdateReply::Accepted { elsewhere, .. }) => {
+                Ok(UpdateReply::Accepted {
+                    write: TagWrite::Superseded,
+                    ..
+                }) => continue,
+                Ok(UpdateReply::Accepted {
+                    write: TagWrite::Written | TagWrite::Queued,
+                    elsewhere,
+                }) => {
                     self.exports.withdraw(&edit.title_id);
                     counts.updated += 1;
                     counts.elsewhere += usize::from(elsewhere);
@@ -202,7 +209,11 @@ impl SessionState {
                     counts.restart_offered += usize::from(offered);
                 }
                 Ok(UpdateReply::NoOutput) => self.exports.unlink(&edit.title_id),
-                Err(error) => {
+                Ok(UpdateReply::Accepted {
+                    write: TagWrite::Failed(error),
+                    ..
+                })
+                | Err(error) => {
                     log::warn!("Output update refused: {error}");
                     counts.failed += 1;
                 }

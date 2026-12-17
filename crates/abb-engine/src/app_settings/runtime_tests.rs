@@ -1,3 +1,4 @@
+use crate::app_settings::SettingsStatus;
 use tempfile::TempDir;
 
 use super::*;
@@ -315,7 +316,7 @@ async fn a_file_that_is_not_toml_is_kept_aside_and_saves_never_touch_it() {
 
     let reply = rig.remember_output("/chosen").await;
 
-    assert!(reply.snapshot.save_error.is_none());
+    assert!(matches!(reply.snapshot.status, SettingsStatus::Current));
     assert_eq!(rig.on_disk().output_defaults, output_in("/chosen"));
     let kept = kept_aside(&rig);
     assert_eq!(kept, vec![config_dir(&rig.root).join(kept_as)]);
@@ -326,27 +327,32 @@ async fn a_file_that_is_not_toml_is_kept_aside_and_saves_never_touch_it() {
 }
 
 #[tokio::test]
-async fn a_file_that_cannot_be_kept_aside_is_never_saved_over_and_the_block_is_reported() {
+async fn a_failed_read_blocks_writes_until_retry_can_confirm_the_file_is_gone() {
     let root = TempDir::new().expect("temp dir");
     let unreadable = config_dir(&root).join("settings.toml");
     std::fs::create_dir_all(&unreadable).expect("a folder where the file belongs");
     let rig = start_in(root);
 
-    assert!(rig.settings.snapshot().await.save_error.is_some());
+    assert!(matches!(
+        rig.settings.snapshot().await.status,
+        SettingsStatus::ReadFailed(_)
+    ));
     let reply = rig.remember_output("/chosen").await;
     assert_eq!(reply.outcome, SettingsOutcome::Applied);
-    assert!(reply.snapshot.save_error.is_some());
+    assert!(matches!(
+        reply.snapshot.status,
+        SettingsStatus::SaveFailed(_)
+    ));
     assert!(unreadable.is_dir());
 
     std::fs::remove_dir(&unreadable).expect("the user removes it");
     let reply = rig.send(SettingsIntent::Retry).await;
-    assert!(reply.snapshot.save_error.is_none());
+    assert!(matches!(reply.snapshot.status, SettingsStatus::Recovered));
     assert_eq!(rig.on_disk().output_defaults, output_in("/chosen"));
 }
 
 #[tokio::test]
-async fn a_reset_while_the_file_cannot_be_kept_aside_waits_for_it_and_a_failed_retry_stays_pending()
-{
+async fn reset_after_a_failed_read_keeps_later_edits_and_retries_in_order() {
     let root = TempDir::new().expect("temp dir");
     let unreadable = config_dir(&root).join("settings.toml");
     std::fs::create_dir_all(&unreadable).expect("a folder where the file belongs");
@@ -354,20 +360,38 @@ async fn a_reset_while_the_file_cannot_be_kept_aside_waits_for_it_and_a_failed_r
 
     let reply = rig.send(SettingsIntent::Reset).await;
     assert_eq!(reply.outcome, SettingsOutcome::Applied);
-    assert!(reply.snapshot.save_error.is_some());
+    assert!(matches!(
+        reply.snapshot.status,
+        SettingsStatus::SaveFailed(_)
+    ));
     assert!(unreadable.is_dir());
 
+    rig.remember_output("/later").await;
     let reply = rig.send(SettingsIntent::Retry).await;
-    assert!(reply.snapshot.save_error.is_some());
+    let SettingsStatus::SaveFailed(error) = reply.snapshot.status else {
+        panic!("expected failed save")
+    };
     assert!(unreadable.is_dir());
-    assert_eq!(rig.settings.flush().await.map(|error| error.code), {
-        reply.snapshot.save_error.map(|error| error.code)
-    });
+    assert_eq!(
+        rig.settings.flush().await.map(|error| error.code),
+        Some(error.code)
+    );
 
-    std::fs::remove_dir(&unreadable).expect("the user removes it");
+    std::fs::remove_dir(&unreadable).expect("restore access");
+    std::fs::write(
+        &unreadable,
+        include_str!("saved_settings/press-quit-twice.toml"),
+    )
+    .expect("restore original settings");
     let reply = rig.send(SettingsIntent::Retry).await;
-    assert!(reply.snapshot.save_error.is_none());
-    assert_eq!(rig.on_disk(), AppSettings::default());
+    assert_eq!(reply.snapshot.status, SettingsStatus::Current);
+    assert_eq!(
+        rig.on_disk(),
+        AppSettings {
+            output_defaults: output_in("/later"),
+            ..Default::default()
+        }
+    );
     assert_eq!(rig.settings.flush().await, None);
 }
 
@@ -425,13 +449,16 @@ async fn an_accepted_concurrency_survives_a_failed_write_and_retry_only_saves() 
         reply.snapshot.concurrency.preference,
         ConcurrencyPreference::Fixed(2)
     );
-    assert!(reply.snapshot.save_error.is_some());
+    assert!(matches!(
+        reply.snapshot.status,
+        SettingsStatus::SaveFailed(_)
+    ));
 
     let export = BlockedExport::start(&rig.jobs, 1).await;
     rig.set_writable(true);
     let reply = rig.send(SettingsIntent::Retry).await;
 
-    assert!(reply.snapshot.save_error.is_none());
+    assert!(matches!(reply.snapshot.status, SettingsStatus::Current));
     assert_eq!(
         rig.on_disk().max_concurrent_jobs,
         ConcurrencyPreference::Fixed(2)
@@ -455,12 +482,15 @@ async fn retry_writes_the_newest_accepted_defaults() {
     let accepted = reply.snapshot.settings;
     assert_eq!(accepted.output_defaults, output_in("/second"));
     assert_eq!(accepted.default_acquisition_lane, AcquisitionLane::Indexer);
-    assert!(reply.snapshot.save_error.is_some());
+    assert!(matches!(
+        reply.snapshot.status,
+        SettingsStatus::SaveFailed(_)
+    ));
 
     rig.set_writable(true);
     let reply = rig.send(SettingsIntent::Retry).await;
 
-    assert!(reply.snapshot.save_error.is_none());
+    assert!(matches!(reply.snapshot.status, SettingsStatus::Current));
     let saved = rig.on_disk();
     assert_eq!(saved.output_defaults, output_in("/second"));
     assert_eq!(saved.encoder_defaults, kept_audio_defaults());
@@ -479,7 +509,7 @@ async fn defaults_that_do_not_validate_are_refused_and_change_nothing() {
 
     assert!(matches!(reply.outcome, SettingsOutcome::Rejected { .. }));
     assert_eq!(reply.snapshot.settings, AppSettings::default());
-    assert!(reply.snapshot.save_error.is_none());
+    assert!(matches!(reply.snapshot.status, SettingsStatus::Current));
 }
 
 #[tokio::test]
@@ -496,11 +526,14 @@ async fn a_choice_that_cannot_be_saved_stays_in_effect_and_saves_on_retry() {
     assert_eq!(pinned.outcome, SettingsOutcome::Applied);
     assert!(!pinned.snapshot.settings.keep_awake_while_working);
     assert!(pinned.snapshot.settings.pinned_defaults.is_some());
-    assert!(pinned.snapshot.save_error.is_some());
+    assert!(matches!(
+        pinned.snapshot.status,
+        SettingsStatus::SaveFailed(_)
+    ));
 
     rig.set_writable(true);
     let retried = rig.send(SettingsIntent::Retry).await;
-    assert!(retried.snapshot.save_error.is_none());
+    assert!(matches!(retried.snapshot.status, SettingsStatus::Current));
     assert!(!rig.on_disk().keep_awake_while_working);
     assert!(rig.on_disk().pinned_defaults.is_some());
 }
@@ -622,7 +655,10 @@ async fn a_reset_that_cannot_be_saved_still_applies_and_saves_on_retry() {
 
     assert_eq!(reply.outcome, SettingsOutcome::Applied);
     assert_eq!(reply.snapshot.settings, AppSettings::default());
-    assert!(reply.snapshot.save_error.is_some());
+    assert!(matches!(
+        reply.snapshot.status,
+        SettingsStatus::SaveFailed(_)
+    ));
 
     rig.set_writable(true);
     rig.send(SettingsIntent::Retry).await;
@@ -690,11 +726,18 @@ async fn an_unreadable_settings_file_stays_untouched_across_flush_and_retry() {
     std::fs::create_dir_all(&path).expect("blocker directory at settings.toml");
 
     let rig = start_in(root);
-    assert!(rig.settings.snapshot().await.save_error.is_some());
+    assert!(matches!(
+        rig.settings.snapshot().await.status,
+        SettingsStatus::ReadFailed(_)
+    ));
     assert!(rig.settings.flush().await.is_none());
     let retry = rig.send(SettingsIntent::Retry).await;
-    assert!(retry.snapshot.save_error.is_some());
+    assert!(matches!(
+        retry.snapshot.status,
+        SettingsStatus::ReadFailed(_)
+    ));
 
+    assert!(rig.settings.flush().await.is_none());
     assert!(path.is_dir(), "unreadable entry must stay in place");
     assert!(kept_aside(&rig).is_empty());
 }
@@ -759,7 +802,7 @@ async fn an_indexer_change_is_in_effect_at_once_and_saved() {
     assert_eq!(reply.outcome, SettingsOutcome::Applied);
     assert_eq!(reply.snapshot.settings.indexer_connection, chosen);
     assert_eq!(rig.settings.indexer_connection(), chosen);
-    assert!(reply.snapshot.save_error.is_none());
+    assert!(matches!(reply.snapshot.status, SettingsStatus::Current));
     assert_eq!(rig.on_disk().indexer_connection, chosen);
 }
 
@@ -773,14 +816,17 @@ async fn an_indexer_change_that_cannot_be_saved_stays_in_effect_and_is_written_b
     let reply = rig.send_connection(chosen.clone()).await;
 
     assert_eq!(reply.outcome, SettingsOutcome::Applied);
-    assert!(reply.snapshot.save_error.is_some());
+    assert!(matches!(
+        reply.snapshot.status,
+        SettingsStatus::SaveFailed(_)
+    ));
     assert_eq!(rig.settings.indexer_connection(), chosen);
     assert!(rig.settings.flush().await.is_some());
 
     rig.set_writable(true);
     let reply = rig.send(SettingsIntent::Retry).await;
 
-    assert!(reply.snapshot.save_error.is_none());
+    assert!(matches!(reply.snapshot.status, SettingsStatus::Current));
     assert_eq!(rig.on_disk().indexer_connection, chosen);
 }
 
@@ -851,14 +897,17 @@ fn a_file_kept_aside_before_a_failed_save_is_still_named_when_the_retry_saves() 
         Aside::Kept("settings.toml.unusable-1".to_string()),
         Err(AppError::General("disk full".into())),
     );
-    assert!(state.persistence.error().is_some());
+    assert!(matches!(state.status(), SettingsStatus::SaveFailed(_)));
 
     state.persistence = state.persistence.unsaved();
     state.settle_write(state.persistence.aside(), Ok(()));
 
-    assert!(state.persistence.error().is_none());
+    assert!(matches!(state.status(), SettingsStatus::Current));
     assert_eq!(
         state.recovery.expect("recovery").set_aside_as.as_deref(),
         Some("settings.toml.unusable-1")
     );
 }
+
+#[path = "recovery_tests.rs"]
+mod recovery_tests;

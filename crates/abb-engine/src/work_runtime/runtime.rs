@@ -321,15 +321,12 @@ impl WorkRuntime {
         &self,
         host: &Host,
         operation_id: &OperationId,
-        outcome: std::result::Result<InlineRunTerminal<'_>, &AppError>,
+        run: InlineRunTerminal<'_>,
     ) -> Result<OperationSnapshot> {
         let (snapshot, update) = {
             let mut ops = self.operations();
-            let snapshot = ops.finish(operation_id, |state| match outcome {
-                Ok(run) => {
-                    state.complete_from_summary(operation_id, run.summary, run.children, now_ms())
-                }
-                Err(error) => terminalize_aborted_run(state, operation_id, error),
+            let snapshot = ops.finish(operation_id, |state| {
+                state.complete_from_summary(operation_id, run.summary, run.children, now_ms())
             })?;
             let update = ops.state.publish(snapshot.clone());
             (snapshot, update)
