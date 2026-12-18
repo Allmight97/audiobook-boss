@@ -95,6 +95,7 @@ typedef struct faacEncConfiguration
     unsigned int aacObjectType;
     unsigned int jointmode;
     unsigned int useLfe;
+    unsigned int layout;             /* LAYOUT_*: a PCE layout, or by channel count */
     unsigned int useTns;
     unsigned int usePns;             /* level resolved on apply; MPEG-2 forces it off */
     unsigned long bitRate;           /* per channel */

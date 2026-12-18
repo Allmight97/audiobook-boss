@@ -132,17 +132,12 @@ static inline int GetChannelConfig(int numChannels)
     return (numChannels >= 1 && numChannels <= 6) ? numChannels : (numChannels == 8 ? 7 : 0);
 }
 
-/* Configuration 7 declares 7.1 wide; a PCE states the side/back layout. */
-#if MAX_CHANNELS >= 8
-static inline bool HasPCE(int channels) { return channels == 8; }
-#endif
+/* Layouts with no channel configuration of their own, signalled by a PCE. They
+ * share their values with faac_channel_layout, whose first two entries pick by
+ * channel count; eight channels are the one PCE layout chosen that way. */
+enum { LAYOUT_QUAD = 2, LAYOUT_HEXAGONAL, LAYOUT_6_0, LAYOUT_6_1_BACK, LAYOUT_6_1, LAYOUT_7_0 };
 
-static inline int SignaledChannelConfig(int channels)
-{
-    return (channels >= 1 && channels <= 6) ? channels : 0;
-}
-
-#if MAX_CHANNELS >= 8
+#if MAX_CHANNELS >= 4
 enum {
     /* Periodic ADTS layout recovery for decoders joining after frame 0. */
     PCE_REPEAT_FRAMES = 32,
@@ -152,10 +147,11 @@ enum {
     PCE_HE_ASC_BYTES = (PCE_ASC_BYTES * 8 + 21 + 7) / 8
 };
 
-void BuildPCE(uint8_t pce[PCE_ADTS_BYTES], int sampleRateIdx);
+/* Fills the in-band image and returns the bit length of the PCE body. */
+int BuildPCE(uint8_t pce[PCE_ADTS_BYTES], int sampleRateIdx, int layout);
 #endif
 
-int InitElements(AACElement * __restrict elements, int *numElements, int numChannels, bool useLfe);
+int InitElements(AACElement * __restrict elements, int *numElements, int numChannels, bool useLfe, int layout);
 
 int WriteElement(BitStream *bs, AACElement *elem, CoderInfo *coder);
 

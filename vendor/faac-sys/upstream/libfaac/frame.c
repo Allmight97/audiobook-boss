@@ -138,8 +138,8 @@ int faacEncGetVersion( char **faac_id_string,
  * writer. The longest ASC is mono HE: 16 core + 21 SBR + 12 PS bits. */
 _Static_assert(sizeof(((faacEncStruct *)0)->asc) * 8 >= 16 + 21 + 12,
                "ASC buffer must hold the mono HE extensions");
-#if MAX_CHANNELS >= 8
-/* An eight-channel ASC carries the PCE before the SBR extension. */
+#if MAX_CHANNELS >= 4
+/* A PCE layout's ASC carries the PCE before the SBR extension. */
 _Static_assert(sizeof(((faacEncStruct *)0)->asc) >= PCE_HE_ASC_BYTES,
                "ASC buffer must hold the PCE and SBR extensions");
 _Static_assert(sizeof(((faacEncStruct *)0)->pce) >= PCE_ADTS_BYTES,
@@ -160,13 +160,13 @@ int faacEncGetDecoderSpecificInfo(faacEncHandle hpEncoder, unsigned char *buf)
     InitBitStream(&bs, buf, sizeof(hEncoder->asc));
     PutBit(&bs, he ? LOW : hEncoder->config.aacObjectType, 5);
     PutBit(&bs, hEncoder->sampleRateIdx, 4);
-    PutBit(&bs, SignaledChannelConfig(CoreChannels(hEncoder->config.aacObjectType, (int)hEncoder->numChannels)), 4);
+    PutBit(&bs, CHANNEL_CONFIG(hEncoder), 4);
     PutBit(&bs, 0, 3); /* frameLengthFlag, dependsOnCoreCoder, extensionFlag */
-#if MAX_CHANNELS >= 8
-    if (HasPCE((int)hEncoder->numChannels)) {
+#if MAX_CHANNELS >= 4
+    if (hEncoder->pceBodyBits) {
         /* Same PCE as the in-band image, minus the element id; copying it bit
          * by bit keeps a single copy of the field writer. */
-        for (uint32_t i = LEN_SE_ID; i < LEN_SE_ID + PCE_BODY_BITS; i++)
+        for (uint32_t i = LEN_SE_ID; i < LEN_SE_ID + hEncoder->pceBodyBits; i++)
             PutBit(&bs, (hEncoder->pce[i >> 3] >> (7 - (i & 7))) & 1, 1);
         PutBit(&bs, 0, (int)((8 - (bs.currentBit & 7)) & 7));
         PutBit(&bs, 0, 8);
@@ -406,7 +406,7 @@ int faacEncApplyConfig(faacEncStruct* hEncoder)
 
     InitElements(hEncoder->elements, &hEncoder->numElements,
                  (int)CoreChannels(hEncoder->config.aacObjectType, hEncoder->numChannels),
-                 hEncoder->config.useLfe);
+                 hEncoder->config.useLfe, (int)hEncoder->config.layout);
     RefreshLfeMap(hEncoder);
 
     RateControlReset(&hEncoder->rc,
@@ -414,11 +414,17 @@ int faacEncApplyConfig(faacEncStruct* hEncoder)
                      CoreBitrate(hEncoder->config.aacObjectType, hEncoder->config.bitRate),
                      hEncoder->sampleRate, hEncoder->config.rateControl == RATE_CBR);
 
-#if MAX_CHANNELS >= 8
+#if MAX_CHANNELS >= 4
     /* Both the ASC and the in-band repeats copy this image, so it must exist
-     * whether or not the caller asks for the ASC. */
-    if (HasPCE((int)hEncoder->numChannels))
-        BuildPCE(hEncoder->pce, hEncoder->sampleRateIdx);
+     * whether or not the caller asks for the ASC. Configuration 7 would declare
+     * eight channels as 7.1 wide, so they and the named layouts state their
+     * speakers in a PCE instead. */
+    if (hEncoder->numChannels == 8 || hEncoder->config.layout >= LAYOUT_QUAD) {
+        hEncoder->pceBodyBits = (uint8_t)BuildPCE(hEncoder->pce, hEncoder->sampleRateIdx,
+                                                  (int)hEncoder->config.layout);
+    }
+    hEncoder->channelConfig = hEncoder->pceBodyBits
+        ? 0 : (uint8_t)CoreChannels(hEncoder->config.aacObjectType, hEncoder->numChannels);
 #endif
 
     return 1;

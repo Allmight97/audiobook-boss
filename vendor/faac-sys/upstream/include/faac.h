@@ -61,8 +61,8 @@ extern "C" {
  *   #if defined(FAAC_VERSION_MAJOR)
  */
 #define FAAC_VERSION_MAJOR 3
-#define FAAC_VERSION_MINOR 0
-#define FAAC_VERSION_PATCH 1
+#define FAAC_VERSION_MINOR 1
+#define FAAC_VERSION_PATCH 0
 #define FAAC_VERSION_HEX \
     ((FAAC_VERSION_MAJOR << 16) | (FAAC_VERSION_MINOR << 8) | FAAC_VERSION_PATCH)
 
@@ -158,10 +158,10 @@ enum faac_input_format {
     FAAC_INPUT_MAX = 0x7fffffff
 };
 
-/* Order of the interleaved input channels. Eight channels carry a program
- * config element (PCE) that lists the pairs as front, side, back, so Apple,
- * FDK, FFmpeg and libfaad read the same 7.1; AAC channel configuration 7
- * would declare 7.1 wide. */
+/* Order of the interleaved input channels. Eight channels, and the quad,
+ * hexagonal, 6.0, 6.1 and 7.0 layouts below, carry a program config element
+ * (PCE) that lists their pairs, so a decoder can place each speaker. For eight
+ * channels, AAC channel configuration 7 would declare 7.1 wide. */
 enum faac_channel_layout {
     /* AAC element order: FC, front L/R, then BC (4 ch), back L/R (5/6 ch),
      * or side L/R then back L/R (8 ch), with LFE last (6/8 ch). */
@@ -169,8 +169,26 @@ enum faac_channel_layout {
     /* WAVE order: FL FR FC, then BC (4 ch), BL BR (5 ch), LFE BL BR (6 ch),
      * or LFE BL BR SL SR (8 ch). The library reorders to AAC element order. */
     FAAC_LAYOUT_WAV = 1,
+    /* WAVE order for layouts that no channel count implies. The channel count
+     * must match the layout. */
+    FAAC_LAYOUT_WAV_QUAD = 2,        /* 4 ch: FL FR BL BR (side pair too)        */
+    FAAC_LAYOUT_WAV_HEXAGONAL = 3,   /* 6 ch: FL FR FC BL BR BC                  */
+    FAAC_LAYOUT_WAV_6_0 = 4,         /* 6 ch: FL FR FC BC SL SR                  */
+    FAAC_LAYOUT_WAV_6_1_BACK = 5,    /* 7 ch: FL FR FC LFE BL BR BC              */
+    FAAC_LAYOUT_WAV_6_1 = 6,         /* 7 ch: FL FR FC LFE BC SL SR (coded back) */
+    FAAC_LAYOUT_WAV_7_0 = 7,         /* 7 ch: FL FR FC BL BR SL SR               */
     FAAC_LAYOUT_MAX = 0x7fffffff
 };
+
+/* Enumerators are not preprocessor symbols, so each layout above WAV is also
+ * defined as itself to let callers that build against several releases test
+ * for it with #ifdef. */
+#define FAAC_LAYOUT_WAV_QUAD FAAC_LAYOUT_WAV_QUAD
+#define FAAC_LAYOUT_WAV_HEXAGONAL FAAC_LAYOUT_WAV_HEXAGONAL
+#define FAAC_LAYOUT_WAV_6_0 FAAC_LAYOUT_WAV_6_0
+#define FAAC_LAYOUT_WAV_6_1_BACK FAAC_LAYOUT_WAV_6_1_BACK
+#define FAAC_LAYOUT_WAV_6_1 FAAC_LAYOUT_WAV_6_1
+#define FAAC_LAYOUT_WAV_7_0 FAAC_LAYOUT_WAV_7_0
 
 enum faac_flag {
     FAAC_FLAG_TNS = 1u << 0,         /* temporal noise shaping                   */
@@ -222,7 +240,7 @@ typedef struct faac_params {
     enum faac_input_format  input_format;
     enum faac_shortctl_mode short_control;
 
-    enum faac_channel_layout channel_layout; /* input channel order; 6 and 8 channels carry an LFE */
+    enum faac_channel_layout channel_layout; /* input channel order; the named layouts also fix the count */
 
     /* Ceiling on any single frame, for packet-oriented transports that cannot
      * fragment one -- a frame that overruns the link MTU is dropped, not split.

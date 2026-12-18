@@ -101,8 +101,10 @@ typedef struct faacEncStruct {
     /* Built once after configuration at open. Inline storage keeps the ASC
      * pointer stable until close without a separate allocation. */
     uint8_t asc[14];
-#if MAX_CHANNELS >= 8
+#if MAX_CHANNELS >= 4
+    uint8_t channelConfig;           /* channelConfiguration in the ASC and ADTS header; 0 with a PCE */
     uint8_t pce[9];
+    uint8_t pceBodyBits;             /* PCE body without the element id; 0 without a PCE */
 #endif
     uint32_t ascLen;
 
@@ -124,6 +126,14 @@ typedef struct faacEncStruct {
        omit unused channels. */
     CoderInfo coderInfo[];
 } faacEncStruct;
+
+/* Builds with fewer than four channels have no PCE layouts, so the count is
+ * the configuration and needs no field. */
+#if MAX_CHANNELS >= 4
+#define CHANNEL_CONFIG(h) ((h)->channelConfig)
+#else
+#define CHANNEL_CONFIG(h) CoreChannels((h)->config.aacObjectType, (h)->numChannels)
+#endif
 
 /* One-time configuration worker behind faac_encoder_open(): resolves the
  * profile and initializes a fresh, facade-validated handle. Returns 1 on
