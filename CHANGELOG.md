@@ -4,9 +4,17 @@ All notable changes to AudioBook Boss™ will be documented in this file.
 
 ## [Unreleased]
 
+## [1.22.1] - 2026-12-17
+
+### Fixed
+
+- If ABB can't read `settings.toml` at launch, changes you make later are saved on top of your saved settings once the file can be read again, instead of replacing them with defaults. Settings and the workspace say whether reading or saving failed and when to retry or restart.
+- When a metadata save stops partway through a batch, files already saved keep their edits, and the interrupted file is reported so you can check its tags before retrying.
+- Saving tags or keeping the location for an export in progress now reports that edit's own result instead of a later edit's failure.
+
 ### Changed
 
-- Updated the bundled FFmpeg, FAAC, and Opus encoders. Opus exports on Linux now use libopus 1.6.1, the same version as macOS.
+- Updated the bundled FFmpeg, FAAC, and Opus encoders, with FAAC and FAAD3 at release 3.1. Opus exports on Linux now use libopus 1.6.1, the same version as macOS.
 
 ## [1.22.0] - 2026-12-15
 
