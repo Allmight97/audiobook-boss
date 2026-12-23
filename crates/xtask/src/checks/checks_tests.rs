@@ -140,6 +140,7 @@ fn guidance_keeps_markdown_in_its_homes() {
         ".agents/stray.md",
         "notes.md",
         "docs/guide.md",
+        "CLAUDE.md",
     ]
     .map(String::from)
     .to_vec();
@@ -153,7 +154,8 @@ fn guidance_keeps_markdown_in_its_homes() {
             ".agents/skills/abb-gpui/notes.md",
             ".agents/stray.md",
             "notes.md",
-            "docs/guide.md"
+            "docs/guide.md",
+            "CLAUDE.md"
         ]
     );
 }

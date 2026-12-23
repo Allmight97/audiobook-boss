@@ -1,4 +1,4 @@
 # Metadata
 
-CUE INDEX 00 is pregap. Preserve comment, track and disk provenance unless
-the user explicitly edits or clears it.
+CUE INDEX 00 is pregap, not the start of a track. Keep comment, track and disk
+values from the source unless the user edits or clears them.

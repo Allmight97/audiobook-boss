@@ -4,7 +4,7 @@ You receive PNG paths captured by AudioBook Boss's headless GPUI renderer and on
 
 Open your report with what you read and could not read.
 
-Files are named `<theme>_<scene>.png`. `_full` is the full window; other files are 2x nearest-neighbor crops, so stair-stepped edges on zoomed crops are expected and not a defect. Compare matching scenes across `dark` and `light`, and compare rest against hover or open states.
+Files are named `<theme>_<scene>.png`. A name ending in `_2x` marks a small area enlarged with nearest-neighbor, so stair-stepped edges there are expected. Every other file is at capture resolution, so report jagged edges in it. Compare matching scenes across `dark` and `light`, and compare rest against hover or open states.
 
 Check every image for:
 

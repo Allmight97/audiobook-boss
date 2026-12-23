@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -31,18 +32,34 @@ fn default_out_dir(root: &Path) -> PathBuf {
 
 const REQUIRED_SCENES: &[&str] = &[
     "full",
-    "toolbar_rest",
-    "hover_add_main",
-    "hover_add_caret",
-    "hover_import_main",
-    "hover_import_caret",
-    "add_menu",
-    "import_menu",
+    "toolbar_rest_2x",
+    "hover_add_main_2x",
+    "hover_add_caret_2x",
+    "hover_import_main_2x",
+    "hover_import_caret_2x",
+    "add_menu_2x",
+    "import_menu_2x",
+    "focus_button_2x",
+    "focus_dropdown_2x",
+    "focus_dropdown_open",
+    "focus_settings_tab1",
+    "focus_settings_tab2",
+    "focus_settings_tab3",
+    "focus_split_caret_2x",
+    "focus_split_menu_2x",
+    "indexer_help_hover",
+    "indexer_help_pinned",
     "loaded_cover",
     "audio_popover",
     "audio_popover_expanded",
     "naming_info",
     "modal_settings",
+    "settings_dialog_read",
+    "settings_dialog_recovered",
+    "settings_dialog_save",
+    "settings_workspace_read",
+    "settings_workspace_recovered",
+    "settings_workspace_save",
     "modal_lookup",
     "modal_remote",
     "modal_collision",
@@ -80,20 +97,33 @@ pub fn run(root: &Path, matches: &ArgMatches) -> Result<()> {
         .filter(|path| path.extension().is_some_and(|ext| ext == "png"))
         .collect();
     pngs.sort();
-    let missing: Vec<String> = ["dark", "light"]
+    let expected: BTreeSet<String> = ["dark", "light"]
         .into_iter()
         .flat_map(|theme| {
             REQUIRED_SCENES
                 .iter()
                 .map(move |scene| format!("{theme}_{scene}.png"))
         })
-        .filter(|name| !out.join(name).is_file())
         .collect();
+    let found: BTreeSet<String> = pngs
+        .iter()
+        .filter_map(|png| Some(png.file_name()?.to_string_lossy().into_owned()))
+        .collect();
+    let missing: Vec<&str> = expected.difference(&found).map(String::as_str).collect();
+    let unlisted: Vec<&str> = found.difference(&expected).map(String::as_str).collect();
     if !missing.is_empty() {
         return Err(format!(
             "visual capture in {} is missing expected scenes: {}",
             out.display(),
             missing.join(", ")
+        )
+        .into());
+    }
+    if !unlisted.is_empty() {
+        return Err(format!(
+            "visual capture in {} has scenes REQUIRED_SCENES does not list: {}. Fix: add them in crates/xtask/src/visual.rs, so losing one later fails",
+            out.display(),
+            unlisted.join(", ")
         )
         .into());
     }

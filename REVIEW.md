@@ -2,7 +2,8 @@
 
 Read [AGENTS.md](AGENTS.md) and nested guidance for the changed paths.
 Trace the diff through owners, callers and tests. Check that any cited
-local proof covers the change. Leave mechanical checks to CI.
+local proof covers the change. The pre-push hook decides format, lint and
+test results, so spend the review on what those cannot catch.
 
 Skip Cargo.lock and upstream vendor bytes. Review ABB build changes against
 their provenance and applicable guidance. Check changelog claims for accuracy.

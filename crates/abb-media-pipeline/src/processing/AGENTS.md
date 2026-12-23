@@ -1,7 +1,9 @@
 # Processing
 
-Refused preflight must leave no files or folders. Keep disk and output-lock
-waits off async workers. Hold scheduler admission across gaps between titles
-so concurrency changes cannot split a run. Report completion after folder
-cleanup and TitleOutput::end. Later tag or PDF failures need a warning
-without reversing a published export.
+- A refused preflight must leave no files or folders behind.
+- Run disk checks and output-lock waits off the async workers.
+- `ActiveRun` holds admission across the gaps between titles, so a concurrency
+  change cannot split a run.
+- Report a title finished only after folder cleanup and `TitleOutput::end`.
+- If a tag write or PDF fails after publishing, warn; the export stays
+  published.

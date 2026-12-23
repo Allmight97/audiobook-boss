@@ -1,26 +1,41 @@
 # Remote sources
 
-- Preserve saved sign-ins across upgrades. Scope credentials to the app
-  identity and Indexer keys to the normalized server URL. A failed save
-  must never send an old key to a new server. Prowlarr URLs, GUIDs, errors
-  and raw bodies can contain passkeys. Expose only scrubbed diagnostics.
-- Run vault calls on blocking workers outside until_closing because the OS
-  can prompt. Unsigned macOS builds need legacy Keychain. On Linux,
-  keyutils credentials are session-only and must also clear on disconnect.
-- Keep auth URLs reply-only. Progress must not supersede account reads.
-  Serialize disconnect with admission and update account state before
-  cleanup. Handed-off files survive logout. Decrypt workers may still hold
-  staging files during cancellation.
+- Saved sign-ins must survive upgrades; changing the stored sign-in's JSON
+  shape signs users out. Scope credentials to the app identity and Indexer
+  keys to the normalized server URL. A failed Save must never pair one server
+  with another's key.
+- Prowlarr URLs, GUIDs, errors and raw response bodies can contain tracker
+  passkeys. Show and log only scrubbed diagnostics.
+- The OS can prompt during a vault call. Run vault calls on a blocking worker
+  and never inside `until_closing`, which would drop a call already started.
+- Use the legacy macOS Keychain, because the newer one needs a signed build.
+  On Linux without a Secret Service, credentials go to kernel keyutils and
+  last until restart; Disconnect must clear those copies too.
+- Return sign-in URLs only in the reply, never in a snapshot. A progress tick
+  must not cancel an account read in flight; only `begin_account_read` and
+  `change_lane` may start a new generation.
+- Run Disconnect under the same guard as admission, and update account state
+  before cleanup. Files already handed to the session survive sign-out.
+- A cancelled decrypt worker can still be using staging files, so remove them
+  with `purge_with_retries`.
 
 ## Audible
 
-- The old iPhone profile can sign in but lose license access. Saved profiles
-  persist until re-login. UUID bytes 6 and 8 contain fixed bits.
-- A license 403 can reflect title entitlement or throttling. Account 403
-  and 401 mean rejected auth. Preserve credentials on refusal. A missing
-  library page invalidates the scan.
-- PDF URLs are hints. Use the companion endpoint. A hinted PDF is required,
-  an unhinted miss warns, and a sign-in redirect requires reauthentication.
-- Wrong AAXC keys can open without decrypting. Verify by decoding before
-  publication. Keep the accepted synthetic-only AAX proof and the trim
-  restriction on grouped Audible exports.
+- Register as the current Audible iPhone app. Since October 2026 Audible
+  denies licenses to the 2021 profile (mkb79/Audible#909), though it can still
+  sign in. A saved sign-in keeps its old profile until the user signs in again.
+- Skip bytes 6 and 8 when drawing random digits from a UUID. They hold fixed
+  version and variant bits.
+- A license 403 fails only that title: entitlement, region or throttling. A
+  401 anywhere, or a 403 on an account call, means rejected sign-in. Keep the
+  stored credentials either way.
+- One failed library page fails the whole scan, so a partial library never
+  looks complete.
+- `pdf_url` only hints that a companion PDF exists; download it from the
+  companion-file endpoint. A hinted PDF is required, an unhinted miss is a
+  warning, and a redirect to sign-in means the user must sign in again.
+- FFmpeg opens an AAXC file with a wrong key without reporting an error.
+  Decode the result before publishing it.
+- Accepted limits, not findings: FFmpeg keeps key material in memory
+  unwiped, AAX is proven only on synthetic books, and joining Audible titles
+  without re-encoding is refused because downloads carry trimmed edges.

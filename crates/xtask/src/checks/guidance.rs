@@ -9,12 +9,12 @@ use crate::Result;
 
 static GUIDANCE_FILE: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(^|/)(AGENTS|CLAUDE|REVIEW)\.md$|^README\.md$|^docs/.*\.md$|^vendor/[^/]+/ABB-PROVENANCE\.md$|^\.agents/skills/[a-z0-9]+(?:-[a-z0-9]+)*/[A-Z][A-Z0-9-]*\.md$",
+        r"(^|/)(AGENTS|REVIEW)\.md$|^README\.md$|^docs/.*\.md$|^vendor/[^/]+/ABB-PROVENANCE\.md$|^\.agents/skills/[a-z0-9]+(?:-[a-z0-9]+)*/[A-Z][A-Z0-9-]*\.md$",
     )
 });
 static MARKDOWN_HOMES: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"^(?:vendor|docs/specs)/|(^|/)(AGENTS|CLAUDE|REVIEW)\.md$|^(README|CHANGELOG)\.md$|^docs/(DECISIONS|claude-on-github)\.md$|^\.agents/skills/[a-z0-9]+(?:-[a-z0-9]+)*/[A-Z][A-Z0-9-]*\.md$",
+        r"^(?:vendor|docs/specs)/|(^|/)(AGENTS|REVIEW)\.md$|^(README|CHANGELOG)\.md$|^docs/(DECISIONS|claude-on-github)\.md$|^\.agents/skills/[a-z0-9]+(?:-[a-z0-9]+)*/[A-Z][A-Z0-9-]*\.md$",
     )
 });
 static GPUI_BASE_LOCKED: LazyLock<Regex> = LazyLock::new(|| {
@@ -47,6 +47,9 @@ pub fn markdown_home_findings(tracked: &[String]) -> Vec<Finding> {
         .iter()
         .filter(|file| file.ends_with(".md") && !MARKDOWN_HOMES.is_match(file))
         .map(|file| {
+            if Path::new(file).ends_with("CLAUDE.md") {
+                return Finding::new(file, 1, "stops Claude Code from loading the AGENTS.md files below it. Fix: delete it and put the guidance in the nearest AGENTS.md, which Claude Code reads itself.");
+            }
             Finding::new(file, 1, "is a Markdown file outside the allowlist. Fix: put an owner-requested plan in `docs/specs/<task>.md` and delete it when the work lands, or add the path to MARKDOWN_HOMES in crates/xtask/src/checks/guidance.rs only when a tool reads that file. Root cause: an unrequested document becomes a second copy of a rule a check should own.")
         })
         .collect()

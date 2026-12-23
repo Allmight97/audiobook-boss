@@ -15,7 +15,9 @@ Convert, tag, and organize your audiobook library with metadata for Audiobookshe
 - **Metadata lookup** — search online databases and apply results in batch
 - **Drag & drop** workflow — import files, edit tags, process, done
 
-## Quick start
+[Download latest release →](https://github.com/Allmight97/audiobook-boss/releases) for Apple Silicon Macs on macOS 13 or later. On Linux, build from source.
+
+## Build from source
 
 ```bash
 # Installs everything except rustup and Homebrew.
@@ -25,12 +27,12 @@ bash scripts/setup.sh
 cargo xtask dev
 ```
 
-Requires: macOS (Apple Silicon) or x86_64 Ubuntu 22.04 or newer (X11 or Wayland with Vulkan), and Rust (rustup). macOS also needs Homebrew. App, test, and release builds use **bundled FFmpeg** — Homebrew `ffmpeg` is not required to run the app. Install it only for the real-media test lane (fixture/readback).
+Requires: macOS (Apple Silicon) or x86_64 Ubuntu 22.04 or newer (X11 or Wayland with Vulkan), and Rust (rustup). macOS also needs Homebrew. App, test, and release builds use **bundled FFmpeg**. Setup also installs a separate FFmpeg command line, which only the real-media tests use.
 
 ## Audio choices
 
 Choose the output encoder and input decoder independently. Auto
-selects Native NMR; Apple AAC and bundled FAAC are explicit choices.
+selects Native NMR; Apple AAC (macOS only) and bundled FAAC are explicit choices.
 Native AAC uses the bundled NMR coder with a numeric target and speed control.
 Apple AAC uses a numeric target. Bundled FAAC offers Auto, AAC-LC, and HE-AAC v1
 profiles with ABR or VBR. FAAC defaults to profile Auto and ABR; the shared
@@ -53,15 +55,14 @@ reported without switching decoders.
 ABB preserves gapless timing on re-import of its FAAC HE files and accounts
 for SBR decoder delay on third-party HE files with valid iTunSMPB.
 
-[Download latest release →](https://github.com/Allmight97/audiobook-boss/releases)
-
 ## Unattended work
 
 Settings → Power enables **Keep computer awake while working** by default. It
-prevents macOS idle sleep during encoding, Audible acquisition, Indexer handoff,
-and metadata saves, while allowing display sleep. Turning it off takes effect
-during active work. Leaving ABB open and idle does not prevent sleep; manual sleep, lid
-closure, and low-battery sleep remain controlled by macOS.
+prevents idle sleep on macOS and Linux during encoding, Audible acquisition,
+Indexer handoff, and metadata saves, while allowing display sleep. Turning it
+off takes effect during active work. Leaving ABB open and idle does not prevent
+sleep; manual sleep, lid closure, and low-battery sleep remain controlled by the
+operating system.
 
 ## Development
 

@@ -1,5 +1,6 @@
 # Audible
 
-FFmpeg can open encrypted audio unchanged. AAXC keys require major brand
-`aaxc` and AAX activation requires `adrm` in `stsd`. In title replies,
-nested series titles can masquerade as the book title.
+FFmpeg opens a file it cannot decrypt without an error. It applies AAXC keys
+only when the major brand is `aaxc`, and AAX activation bytes only through an
+`adrm` box in `stsd`. In title replies, a nested series entry also has a
+`title`; do not read it as the book's title.

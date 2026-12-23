@@ -1,10 +1,14 @@
 # Work runtime
 
-- Only TitleCancel::Offered permits individual cancellation. Work Center
-  also requires multiple titles. Missing start time means unknown.
-- Change live handles and snapshots under one lock. Notify outside it,
-  including TitleOutput::end, which calls back into the lock. Delivery may
-  reorder revisions. Publish concurrency unlock even after the last job event.
-- Cleanup outlives progress. Only terminalize after cleanup and prune by
-  finish order so long jobs remain visible. Metadata saves match progress
-  by input index without a job ID to avoid cross-matching.
+- `TitleCancel::Offered` alone decides whether one title can be cancelled. A
+  missing start time means unknown; do not estimate it.
+- Change an operation's live handle and snapshot under one lock, and notify
+  after releasing it. `TitleOutput::end` calls a listener that takes the lock.
+  Notifications can therefore arrive out of order, so compare revisions.
+- The concurrency lock can clear after an operation's last event, so publish
+  that change separately (`follow_concurrency_lock`).
+- Cleanup continues after the last progress event. Only `terminalize` ends an
+  operation. Prune finished operations by finish order, so a long job that
+  just ended stays visible.
+- Metadata saves match progress by input index and carry no job ID, so they
+  cannot match an export's events.

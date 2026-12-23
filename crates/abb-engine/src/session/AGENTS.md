@@ -1,15 +1,18 @@
 # Session
 
-- Begin intents in user order and publish before awaiting I/O. Events and
-  replies race, so compare revisions per part. Bind edits to the displayed
-  form because imports can change selection mid-keystroke. Clear All cannot
-  recycle cover addresses, review IDs, tag tokens or revisions.
-- Never await under the session lock. Session may read WorkRuntime under
-  lock. WorkRuntime and TitleOutput callbacks may not take the session lock.
-  Check removals, saves and waiting writes under lock to exclude concurrent
-  reservations. Preview cancellation must exist at admission.
-- Keep decisions in SessionState and I/O ordering in runtime. Reloading the
-  host must preserve collision reviews and pending restarts.
-- A tag save may observe a file mid-write. Preserve resolved plans and
-  re-read unresolved ones. PDF saves must publish under the naming and
-  directory admitted together.
+- Begin intents in the order the user acted, and publish before awaiting I/O.
+  Events and replies race, so hosts keep the newest revision of each part.
+- An edit names the form it was typed in (`binding`), because an import can
+  change the selection mid-keystroke.
+- Cover addresses, review IDs, tag tokens and revisions only count up. Clear
+  All must not reset them, or a late reply could match a new item.
+- Lock order: never await while holding the session lock. The session may read
+  WorkRuntime under its lock, but WorkRuntime and TitleOutput callbacks must
+  never take the session lock.
+- Decide removals, saves and waiting writes under the session lock, so no
+  export can reserve a file mid-check. Create a preview's cancel token when it
+  is admitted, or shutdown can miss it.
+- Put decisions in `SessionState` and only I/O ordering in `runtime`.
+- A tag save may read a file mid-write. Keep title plans already resolved and
+  re-read only unresolved ones. A PDF-only save publishes under the folder and
+  naming its admission check saw.

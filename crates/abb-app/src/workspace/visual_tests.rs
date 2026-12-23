@@ -337,8 +337,13 @@ pub(super) fn save_crop(
         cropped
     };
     std::fs::create_dir_all(dir).expect("create dump dir");
+    let enlarged = if zoom > 1 {
+        format!("_{zoom}x")
+    } else {
+        String::new()
+    };
     output
-        .save(dir.join(format!("{name}.png")))
+        .save(dir.join(format!("{name}{enlarged}.png")))
         .expect("save crop");
 }
 

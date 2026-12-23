@@ -1,9 +1,11 @@
 # Claude on GitHub
 
 With write access, mention `@claude` in an issue, PR comment or review.
-For automatic [PR review](../.github/workflows/claude-review.yml), open a
-ready PR or mark a draft ready. To request another review or review a small
-PR, remove and reapply the `claude-review` label on a ready PR.
+A ready PR from a branch in this repository gets an automatic
+[review](../.github/workflows/claude-review.yml) when it opens or leaves draft
+with at least 300 changed lines. PRs from forks and bots do not. To review a
+smaller PR, add the `claude-review` label. To review again, remove the label
+and add it back.
 
 ## Renew access
 
