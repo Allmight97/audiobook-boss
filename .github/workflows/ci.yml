@@ -40,7 +40,8 @@ jobs:
           cache-on-failure: true
       - id: opus
         run: |
-          eval "$(bash scripts/setup.sh --print-env)"
+          exports="$(bash scripts/setup.sh --print-env)"
+          eval "$exports"
           {
             printf 'prefix=%s\n' "${ABB_OPUS_PREFIX:?}"
             printf 'key=opus-%s-%s-%s-%s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" "${ImageOS:?}" "${ABB_OPUS_VERSION:?}" "${ABB_OPUS_SHA256:?}"
@@ -73,7 +74,8 @@ jobs:
       - id: toolchain
         if: steps.lanes.outputs.lanes != ''
         run: |
-          eval "$(bash scripts/setup.sh --print-env)"
+          exports="$(bash scripts/setup.sh --print-env)"
+          eval "$exports"
           echo "id=$( (cc --version; pkg-config --modversion opus) | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
           touch "$RUNNER_TEMP/ffmpeg-job-start"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

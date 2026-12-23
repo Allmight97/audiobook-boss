@@ -359,3 +359,85 @@ exit "$missing"
     assert!(text.contains("clang mold"), "{text}");
     Ok(())
 }
+
+#[test]
+fn tooling_check_reports_missing_actionlint_and_shellcheck() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let check = |absent: &str| {
+        let body = format!(
+            "is_linux() {{ return 1; }}\n\
+             owns_git_hooks() {{ return 1; }}\n\
+             zizmor_ready() {{ return 0; }}\n\
+             have() {{ [[ \" {absent} \" != *\" $1 \"* ]]; }}\n\
+             check_tooling\n\
+             exit \"$missing\""
+        );
+        setup(&body, home.path(), None)
+    };
+    let (code, text) = check("")?;
+    assert_eq!(code, 0, "{text}");
+    for tool in ["actionlint", "shellcheck"] {
+        let (code, text) = check(tool)?;
+        assert_eq!(code, 1, "{text}");
+        assert!(text.contains(&format!("MISSING {tool} ")), "{text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn print_env_puts_abb_opus_first_once() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let version = pin("opus_version")?;
+    let opus = home.path().join(format!("opus-{version}/lib/pkgconfig"));
+    let opus = opus.to_string_lossy();
+    for (before, rest) in [
+        (String::new(), ""),
+        (opus.to_string(), ""),
+        ("/a b:/c".to_owned(), ":/a b:/c"),
+        (format!("/a b:{opus}:{opus}:/c"), ":/a b:/c"),
+    ] {
+        let mut cmd = Command::new("bash");
+        isolated(&mut cmd)
+            .current_dir(repo_root())
+            .args([
+                "-c",
+                "exports=\"$(bash scripts/setup.sh --print-env)\" && eval \"$exports\" && printf '%s' \"$PKG_CONFIG_PATH\"",
+            ])
+            .env("ABB_TOOLS_BIN", home.path().join("bin"))
+            .env("PKG_CONFIG_PATH", &before);
+        let (code, text) = capture(&mut cmd)?;
+        assert_eq!(code, 0, "{text}");
+        assert_eq!(text, format!("{opus}{rest}"), "from {before}");
+    }
+    Ok(())
+}
+
+#[test]
+fn failing_print_env_stops_xtask_and_abb_dev() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let scripts = dir.path().join("scripts");
+    let bin = dir.path().join("bin");
+    fs::create_dir(&scripts)?;
+    fs::create_dir(&bin)?;
+    script(
+        &scripts.join("setup.sh"),
+        "echo 'setup broke' >&2\nexit 7\n",
+    )?;
+    script(&bin.join("cargo"), "echo 'cargo ran'\nexit 9\n")?;
+    fs::copy(
+        repo_root().join("scripts/abb-dev.sh"),
+        scripts.join("abb-dev.sh"),
+    )?;
+
+    let error = super::tools::setup_env(dir.path())
+        .expect_err("a failed --print-env must fail")
+        .to_string();
+    assert!(error.contains("setup broke"), "{error}");
+
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH")?);
+    let (code, text) = run(Command::new("bash")
+        .arg(scripts.join("abb-dev.sh"))
+        .env("PATH", path))?;
+    assert_eq!((code, text.as_str()), (7, "setup broke\n"));
+    Ok(())
+}

@@ -294,6 +294,18 @@ check_tooling() {
 			ok "Linux linkers"
 		fi
 	fi
+	if have actionlint; then
+		ok "actionlint"
+	else
+		need "actionlint (run: bash scripts/setup.sh tooling)"
+	fi
+	if have shellcheck; then
+		ok "shellcheck"
+	elif is_linux; then
+		need "shellcheck (run as root or with sudo: bash scripts/setup.sh tooling)"
+	else
+		need "shellcheck (run: bash scripts/setup.sh tooling)"
+	fi
 	if zizmor_ready; then
 		ok "zizmor ${zizmor_version}"
 	else
@@ -379,12 +391,23 @@ check_rust() {
 	fi
 }
 
+path_with_first() {
+	local first="$1" rest="$2:" entry
+	local joined="${first}"
+	while [[ -n "${rest}" ]]; do
+		entry="${rest%%:*}"
+		rest="${rest#*:}"
+		if [[ -n "${entry}" && "${entry}" != "${first}" ]]; then
+			joined="${joined}:${entry}"
+		fi
+	done
+	printf '%s\n' "${joined}"
+}
+
 print_env() {
-	local ffmpeg ffprobe ffmpeg_dir opus_pc
-	opus_pc="$(opus_prefix)/lib/pkgconfig"
-	if [[ ":${PKG_CONFIG_PATH:-}:" != *":${opus_pc}:"* ]]; then
-		printf 'export PKG_CONFIG_PATH=%q\n' "${opus_pc}${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
-	fi
+	local ffmpeg ffprobe ffmpeg_dir pkg_config_path
+	pkg_config_path="$(path_with_first "$(opus_prefix)/lib/pkgconfig" "${PKG_CONFIG_PATH:-}")"
+	printf 'export PKG_CONFIG_PATH=%q\n' "${pkg_config_path}"
 	printf 'export ABB_OPUS_VERSION=%q\n' "${opus_version}"
 	printf 'export ABB_OPUS_SHA256=%q\n' "${opus_sha256}"
 	printf 'export ABB_OPUS_PREFIX=%q\n' "$(opus_prefix)"
@@ -760,7 +783,7 @@ install_git_hooks() {
 
 require_prerequisites() {
 	if is_darwin && [[ "$(uname -m)" != arm64 ]]; then
-		printf 'error: ABB supports Apple Silicon Macs only (README, Requirements).\n' >&2
+		printf 'error: ABB supports Apple Silicon Macs only (README, Build from source).\n' >&2
 		exit 1
 	fi
 	if is_darwin && ! have brew; then

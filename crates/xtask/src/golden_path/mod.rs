@@ -85,7 +85,7 @@ fn setup_env(root: &Path) -> Result<Vec<(OsString, OsString)>> {
     let dump = output(
         Command::new("bash")
             .arg("-c")
-            .arg(r#"eval "$("$1" --print-env)" && env -0"#)
+            .arg(r#"exports="$("$1" --print-env)" && eval "$exports" && env -0"#)
             .arg("bash")
             .arg(script),
     )?;

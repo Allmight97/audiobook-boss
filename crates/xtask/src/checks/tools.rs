@@ -7,7 +7,7 @@ pub fn setup_env(root: &Path) -> Result<Vec<(String, String)>> {
         .current_dir(root)
         .args([
             "-c",
-            "eval \"$(bash scripts/setup.sh --print-env)\" && env -0",
+            "exports=\"$(bash scripts/setup.sh --print-env)\" && eval \"$exports\" && env -0",
         ])
         .output()
         .map_err(|e| format!("bash scripts/setup.sh --print-env: {e}"))?;

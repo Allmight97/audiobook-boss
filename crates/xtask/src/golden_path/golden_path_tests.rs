@@ -1,4 +1,4 @@
-use std::{ffi::OsString, path::Path};
+use std::{ffi::OsString, fs, os::unix::fs::PermissionsExt, path::Path};
 
 use regex::Regex;
 use serde_json::json;
@@ -12,7 +12,7 @@ use super::{
         app_log_clean, button_token, check_permissions, disposable_dirs, main_window,
         missing_landmarks, smoke_env, smoke_identifier,
     },
-    selected_features,
+    selected_features, setup_env,
     tools::Probe,
     utc_stamp, Feature,
 };
@@ -234,4 +234,18 @@ fn launch_landmarks_and_app_log_are_checked() {
     assert!(app_log_clean("2026 INFO abb_app: ready\n"));
     assert!(!app_log_clean("thread 'main' panicked at src/lib.rs"));
     assert!(!app_log_clean("2026 ERROR abb_engine: boom"));
+}
+
+#[test]
+fn failing_print_env_stops_golden_path() -> crate::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let setup = dir.path().join("scripts/setup.sh");
+    fs::create_dir(dir.path().join("scripts"))?;
+    fs::write(&setup, "#!/bin/bash\necho 'setup broke' >&2\nexit 7\n")?;
+    fs::set_permissions(&setup, fs::Permissions::from_mode(0o755))?;
+    let error = setup_env(dir.path())
+        .expect_err("a failed --print-env must fail")
+        .to_string();
+    assert!(error.contains("setup broke"), "{error}");
+    Ok(())
 }
