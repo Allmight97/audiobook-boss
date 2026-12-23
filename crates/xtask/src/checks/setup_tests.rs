@@ -413,7 +413,7 @@ fn print_env_puts_abb_opus_first_once() -> Result<()> {
 }
 
 #[test]
-fn failing_print_env_stops_xtask_and_abb_dev() -> Result<()> {
+fn failing_print_env_stops_every_caller() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let scripts = dir.path().join("scripts");
     let bin = dir.path().join("bin");
@@ -421,8 +421,9 @@ fn failing_print_env_stops_xtask_and_abb_dev() -> Result<()> {
     fs::create_dir(&bin)?;
     script(
         &scripts.join("setup.sh"),
-        "echo 'setup broke' >&2\nexit 7\n",
+        "[ \"${1:-}\" = --print-env ] || exit 0\necho 'setup broke' >&2\nexit 7\n",
     )?;
+    script(&bin.join("sudo"), "echo 'sudo ran'\nexit 9\n")?;
     script(&bin.join("cargo"), "echo 'cargo ran'\nexit 9\n")?;
     fs::copy(
         repo_root().join("scripts/abb-dev.sh"),
@@ -437,7 +438,26 @@ fn failing_print_env_stops_xtask_and_abb_dev() -> Result<()> {
     let path = format!("{}:{}", bin.display(), std::env::var("PATH")?);
     let (code, text) = run(Command::new("bash")
         .arg(scripts.join("abb-dev.sh"))
-        .env("PATH", path))?;
+        .env("PATH", &path))?;
+    assert_eq!((code, text.as_str()), (7, "setup broke\n"));
+
+    let env_file = dir.path().join("claude-env");
+    let (code, text) = run(Command::new("bash")
+        .arg(repo_root().join(".claude/hooks/session-start.sh"))
+        .env("CLAUDE_CODE_REMOTE", "true")
+        .env("CLAUDE_PROJECT_DIR", dir.path())
+        .env("CLAUDE_ENV_FILE", &env_file))?;
+    assert_eq!((code, text.as_str()), (7, "setup broke\n"));
+    assert!(!env_file.exists());
+
+    let cursor = fs::read_to_string(repo_root().join(".cursor/environment.json"))?;
+    let cursor: serde_json::Value = serde_json::from_str(&cursor)?;
+    let install = cursor["install"].as_str().ok_or("no install command")?;
+    let (code, text) = run(Command::new("bash")
+        .current_dir(dir.path())
+        .args(["-c", install])
+        .env("HOME", dir.path())
+        .env("PATH", &path))?;
     assert_eq!((code, text.as_str()), (7, "setup broke\n"));
     Ok(())
 }
