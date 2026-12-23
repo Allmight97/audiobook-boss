@@ -10,8 +10,8 @@ use tempfile::TempDir;
 
 use super::{
     release::{
-        find_containing_release, move_pin, parse_release_tags, release_branch_for_tag,
-        release_check_comment, sync_release_check, with_notice_commit,
+        move_pin, release_check_comment, releases_after, sync_release_check, with_notice_commit,
+        LAST_REJECTED_RELEASE,
     },
     upstream::{parse_commits, render_report, watched_paths, Commit, Report},
     used_files::{
@@ -165,28 +165,13 @@ fn refs(tags: &[&str]) -> String {
 }
 
 #[test]
-fn release_tags_at_or_above_major_nine_sort_newest_first_without_dev_tags() {
+fn releases_after_nine_one_sort_oldest_first_without_dev_tags() {
     let text = refs(&[
-        "n8.1.3", "n9.0", "n9.0.2", "n9.1", "n9.1-dev", "n9.2-dev", "n9.2", "n9.2.10", "n10.0",
+        "n8.1.3", "n9.0.4", "n9.1", "n9.1-dev", "n9.1.1", "n9.2-dev", "n10.0", "n9.2.10", "n9.2",
     ]);
     assert_eq!(
-        parse_release_tags(&text, 9).expect("tags"),
-        strings(&["n10.0", "n9.2.10", "n9.2", "n9.1", "n9.0.2", "n9.0"])
-    );
-}
-
-#[test]
-fn release_tags_map_to_their_release_branch() {
-    assert_eq!(release_branch_for_tag("n9.2").expect("tag"), "release/9.2");
-    assert_eq!(
-        release_branch_for_tag("n9.2.1").expect("tag"),
-        "release/9.2"
-    );
-    assert_eq!(
-        release_branch_for_tag("n9.2-dev")
-            .expect_err("dev")
-            .to_string(),
-        "Not an FFmpeg release tag: 'n9.2-dev'."
+        releases_after(&text, LAST_REJECTED_RELEASE).expect("tags"),
+        strings(&["n9.1.1", "n9.2", "n9.2.10", "n10.0"])
     );
 }
 
@@ -200,12 +185,28 @@ struct FakeGh {
 }
 
 impl FakeGh {
-    fn posted(&self) -> Option<(Vec<String>, Option<String>)> {
+    fn posted(&self) -> Vec<String> {
         self.calls
             .borrow()
             .iter()
-            .find(|(args, _)| args.iter().any(|a| a == "POST"))
-            .cloned()
+            .filter(|(args, _)| args.iter().any(|a| a == "POST"))
+            .map(|(args, input)| {
+                assert_eq!(
+                    args[..],
+                    strings(&[
+                        "api",
+                        "--method",
+                        "POST",
+                        "repos/o/r/issues/669/comments",
+                        "--input",
+                        "-"
+                    ])
+                );
+                let body: serde_json::Value =
+                    serde_json::from_str(input.as_deref().expect("input")).expect("json body");
+                body["body"].as_str().expect("comment text").to_owned()
+            })
+            .collect()
     }
 }
 
@@ -257,81 +258,51 @@ fn fake(tags: &[&'static str], compare: &[(&'static str, &'static str)]) -> Fake
 }
 
 #[test]
-fn no_release_when_every_tag_is_diverged_or_behind() {
-    let gh = fake(
-        &["n9.0", "n9.1", "n9.2-dev"],
-        &[("n9.0", "behind"), ("n9.1", "diverged")],
-    );
-    assert_eq!(find_containing_release(PIN, &gh).expect("check"), None);
-}
-
-#[test]
-fn newest_release_whose_compare_is_ahead_or_identical_wins() {
-    let gh = fake(
-        &["n9.1", "n9.2", "n9.2.1"],
-        &[
-            ("n9.1", "diverged"),
-            ("n9.2", "identical"),
-            ("n9.2.1", "ahead"),
-        ],
-    );
-    assert_eq!(
-        find_containing_release(PIN, &gh).expect("check"),
-        Some("n9.2.1".into())
-    );
-}
-
-#[test]
-fn release_check_stays_silent_when_no_tag_contains_the_pin() {
-    let gh = fake(&["n9.1", "n9.2-dev"], &[("n9.1", "diverged")]);
+fn release_check_stays_silent_without_a_release_after_nine_one() {
+    let gh = fake(&["n9.0.4", "n9.1", "n9.2-dev"], &[]);
     assert_eq!(
         sync_release_check(PIN, 669, &gh, "o/r").expect("check"),
-        "no FFmpeg release tag contains pin 05c674c913"
+        "no new FFmpeg release"
     );
-    assert!(gh.posted().is_none());
+    assert!(gh.posted().is_empty());
 }
 
 #[test]
-fn release_check_posts_one_comment_once_a_tag_contains_the_pin() {
+fn release_check_reports_each_new_release_and_whether_it_contains_the_pin() {
     let gh = fake(
-        &["n9.1", "n9.2"],
-        &[("n9.1", "diverged"), ("n9.2", "ahead")],
+        &["n9.1", "n9.1.1", "n9.2"],
+        &[("n9.1.1", "diverged"), ("n9.2", "ahead")],
     );
     assert_eq!(
         sync_release_check(PIN, 669, &gh, "o/r").expect("check"),
-        "commented on issue #669 for n9.2 (release/9.2)"
+        "commented on issue #669 for n9.1.1, n9.2"
     );
-    let (args, input) = gh.posted().expect("posted");
     assert_eq!(
-        args,
-        strings(&[
-            "api",
-            "--method",
-            "POST",
-            "repos/o/r/issues/669/comments",
-            "--input",
-            "-"
-        ])
-    );
-    let body: serde_json::Value = serde_json::from_str(&input.expect("input")).expect("json body");
-    assert_eq!(
-        body,
-        serde_json::json!({ "body": release_check_comment("n9.2", PIN).expect("comment") })
+        gh.posted(),
+        [
+            release_check_comment("n9.1.1", PIN, false),
+            release_check_comment("n9.2", PIN, true),
+        ]
     );
 }
 
 #[test]
-fn release_check_skips_when_the_issue_already_notes_the_branch() {
-    let mut gh = fake(
-        &["n9.2", "n9.2.1"],
-        &[("n9.2", "ahead"), ("n9.2.1", "ahead")],
-    );
-    gh.comments = vec![release_check_comment("n9.2", PIN).expect("comment")];
+fn release_check_reports_a_release_once() {
+    let mut gh = fake(&["n9.2", "n9.2.1"], &[("n9.2.1", "identical")]);
+    gh.comments = vec![release_check_comment("n9.2", PIN, false)];
     assert_eq!(
         sync_release_check(PIN, 669, &gh, "o/r").expect("check"),
-        "issue #669 already notes release/9.2"
+        "commented on issue #669 for n9.2.1"
     );
-    assert!(gh.posted().is_none());
+    assert_eq!(gh.posted(), [release_check_comment("n9.2.1", PIN, true)]);
+
+    gh.calls.borrow_mut().clear();
+    gh.comments.push(release_check_comment("n9.2.1", PIN, true));
+    assert_eq!(
+        sync_release_check(PIN, 669, &gh, "o/r").expect("check"),
+        "issue #669 already notes every new release"
+    );
+    assert!(gh.posted().is_empty());
 }
 
 #[test]

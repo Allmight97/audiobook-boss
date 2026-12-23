@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   release-check:
-    name: Check whether an FFmpeg release contains the pin
+    name: Report new FFmpeg releases
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

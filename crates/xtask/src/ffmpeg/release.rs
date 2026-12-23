@@ -6,13 +6,15 @@ use serde::Deserialize;
 use super::{Gh, SYS_CRATE};
 use crate::Result;
 
-const MIN_RELEASE_MAJOR: u64 = 9;
+type Version = (u64, u64, u64);
+
+pub(super) const LAST_REJECTED_RELEASE: Version = (9, 1, 0);
 
 fn strings(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| (*arg).to_owned()).collect()
 }
 
-pub(super) fn parse_release_tags(refs: &str, min_major: u64) -> Result<Vec<String>> {
+pub(super) fn releases_after(refs: &str, last: Version) -> Result<Vec<String>> {
     let pattern = Regex::new(r"^refs/tags/(n(\d+)\.(\d+)(?:\.(\d+))?)$")?;
     let mut tags = Vec::new();
     for line in refs.lines() {
@@ -22,52 +24,36 @@ pub(super) fn parse_release_tags(refs: &str, min_major: u64) -> Result<Vec<Strin
         let number =
             |i: usize| -> Result<u64> { Ok(caps.get(i).map_or(Ok(0), |m| m.as_str().parse())?) };
         let version = (number(2)?, number(3)?, number(4)?);
-        if version.0 >= min_major {
+        if version > last {
             tags.push((version, caps[1].to_owned()));
         }
     }
-    tags.sort_by_key(|tag| std::cmp::Reverse(tag.0));
+    tags.sort();
     Ok(tags.into_iter().map(|(_, tag)| tag).collect())
 }
 
-pub(super) fn release_branch_for_tag(tag: &str) -> Result<String> {
-    let caps = Regex::new(r"^n(\d+)\.(\d+)(?:\.\d+)?$")?
-        .captures(tag)
-        .ok_or_else(|| format!("Not an FFmpeg release tag: '{tag}'."))?;
-    Ok(format!("release/{}.{}", &caps[1], &caps[2]))
-}
-
-pub(super) fn find_containing_release(pin: &str, gh: &impl Gh) -> Result<Option<String>> {
-    let refs = gh.call(
-        &strings(&[
-            "api",
-            "--paginate",
-            "repos/FFmpeg/FFmpeg/git/matching-refs/tags/n",
-            "--jq",
-            ".[].ref",
-        ]),
-        None,
-    )?;
-    for tag in parse_release_tags(&refs, MIN_RELEASE_MAJOR)? {
-        let endpoint = format!("repos/FFmpeg/FFmpeg/compare/{pin}...{tag}?per_page=1");
-        let status = gh.call(&strings(&["api", &endpoint, "--jq", ".status"]), None)?;
-        if status == "ahead" || status == "identical" {
-            return Ok(Some(tag));
-        }
-    }
-    Ok(None)
+fn contains_pin(tag: &str, pin: &str, gh: &impl Gh) -> Result<bool> {
+    let endpoint = format!("repos/FFmpeg/FFmpeg/compare/{pin}...{tag}?per_page=1");
+    let status = gh.call(&strings(&["api", &endpoint, "--jq", ".status"]), None)?;
+    Ok(status == "ahead" || status == "identical")
 }
 
 fn short(sha: &str) -> &str {
     sha.get(..10).unwrap_or(sha)
 }
 
-pub(super) fn release_check_comment(tag: &str, pin: &str) -> Result<String> {
-    let branch = release_branch_for_tag(tag)?;
-    Ok(format!(
-        "FFmpeg `{tag}` contains the pinned commit `{}`, so `{branch}` is eligible to replace the `master` pin.\n\nNext step: follow `Moving the pin` in `{SYS_CRATE}/ABB-PROVENANCE.md` (export parity input first, then `cargo xtask ffmpeg pin {tag}`), update or remove `.github/workflows/ffmpeg-upstream.yml`, and close this issue once landed.",
-        short(pin)
-    ))
+fn release_heading(tag: &str) -> String {
+    format!("FFmpeg `{tag}` is released.")
+}
+
+pub(super) fn release_check_comment(tag: &str, pin: &str, contains_pin: bool) -> String {
+    let heading = release_heading(tag);
+    let pin = short(pin);
+    if contains_pin {
+        format!("{heading} It contains ABB's pinned commit `{pin}`, so it has every fix ABB builds today.\n\nNext step: follow \"Moving to a release\" in this issue.")
+    } else {
+        format!("{heading} It does not contain ABB's pinned commit `{pin}`, but it may carry the same fixes under other commit IDs.\n\nNext step: check it against the table in this issue.")
+    }
 }
 
 #[derive(Deserialize)]
@@ -86,10 +72,20 @@ pub(super) fn sync_release_check(
     if state != "open" {
         return Ok(format!("issue #{issue} is {state}; skipping release check"));
     }
-    let Some(tag) = find_containing_release(pin, gh)? else {
-        return Ok(format!("no FFmpeg release tag contains pin {}", short(pin)));
-    };
-    let branch = release_branch_for_tag(&tag)?;
+    let refs = gh.call(
+        &strings(&[
+            "api",
+            "--paginate",
+            "repos/FFmpeg/FFmpeg/git/matching-refs/tags/n",
+            "--jq",
+            ".[].ref",
+        ]),
+        None,
+    )?;
+    let releases = releases_after(&refs, LAST_REJECTED_RELEASE)?;
+    if releases.is_empty() {
+        return Ok("no new FFmpeg release".into());
+    }
     let comments_path = format!("{issue_path}/comments?per_page=100");
     let comments = gh.call(
         &strings(&[
@@ -101,22 +97,33 @@ pub(super) fn sync_release_check(
         ]),
         None,
     )?;
-    let marker = format!("`{branch}`");
-    for line in comments.lines().filter(|line| !line.is_empty()) {
-        if serde_json::from_str::<Comment>(line)?
-            .body
-            .contains(&marker)
-        {
-            return Ok(format!("issue #{issue} already notes {branch}"));
+    let noted = comments
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| Ok(serde_json::from_str::<Comment>(line)?.body))
+        .collect::<Result<Vec<_>>>()?;
+    let mut posted = Vec::new();
+    for tag in releases {
+        let heading = release_heading(&tag);
+        if noted.iter().any(|body| body.starts_with(&heading)) {
+            continue;
         }
+        let comment = release_check_comment(&tag, pin, contains_pin(&tag, pin, gh)?);
+        let body = serde_json::json!({ "body": comment }).to_string();
+        let post_path = format!("{issue_path}/comments");
+        gh.call(
+            &strings(&["api", "--method", "POST", &post_path, "--input", "-"]),
+            Some(&body),
+        )?;
+        posted.push(tag);
     }
-    let body = serde_json::json!({ "body": release_check_comment(&tag, pin)? }).to_string();
-    let post_path = format!("{issue_path}/comments");
-    gh.call(
-        &strings(&["api", "--method", "POST", &post_path, "--input", "-"]),
-        Some(&body),
-    )?;
-    Ok(format!("commented on issue #{issue} for {tag} ({branch})"))
+    if posted.is_empty() {
+        return Ok(format!("issue #{issue} already notes every new release"));
+    }
+    Ok(format!(
+        "commented on issue #{issue} for {}",
+        posted.join(", ")
+    ))
 }
 
 pub(super) fn with_notice_commit(notice: &str, pinned: &str, commit: &str) -> Result<String> {

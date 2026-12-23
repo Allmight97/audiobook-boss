@@ -101,7 +101,7 @@ pub fn cli() -> Cli {
         )
         .subcommand(
             Cli::new("release-check")
-                .about("Comment on the tracking issue once an FFmpeg release contains the pin")
+                .about("Comment on the tracking issue about each new FFmpeg release")
                 .arg(arg!(<ISSUE> "Tracking issue number").value_parser(clap::value_parser!(u64))),
         )
 }

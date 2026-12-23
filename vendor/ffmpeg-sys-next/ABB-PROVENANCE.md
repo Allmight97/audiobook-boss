@@ -64,10 +64,10 @@ file, or the file a rename moved it to. Read it before choosing a new commit.
 Blind spot: `configure`, `ffbuild/` and the Makefiles are not watched; a change
 there that matters shows when the pin moves (steps 2 and 5).
 The weekly workflow `.github/workflows/ffmpeg-upstream.yml` runs
-`cargo xtask ffmpeg release-check 669` and stays silent until an
-upstream FFmpeg release tag (`nX.Y` / `nX.Y.Z`) contains `ffmpeg-revision`,
-at which point it posts one comment on issue #669 so ABB can switch off
-`master` onto that release line.
+`cargo xtask ffmpeg release-check 669`, which comments once on issue #669 for
+each FFmpeg release newer than `n9.1` and says whether it contains
+`ffmpeg-revision`. The issue lists the fixes a release needs before ABB can
+leave `master`.
 
 1. Before moving, export the parity input with the current build (step 4).
    Then run `cargo xtask ffmpeg pin <commit-or-tag>` and
