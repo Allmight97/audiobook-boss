@@ -56,6 +56,7 @@ fn xtask_isolated_except_for_shared_checks() {
         ("crates/xtask/src/complexity/mod.rs", vec![Core, Tooling]),
         ("crates/xtask/src/checks/tiers.rs", vec![Core, Tooling]),
         ("crates/xtask/src/ffmpeg/mod.rs", vec![Engine, Tooling]),
+        ("crates/xtask/src/golden_path/mod.rs", vec![Media, Tooling]),
         ("crates/abb-media-core/AGENTS.md", vec![Tooling]),
         (
             "crates/abb-engine/src/lib.rs",

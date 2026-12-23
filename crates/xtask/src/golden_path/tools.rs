@@ -98,6 +98,28 @@ impl Harness {
         cmd.args(args);
         run_captured(&mut cmd, capture)
     }
+
+    pub fn reimports(&self, state: &str, file: &Path, log: &File) -> Result<bool> {
+        let evidence = self.evidence(&format!("{state}.txt"));
+        self.abb_dev(
+            Some(state),
+            &[file.as_os_str().to_owned()],
+            Capture::Stdout(&evidence, log),
+        )?;
+        Ok(all_titles_ready(&fs::read_to_string(&evidence)?))
+    }
+}
+
+pub(super) fn all_titles_ready(session: &str) -> bool {
+    let mut lines = session
+        .lines()
+        .skip_while(|line| !line.starts_with("Titles: "));
+    let count = lines
+        .next()
+        .and_then(|line| line.strip_prefix("Titles: ")?.parse::<usize>().ok())
+        .unwrap_or_default();
+    let titles: Vec<&str> = lines.take(count).collect();
+    count > 0 && titles.len() == count && titles.iter().all(|line| !line.ends_with("  [invalid]"))
 }
 
 pub(super) fn run_captured(cmd: &mut Command, capture: Capture) -> Result<()> {
@@ -115,7 +137,7 @@ pub(super) fn run_captured(cmd: &mut Command, capture: Capture) -> Result<()> {
         .stderr(stderr)
         .status()?;
     if !status.success() {
-        return Err(format!("{cmd:?} failed ({status})").into());
+        return Err(format!("{} failed ({status})", crate::described(cmd)).into());
     }
     Ok(())
 }

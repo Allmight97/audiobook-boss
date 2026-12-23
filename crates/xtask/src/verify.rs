@@ -187,6 +187,7 @@ pub fn lane_steps(root: &Path, lane: &str, base: &str) -> Result<Vec<Step>> {
             fmt(),
             counted_lib_tests("abb-media-pipeline", SKIP_MEDIA),
             counted_lib_tests("abb-engine", SKIP_MEDIA),
+            step("cargo", &[XTASK, "golden-path", "synthetic"]),
         ],
         "host" => vec![
             fmt(),

@@ -105,7 +105,8 @@ impl Lane {
                 "!crates/**/*.md",
             ],
             Engine => &["crates/xtask/src/ffmpeg/**", "!crates/**/*.md"],
-            Apple | Media | Host | Tooling | SupplyChain => &[],
+            Media => &["crates/xtask/src/golden_path/**", "!crates/**/*.md"],
+            Apple | Host | Tooling | SupplyChain => &[],
         };
         match_rules(SHARED, file)
             .or_else(|| match_rules(extra, file))

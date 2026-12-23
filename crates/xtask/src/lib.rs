@@ -19,11 +19,22 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+fn described(cmd: &Command) -> String {
+    std::iter::once(cmd.get_program())
+        .chain(cmd.get_args())
+        .map(|part| format!("{part:?}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn output(cmd: &mut Command) -> Result<String> {
-    let out = cmd.output().map_err(|e| format!("{cmd:?}: {e}"))?;
+    let out = cmd
+        .output()
+        .map_err(|e| format!("{}: {e}", described(cmd)))?;
     if !out.status.success() {
         return Err(format!(
-            "{cmd:?} failed ({}): {}{}",
+            "{} failed ({}): {}{}",
+            described(cmd),
             out.status,
             String::from_utf8_lossy(&out.stderr),
             String::from_utf8_lossy(&out.stdout)
@@ -55,7 +66,7 @@ fn outside_hooks(cmd: &mut Command) -> &mut Command {
 fn execute(cmd: &mut Command) -> Result<()> {
     let status = cmd.status()?;
     if !status.success() {
-        return Err(format!("{cmd:?} failed ({status})").into());
+        return Err(format!("{} failed ({status})", described(cmd)).into());
     }
     Ok(())
 }

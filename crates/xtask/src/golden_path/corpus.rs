@@ -7,7 +7,6 @@ use std::{
     time::SystemTime,
 };
 
-use serde::Deserialize;
 use walkdir::WalkDir;
 
 use super::tools::{one_m4b, os_args, probe, within_tolerance, Capture, Harness, Probe};
@@ -103,39 +102,6 @@ pub(super) fn changed_tags(source: &[String], output: &[String]) -> Vec<String> 
         .filter(|line| !stamped(line) && !output.contains(line))
         .cloned()
         .collect()
-}
-
-#[derive(Deserialize)]
-struct Session {
-    titles: Option<Titles>,
-}
-#[derive(Deserialize)]
-struct Titles {
-    #[serde(default)]
-    titles: Vec<Title>,
-}
-#[derive(Deserialize)]
-struct Title {
-    #[serde(default)]
-    sources: Vec<Source>,
-}
-#[derive(Deserialize)]
-struct Source {
-    file: SessionFile,
-}
-#[derive(Deserialize)]
-struct SessionFile {
-    status: String,
-}
-
-pub(super) fn reimports_ready(json: &str) -> Result<bool> {
-    let session: Session = serde_json::from_str(json)?;
-    let titles = session.titles.map(|t| t.titles).unwrap_or_default();
-    let files: Vec<&SessionFile> = titles
-        .iter()
-        .flat_map(|title| title.sources.iter().map(|source| &source.file))
-        .collect();
-    Ok(!files.is_empty() && files.iter().all(|f| f.status == "ready"))
 }
 
 fn duration_of(harness: &Harness, file: &Path, probed: &Probe) -> Result<f64> {
@@ -300,17 +266,10 @@ impl Book<'_> {
 
     fn reimport(&self, name: &str, produced: &Path) -> Result<bool> {
         let mut log = self.log;
-        let json = self.harness.evidence(&format!("{name}.json"));
-        let args = [OsString::from("--json"), produced.into()];
-        if self
-            .harness
-            .abb_dev(Some(name), &args, Capture::Stdout(&json, self.log))
-            .is_err()
-        {
+        let Ok(ready) = self.harness.reimports(name, produced, self.log) else {
             writeln!(log, "FAIL {name}: the output does not import again")?;
             return Ok(false);
-        }
-        let ready = reimports_ready(&fs::read_to_string(&json)?)?;
+        };
         if !ready {
             writeln!(log, "FAIL {name}: the output re-imports as invalid")?;
         }

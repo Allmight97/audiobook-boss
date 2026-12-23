@@ -107,12 +107,10 @@ impl Synthetic<'_> {
     }
 
     fn reimport(&self, state: &str, file: &Path) -> Result<()> {
-        let evidence = self.harness.evidence(&format!("{state}.json"));
-        self.harness.abb_dev(
-            Some(state),
-            &with_paths(&["--json"], &[file]),
-            Capture::Stdout(&evidence, self.log),
-        )
+        let ready = self.harness.reimports(state, file, self.log)?;
+        ensure(ready, || {
+            format!("{state}: the output re-imports as invalid")
+        })
     }
 
     fn save(&self) -> Result<()> {

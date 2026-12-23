@@ -5,15 +5,15 @@ use serde_json::json;
 
 use super::{
     corpus::{
-        changed_tags, chapter_lines, corpus_dir, decoded_seconds, lost_tags, reimports_ready,
-        same_chapters, same_length, tag_lines,
+        changed_tags, chapter_lines, corpus_dir, decoded_seconds, lost_tags, same_chapters,
+        same_length, tag_lines,
     },
     gui_smoke::{
         app_log_clean, button_token, check_permissions, disposable_dirs, main_window,
         missing_landmarks, smoke_env, smoke_identifier,
     },
     selected_features, setup_env,
-    tools::Probe,
+    tools::{all_titles_ready, run_captured, Capture, Probe},
     utc_stamp, Feature,
 };
 
@@ -135,22 +135,35 @@ fn lost_and_changed_tags_ignore_muxer_stamps() {
     );
 }
 
-fn session(statuses: &[&str]) -> String {
-    let sources: Vec<_> = statuses
-        .iter()
-        .map(|status| json!({ "file": { "status": status }, "companions": [] }))
-        .collect();
-    json!({ "titles": { "titles": [{ "anchor": {}, "sources": sources }] } }).to_string()
+#[test]
+fn a_reimport_is_ready_only_when_every_listed_title_is_ready() {
+    let form = "Form (Single):\n  Title: a  [invalid]\n";
+    assert!(all_titles_ready(&format!(
+        "Titles: 2\n  /a.m4b\n  /b.m4b\n{form}"
+    )));
+    assert!(!all_titles_ready(
+        "Titles: 2\n  /a.m4b\n  /b.m4b  [invalid]\n"
+    ));
+    assert!(!all_titles_ready("Titles: 2\n  /a.m4b\n"));
+    assert!(!all_titles_ready("Titles: 0\n"));
+    assert!(!all_titles_ready(""));
 }
 
 #[test]
-fn a_reimport_is_ready_only_when_every_source_file_is_ready() {
-    assert!(reimports_ready(&session(&["ready", "ready"])).expect("ready"));
-    assert!(!reimports_ready(&session(&["ready", "invalid"])).expect("invalid"));
-    assert!(!reimports_ready(&session(&[])).expect("empty"));
-    assert!(!reimports_ready(&json!({ "titles": { "titles": [] } }).to_string()).expect("none"));
-    assert!(!reimports_ready("{}").expect("no titles"));
-    assert!(reimports_ready("not json").is_err());
+fn a_failed_command_names_its_arguments_but_no_environment_value() -> crate::Result<()> {
+    let log = tempfile::tempfile()?;
+    let mut cmd = std::process::Command::new("false");
+    cmd.arg("--flag").env("ABB_TEST_SECRET", "hunter2");
+    for error in [
+        run_captured(&mut cmd, Capture::Log(&log)),
+        crate::execute(&mut cmd),
+        crate::output(&mut cmd).map(drop),
+    ] {
+        let error = error.expect_err("false fails").to_string();
+        assert!(error.contains(r#""false" "--flag" failed"#), "{error}");
+        assert!(!error.contains("hunter2"), "{error}");
+    }
+    Ok(())
 }
 
 #[test]

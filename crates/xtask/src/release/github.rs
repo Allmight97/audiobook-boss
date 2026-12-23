@@ -46,7 +46,7 @@ fn lookup(cmd: &mut Command) -> Result<Option<String>> {
     if err.contains("HTTP 404") || err.trim() == "release not found" {
         return Ok(None);
     }
-    Err(format!("{cmd:?} failed: {err}").into())
+    Err(format!("{} failed: {err}", crate::described(cmd)).into())
 }
 
 impl Github<'_> {
