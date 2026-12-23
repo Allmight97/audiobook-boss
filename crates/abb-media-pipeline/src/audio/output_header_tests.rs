@@ -5,7 +5,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::audio::Muxer;
 use crate::metadata::{add_chapters, add_cover_stream, write_cover_packet, ChapterSpec};
-use abb_test_fixtures::media::ffmpeg;
+use abb_test_fixtures::media::{ffmpeg, timed_text_chapter_track};
 
 type Chapters<'a> = &'a [(i64, i64, &'a str)];
 
@@ -17,12 +17,12 @@ const LONG_CHAPTERS_MS: Chapters = &[
 
 const FOURTEEN_HOURS_MS: i64 = 14 * 3_600_000;
 
-const BEYOND_THE_SAMPLE_RATE_MS: Chapters = &[
+const FOURTEEN_HOUR_CHAPTER_MS: Chapters = &[
     (0, FOURTEEN_HOURS_MS, "Whole day"),
     (FOURTEEN_HOURS_MS, FOURTEEN_HOURS_MS + 1_000, "Epilogue"),
 ];
 
-const BEYOND_THE_SAMPLE_RATE_GAP_MS: Chapters = &[
+const FOURTEEN_HOUR_GAP_MS: Chapters = &[
     (0, 1_000, "Prologue"),
     (FOURTEEN_HOURS_MS, FOURTEEN_HOURS_MS + 1_000, "Epilogue"),
 ];
@@ -146,6 +146,20 @@ fn expected_starts_and_titles(chapters: Chapters) -> Vec<(i64, String)> {
         .collect()
 }
 
+fn assert_chapters_survive(path: &Path, chapters: Chapters) {
+    assert_eq!(
+        chapter_starts_and_titles(path),
+        expected_starts_and_titles(chapters)
+    );
+    let (text_track_secs, _, _) = timed_text_chapter_track(path);
+    let (_, last_end_ms, _) = chapters.last().expect("a chapter");
+    assert_eq!(
+        text_track_secs,
+        *last_end_ms as f64 / 1_000.0,
+        "the QuickTime chapter track covers every chapter"
+    );
+}
+
 #[test]
 fn an_mp4_with_a_cover_keeps_chapters_longer_than_eight_minutes() {
     let inputs = inputs();
@@ -153,36 +167,27 @@ fn an_mp4_with_a_cover_keeps_chapters_longer_than_eight_minutes() {
 
     write_book_with_cover(&inputs, &output, LONG_CHAPTERS_MS);
 
-    assert_eq!(
-        chapter_starts_and_titles(&output),
-        expected_starts_and_titles(LONG_CHAPTERS_MS)
-    );
+    assert_chapters_survive(&output, LONG_CHAPTERS_MS);
 }
 
 #[test]
-fn a_chapter_longer_than_the_sample_rate_allows_keeps_its_start_and_title() {
+fn a_fourteen_hour_chapter_keeps_its_start_and_title() {
     let inputs = inputs();
     let output = inputs._dir.path().join("book.m4b");
 
-    write_book_with_cover(&inputs, &output, BEYOND_THE_SAMPLE_RATE_MS);
+    write_book_with_cover(&inputs, &output, FOURTEEN_HOUR_CHAPTER_MS);
 
-    assert_eq!(
-        chapter_starts_and_titles(&output),
-        expected_starts_and_titles(BEYOND_THE_SAMPLE_RATE_MS)
-    );
+    assert_chapters_survive(&output, FOURTEEN_HOUR_CHAPTER_MS);
 }
 
 #[test]
-fn a_gap_between_chapter_starts_longer_than_the_sample_rate_allows_keeps_every_start() {
+fn a_fourteen_hour_gap_between_chapter_starts_keeps_every_start() {
     let inputs = inputs();
     let output = inputs._dir.path().join("book.m4b");
 
-    write_book_with_cover(&inputs, &output, BEYOND_THE_SAMPLE_RATE_GAP_MS);
+    write_book_with_cover(&inputs, &output, FOURTEEN_HOUR_GAP_MS);
 
-    assert_eq!(
-        chapter_starts_and_titles(&output),
-        expected_starts_and_titles(BEYOND_THE_SAMPLE_RATE_GAP_MS)
-    );
+    assert_chapters_survive(&output, FOURTEEN_HOUR_GAP_MS);
 }
 
 #[test]
