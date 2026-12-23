@@ -2,193 +2,265 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AudioBook Boss™ — Batch Audiobook Processing</title>
-  <meta name="description" content="AudioBook Boss™ — Batch audiobook processing and metadata management for personal libraries. Open source, built with Rust and GPUI.">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>AudioBook Boss: turn loose audio files into proper audiobooks</title>
+  <meta name="description" content="Join loose audio files into one audiobook with the right title, author, narrator, series, chapters and cover. Free for Mac.">
+  <link rel="canonical" href="https://audiobookboss.app/">
+  <link rel="icon" href="images/favicon.svg" type="image/svg+xml">
 
-  <meta property="og:title" content="AudioBook Boss™">
-  <meta property="og:description" content="Batch audiobook processing and metadata management for personal libraries">
+  <meta property="og:title" content="AudioBook Boss">
+  <meta property="og:description" content="Join loose audio files into one audiobook with the right title, author, narrator, series, chapters and cover. Free for Mac.">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://audiobookboss.app">
+  <meta property="og:url" content="https://audiobookboss.app/">
+  <meta property="og:image" content="https://audiobookboss.app/images/share.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="AudioBook Boss, with the covers of four audiobooks">
+  <meta name="twitter:card" content="summary_large_image">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;0,700;1,400&family=Outfit:wght@300;400;500;600&display=swap" rel="stylesheet">
-
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Literata:opsz,wght@7..72,700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 
 <body>
-  <div class="ambient-light" aria-hidden="true"></div>
+  <a class="skip" href="#main">Skip to content</a>
 
-  <nav>
-    <div class="container nav-inner">
-      <div class="nav-brand">AudioBook <span>Boss</span></div>
-      <ul class="nav-links">
-        <li><a href="#features" class="nav-text-link">Features</a></li>
-        <li><a href="#open-source" class="nav-text-link">Open Source</a></li>
-        <li>
-          <a href="donate" class="github-link">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 2.5c-1.336 0-2.75 1.164-2.75 3 0 2.15 1.58 4.144 3.365 5.682A20.565 20.565 0 008 13.393a20.561 20.561 0 003.135-2.211C12.92 9.644 14.5 7.65 14.5 5.5c0-1.836-1.414-3-2.75-3-1.373 0-2.609.986-3.029 2.456a.75.75 0 01-1.442 0C6.859 3.486 5.623 2.5 4.25 2.5z"/></svg>
-            Support
-          </a>
-        </li>
-        <li>
-          <a href="https://github.com/Allmight97/audiobook-boss" class="github-link" target="_blank" rel="noopener">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
-            GitHub
-          </a>
-        </li>
-      </ul>
+  <header class="blue grid">
+    <div class="top">
+      <a class="brand" href="./">AudioBook Boss&trade;</a>
+      <a class="repeat" href="#download">Download</a>
+      <a href="donate.html">Support</a>
+      <a href="https://github.com/Allmight97/audiobook-boss">GitHub</a>
     </div>
-  </nav>
+  </header>
 
-  <section class="hero">
-    <div class="container">
-      <div class="hero-badge reveal">
-        <span class="dot" aria-hidden="true"></span>
-        In Development
+  <main id="main">
+    <div class="blue grid">
+    <div class="hero">
+      <div>
+        <h1>Turn a folder of audio files into a proper audiobook</h1>
+        <p class="lead">AudioBook Boss joins the parts into one book and gives it the right title, author, narrator, series, chapters and cover. Then it&rsquo;s ready for Audiobookshelf, Plex or Apple Books.</p>
+        <div class="actions">
+          <a class="button" href="https://github.com/Allmight97/audiobook-boss/releases/latest">Download for Mac</a>
+          <a href="#download">Using Linux?</a>
+        </div>
+        <p class="note">Free and open source. Needs an Apple silicon Mac with macOS 13 or later.</p>
       </div>
 
-      <h1 class="reveal reveal-delay-1">AudioBook Boss<span class="tm">&trade;</span></h1>
-
-      <p class="hero-tagline reveal reveal-delay-2">
-        Batch audiobook processing and metadata management<br>
-        for personal libraries
-      </p>
-
-      <a href="https://github.com/Allmight97/audiobook-boss" class="hero-cta reveal reveal-delay-3" target="_blank" rel="noopener">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .2l2.1 5.1h5.4l-4.4 3.1 1.7 5.2L8 10.4l-4.8 3.2 1.7-5.2L.5 5.3h5.4z"/></svg>
-        Star on GitHub
-      </a>
+      <figure class="join">
+        <ul class="files" aria-label="Before: twelve files">
+          <li>timemachine_01_wells_64kb.mp3</li>
+          <li>timemachine_02_wells_64kb.mp3</li>
+          <li>timemachine_03_wells_64kb.mp3</li>
+          <li>timemachine_04_wells_64kb.mp3</li>
+          <li>timemachine_05_wells_64kb.mp3</li>
+          <li>timemachine_06_wells_64kb.mp3</li>
+          <li>timemachine_07_wells_64kb.mp3</li>
+          <li>timemachine_08_wells_64kb.mp3</li>
+          <li>timemachine_09_wells_64kb.mp3</li>
+          <li>timemachine_10_wells_64kb.mp3</li>
+          <li>timemachine_11_wells_64kb.mp3</li>
+          <li>timemachine_12_wells_64kb.mp3</li>
+        </ul>
+        <div class="book">
+          <img src="images/time-machine.webp" width="640" height="640" alt="Cover of The Time Machine: a huge red sun setting over a dark sea">
+          <div>
+            <strong>The Time Machine</strong>
+            <span>H. G. Wells</span>
+            <span>Read by Mark Nelson</span>
+            <span>12 chapters, 3 hr 39 min</span>
+          </div>
+        </div>
+      </figure>
+    </div>
     </div>
 
-    <div class="hero-scroll" aria-hidden="true">
-      <span>Scroll</span>
-      <div class="chevron"></div>
+    <div class="app grid">
+      <figure class="breakout">
+        <picture>
+          <source media="(max-width: 40rem) and (prefers-color-scheme: dark)" srcset="images/list-dark.webp" width="700" height="752">
+          <source media="(max-width: 40rem)" srcset="images/list-light.webp" width="700" height="752">
+          <source media="(prefers-color-scheme: dark)" srcset="images/app-dark-small.webp 1280w, images/app-dark.webp 2560w" sizes="(min-width: 85rem) 80rem, 94vw">
+          <img class="shot" src="images/app-light.webp" srcset="images/app-light-small.webp 1280w, images/app-light.webp 2560w" sizes="(min-width: 85rem) 80rem, 94vw" width="2560" height="1720" fetchpriority="high" alt="AudioBook Boss with four books in its list. The Time Machine is selected, a single title made of 12 files, with its own cover.">
+        </picture>
+        <figcaption>The Time Machine in the app, listed with other public-domain books. Covers drawn for this page.</figcaption>
+      </figure>
     </div>
-  </section>
 
-  <hr class="rule">
-
-  <section id="features">
-    <div class="container">
-      <div class="features-header">
-        <span class="label reveal">What It Does</span>
-        <h2 class="reveal reveal-delay-1">Your audiobooks, your way</h2>
-      </div>
-
-      <div class="features-grid">
-        <div class="feature-card reveal reveal-delay-1">
-          <div class="feature-icon">
-            <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-          </div>
-          <h3>Batch Processing</h3>
-          <p>Merge multiple audio files into a single M4B audiobook. Process your entire library, not one file at a time.</p>
+    <section class="part grid">
+      <div class="pair">
+        <div class="copy">
+          <h2>Twelve files become one book</h2>
+          <p>Drop in the files, check the order, and group them as one title. You get a single audiobook, so your player keeps one place in one book.</p>
+          <p>If the files already have chapters, the book keeps them. If they don&rsquo;t, each file becomes a chapter with the file&rsquo;s name.</p>
         </div>
-
-        <div class="feature-card reveal reveal-delay-2">
-          <div class="feature-icon">
-            <svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
-          </div>
-          <h3>Full Metadata Control</h3>
-          <p>Title, author, narrator, series, cover art. Edit everything before export. Compatible with Audiobookshelf, Plex, and Apple Books.</p>
-        </div>
-
-        <div class="feature-card reveal reveal-delay-3">
-          <div class="feature-icon">
-            <svg viewBox="0 0 24 24"><path d="M2 12h2l3-6 4 12 4-8 3 4h4"/></svg>
-          </div>
-          <h3>Audio Quality Settings</h3>
-          <p>Configure AAC-LC encoding &mdash; bitrate, sample rate, and channel layout. Preview before committing to a full encode.</p>
-        </div>
-
-        <div class="feature-card reveal reveal-delay-4">
-          <div class="feature-icon">
-            <svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-          </div>
-          <h3>Rust-Powered Performance</h3>
-          <p>Built on FFmpeg&rsquo;s C libraries through ABB&rsquo;s own Rust layer. No shell wrappers, no overhead &mdash; direct codec access for maximum throughput.</p>
+        <div class="player">
+          <header>
+            <img src="images/time-machine.webp" width="640" height="640" loading="lazy" alt="">
+            <div><strong>The Time Machine</strong><span>3:39:41 in 12 chapters</span></div>
+          </header>
+          <div class="strip" aria-hidden="true"><i style="--s:1280"></i><i style="--s:828"></i><i style="--s:893"></i><i style="--s:1549"></i><i style="--s:2556"></i><i style="--s:860"></i><i style="--s:1009"></i><i style="--s:1014"></i><i style="--s:1015"></i><i style="--s:465"></i><i style="--s:813"></i><i style="--s:899"></i></div>
+          <ul class="chapters" aria-label="Chapters 3 to 7 and their start times">
+            <li><span>timemachine_03_wells_64kb</span><span>0:35:08</span></li>
+            <li><span>timemachine_04_wells_64kb</span><span>0:50:01</span></li>
+            <li class="on"><span>timemachine_05_wells_64kb</span><span>1:15:50</span></li>
+            <li><span>timemachine_06_wells_64kb</span><span>1:58:26</span></li>
+            <li><span>timemachine_07_wells_64kb</span><span>2:12:46</span></li>
+          </ul>
         </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <hr class="rule">
-
-  <section class="built-with">
-    <div class="container">
-      <span class="label reveal">Built With</span>
-      <h2 class="reveal reveal-delay-1">Serious tools for serious audio</h2>
-      <p class="reveal reveal-delay-2">A native desktop app, not an Electron wrapper. Small footprint, fast startup, full OS integration.</p>
-
-      <div class="tech-stack reveal reveal-delay-3">
-        <span class="tech-badge">
-          <span class="tech-color rust" aria-hidden="true"></span>Rust
-        </span>
-        <span class="tech-badge">
-          <span class="tech-color gpui" aria-hidden="true"></span>GPUI
-        </span>
-        <span class="tech-badge">
-          <span class="tech-color ffmpeg" aria-hidden="true"></span>FFmpeg
-        </span>
+    <section class="part grid">
+      <div class="pair flip">
+        <div class="copy">
+          <h2>Look the details up instead of typing them</h2>
+          <p>Search by title and author, then pick the recording you have. If a book has been read by several people, add the narrator&rsquo;s name to the search.</p>
+          <p>The narrator, series, description and cover come with it when the listing has them. Everything stays editable until you save.</p>
+        </div>
+        <figure>
+          <picture>
+            <source media="(max-width: 40rem) and (prefers-color-scheme: dark)" srcset="images/lookup-phone-dark.webp" width="760" height="800">
+            <source media="(max-width: 40rem)" srcset="images/lookup-phone-light.webp" width="760" height="800">
+            <source media="(prefers-color-scheme: dark)" srcset="images/lookup-dark.webp">
+            <img class="shot" src="images/lookup-light.webp" width="1518" height="1262" loading="lazy" alt="Search results for The Time Machine, with recordings by several narrators, including the one read by Mark Nelson.">
+          </picture>
+          <figcaption>A real search. The listings&rsquo; own cover art is left out here.</figcaption>
+        </figure>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <hr class="rule">
-
-  <section id="open-source" class="open-source">
-    <div class="container">
-      <div class="open-source-card reveal">
-        <h2>Open Source</h2>
-        <p>Licensed under Apache 2.0. Read the code, build from source, contribute.</p>
-        <a href="https://github.com/Allmight97/audiobook-boss" class="hero-cta" target="_blank" rel="noopener">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
-          View on GitHub
-        </a>
-        <p class="license-note">Apache License 2.0 &mdash; use the code freely, but the AudioBook Boss&trade; name is protected.</p>
+    <section class="part grid">
+      <div class="pair">
+        <div class="copy">
+          <h2>Every book filed where it belongs</h2>
+          <p>The finished book goes into a folder for its author, then one for its title. Books in a series get a series folder in between. Audiobookshelf reads that layout, and you can write your own pattern if your library is arranged another way.</p>
+          <p>When a book with that name is already there, nothing gets replaced until you say so.</p>
+        </div>
+        <div class="tree">
+          <b>Audiobooks</b>
+          <ul>
+            <li><b>Arthur Conan Doyle</b>
+              <ul>
+                <li><b>Sherlock Holmes</b>
+                  <ul>
+                    <li>Book 1 - A Study in Scarlet</li>
+                    <li>Book 5 - The Hound of the Baskervilles</li>
+                  </ul>
+                </li>
+              </ul>
+            </li>
+            <li><b>H. G. Wells</b>
+              <ul>
+                <li><b>The Time Machine</b>
+                  <ul>
+                    <li class="new"><img src="images/time-machine.webp" width="640" height="640" loading="lazy" alt=""><span>The Time Machine.m4b</span></li>
+                  </ul>
+                </li>
+              </ul>
+            </li>
+          </ul>
+        </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <hr class="rule">
-  <footer>
-    <div class="container">
-      <div class="footer-brand">AudioBook Boss&trade;</div>
-      <p class="footer-legal">
-        &copy; 2025&ndash;2026 JStar. All rights reserved.<br>
-        AudioBook Boss is a trademark of JStar. Apache 2.0 licensed.
-      </p>
+    <section class="tinted grid">
+      <div>
+        <div class="pair top-aligned">
+          <h2>Tidy up the library you already have</h2>
+          <div class="copy">
+            <p>Here the author is listed as the narrator and the cover is missing. Correct both and save, and the fix goes into the file you&rsquo;ve already got. The audio isn&rsquo;t re-encoded, so the book sounds exactly as it did.</p>
+            <p>If ten books have the same mistake, select them all and fix it once.</p>
+            <p>Want smaller files? Convert them, and listen to a short preview first to hear what you&rsquo;ll get.</p>
+          </div>
+        </div>
+        <div class="repair">
+          <figure>
+            <figcaption>Before</figcaption>
+            <div class="record">
+              <div class="blank">No cover</div>
+              <dl>
+                <div><dt>Title</dt><dd>The Wonderful Wizard of Oz</dd></div>
+                <div><dt>Author</dt><dd>L. Frank Baum</dd></div>
+                <div class="wrong"><dt>Narrator</dt><dd>L. Frank Baum</dd></div>
+                <div><dt>Audio</dt><dd>4 hr 6 min</dd></div>
+              </dl>
+            </div>
+          </figure>
+          <figure>
+            <figcaption>After</figcaption>
+            <div class="record">
+              <img src="images/oz.webp" width="640" height="640" loading="lazy" alt="Cover of The Wonderful Wizard of Oz">
+              <dl>
+                <div><dt>Title</dt><dd>The Wonderful Wizard of Oz</dd></div>
+                <div><dt>Author</dt><dd>L. Frank Baum</dd></div>
+                <div class="right"><dt>Narrator</dt><dd>Phil Chenevert</dd></div>
+                <div><dt>Audio</dt><dd>4 hr 6 min, untouched</dd></div>
+              </dl>
+            </div>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="part grid">
+      <div>
+        <h2>Where your books can come from</h2>
+        <ul class="ways">
+          <li>
+            <h3>Your own files</h3>
+            <p>Add files or whole folders. MP3, M4A, M4B, AAC, FLAC, WAV and MKA all work.</p>
+          </li>
+          <li>
+            <h3>Your Audible library</h3>
+            <p>Sign in to your account, choose from the audiobooks you have there, and bring them into the app.</p>
+          </li>
+          <li>
+            <h3>Your Prowlarr server</h3>
+            <p>If you run <a href="https://prowlarr.com/">Prowlarr</a>, you can search it from the app and tell it what to fetch.</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="blue grid" id="download">
+      <div class="get pair top-aligned">
+        <div>
+          <h2>Get AudioBook Boss</h2>
+          <p class="lead">It costs nothing, and the source code is public.</p>
+          <div class="actions">
+            <a class="button" href="https://github.com/Allmight97/audiobook-boss/releases/latest">Download for Mac</a>
+          </div>
+          <p class="note">Apple silicon, macOS 13 or later. On the release page, choose the file ending in .dmg.</p>
+        </div>
+        <div>
+          <h3>Opening it the first time</h3>
+          <ol class="steps">
+            <li><span>Drag the app to Applications and open it. It isn&rsquo;t notarized by Apple, so macOS may refuse to run it.</span></li>
+            <li><span>If that happens, open System Settings and go to Privacy &amp; Security.</span></li>
+            <li><span>Scroll down and click Open Anyway. A new version may ask again. Apple has <a href="https://support.apple.com/en-us/102445">a page about this warning</a>.</span></li>
+          </ol>
+          <h3>On Linux</h3>
+          <p>There&rsquo;s no Linux download, but the app runs there if you <a href="https://github.com/Allmight97/audiobook-boss#build-from-source">build it from source</a>.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="grid">
+    <div class="foot">
+      <nav aria-label="Footer">
+        <a href="https://github.com/Allmight97/audiobook-boss/releases">Release notes</a>
+        <a href="https://github.com/Allmight97/audiobook-boss/issues">Report a problem</a>
+        <a href="https://github.com/Allmight97/audiobook-boss/discussions">Ask a question</a>
+        <a href="https://github.com/Allmight97/audiobook-boss">Source code</a>
+        <a href="donate.html">Support the project</a>
+      </nav>
+      <p>&copy; 2025&ndash;2026 JStar. AudioBook Boss is a trademark of JStar. The code is licensed under Apache 2.0.</p>
     </div>
   </footer>
-
-  <script>
-    const reveals = document.querySelectorAll('.reveal');
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add('visible');
-            observer.unobserve(entry.target);
-          }
-        });
-      },
-      { threshold: 0.15, rootMargin: '0px 0px -40px 0px' }
-    );
-    reveals.forEach((el) => observer.observe(el));
-
-    const nav = document.querySelector('nav');
-    let ticking = false;
-    window.addEventListener('scroll', () => {
-      if (!ticking) {
-        requestAnimationFrame(() => {
-          nav.classList.toggle('scrolled', window.scrollY > 60);
-          ticking = false;
-        });
-        ticking = true;
-      }
-    });
-  </script>
 </body>
 </html>
