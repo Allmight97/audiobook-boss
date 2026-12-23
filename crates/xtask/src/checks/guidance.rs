@@ -14,9 +14,10 @@ static GUIDANCE_FILE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static MARKDOWN_HOMES: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"^(?:vendor|docs/specs)/|(^|/)(AGENTS|REVIEW)\.md$|^(README|CHANGELOG)\.md$|^docs/(DECISIONS|claude-on-github)\.md$|^\.agents/skills/[a-z0-9]+(?:-[a-z0-9]+)*/[A-Z][A-Z0-9-]*\.md$",
+        r"^(?:vendor|docs/specs)/|^(AGENTS|REVIEW|README|CHANGELOG)\.md$|^docs/(DECISIONS|claude-on-github)\.md$|^\.agents/skills/[a-z0-9]+(?:-[a-z0-9]+)*/[A-Z][A-Z0-9-]*\.md$",
     )
 });
+static SECOND_GUIDE: LazyLock<Regex> = LazyLock::new(|| regex(r"/AGENTS\.md$|(^|/)CLAUDE\.md$"));
 static GPUI_BASE_LOCKED: LazyLock<Regex> = LazyLock::new(|| {
     regex(r#"(?m)^name = "gpui-base"\nversion = "([^"]+)"\nsource = "registry\+"#)
 });
@@ -42,13 +43,25 @@ pub struct Context<'a> {
     pub exists: &'a dyn Fn(&str) -> bool,
 }
 
+const AGENT_GUIDE_WORDS: usize = 1000;
+
+pub fn agent_guide_size_finding(text: &str) -> Option<Finding> {
+    let words = text.split_whitespace().count();
+    (words > AGENT_GUIDE_WORDS).then(|| {
+        Finding::new("AGENTS.md", 1, format!("has {words} words; the limit is {AGENT_GUIDE_WORDS}, because every session reads all of it. Fix: delete lines that the code, a test or one command already shows."))
+    })
+}
+
 pub fn markdown_home_findings(tracked: &[String]) -> Vec<Finding> {
     tracked
         .iter()
-        .filter(|file| file.ends_with(".md") && !MARKDOWN_HOMES.is_match(file))
+        .filter(|file| {
+            SECOND_GUIDE.is_match(file)
+                || (file.ends_with(".md") && !MARKDOWN_HOMES.is_match(file))
+        })
         .map(|file| {
-            if Path::new(file).ends_with("CLAUDE.md") {
-                return Finding::new(file, 1, "stops Claude Code from loading the AGENTS.md files below it. Fix: delete it and put the guidance in the nearest AGENTS.md, which Claude Code reads itself.");
+            if SECOND_GUIDE.is_match(file) {
+                return Finding::new(file, 1, "is a second agent guide. Fix: delete it. Put an owner decision or an outside fact in the root AGENTS.md, and leave out what the code or a test shows. Root cause: guides beside the code go stale unread.");
             }
             Finding::new(file, 1, "is a Markdown file outside the allowlist. Fix: put an owner-requested plan in `docs/specs/<task>.md` and delete it when the work lands, or add the path to MARKDOWN_HOMES in crates/xtask/src/checks/guidance.rs only when a tool reads that file. Root cause: an unrequested document becomes a second copy of a rule a check should own.")
         })
@@ -220,6 +233,9 @@ pub fn run(root: &Path) -> Result<()> {
         let text = fs::read_to_string(root.join(file))
             .map_err(|error| format!("cannot read guidance {file}: {error}"))?;
         findings.extend(check_guidance(file, &text, &context));
+        if file == "AGENTS.md" {
+            findings.extend(agent_guide_size_finding(&text));
+        }
         if let Some(tag) = gpui_base_tag.as_deref() {
             findings.extend(gpui_kit_ref_findings(file, &text, tag));
         }

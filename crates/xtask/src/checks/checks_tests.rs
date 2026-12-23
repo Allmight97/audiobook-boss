@@ -132,8 +132,10 @@ fn tiers_reads_forbidden_names_from_cargo_tree() {
 fn guidance_keeps_markdown_in_its_homes() {
     let tracked: Vec<String> = [
         "README.md",
+        "AGENTS.md",
         "docs/specs/plan.md",
         "crates/x/AGENTS.md",
+        "vendor/x/AGENTS.md",
         ".agents/skills/abb-gpui/SKILL.md",
         ".agents/skills/abb-gpui/VISUAL-QA.md",
         ".agents/skills/abb-gpui/notes.md",
@@ -151,6 +153,8 @@ fn guidance_keeps_markdown_in_its_homes() {
     assert_eq!(
         found,
         [
+            "crates/x/AGENTS.md",
+            "vendor/x/AGENTS.md",
             ".agents/skills/abb-gpui/notes.md",
             ".agents/stray.md",
             "notes.md",
@@ -158,6 +162,12 @@ fn guidance_keeps_markdown_in_its_homes() {
             "CLAUDE.md"
         ]
     );
+}
+
+#[test]
+fn guidance_limits_the_agent_guide_to_a_thousand_words() {
+    assert!(guidance::agent_guide_size_finding(&"word ".repeat(1000)).is_none());
+    assert!(guidance::agent_guide_size_finding(&"word\n".repeat(1001)).is_some());
 }
 
 #[test]
@@ -224,7 +234,8 @@ fn guidance_checks_script_commands_and_relative_links() -> Result<()> {
         root.join("Cargo.lock"),
         lock("registry+https://github.com/rust-lang/crates.io-index"),
     )?;
-    let guide = root.join("scripts/AGENTS.md");
+    fs::create_dir(root.join("docs"))?;
+    let guide = root.join("docs/DECISIONS.md");
     fs::write(&guide, "")?;
     git_in(root, &["add", "."]);
     for (text, valid) in [

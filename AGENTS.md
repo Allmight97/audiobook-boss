@@ -1,12 +1,11 @@
 # AudioBook Boss
 
-Nested AGENTS.md files add rules for their folders. Read the ones along every
-path you change; some clients load only this file. Run Cargo from the root.
+This is the only agent guide. Learn how the code works from the code, its
+tests and Git history. Run Cargo from here.
 
 Set up with `bash scripts/setup.sh`. Verify with
 `cargo xtask verify --changed origin/main` or a single lane. Verification,
 setup probes (`--check`, `--print-env`) and planning need no approval.
-[scripts/AGENTS.md](scripts/AGENTS.md) lists build and runtime traps.
 
 ## Golden Path
 
@@ -39,6 +38,40 @@ a file.
   Keep provenance under `vendor/`. Ask before copyleft or unlicensed source
   or bundling a whole program.
 
+## Owner Decisions
+
+- `scripts/abb-dev.sh audible` uses the owner's real Audible account. Run it
+  only when asked, for as few titles as possible, then delete its state
+  folder, which holds decrypted audiobooks.
+- A release build uses the installed app's settings, sign-ins and caches. Set
+  `ABB_APP_IDENTIFIER` to another name before you run one.
+- Ask before turning an old saved setting into a different new one, or writing
+  Apple's movement tags (`MVNM`, `MVIN`), which ABB leaves out.
+- Fix a FAAC or FAAD3 defect by moving to a newer upstream version. Never edit
+  `vendor/faac-sys/upstream/`; no check catches it.
+- Update a dependency by hand only for a concrete reason, and skip versions
+  under 5 days old, so a hijacked release has time to be caught:
+  `CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE="5 days" cargo update`. A security fix
+  may skip the wait.
+- Accepted limits, not findings: FFmpeg leaves decryption keys in memory, AAX
+  is proven only on synthetic books, and Audible titles cannot be joined
+  without re-encoding.
+
+## Outside Facts
+
+- Keep FFmpeg's log level at Warning. At Info it prints an AAX checksum that
+  can reveal the account's activation bytes.
+- Since October 2026 Audible refuses downloads to devices registered with the
+  old profile (mkb79/Audible#909), although their sign-in still works.
+- FFmpeg reads two chapter lists in an MP4 and Apple Books uses only the
+  QuickTime text track, so chapters in ffprobe do not prove that track works.
+- ffprobe merges tags whose names differ only in case. Check series tags in
+  the file's atoms.
+- Media tests run a separately installed FFmpeg. Judge ABB's own encoding with
+  `scripts/abb-dev.sh`.
+- Reading a file back does not prove a library app accepts it. Prove a change
+  to folder layout or grouping tags with a real Audiobookshelf import.
+
 ## Testing And Proof
 
 Prefer end-to-end proof: drive intents, then read snapshots or output files.
@@ -51,9 +84,12 @@ under test. Integration proofs that need private items live in the crate's
 `src/test_cases`; helpers that need no engine live in
 `crates/abb-test-fixtures`.
 
-Prefer types and checks to instructions. These files hold only judgment and
-outside facts. `cargo xtask check` rejects comments and Markdown outside its
-allowlists, so a reason worth keeping goes in the nearest AGENTS.md.
+Prefer types and checks to instructions. `cargo xtask check` rejects comments
+and Markdown outside its allowlists, so put a reason in the commit message or a
+test name. Add a line here only for an owner decision or an outside fact that
+the code, a test or one command would not show, and check it at its source
+first. If a line here disagrees with the code or upstream, trust them and fix
+it.
 
 When merging two code paths, say what each relied on and keep it or state what
 is dropped. Report a suspicious seam with its evidence, impact and owner, and
@@ -73,7 +109,7 @@ should prompt the next look.
   checkout without the hook, such as the GitHub action's, pushes a branch and
   opens a PR instead.
 - After pushing, check GitHub CI and fix failures. It adds only what a Mac
-  cannot prove ([workflows](.github/workflows/AGENTS.md)). Land bot PRs by
-  pushing them from a local checkout so the hook runs.
+  cannot prove. Land bot PRs by pushing them from a local checkout so the hook
+  runs.
 - For releases follow [the release policy](docs/DECISIONS.md#releases)
   before bumping. Hold further main pushes until publication finishes.

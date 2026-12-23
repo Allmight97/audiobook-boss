@@ -78,15 +78,15 @@ at which point it posts one comment on issue #669 so ABB can switch off
    upstream renamed or removed fails its build there, and a component set
    `configure` enables other than the lists in `build.rs` fails `build.rs`. The chapter patch must
    still apply.
-   Its list check fails until `cargo xtask ffmpeg used-files write` has run on macOS
-   and on Linux against the new source.
+   If the new source compiles different files, its list check fails until
+   `cargo xtask ffmpeg used-files write` has run on each platform that differs.
 3. Recheck each item in the list above against the upstream diff, and update
    the FAAD3 trim table if `api-skip-samples` changed.
 4. Prove a Native AAC encode kept its decoded audio with `abb-dev parity`:
    export with the old pin (step 1), move the pin, export again, then
    `parity record` the old output and `parity check` the new one without
-   `--bytes`. Packet bytes can change while the decoded audio stays identical. A decoded difference needs the real-media
-   probe in `crates/abb-media-pipeline/src/audio/AGENTS.md`.
+   `--bytes`. Packet bytes can change while the decoded audio stays identical. A decoded difference needs proof on real
+   audiobooks, with file correctness reported apart from listening quality.
 5. Run `cargo xtask verify engine media`.
 
 FFmpeg is configured with `--disable-autodetect`; its enabled external codec
