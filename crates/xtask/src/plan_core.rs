@@ -235,7 +235,39 @@ fn validate(root: &Path, files: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn required(root: &Path, base: &str) -> Result<Vec<Lane>> {
+fn unstaged(root: &Path) -> Result<String> {
+    let mut files = git(root, &["diff", "--no-renames", "--name-only", "-z", "--"])?;
+    files.push_str(&git(
+        root,
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+    )?);
+    Ok(files)
+}
+
+pub fn uncommitted(root: &Path) -> Result<String> {
+    let mut files = git(
+        root,
+        &[
+            "diff",
+            "--cached",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            "HEAD",
+            "--",
+        ],
+    )?;
+    files.push_str(&unstaged(root)?);
+    Ok(files)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Changes {
+    WorkingTree,
+    Head,
+}
+
+pub fn required(root: &Path, base: &str, changes: Changes) -> Result<Vec<Lane>> {
     validate(root, &repository(root)?)?;
     let sha = git(
         root,
@@ -247,26 +279,15 @@ pub fn required(root: &Path, base: &str) -> Result<Vec<Lane>> {
         ],
     )?;
     let ancestor = git(root, &["merge-base", "--", sha.trim(), "HEAD"])?;
-    let mut files = git(
-        root,
-        &[
-            "diff",
-            "--cached",
-            "--no-renames",
-            "--name-only",
-            "-z",
-            ancestor.trim(),
-            "--",
-        ],
-    )?;
-    files.push_str(&git(
-        root,
-        &["diff", "--no-renames", "--name-only", "-z", "--"],
-    )?);
-    files.push_str(&git(
-        root,
-        &["ls-files", "--others", "--exclude-standard", "-z"],
-    )?);
+    let mut args = vec!["diff", "--no-renames", "--name-only", "-z"];
+    match changes {
+        Changes::WorkingTree => args.extend(["--cached", ancestor.trim(), "--"]),
+        Changes::Head => args.extend([ancestor.trim(), "HEAD", "--"]),
+    }
+    let mut files = git(root, &args)?;
+    if changes == Changes::WorkingTree {
+        files.push_str(&unstaged(root)?);
+    }
     Ok(LANES
         .iter()
         .copied()

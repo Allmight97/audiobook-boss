@@ -6,6 +6,7 @@ mod dev;
 mod ffmpeg;
 mod golden_path;
 mod plan;
+mod push;
 mod release;
 mod verify;
 mod visual;

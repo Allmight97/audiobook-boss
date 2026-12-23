@@ -4,7 +4,7 @@ use super::{
         self,
         Lane::{Apple, Core, Engine, Host, Media, Tooling},
     },
-    lane_input_files, required_lanes_for_base,
+    lane_input_files, required_lanes_for_base, Changes,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -132,27 +132,30 @@ fn stacked_base_staged_dirty_untracked_deleted_and_unmapped() -> crate::Result<(
         &["commit-tree", &advanced, "-p", &head, "-m", "advanced"],
     )?;
     git(root, &["rm", "-qf", "Cargo.toml", "unknown.file"])?;
-    assert!(required_lanes_for_base(root, &base)?.is_empty());
+    assert!(required_lanes_for_base(root, &base, Changes::WorkingTree)?.is_empty());
     fs::remove_file(root.join("crates/xtask/src/checks/tiers.rs"))?;
-    assert_eq!(required_lanes_for_base(root, &base)?, ["core", "tooling"]);
+    assert_eq!(
+        required_lanes_for_base(root, &base, Changes::WorkingTree)?,
+        ["core", "tooling"]
+    );
     fs::write(root.join("deny.toml"), "new")?;
     assert_eq!(
-        required_lanes_for_base(root, &base)?,
+        required_lanes_for_base(root, &base, Changes::WorkingTree)?,
         ["core", "tooling", "supply-chain"]
     );
     git(root, &["add", "deny.toml"])?;
     assert_eq!(
-        required_lanes_for_base(root, &base)?,
+        required_lanes_for_base(root, &base, Changes::WorkingTree)?,
         ["core", "tooling", "supply-chain"]
     );
     assert_eq!(lane_input_files(root, "supply-chain")?, ["deny.toml"]);
     assert!(lane_input_files(root, "typo").is_err());
     fs::write(root.join("unmapped.file"), "new")?;
-    assert!(required_lanes_for_base(root, &base)
+    assert!(required_lanes_for_base(root, &base, Changes::WorkingTree)
         .expect_err("unmapped")
         .to_string()
         .contains("unmapped.file"));
     git(root, &["add", "unmapped.file"])?;
-    assert!(required_lanes_for_base(root, &base).is_err());
+    assert!(required_lanes_for_base(root, &base, Changes::WorkingTree).is_err());
     Ok(())
 }

@@ -12,7 +12,11 @@ use clap::{arg, builder::PossibleValuesParser, ArgMatches, Command as Cli};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{checks, clean, git, plan, Result};
+use crate::{
+    checks, clean, git,
+    plan::{self, Changes},
+    push, Result,
+};
 
 #[cfg(test)]
 #[path = "verify_tests.rs"]
@@ -505,17 +509,22 @@ pub fn cli() -> Cli {
                 .value_parser(PossibleValuesParser::new(plan::lane_names())),
         )
         .arg(arg!(--changed <BASE> "Run only lanes the changes since BASE affect that lack a current passing receipt").conflicts_with("LANES"))
+        .arg(arg!(--pushed "Judge only the commit being pushed, named by the pre-push hook's standard input").requires("changed"))
 }
 
-fn changed_lanes(root: &Path, base: &str) -> Result<Vec<String>> {
+fn changed_lanes(root: &Path, base: &str, changes: Changes) -> Result<Vec<String>> {
     env::set_var("ABB_FILE_SIZE_BASE", base);
-    let mut lanes = plan::required_lanes_for_base(root, base)?;
+    let mut lanes = plan::required_lanes_for_base(root, base, changes)?;
     let native = lanes
         .iter()
         .any(|lane| matches!(lane.as_str(), "engine" | "media" | "host"));
     if env::consts::OS == "macos" && native && !lanes.iter().any(|lane| lane == "apple") {
         lanes.push("apple".to_owned());
     }
+    Ok(lanes)
+}
+
+fn without_receipts(root: &Path, lanes: Vec<String>) -> Result<Vec<String>> {
     let mut needed = Vec::new();
     for lane in lanes {
         let fingerprint = inputs(root, &lane)?.fingerprint;
@@ -530,7 +539,7 @@ fn changed_lanes(root: &Path, base: &str) -> Result<Vec<String>> {
 
 pub fn select(root: &Path, matches: &ArgMatches) -> Result<Vec<String>> {
     if let Some(base) = matches.get_one::<String>("changed") {
-        return changed_lanes(root, base);
+        return without_receipts(root, changed_lanes(root, base, Changes::WorkingTree)?);
     }
     let mut lanes: Vec<String> = matches
         .get_many::<String>("LANES")
@@ -586,7 +595,24 @@ fn summarize(run_dir: &Path, results: &[(String, Result<Receipt>)]) -> Result<bo
 }
 
 pub fn run(root: &Path, matches: &ArgMatches) -> Result<()> {
-    let lanes = select(root, matches)?;
+    match matches.get_one::<String>("changed") {
+        Some(base) if matches.get_flag("pushed") => run_pushed(root, base),
+        _ => run_lanes(root, &select(root, matches)?),
+    }
+}
+
+fn run_pushed(root: &Path, base: &str) -> Result<()> {
+    let Some(commit) = push::commit(root, &io::read_to_string(io::stdin())?)? else {
+        println!("nothing to verify: this push updates no branch");
+        return Ok(());
+    };
+    let lanes = changed_lanes(root, base, Changes::Head)?;
+    push::require_committed(root, &commit, &lanes)?;
+    run_lanes(root, &without_receipts(root, lanes.clone())?)?;
+    push::require_committed(root, &commit, &lanes)
+}
+
+fn run_lanes(root: &Path, lanes: &[String]) -> Result<()> {
     clean::run_auto(root)?;
     let [y, mo, d, h, mi, s] = now();
     let run_dir = root.join(".logs/verification").join(format!(
