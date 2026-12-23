@@ -2,7 +2,7 @@
 
 AudioBook Boss statically links FFmpeg's libraries under the LGPL 2.1 or
 later (`COPYING.LGPLv2.1` here; no `build-license-*` feature is enabled),
-built from FFmpeg commit `8e0b0ac187ffa664fd3e8dad25d4a1a69a2736bf` with the
+built from FFmpeg commit `66415b5ac95a02661b62eab5b4e3b00bca9646b3` with the
 patches in `patches/` and the `configure` lists in `build.rs`. The app bundle
 ships this file and that license.
 

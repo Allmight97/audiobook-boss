@@ -1,5 +1,5 @@
 # untouched
-sha256: 8fb5bbacdee10f2d955ec9f5a6df14f8a0ca5756956c264ae56e2ec48082ea9e
+sha256: 776b38718662a877fbf5b8bb4a75b19b331ec7a220e4ed9cfddd3af7cced0cff
 chapters: [(Some("One"), 0, 250), (Some("Two"), 250, 500)]
 container: mov,mp4,m4a,3gp,3g2,mj2
 format tags, in file order:
@@ -71,7 +71,7 @@ MP4 atoms, in file order:
   soal "Lower Series 01 - Seed Title"
 
 # set-all
-sha256: 43fb9126088d097813d5a63b355d92c3977395452e6f7d3f2fa8d968d59e914e
+sha256: 0a619e86a8659e0174ce0b8c0719d0fbe3dd990c785e7b7bb14d5d99d9b77dc4
 chapters: [(Some("One"), 0, 250), (Some("Two"), 250, 500)]
 container: mov,mp4,m4a,3gp,3g2,mj2
 format tags, in file order:
