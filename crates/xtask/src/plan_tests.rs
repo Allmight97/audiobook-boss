@@ -98,7 +98,7 @@ fn cli_explains_paths_and_requires_a_mode() -> crate::Result<()> {
 
 fn git(root: &Path, args: &[&str]) -> crate::Result<String> {
     crate::output(
-        Command::new("git")
+        crate::outside_hooks(&mut Command::new("git"))
             .current_dir(root)
             .args([
                 "-c",

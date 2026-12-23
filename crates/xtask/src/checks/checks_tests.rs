@@ -3,7 +3,7 @@ use std::{collections::HashSet, fs, path::Path, process::Command};
 use super::*;
 
 fn git_in(dir: &Path, args: &[&str]) {
-    let status = Command::new("git")
+    let status = crate::outside_hooks(&mut Command::new("git"))
         .current_dir(dir)
         .args([
             "-c",

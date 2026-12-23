@@ -5,7 +5,7 @@ use std::{
     process::Command,
 };
 
-use crate::{verify, Result};
+use crate::{outside_hooks, verify, Result};
 
 const ROOT: &str = "ABB_PUSH_TEST_ROOT";
 const ARGS: &str = "ABB_PUSH_TEST_ARGS";
@@ -38,6 +38,8 @@ impl PushRepo {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.githooks/pre-push"),
             root.join(".githooks/pre-push"),
         )?;
+        let own_copy = root.join("bin/xtask");
+        fs::copy(env::current_exe()?, &own_copy)?;
         let cargo = root.join("bin/cargo");
         fs::write(
             &cargo,
@@ -49,7 +51,7 @@ case "$*" in
 	*) echo "stub 1" ;;
 esac
 "#,
-                env::current_exe()?.display(),
+                own_copy.display(),
                 module_path!().trim_start_matches("xtask::")
             ),
         )?;
@@ -72,15 +74,7 @@ esac
     fn sh(&self, script: &str) -> Result<(bool, String)> {
         let path = format!("{}:{}", self.root.join("bin").display(), env::var("PATH")?);
         let mut command = Command::new("bash");
-        for key in [
-            "GIT_DIR",
-            "GIT_INDEX_FILE",
-            "GIT_WORK_TREE",
-            "GIT_PREFIX",
-            "ABB_FILE_SIZE_BASE",
-        ] {
-            command.env_remove(key);
-        }
+        outside_hooks(&mut command).env_remove("ABB_FILE_SIZE_BASE");
         for role in ["AUTHOR", "COMMITTER"] {
             command
                 .env(format!("GIT_{role}_NAME"), "Test")
@@ -173,6 +167,24 @@ fn only_branch_updates_must_match_the_checkout() -> Result<()> {
     assert!(text.contains("is checked out"), "{text}");
     let text = repo.refused(".githooks/pre-push </dev/null")?;
     assert!(text.contains("  deny.toml"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_push_from_a_linked_worktree_keeps_lanes_out_of_the_shared_repository() -> Result<()> {
+    let repo = PushRepo::new()?;
+    repo.write("deny.toml", "good\n")?;
+    repo.commit("good")?;
+    repo.ok("git worktree add -q --detach ../linked && mkdir ../scratch")?;
+    let before = fs::read_to_string(repo.root.join(".git/config"))?;
+    let (pushed, text) = repo.sh(
+        "cd ../linked && DURING_LANE='cd ../scratch && git init -q && git config core.hooksPath other' git push origin HEAD:refs/heads/main",
+    )?;
+    let after = fs::read_to_string(repo.root.join(".git/config"))?;
+    assert_eq!(before, after, "{text}");
+    assert!(pushed, "{text}");
+    assert!(repo.root.join("../scratch/.git/config").exists());
+    assert_eq!(repo.lane_runs(), 1);
     Ok(())
 }
 

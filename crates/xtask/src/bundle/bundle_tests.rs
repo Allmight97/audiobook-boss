@@ -63,24 +63,24 @@ fn failed_swap_preserves_old_app_and_success_keeps_rollback_copy() -> Result<()>
 
 #[test]
 fn unpacking_inside_a_repository_leaves_parent_hooks_untouched() -> Result<()> {
-    use crate::{execute, output};
+    use crate::{execute, output, outside_hooks};
     use std::{fs, process::Command};
     let parent = tempfile::tempdir()?;
     let archive = parent.path().join("archive");
     fs::create_dir(&archive)?;
     execute(
-        Command::new("git")
+        outside_hooks(&mut Command::new("git"))
             .current_dir(parent.path())
             .args(["init", "-q"]),
     )?;
-    execute(Command::new("git").current_dir(parent.path()).args([
-        "config",
-        "core.hooksPath",
-        "parent-hooks",
-    ]))?;
+    execute(
+        outside_hooks(&mut Command::new("git"))
+            .current_dir(parent.path())
+            .args(["config", "core.hooksPath", "parent-hooks"]),
+    )?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     execute(
-        Command::new("bash")
+        outside_hooks(&mut Command::new("bash"))
             .current_dir(root)
             .args([
                 "-c",
@@ -92,11 +92,11 @@ install_git_hooks"#,
     )?;
     assert_eq!(super::revision(&archive)?, "archive");
     assert_eq!(
-        output(Command::new("git").current_dir(parent.path()).args([
-            "config",
-            "--local",
-            "core.hooksPath"
-        ]))?,
+        output(
+            outside_hooks(&mut Command::new("git"))
+                .current_dir(parent.path())
+                .args(["config", "--local", "core.hooksPath"])
+        )?,
         "parent-hooks"
     );
     Ok(())

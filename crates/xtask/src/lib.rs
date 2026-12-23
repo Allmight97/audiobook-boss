@@ -37,6 +37,21 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     output(Command::new("git").current_dir(dir).args(args))
 }
 
+#[cfg(test)]
+fn outside_hooks(cmd: &mut Command) -> &mut Command {
+    for key in [
+        "GIT_DIR",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_PREFIX",
+        "GIT_WORK_TREE",
+    ] {
+        cmd.env_remove(key);
+    }
+    cmd
+}
+
 fn execute(cmd: &mut Command) -> Result<()> {
     let status = cmd.status()?;
     if !status.success() {
