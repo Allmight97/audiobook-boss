@@ -108,8 +108,9 @@ should prompt the next look.
   again. If GitHub refuses the push, report the exact error and stop. A
   checkout without the hook, such as the GitHub action's, pushes a branch and
   opens a PR instead.
-- After pushing, check GitHub CI and fix failures. It adds only what a Mac
-  cannot prove. Land bot PRs by pushing them from a local checkout so the hook
-  runs.
+- After pushing to main, finish without waiting for GitHub CI. Before your next
+  push to main, look once at its last finished CI run and fix any failure
+  first. Only a release waits for CI.
+- Land bot PRs by pushing them from a local checkout so the hook runs.
 - For releases follow [the release policy](docs/DECISIONS.md#releases)
   before bumping. Hold further main pushes until publication finishes.
