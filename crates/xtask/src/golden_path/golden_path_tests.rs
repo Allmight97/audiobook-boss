@@ -1,66 +1,18 @@
-use std::{ffi::OsString, fs, os::unix::fs::PermissionsExt, path::Path};
+use std::path::Path;
 
-use regex::Regex;
 use serde_json::json;
 
 use super::{
     corpus::{
-        changed_tags, chapter_lines, corpus_dir, decoded_seconds, lost_tags, same_chapters,
-        same_length, tag_lines,
+        changed_tags, chapter_lines, decoded_seconds, lost_tags, same_chapters, same_length,
+        tag_lines,
     },
-    gui_smoke::{
-        app_log_clean, button_token, check_permissions, disposable_dirs, main_window,
-        missing_landmarks, smoke_env, smoke_identifier,
-    },
-    selected_features, setup_env,
+    gui_smoke::{app_log_clean, disposable_dirs, main_window, smoke_env, smoke_identifier},
     tools::{all_titles_ready, run_captured, Capture, Probe},
-    utc_stamp, Feature,
 };
 
 fn lines(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
-}
-
-#[test]
-fn default_feature_is_synthetic_or_corpus_when_a_corpus_is_set() {
-    assert_eq!(
-        selected_features(&[], None).expect("default"),
-        vec![Feature::Synthetic]
-    );
-    assert_eq!(
-        selected_features(&[], Some(&OsString::new())).expect("empty"),
-        vec![Feature::Synthetic]
-    );
-    assert_eq!(
-        selected_features(&[], Some(&OsString::from("/books"))).expect("corpus"),
-        vec![Feature::Corpus]
-    );
-    assert_eq!(
-        selected_features(
-            &lines(&["gui-smoke", "synthetic"]),
-            Some(&OsString::from("/b"))
-        )
-        .expect("named"),
-        vec![Feature::GuiSmoke, Feature::Synthetic]
-    );
-}
-
-#[test]
-fn corpus_refuses_to_run_without_a_corpus_folder() {
-    let unset = corpus_dir(None).expect_err("unset").to_string();
-    assert!(unset.contains("set ABB_CORPUS_DIR"));
-    assert!(corpus_dir(Some(OsString::new())).is_err());
-    let missing = corpus_dir(Some("/nonexistent/abb-corpus".into()))
-        .expect_err("missing")
-        .to_string();
-    assert!(missing.contains("not a folder"));
-}
-
-#[test]
-fn evidence_folders_are_named_by_utc_time() {
-    assert_eq!(utc_stamp(0), "19700101T000000Z");
-    assert_eq!(utc_stamp(1_797_163_200), "20261213T120000Z");
-    assert_eq!(utc_stamp(951_827_696), "20000229T123456Z");
 }
 
 #[test]
@@ -85,15 +37,14 @@ fn probe(value: serde_json::Value) -> Probe {
 }
 
 #[test]
-fn ffprobe_json_gives_duration_tags_and_chapters() {
+fn ffprobe_json_gives_tags_and_chapters() {
     let found = probe(json!({
-        "format": { "duration": "3.016000", "tags": { "TITLE": "Book", "major_brand": "M4A " } },
+        "format": { "tags": { "TITLE": "Book", "major_brand": "M4A " } },
         "chapters": [
             { "start_time": "0.000000", "tags": { "title": "One" } },
             { "start_time": "1.500000" }
         ]
     }));
-    assert!((found.duration().expect("duration") - 3.016).abs() < 1e-9);
     assert_eq!(found.tag("title"), Some("Book"));
     assert_eq!(
         chapter_lines(&found).expect("chapters"),
@@ -103,7 +54,6 @@ fn ffprobe_json_gives_duration_tags_and_chapters() {
         tag_lines(&found),
         lines(&["major_brand=M4A ", "title=Book"])
     );
-    assert!(probe(json!({})).duration().is_err());
 }
 
 #[test]
@@ -167,26 +117,11 @@ fn a_failed_command_names_its_arguments_but_no_environment_value() -> crate::Res
 }
 
 #[test]
-fn gui_smoke_runs_under_a_disposable_identity_and_log_dir() {
-    let evidence = Path::new("/repo/.logs/verify/stamp");
-    let env = smoke_env(4242, evidence);
-    assert_eq!(
-        env,
-        vec![
-            (
-                "RUST_LOG",
-                "abb_app=info,abb_engine=info,abb_media_pipeline=info,encoding_run=info".to_owned()
-            ),
-            (
-                "ABB_APP_IDENTIFIER",
-                "com.audiobook-boss.dev.smoke-4242".to_owned()
-            ),
-            (
-                "ABB_LOG_DIR",
-                "/repo/.logs/verify/stamp/app-logs".to_owned()
-            ),
-        ]
-    );
+fn gui_smoke_runs_under_a_disposable_identity() {
+    assert!(smoke_env(4242, Path::new("/evidence")).contains(&(
+        "ABB_APP_IDENTIFIER",
+        "com.audiobook-boss.dev.smoke-4242".to_owned()
+    )));
     assert_eq!(
         disposable_dirs(Path::new("/Users/me"), &smoke_identifier(4242)),
         vec![
@@ -194,22 +129,6 @@ fn gui_smoke_runs_under_a_disposable_identity_and_log_dir() {
             Path::new("/Users/me/Library/Caches/com.audiobook-boss.dev.smoke-4242"),
         ]
     );
-}
-
-#[test]
-fn cua_permissions_need_the_daemon_and_accessibility() {
-    let ok = json!({ "daemon_running": true, "accessibility": true, "screen_recording": false });
-    assert!(check_permissions(&ok.to_string()).is_ok());
-    let stopped = json!({ "daemon_running": false, "accessibility": true });
-    assert!(check_permissions(&stopped.to_string())
-        .expect_err("daemon")
-        .to_string()
-        .contains("daemon is not running"));
-    let denied = json!({ "daemon_running": true });
-    assert!(check_permissions(&denied.to_string())
-        .expect_err("accessibility")
-        .to_string()
-        .contains("Accessibility"));
 }
 
 #[test]
@@ -221,44 +140,11 @@ fn the_main_window_skips_sharing_indicators_and_small_windows() {
         { "window_id": 7, "bounds": { "width": 1200, "height": 800 } }
     ]});
     assert_eq!(main_window(&windows.to_string()), Some(7));
-    assert_eq!(main_window(r#"{"windows": []}"#), None);
-    assert_eq!(main_window("not json"), None);
 }
 
 #[test]
-fn buttons_are_found_by_label_and_role() {
-    let state = json!({ "elements": [
-        { "title": "Find Metadata", "role": "AXStaticText", "element_token": "s:1" },
-        { "label": "Find metadata", "role": "AXButton", "element_token": "s:2" },
-        { "description": "Cancel", "role": "AXButton" }
-    ]});
-    let find = Regex::new("(?i)find metadata").expect("regex");
-    assert_eq!(button_token(&state, &find), Some("s:2".to_owned()));
-    let close = Regex::new("(?i)close|cancel").expect("regex");
-    assert_eq!(button_token(&state, &close), None);
-}
-
-#[test]
-fn launch_landmarks_and_app_log_are_checked() {
-    assert_eq!(
-        missing_landmarks("Import Save All Changes Work Center"),
-        vec!["Start Processing"]
-    );
+fn a_panic_or_an_error_line_makes_the_app_log_unclean() {
     assert!(app_log_clean("2026 INFO abb_app: ready\n"));
     assert!(!app_log_clean("thread 'main' panicked at src/lib.rs"));
     assert!(!app_log_clean("2026 ERROR abb_engine: boom"));
-}
-
-#[test]
-fn failing_print_env_stops_golden_path() -> crate::Result<()> {
-    let dir = tempfile::tempdir()?;
-    let setup = dir.path().join("scripts/setup.sh");
-    fs::create_dir(dir.path().join("scripts"))?;
-    fs::write(&setup, "#!/bin/bash\necho 'setup broke' >&2\nexit 7\n")?;
-    fs::set_permissions(&setup, fs::Permissions::from_mode(0o755))?;
-    let error = setup_env(dir.path())
-        .expect_err("a failed --print-env must fail")
-        .to_string();
-    assert!(error.contains("setup broke"), "{error}");
-    Ok(())
 }

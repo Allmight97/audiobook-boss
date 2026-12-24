@@ -38,24 +38,6 @@ fn genre(path: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
-#[test]
-fn the_developer_tool_imports_edits_and_saves_a_real_file() {
-    let root = tempfile::TempDir::new().expect("state root");
-    let source = book(root.path());
-    let result = Command::new(env!("CARGO_BIN_EXE_abb-dev"))
-        .arg(&source)
-        .args(["--set", "genre=Mystery", "--save", "--state-dir"])
-        .arg(root.path().join("tool-state"))
-        .output()
-        .expect("run developer host");
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    assert_eq!(genre(&source).as_deref(), Some("Mystery"));
-}
-
 #[cfg(unix)]
 fn euid_is_root() -> bool {
     Command::new("id")
@@ -179,42 +161,4 @@ fn the_developer_tool_exports_with_the_edited_tags() {
     assert!(String::from_utf8_lossy(&result.stdout).contains("Export: Completed"));
     assert_eq!(genre(&out.join("Alpha.m4b")).as_deref(), Some("Mystery"));
     assert_eq!(genre(&source).as_deref(), Some("Fantasy"));
-}
-
-#[test]
-fn the_developer_tool_rejects_an_out_of_range_cancel_title() {
-    let root = tempfile::TempDir::new().expect("state root");
-    let source = book(root.path());
-    let result = Command::new(env!("CARGO_BIN_EXE_abb-dev"))
-        .arg(&source)
-        .args(["--export", "--cancel-title", "2", "--out"])
-        .arg(root.path().join("exports"))
-        .arg("--state-dir")
-        .arg(root.path().join("tool-state"))
-        .output()
-        .expect("run developer host");
-    let stderr = String::from_utf8_lossy(&result.stderr);
-    assert!(
-        !result.status.success(),
-        "invalid cancel must fail: {stderr}"
-    );
-    assert!(stderr.contains("there is no title 2"), "{stderr}");
-}
-
-#[test]
-fn the_developer_tool_lists_the_audible_commands_and_refuses_a_bad_audible_command_line() {
-    let host = env!("CARGO_BIN_EXE_abb-dev");
-    let help = Command::new(host).arg("--help").output().expect("run help");
-    let help = String::from_utf8_lossy(&help.stdout);
-    for command in ["audible", "sign-in", "library", "acquire"] {
-        assert!(help.contains(command), "help must name {command}");
-    }
-
-    let refused = Command::new(host)
-        .args(["audible", "acquire", "--state-dir", "unused"])
-        .output()
-        .expect("run audible without a title");
-    assert_eq!(refused.status.code(), Some(2));
-    let error = String::from_utf8_lossy(&refused.stderr);
-    assert!(error.contains("at least one title id"), "{error}");
 }

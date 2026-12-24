@@ -1,10 +1,4 @@
 use super::*;
-#[cfg(unix)]
-use std::ffi::OsString;
-#[cfg(unix)]
-use std::os::unix::ffi::OsStringExt;
-#[cfg(unix)]
-use std::path::PathBuf;
 
 #[test]
 fn classifies_media_containers_by_extension() {
@@ -46,25 +40,6 @@ fn maps_container_and_drm_to_protection_kind() {
     );
 }
 
-#[cfg(unix)]
-#[test]
-fn non_utf8_extensions_classify_as_unknown() {
-    let path = PathBuf::from(OsString::from_vec(b"book.\xFFaax".to_vec()));
-
-    assert_eq!(
-        classify_media_container_path(&path),
-        MediaContainerKind::Unknown
-    );
-}
-
-#[test]
-fn pdf_magic_detects_only_pdf_header() {
-    assert!(has_pdf_magic(b"%PDF-1.7\nbody"));
-    assert!(!has_pdf_magic(b"not-a-pdf"));
-    assert!(!has_pdf_magic(b""));
-    assert!(!has_pdf_magic(b"%PDF"));
-}
-
 #[test]
 fn sha256_hex_matches_known_vector() {
     assert_eq!(
@@ -88,12 +63,4 @@ fn supplemental_pdf_streaming_identity_matches_chunked_pdf() {
     assert_eq!(identity.size_bytes, 13);
     assert!(identity.has_pdf_magic);
     assert_eq!(identity.sha256, sha256_hex(b"%PDF-1.7\nbody"));
-}
-
-#[test]
-fn supplemental_pdf_short_stream_is_not_pdf_magic() {
-    let mut identity = SupplementalPdfIdentityBuilder::new();
-    identity.update(b"%PDF");
-
-    assert!(!identity.finalize().has_pdf_magic);
 }

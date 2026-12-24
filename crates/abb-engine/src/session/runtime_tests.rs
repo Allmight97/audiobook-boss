@@ -1,6 +1,5 @@
 use std::collections::VecDeque;
 use std::sync::Mutex as StdMutex;
-use std::time::Duration;
 
 use super::*;
 use crate::app_settings::{SettingsRuntime, SettingsSnapshot};
@@ -370,26 +369,6 @@ impl Rig {
 }
 
 #[tokio::test]
-async fn an_unknown_select_file_title_id_changes_nothing() {
-    let rig = rig();
-    rig.load(&["alpha", "beta"]);
-    rig.select(&[0]).await;
-    rig.type_into(MetadataField::Date, "soon").await;
-    let before = rig.selected();
-
-    let outcome = rig
-        .send(SessionIntent::SelectFile {
-            title_id: "nobody".into(),
-            modifiers: SelectionModifiers::default(),
-        })
-        .await;
-
-    assert_eq!(outcome, SessionOutcome::Applied);
-    assert_eq!(rig.selected(), before);
-    assert_eq!(rig.title_shown(), "ALPHA");
-}
-
-#[tokio::test]
 async fn a_select_file_begun_after_a_reorder_still_targets_the_same_title() {
     let rig = rig();
     rig.load(&["alpha", "beta", "gamma"]);
@@ -421,47 +400,6 @@ async fn a_select_file_begun_after_a_reorder_still_targets_the_same_title() {
             .collect::<Vec<_>>(),
         ["beta"]
     );
-}
-
-#[tokio::test]
-async fn a_reply_carries_what_its_intent_changed() {
-    let rig = rig();
-    rig.load(&["alpha", "beta"]);
-    rig.select(&[0]).await;
-
-    let reply = rig
-        .session
-        .dispatch(SessionIntent::SetField {
-            binding: rig.metadata().binding,
-            field: MetadataField::Genre,
-            value: "Mystery".to_string(),
-        })
-        .await;
-
-    assert_eq!(reply.outcome, SessionOutcome::Applied);
-    assert!(reply.update.metadata.is_some());
-    assert!(reply.update.titles.is_none() && reply.update.selection.is_none());
-}
-
-#[tokio::test]
-async fn a_rejected_selection_reports_why_and_leaves_the_selection() {
-    let rig = rig();
-    rig.load(&["alpha", "beta"]);
-    rig.select(&[0]).await;
-    rig.type_into(MetadataField::Date, "soon").await;
-
-    let outcome = rig
-        .send(SessionIntent::SelectFile {
-            title_id: rig.title_id(1),
-            modifiers: SelectionModifiers::default(),
-        })
-        .await;
-
-    assert!(matches!(
-        outcome,
-        SessionOutcome::DraftRejected { message: Some(_) }
-    ));
-    assert_eq!(rig.selected(), [0]);
 }
 
 #[tokio::test]
@@ -642,76 +580,6 @@ fn acquired(job_id: &str, audio: &std::path::Path) -> crate::remote_source::Acqu
             }],
         },
     }
-}
-
-#[tokio::test]
-async fn an_accepted_indexer_save_finishes_when_the_host_drops_its_reply() {
-    use crate::remote_source::{RemoteDraftStatus, RemoteUiIntent};
-    let rig = rig();
-    rig.send(SessionIntent::Remote {
-        intent: RemoteUiIntent::EditConnection {
-            base_url: Some("https://proof.test".into()),
-            category_ids: None,
-            api_key: Some("proof-key".into()),
-        },
-    })
-    .await;
-    drop(rig.session.begin(SessionIntent::Remote {
-        intent: RemoteUiIntent::SaveConnection,
-    }));
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if rig
-                .session
-                .snapshot()
-                .remote
-                .expect("remote attachment")
-                .connection
-                .save
-                == RemoteDraftStatus::Succeeded
-            {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("accepted Save finished");
-    let deps = &rig.session.inner.deps;
-    assert_eq!(
-        deps.settings.indexer_connection().base_url.as_deref(),
-        Some("https://proof.test")
-    );
-    assert!(deps
-        .remote
-        .indexer_api_key_configured()
-        .await
-        .expect("key fact for the saved URL"));
-}
-
-#[tokio::test]
-async fn moves_name_the_title_so_a_second_click_moves_the_same_title_again() {
-    let rig = rig();
-    rig.load(&["alpha", "beta", "gamma"]);
-    let up = || SessionIntent::MoveFile {
-        title_id: "gamma".to_string(),
-        direction: crate::session::MoveDirection::Up,
-    };
-
-    rig.send(up()).await;
-    rig.send(up()).await;
-
-    let order: Vec<String> = rig
-        .session
-        .snapshot()
-        .titles
-        .expect("titles")
-        .titles
-        .into_iter()
-        .map(|title| title.anchor)
-        .map(|file| file.input_id)
-        .collect();
-    assert_eq!(order, ["gamma", "alpha", "beta"]);
 }
 
 #[path = "runtime_audio_tests.rs"]

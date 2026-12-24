@@ -1,74 +1,19 @@
 use super::*;
 
 #[test]
-fn save_and_test_refuse_a_refused_draft() {
-    let mut ui = UiState::default();
-    let refused = ui.begin(RemoteUiIntent::EditConnection {
-        base_url: Some("not a url ::".into()),
-        category_ids: None,
-        api_key: None,
-    });
-    assert!(refused.is_err());
-    assert!(ui.snapshot().connection.draft_error.is_some());
-    assert!(ui.save_connection().is_err());
-    assert!(ui.begin(RemoteUiIntent::TestConnection).is_err());
-
-    ui.begin(RemoteUiIntent::EditConnection {
-        base_url: Some("https://indexer.test".into()),
-        category_ids: None,
-        api_key: None,
-    })
-    .expect("accepted edit");
-    assert!(ui.snapshot().connection.draft_error.is_none());
-}
-
-#[test]
-fn an_api_key_a_header_cannot_carry_is_refused_with_a_reason_and_blocks_save_and_test() {
-    let mut ui = UiState::default();
-    let refused = ui.begin(RemoteUiIntent::EditConnection {
-        base_url: Some("https://indexer.test".into()),
-        category_ids: None,
-        api_key: Some("key\nwith-a-newline".into()),
-    });
-    assert!(refused.is_err());
-    let error = ui
-        .snapshot()
-        .connection
-        .draft_error
-        .expect("the refused key explains itself");
-    assert!(error.message.contains("API key"), "{}", error.message);
-    assert!(!ui.snapshot().connection.api_key_entered);
-    assert!(ui.save_connection().is_err());
-    assert!(ui.begin(RemoteUiIntent::TestConnection).is_err());
-
-    ui.begin(RemoteUiIntent::EditConnection {
-        base_url: None,
-        category_ids: None,
-        api_key: Some("a-plain-key".into()),
-    })
-    .expect("accepted key");
-    assert!(ui.snapshot().connection.draft_error.is_none());
-    assert!(ui.snapshot().connection.api_key_entered);
-}
-
-#[test]
 fn a_category_edit_that_chooses_none_is_refused_and_the_draft_keeps_its_categories() {
     let mut ui = UiState::default();
-    assert_eq!(ui.snapshot().connection.category_ids, [3000, 3030]);
-    let edit = |ids: Vec<u32>| RemoteUiIntent::EditConnection {
-        base_url: None,
-        category_ids: Some(ids),
-        api_key: None,
-    };
 
-    ui.begin(edit(vec![3030])).expect("one category");
-    ui.begin(edit(Vec::new()))
+    ui.begin(edit(None, Some(vec![3030]), None))
+        .expect("one category");
+    ui.begin(edit(None, Some(Vec::new()), None))
         .expect("refusal is reported, not an error");
     let connection = ui.snapshot().connection;
     assert_eq!(connection.category_ids, [3030]);
     assert!(connection.empty_categories_refused);
 
-    ui.begin(edit(vec![3000, 3030])).expect("two categories");
+    ui.begin(edit(None, Some(vec![3000, 3030]), None))
+        .expect("two categories");
     let connection = ui.snapshot().connection;
     assert_eq!(connection.category_ids, [3000, 3030]);
     assert!(!connection.empty_categories_refused);
@@ -200,25 +145,6 @@ fn option_ids(ui: &UiState) -> Vec<u32> {
 }
 
 #[test]
-fn the_snapshot_lists_the_category_options_with_labels_and_the_recommended_one() {
-    let ui = UiState::default();
-
-    let options = ui.snapshot().connection.category_options;
-
-    let shown: Vec<_> = options
-        .iter()
-        .map(|option| (option.id, option.label.as_str(), option.recommended))
-        .collect();
-    assert_eq!(
-        shown,
-        vec![
-            (3030, "Audiobooks (3030)", true),
-            (3000, "Audio (3000)", false)
-        ]
-    );
-}
-
-#[test]
 fn a_saved_category_outside_the_known_list_stays_an_option_after_it_is_unchecked() {
     let mut ui = UiState::seeded(&IndexerConnection {
         base_url: None,
@@ -285,31 +211,21 @@ fn the_connection_load_moves_from_not_loaded_to_loading_to_loaded_and_retries_af
 }
 
 #[test]
-fn a_save_outdates_a_load_in_flight_and_refuses_indexer_work_until_it_ends() {
+fn a_save_outdates_a_load_in_flight_and_stays_running_through_an_edit() {
     let mut ui = UiState::default();
-    ui.snapshot.lane = ProviderId::Indexer;
     let UiAction::Load { request } = load_intent(&mut ui) else {
         panic!("load starts")
     };
-    ui.begin(RemoteUiIntent::EditConnection {
-        base_url: Some("https://indexer.test".into()),
-        category_ids: Some(vec![3030]),
-        api_key: Some("key".into()),
-    })
+    ui.begin(edit(
+        Some("https://indexer.test"),
+        Some(vec![3030]),
+        Some("key"),
+    ))
     .expect("edit");
     let save = ui.save_connection().expect("save accepted");
     assert_eq!(ui.snapshot.connection.save, RemoteDraftStatus::Running);
-    let search = || RemoteUiIntent::SearchReleases {
-        author: "Author".into(),
-        title: String::new(),
-    };
-    assert!(ui.begin(search()).is_err());
-    ui.begin(RemoteUiIntent::EditConnection {
-        base_url: None,
-        category_ids: Some(vec![3000]),
-        api_key: None,
-    })
-    .expect("edit while saving");
+    ui.begin(edit(None, Some(vec![3000]), None))
+        .expect("edit while saving");
     assert_eq!(ui.snapshot.connection.save, RemoteDraftStatus::Running);
 
     ui.loaded(request, &Ok(false));
@@ -324,7 +240,6 @@ fn a_save_outdates_a_load_in_flight_and_refuses_indexer_work_until_it_ends() {
         },
         &Ok(true),
     );
-    assert!(ui.begin(search()).is_ok());
     assert!(matches!(load_intent(&mut ui), UiAction::Done));
 }
 

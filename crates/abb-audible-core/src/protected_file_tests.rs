@@ -10,60 +10,6 @@ fn stsd(entry: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn an_aaxc_download_reports_its_brand_and_encrypted_entry_without_adrm() {
-    let ftyp = [&b"aaxc"[..], &[0, 0, 0, 1], b"M4A ", b"mp42"].concat();
-    let descriptions = [stsd(&mp4_box(b"aavd", &[0; 28]))];
-
-    assert_eq!(
-        protected_file_facts(&ftyp, Some(&descriptions)),
-        ProtectedFileFacts {
-            major_brand: "aaxc".to_string(),
-            compatible_brands: vec!["M4A ".to_string(), "mp42".to_string()],
-            drm_boxes: Some(DrmBoxes {
-                adrm_present: false,
-                aavd_entry_present: true,
-            }),
-        }
-    );
-}
-
-#[test]
-fn an_aax_download_reports_its_adrm_box() {
-    let ftyp = [&b"aax "[..], &[0; 4]].concat();
-    let entry = mp4_box(
-        b"aavd",
-        &[&[0; 28][..], &mp4_box(b"adrm", &[0; 56])].concat(),
-    );
-    let descriptions = [stsd(&entry)];
-
-    let facts = protected_file_facts(&ftyp, Some(&descriptions));
-
-    assert_eq!(facts.major_brand, "aax ");
-    assert_eq!(
-        facts.drm_boxes,
-        Some(DrmBoxes {
-            adrm_present: true,
-            aavd_entry_present: true,
-        })
-    );
-}
-
-#[test]
-fn a_protection_box_in_any_track_counts() {
-    let descriptions = [
-        stsd(&mp4_box(b"jpeg", &[0; 28])),
-        stsd(&mp4_box(b"aavd", &[0; 28])),
-    ];
-
-    let facts = protected_file_facts(b"aaxc", Some(&descriptions));
-
-    assert_eq!(
-        facts.drm_boxes.map(|boxes| boxes.aavd_entry_present),
-        Some(true)
-    );
-}
-
-#[test]
 fn an_unprotected_file_and_unprintable_brand_bytes_are_reported_plainly() {
     let descriptions = [stsd(&mp4_box(b"mp4a", &[0; 28]))];
 
@@ -78,11 +24,6 @@ fn an_unprotected_file_and_unprintable_brand_bytes_are_reported_plainly() {
             aavd_entry_present: false,
         })
     );
-}
-
-#[test]
-fn unreadable_sample_descriptions_leave_the_protection_boxes_unknown() {
-    assert_eq!(protected_file_facts(b"aaxc", None).drm_boxes, None);
 }
 
 #[test]

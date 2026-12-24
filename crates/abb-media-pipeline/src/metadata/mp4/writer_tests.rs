@@ -209,46 +209,6 @@ fn fragmented_mp4_refuses_overflowing_shift_and_allows_in_place_free_fit() {
 }
 
 #[test]
-fn refuses_in_place_relocation_when_open_ended_final_box_exceeds_4gib() {
-    let ftyp = encode_box(*b"ftyp", b"isom\0\0\0\0");
-    let old_moov_bytes = make_stco_moov(100, "Before", false);
-    let moov_offset = ftyp.len() as u64;
-    let old_moov = BoxHeader {
-        fourcc: *b"moov",
-        offset: moov_offset,
-        size: old_moov_bytes.len() as u64,
-        header_len: 8,
-        explicit_zero_size: false,
-    };
-    let open_ended_mdat = BoxHeader {
-        fourcc: *b"mdat",
-        offset: old_moov.end(),
-        size: u64::from(u32::MAX) + 1024,
-        header_len: 8,
-        explicit_zero_size: true,
-    };
-    let mut tag = Mp4Tag::default();
-    tag.set_fourcc_utf8(TITLE_ATOM, "Much Longer Title That Cannot Fit In Place");
-    let updated_content =
-        rebuild_moov_with_ilst(&old_moov_bytes[8..], &tag.encode_ilst()).expect("rebuild");
-    let boxes = [
-        BoxHeader {
-            fourcc: *b"ftyp",
-            offset: 0,
-            size: ftyp.len() as u64,
-            header_len: 8,
-            explicit_zero_size: false,
-        },
-        old_moov,
-        open_ended_mdat,
-    ];
-    let file_len = open_ended_mdat.end();
-    let patch = compute_surgical_patch(file_len, &boxes, 1, &old_moov_bytes[8..], &updated_content)
-        .expect("plan check");
-    assert!(patch.is_none());
-}
-
-#[test]
 fn replace_or_append_child_preserves_second_udta_and_inserts_before_quicktime_zero_terminator() {
     let ftyp = encode_box(*b"ftyp", b"qt  \0\0\0\0");
     let mdat = encode_box(*b"mdat", b"QT-AUDIO");

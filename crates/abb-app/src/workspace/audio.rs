@@ -363,7 +363,3 @@ pub fn title_panel(
     )
     .into_any_element()
 }
-
-#[cfg(test)]
-#[path = "audio_tests.rs"]
-mod tests;

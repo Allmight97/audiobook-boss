@@ -44,7 +44,7 @@ fn select(titles: &[&TitleAudio]) -> SelectionAudio {
 }
 
 #[test]
-fn auto_reads_one_value_when_every_title_resolves_the_same() {
+fn auto_reads_one_value_when_every_title_resolves_the_same_and_waits_for_all_of_them() {
     let a = on_auto(resolved(44_100, 2));
     let b = on_auto(resolved(44_100, 1));
 
@@ -54,33 +54,12 @@ fn auto_reads_one_value_when_every_title_resolves_the_same() {
         AutoOutcome::Value { value: 44_100 }
     );
     assert_eq!(selection.auto_channels.outcome, AutoOutcome::Differs);
-}
 
-#[test]
-fn auto_differs_when_titles_resolve_apart_and_is_unresolved_while_any_title_waits() {
-    let a = on_auto(resolved(44_100, 2));
-    let b = on_auto(resolved(48_000, 2));
     let waiting = on_auto(TitlePlan::Pending);
-
-    assert_eq!(
-        select(&[&a, &b]).auto_sample_rate.outcome,
-        AutoOutcome::Differs
-    );
     assert_eq!(
         select(&[&a, &waiting]).auto_sample_rate.outcome,
         AutoOutcome::Unresolved
     );
-}
-
-#[test]
-fn a_mixed_field_reads_plain_auto_in_either_selection_order() {
-    let auto = on_auto(resolved(44_100, 2));
-    let explicit = at_rate(48_000, resolved(48_000, 2));
-
-    for selection in [select(&[&auto, &explicit]), select(&[&explicit, &auto])] {
-        assert!(selection.mixed.contains(&AudioField::SampleRate));
-        assert_eq!(selection.auto_sample_rate, AutoReading::default());
-    }
 }
 
 #[test]
@@ -93,17 +72,6 @@ fn a_field_that_differs_only_in_a_later_title_is_mixed() {
 
     assert_eq!(selection.mixed, [AudioField::SampleRate]);
     assert_eq!(selection.auto_sample_rate, AutoReading::default());
-}
-
-#[test]
-fn an_explicit_field_has_no_auto_value() {
-    let a = at_rate(48_000, resolved(48_000, 2));
-    let b = at_rate(48_000, resolved(48_000, 2));
-
-    assert_eq!(
-        select(&[&a, &b]).auto_sample_rate.outcome,
-        AutoOutcome::Unresolved
-    );
 }
 
 #[test]

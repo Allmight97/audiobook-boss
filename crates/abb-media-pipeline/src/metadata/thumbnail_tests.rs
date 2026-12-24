@@ -1,7 +1,4 @@
-use super::{
-    prepare_cover_art_for_write, render_cover_thumbnail, COVER_ART_MAX_DIMENSION,
-    THUMBNAIL_MAX_ENCODED_BYTES,
-};
+use super::{prepare_cover_art_for_write, render_cover_thumbnail, THUMBNAIL_MAX_ENCODED_BYTES};
 use image::{DynamicImage, GenericImageView, ImageBuffer, ImageFormat, Rgba};
 use std::io::Cursor;
 
@@ -35,14 +32,6 @@ fn renders_embedded_cover_as_a_bounded_opaque_jpeg() {
         ImageFormat::Jpeg
     );
     assert!(decoded.to_rgb8().pixels().all(|pixel| pixel.0[0] > 245));
-}
-
-#[test]
-fn returns_none_when_audio_has_no_embedded_cover() {
-    assert_eq!(
-        render_cover_thumbnail(None).expect("no cover is valid"),
-        None
-    );
 }
 
 #[test]
@@ -91,30 +80,14 @@ fn prepare_cover_art_for_write_converts_png_to_jpeg_once() {
         image::guess_format(&prepared).expect("prepared format"),
         ImageFormat::Jpeg
     );
-    let decoded = image::load_from_memory(&prepared).expect("prepared jpeg should decode");
-    assert!(decoded.width() <= COVER_ART_MAX_DIMENSION);
-    assert!(decoded.height() <= COVER_ART_MAX_DIMENSION);
-}
-
-#[test]
-fn prepare_cover_art_for_write_leaves_target_jpeg_untouched() {
-    let jpeg = encode_fixture(240, 240, ImageFormat::Jpeg);
-    let prepared = prepare_cover_art_for_write(&jpeg).expect("target jpeg should pass through");
-    assert_eq!(prepared, jpeg);
 }
 
 #[test]
 fn prepare_cover_art_for_write_resizes_oversized_jpeg() {
     let jpeg = encode_fixture(1200, 1200, ImageFormat::Jpeg);
     let prepared = prepare_cover_art_for_write(&jpeg).expect("oversized jpeg should convert");
-    assert_ne!(prepared, jpeg);
-    assert_eq!(
-        image::guess_format(&prepared).expect("prepared format"),
-        ImageFormat::Jpeg
-    );
     let decoded = image::load_from_memory(&prepared).expect("prepared jpeg should decode");
-    assert!(decoded.width() <= COVER_ART_MAX_DIMENSION);
-    assert!(decoded.height() <= COVER_ART_MAX_DIMENSION);
+    assert_eq!(decoded.dimensions(), (800, 800));
 }
 
 #[test]

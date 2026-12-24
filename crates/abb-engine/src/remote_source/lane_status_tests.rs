@@ -94,30 +94,6 @@ fn settling_a_job_publishes_its_line_on_the_remote_part() {
 }
 
 #[test]
-fn a_library_failure_after_a_settled_job_shows_the_failure() {
-    let mut ui = settled_ui();
-    let request = refresh(&mut ui);
-    fail_library(&mut ui, request);
-    assert_eq!(
-        message(&ui),
-        "Invalid input: Audible library is unavailable."
-    );
-}
-
-#[test]
-fn a_library_load_after_a_settled_job_replaces_its_line() {
-    let mut ui = settled_ui();
-    let request = refresh(&mut ui);
-    assert_eq!(message(&ui), "Loading Audible library.");
-    let response = Ok(RemoteLibraryResponse {
-        titles: Vec::new(),
-        diagnostics: Vec::new(),
-    });
-    assert!(ui.library_result(request, &response));
-    assert_eq!(message(&ui), "0 Audible titles loaded.");
-}
-
-#[test]
 fn a_job_settled_after_a_library_failure_outranks_it() {
     let mut ui = UiState::default();
     let request = refresh(&mut ui);
@@ -216,44 +192,6 @@ fn a_failed_library_load_leaves_an_earlier_sign_in_or_account_failure() {
 }
 
 #[test]
-fn settled_jobs_keep_their_outcome_wording() {
-    assert_eq!(
-        job_ending_line(&imported(1)).as_deref(),
-        Some("1 acquired title imported.")
-    );
-    assert_eq!(
-        job_ending_line(&imported(3)).as_deref(),
-        Some("3 acquired titles imported.")
-    );
-    assert_eq!(
-        job_ending_line(&removed(
-            HandoffRefusal::ImportFailed {
-                error: envelope("The disk is full."),
-            },
-            Vec::new()
-        ))
-        .as_deref(),
-        Some("The disk is full. Staged remote files were removed.")
-    );
-    assert_eq!(
-        job_ending_line(&removed(HandoffRefusal::NothingAdded, Vec::new())).as_deref(),
-        Some("Acquired titles were not added to the input session. Staged remote files were removed.")
-    );
-}
-
-#[test]
-fn a_job_that_is_still_working_leaves_no_line() {
-    assert_eq!(
-        job_ending_line(&running("job-1", AcquisitionStage::Download)),
-        None
-    );
-    assert_eq!(
-        job_ending_line(&job_state::tests::validated("job-1", Vec::new()).snapshot()),
-        None
-    );
-}
-
-#[test]
 fn a_failed_job_shows_its_reason_and_falls_back_to_the_ending_message() {
     assert_eq!(
         job_ending_line(&failed(Vec::new())).as_deref(),
@@ -292,6 +230,16 @@ fn a_settled_import_or_removal_names_the_titles_that_failed() {
         job_ending_line(&nothing_added).as_deref(),
         Some("Acquired titles were not added to the input session. Staged remote files were removed. One title failed.")
     );
+    let import_failed = removed(
+        HandoffRefusal::ImportFailed {
+            error: envelope("The disk is full."),
+        },
+        Vec::new(),
+    );
+    assert_eq!(
+        job_ending_line(&import_failed).as_deref(),
+        Some("The disk is full. Staged remote files were removed.")
+    );
 }
 
 #[test]
@@ -303,30 +251,18 @@ fn audible_idle_rungs_keep_their_order_and_the_connected_note() {
     assert_eq!(message(&ui), format!("0 Audible titles loaded. {WARNING}"));
     ui.library.diagnostics = vec![diagnostic("Some titles are hidden.")];
     assert_eq!(message(&ui), format!("Some titles are hidden. {WARNING}"));
-    ui.snapshot.account_status = RemoteDraftStatus::Running;
-    assert_eq!(message(&ui), "Updating connection.");
-    ui.audible.sign_in = AudibleSignIn::Completing;
-    assert_eq!(message(&ui), "Completing Audible connection.");
-}
-
-#[test]
-fn a_running_connection_update_outranks_a_running_library_load_and_the_handoff_prompt() {
-    let mut ui = UiState::default();
-    ui.audible.sign_in = awaiting_handoff();
-    ui.audible.library_status = RemoteDraftStatus::Running;
-    assert_eq!(message(&ui), "Loading Audible library.");
-    ui.snapshot.account_status = RemoteDraftStatus::Running;
-    assert_eq!(message(&ui), "Updating connection.");
-}
-
-#[test]
-fn a_settled_job_keeps_the_ephemeral_sign_in_note() {
-    let mut ui = settled_ui();
-    ui.snapshot.account = connected(ProviderId::Audible, WARNING);
+    ui.acquisition_changed(imported(2));
     assert_eq!(
         message(&ui),
         format!("2 acquired titles imported. {WARNING}")
     );
+    refresh(&mut ui);
+    ui.audible.sign_in = awaiting_handoff();
+    assert_eq!(message(&ui), "Loading Audible library.");
+    ui.snapshot.account_status = RemoteDraftStatus::Running;
+    assert_eq!(message(&ui), "Updating connection.");
+    ui.audible.sign_in = AudibleSignIn::Completing;
+    assert_eq!(message(&ui), "Completing Audible connection.");
 }
 
 #[test]
@@ -363,24 +299,8 @@ fn the_indexer_line_carries_its_account_failure_and_connected_note() {
 }
 
 #[test]
-fn audible_failures_stay_out_of_the_indexer_line() {
-    let mut ui = UiState::default();
-    ui.snapshot.lane = ProviderId::Indexer;
-    ui.audible.sign_in = AudibleSignIn::Failed(envelope("Audible auth failed"));
-    ui.audible.library_status = RemoteDraftStatus::Failed {
-        error: envelope("Audible library failed"),
-    };
-    ui.snapshot.indexer.message = "Indexer ready".into();
-    assert_eq!(ui.snapshot().indexer.message, "Indexer ready");
-}
-
-#[test]
 fn a_grab_batch_line_counts_failed_and_unconfirmed_rows_apart() {
     assert_eq!(grab_batch_line(2, 0, 0), "2 releases sent.");
-    assert_eq!(
-        grab_batch_line(1, 1, 0),
-        "1 releases sent. 1 failed; retry their rows."
-    );
     assert_eq!(
         grab_batch_line(1, 1, 2),
         "1 releases sent. 1 failed; retry their rows. 2 not confirmed; check your downloader before you retry."

@@ -189,13 +189,6 @@ pub fn cover_image(
 
 #[cfg(test)]
 impl CoverCache {
-    pub(crate) fn loading_count(&self) -> usize {
-        self.entries
-            .values()
-            .filter(|entry| matches!(entry, CoverEntry::Loading))
-            .count()
-    }
-
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }

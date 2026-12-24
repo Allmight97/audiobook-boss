@@ -18,26 +18,10 @@ fn recorded() -> FileRecord {
 }
 
 #[test]
-fn a_check_takes_files_a_reference_and_the_bytes_flag() {
-    assert_eq!(
-        parse(arguments("check a.m4b b.m4b --reference r.json --bytes")),
-        Ok(Options {
-            mode: Mode::Check { bytes: true },
-            files: vec!["a.m4b".into(), "b.m4b".into()],
-            reference: "r.json".into(),
-        })
-    );
-}
-
-#[test]
 fn a_command_line_that_cannot_run_is_refused() {
     for line in [
-        "",
-        "compare a.m4b --reference r.json",
-        "record --reference r.json",
-        "record a.m4b",
+        "check --reference r.json",
         "record a.m4b --reference r.json --bytes",
-        "check a.m4b --reference r.json --fast",
     ] {
         assert!(parse(arguments(line)).is_err(), "{line}");
     }

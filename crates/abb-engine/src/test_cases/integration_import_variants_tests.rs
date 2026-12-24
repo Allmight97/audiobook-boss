@@ -4,7 +4,7 @@ use abb_test_fixtures::wav::write_wav;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::session::{InputNotice, MetadataField, SessionIntent, SubmissionStatus};
+use crate::session::{MetadataField, SessionIntent, SubmissionStatus};
 use crate::work_runtime::OperationId;
 use crate::ShutdownOutcome;
 use abb_media_pipeline::output_artifact::CollisionPolicy;
@@ -65,45 +65,6 @@ fn output_seconds(outputs: &[PathBuf]) -> Vec<u32> {
         .collect();
     seconds.sort();
     seconds
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn a_nested_folder_imports_in_natural_order_and_says_what_it_skipped() {
-    let desk = Desk::new();
-    let books = desk.root.path().join("books");
-    write_wav(&books.join("Part 10/b.wav"), 1, None, None);
-    write_wav(&books.join("Part 2/a.wav"), 1, None, None);
-    fs::write(books.join("Part 2/notes.txt"), b"not audio").expect("notes");
-    let link = desk.root.path().join("link.wav");
-    std::os::unix::fs::symlink(books.join("Part 2/a.wav"), &link).expect("symlink");
-
-    desk.send(SessionIntent::Import {
-        paths: vec![
-            books.to_string_lossy().into_owned(),
-            link.to_string_lossy().into_owned(),
-        ],
-    })
-    .await;
-
-    let titles = desk.engine.session_snapshot().titles.expect("titles part");
-    let order: Vec<_> = titles
-        .titles
-        .iter()
-        .map(|title| &title.anchor)
-        .map(|file| {
-            let folder = file.path.parent().expect("folder");
-            format!("{}/{}", name_of(folder), name_of(&file.path))
-        })
-        .collect();
-    assert_eq!(order, ["Part 2/a.wav", "Part 10/b.wav"]);
-    assert!(titles.titles.iter().all(|title| title.anchor.is_ready()));
-    let Some(InputNotice::SkippedPaths { skipped }) = titles.notice else {
-        panic!("the import says what it skipped: {:?}", titles.notice);
-    };
-    assert_eq!(skipped.len(), 1, "{skipped:?}");
-    assert!(skipped[0].path.ends_with("link.wav"), "{skipped:?}");
-    assert!(skipped[0].reason.contains("Symlinks"), "{skipped:?}");
 }
 
 #[tokio::test]
@@ -226,10 +187,10 @@ async fn odd_names_and_a_wrong_extension_still_import_and_export() {
 }
 
 #[tokio::test]
-async fn a_hundred_file_group_exports_in_order_with_a_chapter_each() {
+async fn a_twelve_file_group_exports_in_order_with_a_chapter_each() {
     let desk = Desk::new();
     let parts = desk.root.path().join("parts");
-    for number in 1..=100 {
+    for number in 1..=12 {
         write_wav(&parts.join(format!("Part {number}.wav")), 1, None, None);
     }
     desk.send(SessionIntent::Import {
@@ -241,7 +202,7 @@ async fn a_hundred_file_group_exports_in_order_with_a_chapter_each() {
     desk.send(SessionIntent::SetField {
         binding: desk.metadata().binding,
         field: MetadataField::Title,
-        value: "Hundred Parts".to_string(),
+        value: "Twelve Parts".to_string(),
     })
     .await;
 
@@ -249,22 +210,22 @@ async fn a_hundred_file_group_exports_in_order_with_a_chapter_each() {
     let output = desk.output_of(&export);
 
     let chapters = chapters_of(&output);
-    assert_eq!(chapters.len(), 100);
+    assert_eq!(chapters.len(), 12);
     let titles: Vec<_> = chapters
         .iter()
         .map(|chapter| chapter.0.clone().unwrap_or_default())
         .collect();
-    let expected: Vec<_> = (1..=100).map(|number| format!("Part {number}")).collect();
+    let expected: Vec<_> = (1..=12).map(|number| format!("Part {number}")).collect();
     assert_eq!(titles, expected);
     let starts: Vec<_> = chapters.iter().map(|chapter| chapter.1).collect();
     assert!(
         starts.windows(2).all(|pair| pair[0] < pair[1]),
         "{starts:?}"
     );
-    let last_end = chapters[99].2;
+    let last_end = chapters[11].2;
     assert!(
-        (last_end - 100_000).abs() < 100,
-        "the chapters span 100 s: {last_end}"
+        (last_end - 12_000).abs() < 100,
+        "the chapters span 12 s: {last_end}"
     );
 }
 

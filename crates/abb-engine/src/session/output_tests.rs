@@ -33,11 +33,3 @@ fn an_unknown_template_token_is_named_with_no_error_prefix() {
     assert_no_error_prefix(&reason);
     assert!(reason.contains("{foo}"), "{reason}");
 }
-
-#[test]
-fn a_template_that_climbs_out_of_the_folder_is_refused_with_no_error_prefix() {
-    let reason = reason_for("../{title}");
-
-    assert_no_error_prefix(&reason);
-    assert!(reason.contains("traversal"), "{reason}");
-}

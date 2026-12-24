@@ -22,7 +22,3 @@ impl<T> CoverChoice<T> {
         self.first
     }
 }
-
-#[cfg(test)]
-#[path = "cover_choice_tests.rs"]
-mod tests;

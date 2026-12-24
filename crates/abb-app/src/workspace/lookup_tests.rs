@@ -123,29 +123,6 @@ fn replace_lookup_snapshot(
 }
 
 #[gpui::test]
-fn modal_visibility_escape_and_close_button_work(cx: &mut TestAppContext) {
-    let (rig, _modal, mut visual) = open_with_title("dune", cx);
-    assert!(!shows(&mut visual, "metadata-lookup-modal"));
-
-    dispatch_open(&rig, &mut visual);
-    assert!(shows(&mut visual, "metadata-lookup-modal"));
-    assert!(shows(&mut visual, "metadata-lookup-search"));
-    assert!(shows(&mut visual, "metadata-lookup-skip"));
-    assert!(shows(&mut visual, "metadata-lookup-close"));
-
-    visual.simulate_keystrokes("escape");
-    settle_view(&rig, &mut visual);
-    assert!(!cx.read(|cx| rig.link.parts.lookup.read(cx).value.open));
-    assert!(!shows(&mut visual, "metadata-lookup-modal"));
-
-    dispatch_open(&rig, &mut visual);
-    assert!(shows(&mut visual, "metadata-lookup-modal"));
-    click(&rig, &mut visual, "metadata-lookup-close");
-    assert!(!cx.read(|cx| rig.link.parts.lookup.read(cx).value.open));
-    assert!(!shows(&mut visual, "metadata-lookup-modal"));
-}
-
-#[gpui::test]
 fn editing_queries_and_toggling_controls_updates_lookup_snapshot(cx: &mut TestAppContext) {
     let (rig, modal, mut visual) = open_with_title("initial", cx);
     dispatch_open(&rig, &mut visual);
@@ -191,6 +168,10 @@ fn editing_queries_and_toggling_controls_updates_lookup_snapshot(cx: &mut TestAp
         cx.read(|cx| rig.link.parts.lookup.read(cx).value.source),
         LookupSource::Audnexus
     );
+
+    click(&rig, &mut visual, "metadata-lookup-close");
+    assert!(!cx.read(|cx| rig.link.parts.lookup.read(cx).value.open));
+    assert!(!shows(&mut visual, "metadata-lookup-modal"));
 }
 
 #[gpui::test]

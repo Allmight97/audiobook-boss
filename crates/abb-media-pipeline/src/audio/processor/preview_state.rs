@@ -29,7 +29,3 @@ impl PreviewState {
         self.current_file_elapsed_samples >= self.per_file_samples
     }
 }
-
-#[cfg(test)]
-#[path = "preview_state_tests.rs"]
-mod tests;

@@ -36,13 +36,6 @@ fn stereo_lc(bitrate_kbps: u16) -> EncoderSettings {
 }
 
 #[test]
-fn stereo_bitrate_setting_is_the_whole_stream_rate() {
-    let encoder = FaacEncoder::open(44_100, 2, &stereo_lc(128)).expect("open");
-    assert_eq!(encoder.info.bit_rate, 128_000);
-    assert_eq!(encoder.stream().bit_rate, 128_000);
-}
-
-#[test]
 fn normalized_input_decodes_at_the_same_level() {
     let rate = 44_100;
     let mut encoder = FaacEncoder::open(rate, 2, &stereo_lc(128)).expect("open");

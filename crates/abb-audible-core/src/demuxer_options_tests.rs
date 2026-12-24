@@ -60,41 +60,20 @@ fn aaxc_key_and_iv_become_the_audible_key_and_iv_options() {
 }
 
 #[test]
-fn an_aaxc_download_matches_only_the_aaxc_lane() {
-    assert!(file_matches_decrypt_kind(
-        &facts("aaxc", Some(false)),
-        DecryptKind::Aaxc
-    ));
-    assert!(!file_matches_decrypt_kind(
-        &facts("aax ", Some(true)),
-        DecryptKind::Aaxc
-    ));
-    assert!(!file_matches_decrypt_kind(
-        &facts("M4B ", Some(false)),
-        DecryptKind::Aaxc
-    ));
-}
-
-#[test]
-fn an_aax_download_matches_the_aax_lane_only_with_an_adrm_box() {
-    assert!(file_matches_decrypt_kind(
-        &facts("aax ", Some(true)),
-        DecryptKind::Aax
-    ));
-    assert!(!file_matches_decrypt_kind(
-        &facts("aaxc", Some(false)),
-        DecryptKind::Aax
-    ));
-}
-
-#[test]
-fn an_aax_download_with_unreadable_sample_descriptions_does_not_match() {
-    assert!(!file_matches_decrypt_kind(
-        &facts("aax ", None),
-        DecryptKind::Aax
-    ));
-    assert!(file_matches_decrypt_kind(
-        &facts("aaxc", None),
-        DecryptKind::Aaxc
-    ));
+fn a_download_matches_only_its_own_lane_and_aax_needs_an_adrm_box() {
+    for (brand, adrm_present, kind, expected) in [
+        ("aaxc", Some(false), DecryptKind::Aaxc, true),
+        ("aaxc", None, DecryptKind::Aaxc, true),
+        ("aax ", Some(true), DecryptKind::Aaxc, false),
+        ("M4B ", Some(false), DecryptKind::Aaxc, false),
+        ("aax ", Some(true), DecryptKind::Aax, true),
+        ("aax ", None, DecryptKind::Aax, false),
+        ("aaxc", Some(false), DecryptKind::Aax, false),
+    ] {
+        assert_eq!(
+            file_matches_decrypt_kind(&facts(brand, adrm_present), kind),
+            expected,
+            "{brand} {adrm_present:?} {kind:?}"
+        );
+    }
 }

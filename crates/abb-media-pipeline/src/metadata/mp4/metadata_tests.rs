@@ -1,7 +1,5 @@
 use super::super::boxes::encode_box;
 use super::*;
-use crate::metadata::cover_art::detect_cover_art_format;
-use crate::metadata::cover_art::format::CoverFormat;
 use std::io::Write;
 use tempfile::NamedTempFile;
 
@@ -70,46 +68,6 @@ fn nest_in_udta(mut content: Vec<u8>, levels: usize) -> Vec<u8> {
 }
 
 #[test]
-fn mp4_plan_writes_string_fields_with_album_artist_fanout() {
-    let tag = apply_real_plan(&AudiobookMetadata {
-        title: Some("The Way of Kings".to_string()),
-        artist: Some("Brandon Sanderson".to_string()),
-        album: Some("The Stormlight Archive".to_string()),
-        composer: Some("Michael Kramer".to_string()),
-        genre: Some("Fantasy".to_string()),
-        date: Some("2010".to_string()),
-        comment: Some("Unabridged".to_string()),
-        description: Some("Book one".to_string()),
-        ..Default::default()
-    });
-
-    assert_eq!(
-        tag.first_fourcc_string(TITLE_ATOM),
-        Some("The Way of Kings")
-    );
-    assert_eq!(
-        tag.first_fourcc_string(ARTIST_ATOM),
-        Some("Brandon Sanderson")
-    );
-    assert_eq!(
-        tag.first_fourcc_string(ALBUM_ARTIST_ATOM),
-        Some("Brandon Sanderson")
-    );
-    assert_eq!(
-        tag.first_fourcc_string(ALBUM_ATOM),
-        Some("The Stormlight Archive")
-    );
-    assert_eq!(
-        tag.first_fourcc_string(COMPOSER_ATOM),
-        Some("Michael Kramer")
-    );
-    assert_eq!(tag.first_fourcc_string(GENRE_ATOM), Some("Fantasy"));
-    assert_eq!(tag.first_fourcc_string(YEAR_ATOM), Some("2010"));
-    assert_eq!(tag.first_fourcc_string(COMMENT_ATOM), Some("Unabridged"));
-    assert_eq!(tag.first_fourcc_string(DESCRIPTION_ATOM), Some("Book one"));
-}
-
-#[test]
 fn mp4_plan_writes_series_and_subseries_to_canonical_and_itunes_freeform_atoms() {
     let tag = apply_real_plan(&AudiobookMetadata {
         series: Some("Primary".to_string()),
@@ -135,89 +93,6 @@ fn mp4_plan_writes_series_and_subseries_to_canonical_and_itunes_freeform_atoms()
 }
 
 #[test]
-fn mp4_plan_clear_removes_string_atoms_rather_than_blanking() {
-    let mut tag = apply_real_plan(&AudiobookMetadata {
-        title: Some("Temp Title".to_string()),
-        artist: Some("Temp Artist".to_string()),
-        series: Some("Temp Series".to_string()),
-        series_part: Some("9".to_string()),
-        ..Default::default()
-    });
-    assert_eq!(tag.first_fourcc_string(TITLE_ATOM), Some("Temp Title"));
-    assert_eq!(tag.first_fourcc_string(ARTIST_ATOM), Some("Temp Artist"));
-    assert_eq!(
-        tag.first_fourcc_string(ALBUM_ARTIST_ATOM),
-        Some("Temp Artist")
-    );
-    assert_eq!(
-        tag.strings_of(&AtomIdent::freeform("com.apple.iTunes", "series"))
-            .next(),
-        Some("Temp Series")
-    );
-    assert_eq!(
-        tag.strings_of(&AtomIdent::freeform("com.apple.iTunes", "series-part"))
-            .next(),
-        Some("9")
-    );
-    assert_eq!(
-        tag.strings_of(&AtomIdent::freeform("com.apple.iTunes", "SERIES"))
-            .next(),
-        Some("Temp Series")
-    );
-    assert_eq!(
-        tag.strings_of(&AtomIdent::freeform("com.apple.iTunes", "SERIES-PART"))
-            .next(),
-        Some("9")
-    );
-
-    let clear_plan = MetadataWritePlan::from_metadata(&AudiobookMetadata {
-        title: Some("   ".to_string()),
-        artist: Some(String::new()),
-        series: Some(String::new()),
-        series_part: Some(String::new()),
-        ..Default::default()
-    });
-    apply_write_plan(&mut tag, &clear_plan).expect("apply clear");
-
-    assert_eq!(tag.first_fourcc_string(TITLE_ATOM), None);
-    assert_eq!(tag.first_fourcc_string(ARTIST_ATOM), None);
-    assert_eq!(tag.first_fourcc_string(ALBUM_ARTIST_ATOM), None);
-    assert_eq!(
-        tag.strings_of(&AtomIdent::freeform("com.apple.iTunes", "series"))
-            .next(),
-        None
-    );
-    assert_eq!(
-        tag.strings_of(&AtomIdent::freeform("com.apple.iTunes", "series-part"))
-            .next(),
-        None
-    );
-    assert_eq!(
-        tag.strings_of(&AtomIdent::freeform("com.apple.iTunes", "SERIES"))
-            .next(),
-        None
-    );
-    assert_eq!(
-        tag.strings_of(&AtomIdent::freeform("com.apple.iTunes", "SERIES-PART"))
-            .next(),
-        None
-    );
-}
-
-#[test]
-fn mp4_plan_marks_media_type_audiobook_and_sets_positions() {
-    let tag = apply_real_plan(&AudiobookMetadata {
-        title: Some("Anything".to_string()),
-        track: Some((9, Some(20))),
-        disk: Some((2, Some(4))),
-        ..Default::default()
-    });
-    assert_eq!(tag.media_type_code(), Some(2));
-    assert_eq!(tag.track(), (Some(9), Some(20)));
-    assert_eq!(tag.disc(), (Some(2), Some(4)));
-}
-
-#[test]
 fn mp4_plan_refuses_position_values_over_u16_max() {
     let mut tag = Mp4Tag::default();
     let plan = MetadataWritePlan::from_metadata(&AudiobookMetadata {
@@ -226,29 +101,6 @@ fn mp4_plan_refuses_position_values_over_u16_max() {
     });
     let error = apply_write_plan(&mut tag, &plan).expect_err("position overflow must fail");
     assert!(error.to_string().contains("65535"), "{error}");
-}
-
-#[test]
-fn reads_normal_mp4_cover_without_full_tag_load() {
-    let file = write_fixture(&JPEG_HEADER);
-    let cover = read_bounded_cover_art(file.path(), 10 * 1024 * 1024)
-        .expect("bounded read")
-        .expect("cover");
-    assert_eq!(cover, JPEG_HEADER.to_vec());
-    assert!(looks_like_mp4_family_file(file.path()).expect("ftyp probe"));
-}
-
-#[test]
-fn reads_quicktime_meta_cover_without_version_flags_header() {
-    let qt = write_bytes(&build_mp4_with_covr_data_atoms(
-        &[build_data_atom(&JPEG_HEADER, JPEG_TYPE)],
-        true,
-    ));
-    let cover = read_bounded_cover_art(qt.path(), 10 * 1024 * 1024)
-        .expect("qt bounded read")
-        .expect("qt cover");
-    assert_eq!(cover, JPEG_HEADER.to_vec());
-    assert!(detect_cover_art_format(&cover) == Some(CoverFormat::Jpeg));
 }
 
 #[test]
@@ -279,13 +131,6 @@ fn skips_non_image_data_sibling_and_returns_later_jpeg() {
         .expect("bounded read")
         .expect("later jpeg");
     assert_eq!(cover, JPEG_HEADER.to_vec());
-}
-
-#[test]
-fn public_thumbnail_path_rejects_oversized_mp4_covr_without_ffmpeg_open() {
-    let file = write_fixture(&vec![0xFF; (10 * 1024 * 1024) + 1]);
-    let error = crate::metadata::read_audio_cover_thumbnail(file.path()).expect_err("oversized");
-    assert!(error.to_string().contains("thumbnail input limit"));
 }
 
 #[test]

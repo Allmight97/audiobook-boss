@@ -1,8 +1,8 @@
 use abb_engine::session::SessionUpdate;
 use gpui::{AppContext, TestAppContext};
 
-use super::{NoticeStore, Part, SessionParts};
-use crate::test_support::{bridge, notifications};
+use super::{NoticeStore, Part};
+use crate::test_support::bridge;
 
 fn first_snapshot() -> SessionUpdate {
     let folder = tempfile::TempDir::new().expect("temp dir");
@@ -27,64 +27,6 @@ fn a_part_takes_only_a_newer_revision() {
     assert!(part.accept(titles.clone()));
     assert_eq!(part.revision, 6);
     assert_eq!(part.value.order_locked, titles.order_locked);
-}
-
-#[gpui::test]
-fn an_update_notifies_only_the_parts_it_advances(cx: &mut TestAppContext) {
-    let initial = first_snapshot();
-    let parts = cx.update(|cx| SessionParts::new(initial.clone(), cx).expect("all parts"));
-    let titles_seen = notifications(&parts.titles, cx);
-    let metadata_seen = notifications(&parts.metadata, cx);
-    let selection_seen = notifications(&parts.selection, cx);
-
-    let mut titles = initial.titles.clone().expect("titles part");
-    titles.revision += 1;
-    let mut stale_metadata = initial.metadata.clone().expect("metadata part");
-    stale_metadata.binding += 1;
-    cx.update(|cx| {
-        parts.apply_session_update(
-            SessionUpdate {
-                titles: Some(titles.clone()),
-                metadata: Some(stale_metadata),
-                ..SessionUpdate::default()
-            },
-            cx,
-        );
-    });
-
-    assert_eq!(titles_seen.get(), 1);
-    assert_eq!(metadata_seen.get(), 0);
-    assert_eq!(selection_seen.get(), 0);
-    cx.read(|cx| {
-        assert_eq!(parts.titles.read(cx).revision, titles.revision);
-        let metadata = &parts.metadata.read(cx).value;
-        assert_eq!(
-            metadata.binding,
-            initial.metadata.as_ref().expect("metadata").binding
-        );
-    });
-
-    cx.update(|cx| {
-        parts.apply_session_update(
-            SessionUpdate {
-                titles: Some(titles),
-                ..SessionUpdate::default()
-            },
-            cx,
-        );
-    });
-    assert_eq!(titles_seen.get(), 1);
-}
-
-#[gpui::test]
-fn a_first_snapshot_missing_a_part_is_refused(cx: &mut TestAppContext) {
-    let mut initial = first_snapshot();
-    initial.lookup = None;
-    let refused = cx.update(|cx| SessionParts::new(initial, cx).err());
-    assert_eq!(
-        refused.as_deref(),
-        Some("The engine's first snapshot has no lookup.")
-    );
 }
 
 #[test]

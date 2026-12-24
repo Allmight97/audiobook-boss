@@ -161,34 +161,23 @@ fn published_job(runtime: &RemoteSourceRuntime) -> AcquisitionSnapshot {
 }
 
 #[test]
-fn read_handoff_url_reads_trimmed_non_symlink_file() {
+fn read_handoff_url_trims_a_file_or_a_pasted_url_and_refuses_an_empty_file() {
     let root = TempDir::new().expect("temp root");
-    let path = root.path().join("handoff.txt");
-    std::fs::write(&path, " https://example.test/callback?code=abc \n").expect("write handoff");
+    let file = |name: &str, text: &str| {
+        let path = root.path().join(name);
+        std::fs::write(&path, text).expect("write handoff");
+        path
+    };
+    let url = "https://example.test/callback?code=abc&state=xyz";
 
-    let url = read_handoff_url(path).expect("read handoff");
+    for input in [
+        file("handoff.txt", &format!(" {url} \n")),
+        PathBuf::from(format!(" {url} ")),
+    ] {
+        assert_eq!(read_handoff_url(input).expect("read handoff"), url);
+    }
 
-    assert_eq!(url, "https://example.test/callback?code=abc");
-}
-
-#[test]
-fn read_handoff_url_accepts_direct_final_url_input() {
-    let url = read_handoff_url(PathBuf::from(
-        " https://example.test/callback?code=abc&state=xyz ",
-    ))
-    .expect("read direct handoff URL");
-
-    assert_eq!(url, "https://example.test/callback?code=abc&state=xyz");
-}
-
-#[test]
-fn read_handoff_url_rejects_empty_file() {
-    let root = TempDir::new().expect("temp root");
-    let path = root.path().join("handoff.txt");
-    std::fs::write(&path, " \n").expect("write handoff");
-
-    let error = read_handoff_url(path).expect_err("empty handoff should fail");
-
+    let error = read_handoff_url(file("empty.txt", " \n")).expect_err("empty handoff should fail");
     assert!(error.to_string().contains("handoff file was empty"));
 }
 
@@ -211,16 +200,7 @@ async fn a_download_counts_as_running_until_its_job_ends() {
     let root = TempDir::new().expect("temp root");
     let runtime = test_runtime(&root);
     let job_id = "remote-job-1";
-    runtime
-        .inner
-        .lifecycle
-        .jobs
-        .lock()
-        .expect("jobs lock")
-        .insert(
-            job_id.to_string(),
-            super::job_state::tests::titles_job(job_id).into(),
-        );
+    register(&runtime, job_id);
     assert_eq!(runtime.running_acquisitions().len(), 1);
 
     runtime.inner.lifecycle.apply_outcome(
@@ -269,16 +249,7 @@ async fn cancelled_job_keeps_terminal_state_when_background_result_arrives() {
         .create_job_dir(job_id)
         .expect("job dir");
     std::fs::write(job_dir.join("download.m4b"), b"payload").expect("write staged file");
-    runtime
-        .inner
-        .lifecycle
-        .jobs
-        .lock()
-        .expect("jobs lock")
-        .insert(
-            job_id.to_string(),
-            super::job_state::tests::titles_job(job_id).into(),
-        );
+    register(&runtime, job_id);
 
     runtime
         .cancel_acquisition(job_id)

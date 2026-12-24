@@ -4,10 +4,10 @@ use abb_test_fixtures::wav::SAMPLE_RATE;
 use std::fs;
 use std::path::PathBuf;
 
-use crate::session::{AudioEdit, MetadataField, SessionIntent, SessionOutcome};
+use crate::session::{AudioEdit, MetadataField, SessionIntent, SessionOutcome, SubmissionStatus};
 use abb_media_pipeline::audio::AudiobookFormat;
 
-use super::integration_session_desk::Desk;
+use super::integration_session_desk::{submission, Desk};
 use super::media_fixtures::chapters_of;
 use abb_test_fixtures::media::{audio_duration_ts, ffprobe, mux_chapters};
 
@@ -50,14 +50,29 @@ async fn a_preview_plays_ninety_seconds_with_the_edited_metadata_and_no_chapters
         finished(&preview.operation),
         Some(FinishedStatus::Completed)
     );
+    assert!(preview.open_ready);
+    assert!(
+        matches!(
+            submission(&desk),
+            Some(SubmissionStatus::PreviewFinished { .. })
+        ),
+        "{:?}",
+        submission(&desk)
+    );
+    let run_id = preview.operation.operation_id.to_string();
     let SessionOutcome::PreviewOutput { path: Some(path) } = desk
         .send(SessionIntent::TakePreviewOutput {
-            run_id: preview.operation.operation_id.to_string(),
+            run_id: run_id.clone(),
         })
         .await
     else {
         panic!("a finished preview has an output");
     };
+    assert_eq!(
+        desk.send(SessionIntent::TakePreviewOutput { run_id }).await,
+        SessionOutcome::PreviewOutput { path: None },
+        "a preview opens once"
+    );
     let path = PathBuf::from(path);
 
     assert_eq!(

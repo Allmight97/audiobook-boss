@@ -107,19 +107,18 @@ fn chapter_validation_names_the_chapter() {
 }
 #[test]
 fn cue_file_text_is_a_label_and_never_refuses_a_sheet() {
-    for file in ["Dune: Book One.mp3", "C:\\Rips\\Dune.mp3", "../book.mp3"] {
+    for (file, kind) in [
+        ("Dune: Book One.mp3", "MP3"),
+        ("C:\\Rips\\Dune.mp3", "WAVE"),
+        ("../book.mp3", "MP3"),
+    ] {
         let sheet = parse_cue(
-            &format!("FILE \"{file}\" MP3\nTRACK 01 AUDIO\nINDEX 01 00:00:00"),
+            &format!("FILE \"{file}\" {kind}\nTRACK 01 AUDIO\nINDEX 01 00:00:00"),
             20_000,
         )
         .expect(file);
         assert_eq!(sheet.file_name, file);
     }
-    parse_cue(
-        "FILE \"C:\\Rips\\Dune.mp3\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00",
-        20_000,
-    )
-    .expect("WAVE sheet");
 }
 #[test]
 fn cue_rejects_unsafe_ambiguous_and_invalid_sheets() {

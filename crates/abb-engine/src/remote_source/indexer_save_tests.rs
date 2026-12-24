@@ -107,6 +107,10 @@ async fn a_vault_failure_after_an_applied_change_says_so_and_keeps_the_old_key()
     let root = TempDir::new().expect("temp root");
     let vault = MemoryVault::default().failing_writes(vault_unavailable);
     let runtime = seeded_with_a_saved_old_url(&root, vault);
+    run(&runtime, RemoteUiIntent::LoadConnection)
+        .await
+        .expect("load");
+    assert!(runtime.ui_snapshot().connection.api_key_configured);
 
     let error = save(&runtime, "http://new.test", Some("new-key"))
         .await
@@ -122,10 +126,9 @@ async fn a_vault_failure_after_an_applied_change_says_so_and_keeps_the_old_key()
         key_for(&runtime, "http://old.test").as_deref(),
         Some("old-key")
     );
-    assert!(matches!(
-        runtime.ui_snapshot().connection.save,
-        RemoteDraftStatus::Failed { .. }
-    ));
+    let connection = runtime.ui_snapshot().connection;
+    assert!(matches!(connection.save, RemoteDraftStatus::Failed { .. }));
+    assert!(!connection.api_key_configured);
 }
 
 #[tokio::test]
@@ -247,23 +250,7 @@ async fn an_applied_reset_replaces_the_draft_and_clears_the_key_fact() {
     run(&runtime, edit("https://indexer.test", Some("typed-key")))
         .await
         .expect("edit");
-    let requests = {
-        let state = runtime.ui();
-        (
-            state.indexer.connection_generation,
-            state.indexer.test_request,
-        )
-    };
-    let reply = runtime
-        .inner
-        .settings
-        .begin(SettingsIntent::Reset, &runtime.inner.tasks)
-        .finish()
-        .await;
-    assert!(matches!(
-        reply.outcome,
-        crate::app_settings::SettingsOutcome::Applied
-    ));
+    reset_settings(&runtime).await;
 
     runtime.saved_connection_replaced().await;
 
@@ -272,15 +259,7 @@ async fn an_applied_reset_replaces_the_draft_and_clears_the_key_fact() {
     assert_eq!(connection.category_ids, [3000, 3030]);
     assert!(!connection.api_key_configured);
     assert!(!connection.api_key_entered);
-    let state = runtime.ui();
-    assert_eq!(
-        (
-            state.indexer.connection_generation,
-            state.indexer.test_request
-        ),
-        (requests.0 + 1, requests.1 + 1)
-    );
-    assert_eq!(state.indexer.api_key, None);
+    assert_eq!(runtime.ui().indexer.api_key, None);
 }
 
 async fn reset_settings(runtime: &RemoteSourceRuntime) {
@@ -349,24 +328,6 @@ async fn an_applied_reset_refreshes_the_indexer_account() {
 }
 
 #[tokio::test]
-async fn a_vault_failure_on_a_changed_url_shows_the_key_fact_of_the_new_url() {
-    let root = TempDir::new().expect("temp root");
-    let vault = MemoryVault::default().failing_writes(vault_unavailable);
-    let runtime = seeded_with_a_saved_old_url(&root, vault);
-    run(&runtime, RemoteUiIntent::LoadConnection)
-        .await
-        .expect("load");
-    assert!(runtime.ui_snapshot().connection.api_key_configured);
-
-    save(&runtime, "http://new.test", Some("new-key"))
-        .await
-        .err()
-        .expect("the key write fails");
-
-    assert!(!runtime.ui_snapshot().connection.api_key_configured);
-}
-
-#[tokio::test]
 async fn a_reset_clears_a_refused_draft_old_failures_and_search_results() {
     let root = TempDir::new().expect("temp root");
     let runtime = test_runtime(&root);
@@ -382,7 +343,13 @@ async fn a_reset_clears_a_refused_draft_old_failures_and_search_results() {
     .err()
     .expect("refused edit");
     assert!(runtime.ui_snapshot().connection.draft_error.is_some());
-    runtime.ui().snapshot.indexer.message = "3 releases found.".into();
+    {
+        let mut ui = runtime.ui();
+        ui.snapshot.indexer.message = "3 releases found.".into();
+        ui.snapshot.connection.save = RemoteDraftStatus::Failed {
+            error: (&vault_unavailable()).into(),
+        };
+    }
     reset_settings(&runtime).await;
 
     runtime.saved_connection_replaced().await;
@@ -390,6 +357,7 @@ async fn a_reset_clears_a_refused_draft_old_failures_and_search_results() {
     let snapshot = runtime.ui_snapshot();
     assert!(snapshot.connection.draft_error.is_none());
     assert!(!snapshot.connection.empty_categories_refused);
+    assert_eq!(snapshot.connection.save, RemoteDraftStatus::Idle);
     assert_eq!(snapshot.indexer.message, "");
     let error = run(&runtime, RemoteUiIntent::TestConnection)
         .await
@@ -397,29 +365,6 @@ async fn a_reset_clears_a_refused_draft_old_failures_and_search_results() {
         .expect("there is no URL to test yet");
     assert!(!error.to_string().contains("Correct the Indexer connection"));
     assert!(run(&runtime, RemoteUiIntent::SaveConnection).await.is_ok());
-}
-
-#[tokio::test]
-async fn a_reset_clears_an_old_save_failure() {
-    let root = TempDir::new().expect("temp root");
-    let vault = MemoryVault::default().failing_writes(vault_unavailable);
-    let runtime = seeded_with_a_saved_old_url(&root, vault);
-    save(&runtime, "http://new.test", Some("new-key"))
-        .await
-        .err()
-        .expect("the key write fails");
-    assert!(matches!(
-        runtime.ui_snapshot().connection.save,
-        RemoteDraftStatus::Failed { .. }
-    ));
-    reset_settings(&runtime).await;
-
-    runtime.saved_connection_replaced().await;
-
-    assert_eq!(
-        runtime.ui_snapshot().connection.save,
-        RemoteDraftStatus::Idle
-    );
 }
 
 fn release(indexer_id: i64) -> crate::remote_source::types::RemoteRelease {
@@ -689,55 +634,6 @@ fn search() -> RemoteUiIntent {
         author: "Author".into(),
         title: String::new(),
     }
-}
-
-#[tokio::test]
-async fn an_admitted_reset_refuses_a_new_search_or_grab_until_it_ends() {
-    let root = TempDir::new().expect("temp root");
-    let runtime = test_runtime(&root);
-    save(&runtime, "https://indexer.test", Some("key"))
-        .await
-        .expect("saved");
-    run(
-        &runtime,
-        RemoteUiIntent::SelectLane {
-            lane: ProviderId::Indexer,
-        },
-    )
-    .await
-    .expect("lane");
-    {
-        let mut state = runtime.ui();
-        let request = state.indexer.search_request;
-        state.searched(
-            request,
-            &Ok(RemoteReleaseSearchResponse {
-                releases: vec![release(1)],
-                diagnostics: vec![],
-            }),
-        );
-    }
-    run(
-        &runtime,
-        RemoteUiIntent::SelectRelease {
-            key: release_key(1, "shared-guid"),
-            multi: false,
-        },
-    )
-    .await
-    .expect("select");
-
-    let reservation = runtime.reset_lease().expect("an idle Indexer");
-    assert!(runtime.ui().begin(search()).is_err());
-    assert!(runtime.ui().begin(RemoteUiIntent::GrabSelected).is_err());
-    drop(reservation);
-
-    assert!(
-        runtime.ui().begin(RemoteUiIntent::GrabSelected).is_ok(),
-        "dropping the reservation admits a Grab"
-    );
-    runtime.ui().indexer.grabbing = false;
-    assert!(runtime.ui().begin(search()).is_ok());
 }
 
 #[tokio::test]

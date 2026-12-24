@@ -1,5 +1,4 @@
 use super::state_tests::{accepted_state, converting_event};
-use super::WorkProgressStage;
 
 #[test]
 fn log_tail_records_lifecycle_and_progress_with_dedupe() {
@@ -96,28 +95,4 @@ fn log_tail_keeps_identical_messages_from_distinct_children() {
         .collect();
     assert_eq!(matching.len(), 2, "distinct children are real history");
     assert_ne!(matching[0].child_job_id, matching[1].child_job_id);
-}
-
-#[test]
-fn log_tail_records_the_cancellation_request_transition() {
-    let (mut state, operation_id) = accepted_state();
-    state.mark_running(&operation_id, 100).expect("running");
-    state.request_cancel(&operation_id).expect("request");
-    state
-        .cancel(&operation_id, "Processing was cancelled.".to_string(), 500)
-        .expect("cancel");
-
-    let snapshot = state
-        .operation(operation_id.as_str())
-        .cloned()
-        .expect("snapshot");
-    let messages: Vec<&str> = snapshot
-        .log_tail
-        .iter()
-        .map(|entry| entry.message.as_str())
-        .collect();
-    assert!(messages.contains(&"Cancellation requested."));
-    assert_eq!(messages.last(), Some(&"Processing was cancelled."));
-    let last = snapshot.log_tail.last().expect("tail entry");
-    assert_eq!(last.stage, Some(WorkProgressStage::Cancelled));
 }

@@ -1,19 +1,5 @@
-use super::{identity, App, Result};
+use super::{App, Result};
 use std::path::Path;
-
-#[test]
-fn checkout_identity_matches_the_app_exactly() -> Result<()> {
-    let sample = identity::launch_identity(true, Path::new("/tmp/checkout"), None);
-    assert_eq!(sample.identifier, "com.audiobook-boss.dev.69901e25c3c9");
-    assert_eq!(sample.product_name, "AudioBook Boss Dev 69901e");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let app = App::new(&root, true)?;
-    assert_eq!(
-        app.identity,
-        identity::launch_identity(true, &root.canonicalize()?, None)
-    );
-    Ok(())
-}
 
 #[test]
 fn plist_preserves_document_types_and_rejects_build_owned_keys() -> Result<()> {

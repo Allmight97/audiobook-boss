@@ -77,10 +77,6 @@ fn flac_with_pictures(pictures: &[(&[u8], u32)]) -> Vec<u8> {
     flac
 }
 
-fn flac_with_picture(image: &[u8]) -> Vec<u8> {
-    flac_with_pictures(&[(image, 3)])
-}
-
 fn write_fixture(bytes: &[u8]) -> NamedTempFile {
     let mut file = NamedTempFile::new().expect("temp audio");
     file.write_all(bytes).expect("write fixture");
@@ -124,26 +120,6 @@ fn sparse_flac_with_oversized_auxiliary_then_front(front: &[u8]) -> NamedTempFil
     file.write_all(&flac_picture_block(front, 3, true))
         .expect("front picture block");
     file
-}
-
-#[test]
-fn reads_id3_picture_without_opening_ffmpeg() {
-    let image = [0xff, 0xd8, 0xff, 0xd9];
-    let file = write_fixture(&id3v23_with_picture(&image));
-    assert_eq!(
-        read_bounded_non_mp4_cover_art(file.path()).expect("ID3 read"),
-        Some(image.to_vec())
-    );
-}
-
-#[test]
-fn reads_flac_picture_without_opening_ffmpeg() {
-    let image = [0xff, 0xd8, 0xff, 0xd9];
-    let file = write_fixture(&flac_with_picture(&image));
-    assert_eq!(
-        read_bounded_non_mp4_cover_art(file.path()).expect("FLAC read"),
-        Some(image.to_vec())
-    );
 }
 
 #[test]

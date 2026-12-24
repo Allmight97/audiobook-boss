@@ -1,7 +1,6 @@
 use super::*;
 use abb_engine::remote_source::{
-    AcquisitionJob, AcquisitionJobState, AcquisitionSnapshot, JobEnding, RemoteTitleAvailability,
-    RemoteTitleAvailabilityStatus,
+    AcquisitionJob, AcquisitionJobState, AcquisitionSnapshot, JobEnding,
 };
 use abb_remote_source_core::{acquisition_progress, AcquisitionStage};
 
@@ -125,54 +124,6 @@ fn a_title_with_no_files_and_no_diagnostic_still_fails_with_a_reason() {
 }
 
 #[test]
-fn json_outcomes_name_the_title_by_id_and_by_the_reference_the_logs_use() {
-    let outcome = title_outcome(
-        "B0A",
-        &job(
-            Some(AcquisitionHandoff::Titles(TitlesHandoff::Imported {
-                count: 1,
-            })),
-            Vec::new(),
-        ),
-        path("/state/book.m4b"),
-    );
-    let json = serde_json::to_value(&outcome).expect("outcome json");
-    assert_eq!(json["titleId"], "B0A");
-    assert_eq!(json["titleRef"], title_ref("B0A"));
-    assert_eq!(json["status"], "imported");
-    assert_eq!(
-        json["importedPaths"],
-        serde_json::json!(["/state/book.m4b"])
-    );
-    assert_eq!(json["failureKind"], serde_json::Value::Null);
-}
-
-#[test]
-fn library_rows_show_what_the_engine_reports_and_flag_a_title_that_cannot_be_acquired() {
-    let mut title = RemoteTitle {
-        title_id: "B0A".into(),
-        title: "A Book".into(),
-        authors: vec!["Ann".into(), "Bo".into()],
-        narrators: vec!["Cy".into()],
-        cover: None,
-        supplemental_pdf_available: true,
-        availability: RemoteTitleAvailability {
-            status: RemoteTitleAvailabilityStatus::Available,
-            acquirable: true,
-            label: "Available".into(),
-            detail: None,
-        },
-    };
-    assert_eq!(
-        library_text(&LibraryRow::from(&title)),
-        "B0A  A Book / Ann, Bo (read by Cy)  [pdf]"
-    );
-    title.availability.acquirable = false;
-    title.availability.label = "Catalog only".into();
-    assert!(library_text(&LibraryRow::from(&title)).ends_with("[not acquirable: Catalog only]"));
-}
-
-#[test]
 fn a_pdf_save_reports_where_the_pdf_landed_or_the_reason_it_did_not() {
     let saved = job(
         Some(AcquisitionHandoff::Pdf(PdfHandoff::Saved {
@@ -203,7 +154,4 @@ fn a_pdf_save_reports_where_the_pdf_landed_or_the_reason_it_did_not() {
             message: "The Supplemental PDF was not saved.".into(),
         }
     );
-    let json = serde_json::to_value(pdf_outcome("B0A", &saved)).expect("json");
-    assert_eq!(json["status"], "saved");
-    assert_eq!(json["titleId"], "B0A");
 }

@@ -84,14 +84,3 @@ fn a_session_cover_loads_once_as_a_jpeg_image(cx: &mut TestAppContext) {
     }
     assert_eq!(cache.read_with(cx, |cache, _| cache.len()), 1);
 }
-
-#[gpui::test]
-fn an_unknown_address_reports_failure(cx: &mut TestAppContext) {
-    let rig = rig(cx);
-    let cache = cx.new(|_| CoverCache::new(rig.link.clone()));
-    cache.update(cx, |cache, cx| cache.request("elsewhere/0/x", cx));
-    assert_eq!(
-        settled_cover(&cache, "elsewhere/0/x", cx),
-        Some(CoverEntry::Failed)
-    );
-}

@@ -31,21 +31,3 @@ fn opened_nmr_honors_requested_speed_and_target() {
         assert!(validate_native_options(&encoder, &settings).is_err());
     }
 }
-
-#[test]
-fn native_rejects_target_that_ffmpeg_would_silently_clamp() {
-    let settings = EncoderSettings {
-        encoder_type: EncoderType::NativeAac,
-        bitrate_kbps: 133,
-        bitrate_mode: BitrateMode::Cbr,
-        channels: ChannelConfig::Mono,
-        native_aac_speed: 0,
-        faac_profile: crate::audio::FaacProfile::Auto,
-    };
-    let error = create_audio_encoder(&settings, 22050, 1, true)
-        .err()
-        .expect("reject a target above the resolved mono ceiling");
-    assert!(
-        matches!(error, MediaError::InvalidInput(message) if message.contains("Native target bitrate exceeds 132 kbps"))
-    );
-}

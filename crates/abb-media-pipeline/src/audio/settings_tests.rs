@@ -95,33 +95,28 @@ fn inactive_encoder_controls_do_not_constrain_selected_mode() {
 }
 
 #[test]
-fn test_encoder_mode_combo_validation() {
-    let mut s = base_settings();
-    s.encoder_type = EncoderType::AacAt;
-    s.bitrate_mode = BitrateMode::Cvbr;
-    assert!(validate_encoder_settings(&s).is_ok());
-    s.bitrate_mode = BitrateMode::Cbr;
-    assert!(validate_encoder_settings(&s).is_err());
-
-    for encoder_type in [EncoderType::NativeAac, EncoderType::Auto] {
-        s.encoder_type = encoder_type;
-        s.bitrate_mode = BitrateMode::Cbr;
-        assert!(validate_encoder_settings(&s).is_ok());
-        s.bitrate_mode = BitrateMode::Cvbr;
-        assert!(validate_encoder_settings(&s).is_err());
-        s.bitrate_mode = BitrateMode::Vbr(100);
-        assert!(validate_encoder_settings(&s).is_err());
+fn a_bitrate_mode_the_encoder_lacks_is_refused() {
+    for (encoder_type, bitrate_mode) in [
+        (EncoderType::AacAt, BitrateMode::Cbr),
+        (EncoderType::NativeAac, BitrateMode::Cvbr),
+        (EncoderType::NativeAac, BitrateMode::Vbr(100)),
+        (EncoderType::Auto, BitrateMode::Cvbr),
+        (EncoderType::Auto, BitrateMode::Vbr(100)),
+        (EncoderType::Faac, BitrateMode::Cbr),
+        (EncoderType::Faac, BitrateMode::Vbr(0)),
+        (EncoderType::Faac, BitrateMode::Vbr(3)),
+        (EncoderType::Faac, BitrateMode::Vbr(5001)),
+    ] {
+        let settings = EncoderSettings {
+            encoder_type,
+            bitrate_mode,
+            ..base_settings()
+        };
+        assert!(
+            validate_encoder_settings(&settings).is_err(),
+            "{encoder_type:?} {bitrate_mode:?}"
+        );
     }
-
-    s.encoder_type = EncoderType::Faac;
-    s.bitrate_mode = BitrateMode::Abr;
-    assert!(validate_encoder_settings(&s).is_ok());
-    for quality in [0, 3, 5001] {
-        s.bitrate_mode = BitrateMode::Vbr(quality);
-        assert!(validate_encoder_settings(&s).is_err());
-    }
-    s.bitrate_mode = BitrateMode::Cbr;
-    assert!(validate_encoder_settings(&s).is_err());
 }
 
 #[test]
@@ -148,16 +143,11 @@ fn output_path_validation_covers_extension_and_directory() {
     let err = validate_output_target(&missing_dir, AudiobookFormat::M4b)
         .expect_err("expected missing dir error");
     assert_eq!(code_of(&err), AppErrorCode::FileValidationFailed);
-}
 
-#[test]
-fn output_path_validation_rejects_file_parent() {
-    let temp_dir = TempDir::new().expect("create temp dir");
     let file_parent = temp_dir.path().join("not_a_dir.txt");
     std::fs::write(&file_parent, b"test").expect("create temp file");
-
-    let output_path = file_parent.join("child.m4b");
-    let err = validate_output_target(&output_path, AudiobookFormat::M4b)
+    let err = validate_output_target(&file_parent.join("child.m4b"), AudiobookFormat::M4b)
         .expect_err("expected not directory error");
     assert_eq!(code_of(&err), AppErrorCode::FileValidationFailed);
+    assert!(err.to_string().contains("not a directory"), "{err}");
 }

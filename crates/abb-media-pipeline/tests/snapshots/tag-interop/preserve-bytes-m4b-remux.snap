@@ -140,3 +140,25 @@ MP4 atoms, in file order:
   ----:com.apple.iTunes:series-part "2; 3"
   ----:com.apple.iTunes:SERIES-PART "2; 3"
   trkn [0, 0, 0, 2, 0, 9, 0, 0]
+
+# clear-all
+sha256: 92e9c2bd3c6806b4244362c21344dcee1e3ee991890f42ec07f98b30fa048673
+chapters: [(Some("One"), 0, 250), (Some("Two"), 250, 500)]
+container: mov,mp4,m4a,3gp,3g2,mj2
+format tags, in file order:
+  major_brand="isom"
+  minor_version="512"
+  compatible_brands="isomiso2mp41"
+  encoder=<varies>
+  media_type="2"
+streams:
+  0 audio AAC Disposition(DEFAULT)
+    language="und"
+    handler_name="SoundHandler"
+  1 other BIN_DATA Disposition(0x0)
+    language="und"
+    handler_name="SubtitleHandler"
+as ABB reads it:
+MP4 atoms, in file order:
+  ©too <varies>
+  stik [2]

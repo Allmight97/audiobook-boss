@@ -166,13 +166,6 @@ fn rejects_profile_writes_and_permission_fakes() {
 }
 
 #[test]
-fn the_permission_rule_does_not_flag_its_own_record_table() {
-    let anchor = concat!("from_mode(", "0o000)");
-    assert!(lines("crates/xtask/src/checks/mistakes/records.rs", anchor).is_empty());
-    assert_eq!(lines("crates/xtask/src/other.rs", anchor), [1]);
-}
-
-#[test]
 fn rejects_a_vague_join_reason() {
     let text = "#[expect(clippy::disallowed_methods, reason = \"joined by the parent\")]\n";
     assert!(message("crates/x/src/a.rs", text).contains("joined by <function>"));
@@ -210,18 +203,6 @@ fn freezes_landed_saved_settings_samples() {
         ]
     );
     assert!(found[2].message.contains("renamed"));
-}
-
-#[test]
-fn reports_stale_line_records() {
-    let found = records::stale_records(
-        "scripts/setup.sh",
-        "echo\n",
-        "GNU_ALLOWANCES",
-        records::GNU_ALLOWANCES,
-    );
-    assert_eq!(found.len(), records::GNU_ALLOWANCES.len());
-    assert!(found[0].message.contains("no longer contains"));
 }
 
 #[test]

@@ -41,14 +41,3 @@ fn an_existing_file_locks_the_same_under_either_unicode_form() {
     let precomposed = folder.path().join("Mis\u{00e9}rables.m4b");
     assert_eq!(lock_key(&precomposed), lock_key(&decomposed));
 }
-
-#[test]
-fn a_changed_file_has_a_different_identity() {
-    let folder = tempfile::TempDir::new().expect("folder");
-    let path = folder.path().join("book.m4b");
-    std::fs::write(&path, b"written by ABB").expect("write");
-    let written = FileIdentity::of(&path).expect("identity");
-    assert_eq!(FileIdentity::of(&path).expect("identity"), written);
-    std::fs::write(&path, b"replaced by something else").expect("replace");
-    assert_ne!(FileIdentity::of(&path).expect("identity"), written);
-}

@@ -1,94 +1,69 @@
 use super::*;
 use crate::metadata::AudiobookMetadata;
 
-fn set_cover(bytes: Vec<u8>) -> PatchOp<Vec<u8>> {
-    PatchOp::Set(bytes)
-}
+const CHOSEN: [u8; 3] = [1, 2, 3];
+const SOURCE: [u8; 3] = [9, 9, 9];
 
-fn passthrough_with_cover(bytes: Vec<u8>) -> PassthroughMetadata {
+fn passthrough_with_cover(bytes: &[u8]) -> PassthroughMetadata {
     PassthroughMetadata {
-        cover_art: Some(bytes),
+        cover_art: Some(bytes.to_vec()),
         ..Default::default()
     }
 }
 
-#[test]
-fn explicit_cover_wins_over_passthrough() {
-    let explicit = set_cover(vec![1, 2, 3]);
-    let passthrough = passthrough_with_cover(vec![9, 9, 9]);
-    let selection =
-        ResolvedCover::select(Some(&explicit), Some(&passthrough)).expect("a cover is selected");
-    assert!(matches!(selection, ResolvedCover::Explicit(_)));
-    assert_eq!(selection.bytes(), &vec![1, 2, 3]);
+fn origin_and_bytes(cover: Option<ResolvedCover<'_>>) -> Option<(&'static str, &[u8])> {
+    cover.map(|cover| (cover.source(), cover.bytes().as_slice()))
 }
 
 #[test]
-fn passthrough_used_when_no_explicit_cover() {
-    let passthrough = passthrough_with_cover(vec![9, 9, 9]);
-    let selection = ResolvedCover::select(None, Some(&passthrough)).expect("a cover is selected");
-    assert!(matches!(selection, ResolvedCover::Passthrough(_)));
-    assert_eq!(selection.bytes(), &vec![9, 9, 9]);
-}
-
-#[test]
-fn empty_cover_is_dropped() {
-    let passthrough = passthrough_with_cover(vec![9, 9, 9]);
-    assert!(ResolvedCover::select(Some(&PatchOp::Clear), Some(&passthrough)).is_none());
-    assert!(ResolvedCover::select(None, None).is_none());
-    let empty_passthrough = passthrough_with_cover(Vec::new());
-    assert!(ResolvedCover::select(None, Some(&empty_passthrough)).is_none());
-}
-
-#[test]
-fn passthrough_embed_failure_warns_and_continues() {
-    let passthrough = passthrough_with_cover(vec![9, 9, 9]);
-    let selection = ResolvedCover::select(None, Some(&passthrough)).expect("selected");
-    let result =
-        selection.handle_embed_failure(MediaError::General("boom".to_string()), "cover art");
-    assert!(result.is_ok());
-}
-
-#[test]
-fn explicit_embed_failure_propagates() {
-    let explicit = set_cover(vec![1, 2, 3]);
-    let selection = ResolvedCover::select(Some(&explicit), None).expect("selected");
-    let result =
-        selection.handle_embed_failure(MediaError::General("boom".to_string()), "cover art");
-    assert!(result.is_err());
-}
-
-fn metadata_with_cover(bytes: Vec<u8>) -> AudiobookMetadata {
-    AudiobookMetadata {
-        cover_art: Some(bytes),
-        ..Default::default()
+fn a_save_takes_the_chosen_cover_then_the_source_cover_and_a_clear_takes_none() {
+    let chosen = PatchOp::Set(CHOSEN.to_vec());
+    let source = passthrough_with_cover(&SOURCE);
+    let empty = passthrough_with_cover(&[]);
+    for (intent, passthrough, expected) in [
+        (Some(&chosen), &source, Some(("explicit", &CHOSEN[..]))),
+        (None, &source, Some(("passthrough", &SOURCE[..]))),
+        (Some(&PatchOp::Clear), &source, None),
+        (None, &empty, None),
+    ] {
+        assert_eq!(
+            origin_and_bytes(ResolvedCover::select(intent, Some(passthrough))),
+            expected
+        );
     }
 }
 
 #[test]
-fn an_encode_takes_the_output_cover_before_the_source_cover() {
-    let metadata = metadata_with_cover(vec![1, 2, 3]);
-    let passthrough = passthrough_with_cover(vec![9, 9, 9]);
-    let selection = ResolvedCover::select_for_encode(Some(&metadata), Some(&passthrough))
-        .expect("a cover is selected");
-    assert_eq!(selection.source(), "explicit");
-    assert_eq!(selection.bytes(), &vec![1, 2, 3]);
-
-    let selection =
-        ResolvedCover::select_for_encode(None, Some(&passthrough)).expect("source cover");
-    assert_eq!(selection.source(), "passthrough");
+fn a_failed_embed_skips_a_source_cover_but_fails_a_chosen_one() {
+    let bytes = SOURCE.to_vec();
+    let failure = || MediaError::General("boom".to_string());
+    assert!(ResolvedCover::Passthrough(&bytes)
+        .handle_embed_failure(failure(), "cover art")
+        .is_ok());
+    assert!(ResolvedCover::Explicit(&bytes)
+        .handle_embed_failure(failure(), "cover art")
+        .is_err());
 }
 
 #[test]
-fn an_encode_with_an_empty_output_cover_embeds_no_cover() {
-    let cleared = metadata_with_cover(Vec::new());
-    let passthrough = passthrough_with_cover(vec![9, 9, 9]);
-    assert!(ResolvedCover::select_for_encode(Some(&cleared), Some(&passthrough)).is_none());
-    assert!(ResolvedCover::select_for_encode(None, None).is_none());
-    let no_cover = AudiobookMetadata::default();
-    assert_eq!(
-        ResolvedCover::select_for_encode(Some(&no_cover), Some(&passthrough))
-            .map(ResolvedCover::source),
-        Some("passthrough"),
-        "tags that name no cover leave the source cover in place"
-    );
+fn an_encode_takes_the_output_cover_then_the_source_cover_and_a_clear_takes_none() {
+    let with_cover = |cover_art: Option<&[u8]>| AudiobookMetadata {
+        cover_art: cover_art.map(<[u8]>::to_vec),
+        ..Default::default()
+    };
+    let output = with_cover(Some(&CHOSEN));
+    let cleared = with_cover(Some(&[]));
+    let unnamed = with_cover(None);
+    let source = passthrough_with_cover(&SOURCE);
+    for (metadata, expected) in [
+        (Some(&output), Some(("explicit", &CHOSEN[..]))),
+        (Some(&cleared), None),
+        (Some(&unnamed), Some(("passthrough", &SOURCE[..]))),
+        (None, Some(("passthrough", &SOURCE[..]))),
+    ] {
+        assert_eq!(
+            origin_and_bytes(ResolvedCover::select_for_encode(metadata, Some(&source))),
+            expected
+        );
+    }
 }

@@ -1,9 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use abb_ffmpeg::{
-    AudioDecoder, AudioEncoder, AudioFrame, AudioShape, ChannelLayout, EncoderRequest, Error,
-    Input, Output, Packet, Progress, Resampler, SampleFormat, SecretOptions, SkipSamples, Step,
-    Tags,
+    AacStream, AudioDecoder, AudioEncoder, AudioFrame, AudioShape, ChannelLayout, EncoderRequest,
+    Error, Input, Output, Packet, Resampler, SampleFormat, SecretOptions, SkipSamples, Step, Tags,
 };
 use tempfile::TempDir;
 
@@ -77,48 +76,18 @@ fn open_error<T>(result: Result<T, Error>) -> Error {
 }
 
 #[test]
-fn a_decoder_that_this_build_lacks_is_a_typed_open_error() {
+fn a_decoder_that_this_build_lacks_and_a_stream_the_input_lacks_are_typed_open_errors() {
     let dir = TempDir::new().expect("dir");
     let (input, index) = open_wav(dir.path());
 
-    let error = open_error(AudioDecoder::open(&input, index, Some("no_such_decoder")));
-
     assert_eq!(
-        error,
+        open_error(AudioDecoder::open(&input, index, Some("no_such_decoder"))),
         Error::CodecNotFound {
             step: Step::OpenDecoder
         }
     );
-}
-
-#[test]
-fn a_decoder_for_another_codec_fails_to_open() {
-    let dir = TempDir::new().expect("dir");
-    let (input, index) = open_wav(dir.path());
-
-    let error = open_error(AudioDecoder::open(&input, index, Some("aac")));
-
-    assert!(
-        matches!(
-            error,
-            Error::Ffmpeg {
-                step: Step::OpenDecoder,
-                ..
-            }
-        ),
-        "{error:?}"
-    );
-}
-
-#[test]
-fn a_decoder_for_a_stream_the_input_lacks_is_a_typed_open_error() {
-    let dir = TempDir::new().expect("dir");
-    let (input, _) = open_wav(dir.path());
-
-    let error = open_error(AudioDecoder::open(&input, 7, None));
-
     assert_eq!(
-        error,
+        open_error(AudioDecoder::open(&input, 7, None)),
         Error::MissingStream {
             step: Step::OpenDecoder,
             index: 7
@@ -134,25 +103,6 @@ fn an_encoder_reports_the_private_option_it_did_not_take_by_name_only() {
 
     assert_eq!(opened.unused_options, vec!["no_such_option".to_string()]);
     assert_eq!(opened.encoder.option_int("aac_coder").expect("coder"), 2);
-}
-
-#[test]
-fn an_encoder_refuses_a_value_its_private_option_does_not_have() {
-    let options = options(&[("aac_coder", "no-such-coder")]);
-
-    let error = open_error(AudioEncoder::open(&aac_request(&options)));
-
-    assert!(
-        matches!(
-            error,
-            Error::Ffmpeg {
-                step: Step::OpenEncoder,
-                ..
-            }
-        ),
-        "{error:?}"
-    );
-    assert!(!error.to_string().contains("no-such-coder"), "{error}");
 }
 
 #[test]
@@ -187,44 +137,7 @@ fn an_encoder_that_this_build_lacks_and_a_format_it_refuses_are_typed_open_error
 }
 
 #[test]
-fn reading_an_option_the_encoder_lacks_is_a_typed_error() {
-    let none = Tags::default();
-    let encoder = AudioEncoder::open(&aac_request(&none))
-        .expect("open")
-        .encoder;
-
-    let error = open_error(encoder.option_int("no_such_option"));
-
-    assert!(
-        matches!(
-            error,
-            Error::Ffmpeg {
-                step: Step::ReadEncoderOption,
-                ..
-            }
-        ),
-        "{error:?}"
-    );
-}
-
-#[test]
-fn a_resampler_refuses_a_zero_rate_and_an_option_it_does_not_have() {
-    let error = open_error(Resampler::new(
-        mono(SampleFormat::S16, 0),
-        mono(SampleFormat::F32_PLANAR, RATE),
-        &Tags::default(),
-    ));
-    assert!(
-        matches!(
-            error,
-            Error::Ffmpeg {
-                step: Step::CreateResampler,
-                ..
-            }
-        ),
-        "{error:?}"
-    );
-
+fn a_resampler_refuses_an_option_it_does_not_have() {
     let mut unknown = Tags::default();
     unknown
         .push("no_such_option", "secret-value", Step::CreateResampler)
@@ -322,78 +235,33 @@ fn skip_samples_side_data_round_trips_and_replaces_itself() {
 }
 
 #[test]
-fn an_encode_stopped_part_way_removes_its_file() {
+fn a_muxer_stopped_part_way_removes_its_file() {
     let dir = TempDir::new().expect("dir");
-    let (mut input, index) = open_wav(dir.path());
-    let mut decoder = AudioDecoder::open(&input, index, None).expect("decoder");
-    let source = AudioShape {
-        format: decoder.format(),
-        layout: ChannelLayout::default_for(decoder.channels()),
-        rate: decoder.rate(),
-    };
-    decoder.set_layout(source.layout);
-    let none = Tags::default();
-    let mut encoder = AudioEncoder::open(&aac_request(&none))
-        .expect("encoder")
-        .encoder;
-    let target = mono(encoder.format(), encoder.rate());
-    let mut resampler = Resampler::new(source, target, &none).expect("resampler");
-
     let path = dir.path().join("stopped.m4b");
     let mut output = Output::create(&path, "mp4").expect("create");
-    let stream = output.add_stream_for_encoder(&encoder).expect("stream");
-    output
-        .set_stream_time_base(stream, encoder.time_base())
-        .expect("time base");
+    let stream = output
+        .add_aac_stream(&AacStream {
+            high_efficiency: false,
+            rate: RATE,
+            channels: 2,
+            bit_rate: 64_000,
+            frame_samples: 1_024,
+            priming_samples: 1_024,
+            config: &[0x12, 0x10],
+        })
+        .expect("aac stream");
     #[expect(
         clippy::disallowed_methods,
-        reason = "tests abb_ffmpeg encoder failure handling directly"
+        reason = "tests abb_ffmpeg muxer cleanup directly"
     )]
-    let (mut muxer, unused) = output.write_header(&none).expect("header");
+    let (mut muxer, unused) = output.write_header(&Tags::default()).expect("header");
     assert!(unused.is_empty());
-    let out_base = muxer.stream_time_base(stream).expect("out base");
-
-    let mut packet = Packet::new().expect("packet");
-    let mut encoded = Packet::new().expect("packet");
-    let mut frame = AudioFrame::empty().expect("frame");
-    let (mut submitted, mut written) = (0_i64, 0);
-    'read: while input.read_packet(&mut packet).expect("read") {
-        decoder.send_packet(&packet).expect("send");
-        while decoder.receive_frame(&mut frame).expect("receive") == Progress::Ready {
-            let mut converted =
-                AudioFrame::allocate(target.format, target.layout, target.rate, 1024)
-                    .expect("frame");
-            let mut pending = Some(&frame);
-            loop {
-                match pending.take() {
-                    Some(frame) => resampler.convert(frame, &mut converted).expect("convert"),
-                    None => resampler.flush(&mut converted).expect("drain"),
-                }
-                if converted.samples() < 1024 {
-                    break;
-                }
-                converted.set_pts(Some(submitted));
-                submitted += 1024;
-                encoder.send_frame(&converted).expect("send frame");
-                while encoder
-                    .receive_packet(&mut encoded)
-                    .expect("receive packet")
-                    == Progress::Ready
-                {
-                    encoded.set_stream_index(stream);
-                    encoded.rescale_ts(encoder.time_base(), out_base);
-                    muxer.write_interleaved(&mut encoded).expect("write");
-                    written += 1;
-                    if written == 3 {
-                        break 'read;
-                    }
-                }
-                converted = AudioFrame::allocate(target.format, target.layout, target.rate, 1024)
-                    .expect("frame");
-            }
-        }
-    }
-    assert_eq!(written, 3, "the encode reached the muxer before it stopped");
+    let mut packet = Packet::copy_of(&[0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c]).expect("packet");
+    packet.set_stream_index(stream);
+    packet.set_pts(Some(0));
+    packet.set_dts(Some(0));
+    packet.set_duration(1_024);
+    muxer.write_interleaved(&mut packet).expect("write");
     assert!(path.exists(), "the muxer wrote to its file");
 
     drop(muxer);

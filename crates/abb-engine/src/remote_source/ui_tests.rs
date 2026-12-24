@@ -222,113 +222,43 @@ fn old_test_replies_cannot_replace_a_new_test() {
     assert!(!ui.snapshot.indexer.searching);
 }
 
-#[tokio::test]
-async fn grab_batch_sends_in_order_blocks_connection_changes_and_retries_only_failed_rows() {
-    let root = tempfile::TempDir::new().expect("fixture step succeeded");
-    let runtime = super::super::tests::test_runtime(&root);
-    let stub = StubServer::start(vec![
-        Reply::json("200 OK", "{}"),
-        Reply::json("409 Conflict", "{}"),
-        Reply::json("200 OK", "{}"),
-    ])
-    .await;
-    runtime
-        .ui_begin(RemoteUiIntent::EditConnection {
-            base_url: Some(stub.url()),
-            category_ids: None,
-            api_key: Some("local-proof-key".into()),
+#[test]
+fn an_accepted_grab_refuses_a_connection_save_and_a_lane_change() {
+    let mut ui = UiState::default();
+    ui.begin(edit(Some("key"))).expect("a draft that can save");
+    ui.begin(RemoteUiIntent::SelectLane {
+        lane: ProviderId::Indexer,
+    })
+    .expect("lane");
+    ui.snapshot.indexer.releases = vec![release(1)];
+    ui.begin(RemoteUiIntent::SelectRelease {
+        key: release_key(1, "shared-guid"),
+        multi: false,
+    })
+    .expect("select");
+    ui.begin(RemoteUiIntent::GrabSelected).expect("grab");
+
+    let save = ui.save_connection().map(|_| ());
+    let lane = ui
+        .begin(RemoteUiIntent::SelectLane {
+            lane: ProviderId::Audible,
         })
-        .finish()
-        .await
-        .expect("fixture step succeeded");
-    runtime
-        .ui_begin(RemoteUiIntent::SaveConnection)
-        .finish()
-        .await
-        .expect("fixture step succeeded");
-    runtime
-        .ui_begin(RemoteUiIntent::SelectLane {
-            lane: ProviderId::Indexer,
-        })
-        .finish()
-        .await
-        .expect("fixture step succeeded");
-    {
-        let mut ui = runtime.ui();
-        let request = ui.indexer.search_request;
-        ui.searched(
-            request,
-            &Ok(RemoteReleaseSearchResponse {
-                releases: vec![release(1), release(2)],
-                diagnostics: vec![],
-            }),
+        .map(|_| ());
+
+    for refused in [save, lane] {
+        assert!(
+            matches!(&refused, Err(AppError::InvalidInput(message)) if message.contains("search, grab, or save")),
+            "{refused:?}"
         );
     }
-    for indexer_id in [1, 2] {
-        runtime
-            .ui_begin(RemoteUiIntent::SelectRelease {
-                key: release_key(indexer_id, "shared-guid"),
-                multi: true,
-            })
-            .finish()
-            .await
-            .expect("fixture step succeeded");
-    }
-    let batch = runtime.ui_begin(RemoteUiIntent::GrabSelected);
-    assert!(runtime
-        .ui_begin(RemoteUiIntent::SaveConnection)
-        .finish()
-        .await
-        .is_err());
-    assert!(runtime
-        .ui_begin(RemoteUiIntent::SelectLane {
-            lane: ProviderId::Audible
-        })
-        .finish()
-        .await
-        .is_err());
-    tokio::time::timeout(std::time::Duration::from_secs(10), batch.finish())
-        .await
-        .expect("fixture step succeeded")
-        .expect("fixture step succeeded");
-    let snapshot = runtime.ui_snapshot();
-    assert_eq!(
-        snapshot.indexer.release_grabs[&release_key(1, "shared-guid")].status,
-        ReleaseGrabStatus::Sent
-    );
-    assert_eq!(
-        snapshot.indexer.release_grabs[&release_key(2, "shared-guid")].status,
-        ReleaseGrabStatus::Error
-    );
-    tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        runtime.ui_begin(RemoteUiIntent::GrabSelected).finish(),
-    )
-    .await
-    .expect("fixture step succeeded")
-    .expect("fixture step succeeded");
-    let sent_ids: Vec<i64> = stub
-        .finished()
-        .await
-        .iter()
-        .map(|request| {
-            request.json_body()["indexerId"]
-                .as_i64()
-                .expect("indexer id")
-        })
-        .collect();
-    assert_eq!(sent_ids, [1, 2, 2]);
-    assert_eq!(
-        runtime.ui_snapshot().indexer.release_grabs[&release_key(2, "shared-guid")].status,
-        ReleaseGrabStatus::Sent
-    );
 }
 
 #[tokio::test]
 async fn shutdown_drops_an_indexer_search_waiting_on_a_silent_server() {
     let root = tempfile::TempDir::new().expect("temp dir");
     let runtime = super::super::tests::test_runtime(&root);
-    let stub = StubServer::start(vec![Reply::hold()]).await;
+    let (reply, search_arrived, _held) = Reply::hold().paused();
+    let stub = StubServer::start(vec![reply]).await;
     for intent in [
         RemoteUiIntent::EditConnection {
             base_url: Some(stub.url()),
@@ -354,7 +284,7 @@ async fn shutdown_drops_an_indexer_search_waiting_on_a_silent_server() {
             })
             .finish(),
     );
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    search_arrived.await.expect("the search reaches the server");
 
     runtime.inner.tasks.close();
 

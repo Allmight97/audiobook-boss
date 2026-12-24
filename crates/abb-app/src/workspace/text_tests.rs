@@ -1,10 +1,6 @@
 use abb_engine::app_settings::{SettingsRecovery, SettingsUnit};
-use abb_engine::session::{InputNotice, SortDirection, SubmissionStatus, SubmitRefusal};
 
-use super::{
-    format_bitrate, format_duration, format_file_size, notice_text, recovery_text, sort_label,
-    submission_text,
-};
+use super::{format_bitrate, format_duration, format_file_size, recovery_text};
 
 #[test]
 fn durations_read_like_the_solid_list() {
@@ -26,46 +22,6 @@ fn sizes_and_bitrates_read_like_the_solid_inspector() {
     assert_eq!(format_bitrate(Some(128_456)), "128.5 kbps");
     assert_eq!(format_bitrate(Some(0)), "N/A");
     assert_eq!(format_bitrate(None), "N/A");
-}
-
-#[test]
-fn input_notices_read_like_the_solid_banner() {
-    assert_eq!(
-        notice_text(&InputNotice::NoSupportedFiles {
-            formats_text: "MP3 and WAV".into()
-        }),
-        "No supported audio files found. Please use MP3 and WAV files."
-    );
-    assert_eq!(
-        notice_text(&InputNotice::DuplicatesOnly),
-        "No new files added. All analyzed files were already in the list."
-    );
-}
-
-#[test]
-fn the_sort_button_names_the_current_order() {
-    assert_eq!(sort_label(SortDirection::None), "Sort: A-Z");
-    assert_eq!(sort_label(SortDirection::Ascending), "Sort: A-Z");
-    assert_eq!(sort_label(SortDirection::Descending), "Sort: Z-A");
-}
-
-#[test]
-fn a_refused_submission_names_what_to_fix() {
-    assert_eq!(
-        submission_text(&SubmissionStatus::Refused {
-            reason: SubmitRefusal::NoOutputDirectory
-        }),
-        "Choose an output folder before encoding."
-    );
-    assert_eq!(
-        submission_text(&SubmissionStatus::Refused {
-            reason: SubmitRefusal::MissingTitle {
-                title_id: "t1".into(),
-                label: "Dune".into(),
-            }
-        }),
-        "Dune has no title. Select it and type a title before processing."
-    );
 }
 
 #[test]

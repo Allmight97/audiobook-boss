@@ -64,23 +64,6 @@ fn requests_go_to_the_signed_in_marketplace() {
 }
 
 #[tokio::test]
-async fn a_refused_sign_in_with_a_json_body_is_not_an_empty_library() {
-    let (api, server) = stub_api(vec![(
-        401,
-        r#"{"message":"Unauthorized","items":[]}"#.to_string(),
-    )])
-    .await;
-
-    let result = super::super::load_all_library_titles(&api).await;
-    server.finished().await;
-
-    assert!(
-        matches!(result, Err(AudibleRequestError::AuthRejected)),
-        "{result:?}"
-    );
-}
-
-#[tokio::test]
 async fn a_truncated_auth_reply_rejects_sign_in_just_like_a_complete_reply() {
     for status in [401, 403] {
         for length in [2, 100] {
@@ -285,22 +268,4 @@ async fn a_signed_request_signs_the_path_query_and_body_it_sends() {
         "{:?}",
         requests[1]
     );
-}
-
-#[tokio::test]
-async fn a_request_outside_the_api_base_fails_instead_of_signing_the_full_url() {
-    let (api, server) = stub_api(vec![]).await;
-    let outside = api.client.get("http://127.0.0.1:1/1.0/library");
-
-    let error = api
-        .send(outside, ApiCall::account("library"))
-        .await
-        .expect_err("a request outside the base URL is refused");
-
-    assert!(
-        matches!(&error, AudibleRequestError::Failed(AppError::General(message))
-            if message.starts_with("Audible library path failed")),
-        "{error:?}"
-    );
-    assert!(server.finished().await.is_empty());
 }

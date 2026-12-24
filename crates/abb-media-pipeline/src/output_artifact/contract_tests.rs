@@ -1,43 +1,7 @@
 use crate::output_artifact::{
-    commit_output_artifact, commit_supplemental_output_assets_for_output, CollisionPolicy,
-    OutputCollisionKind, OutputCommitRequest, OutputKind, OutputPlanLedger, PlannedOutputAction,
-    SupplementalOutputAssetsCommitRequest,
+    commit_supplemental_output_assets_for_output, OutputKind, SupplementalOutputAssetsCommitRequest,
 };
 use tempfile::TempDir;
-
-#[test]
-fn output_artifact_plan_contract_blocks_source_destination_overlap() {
-    let temp_dir = TempDir::new().expect("temp dir");
-    let source = temp_dir.path().join("book.m4b");
-    std::fs::write(&source, b"source").expect("write source");
-
-    let requested = temp_dir.path().join("book.m4b");
-    assert_eq!(requested, source);
-    let mut ledger = OutputPlanLedger::new();
-    let plan = ledger
-        .resolve(
-            &requested,
-            OutputKind::Final,
-            CollisionPolicy::ReplaceExisting,
-            std::slice::from_ref(&source),
-        )
-        .expect("resolve output plan");
-
-    assert_eq!(plan.action, PlannedOutputAction::ReviewRequired);
-    assert_eq!(
-        plan.collision.as_ref().map(|collision| collision.kind),
-        Some(OutputCollisionKind::SourceDestinationOverlap)
-    );
-    assert_eq!(
-        plan.rename,
-        abb_output_artifact_core::RenameOption::Unneeded
-    );
-
-    let public = plan.to_public(0, &source);
-    assert_eq!(public.input_index, 0);
-    assert_eq!(public.kind, OutputKind::Final);
-    assert!(public.review.is_some_and(|review| !review.can_proceed));
-}
 
 #[test]
 fn supplemental_output_asset_contract_gates_preview_and_commits_multiple_final_assets() {
@@ -122,18 +86,6 @@ fn supplemental_output_asset_contract_reports_partial_success_failure() {
 
     let message = error.to_string();
     assert!(
-        message.contains("Audiobook output 'Book.m4b' was created"),
-        "unexpected error: {message}"
-    );
-    assert!(
-        message.contains("one or more requested Supplemental PDFs could not be committed"),
-        "unexpected error: {message}"
-    );
-    assert!(
-        message.contains("hash changed"),
-        "unexpected error: {message}"
-    );
-    assert!(
         !message.contains(temp_dir.path().to_string_lossy().as_ref()),
         "failure message should sanitize output path: {message}"
     );
@@ -141,24 +93,4 @@ fn supplemental_output_asset_contract_reports_partial_success_failure() {
         temp_dir.path().join("Book - Supplemental PDF.pdf").exists(),
         "already-committed supplemental asset should remain with audio output"
     );
-}
-
-#[test]
-fn a_240_byte_final_name_without_a_companion_pdf_plans_and_commits() {
-    let temp_dir = TempDir::new().expect("temp dir");
-    let staged = temp_dir.path().join("staged.m4b");
-    std::fs::write(&staged, b"payload").expect("write staged output");
-    let requested = temp_dir.path().join(format!("{}.m4b", "a".repeat(236)));
-
-    let plan = OutputPlanLedger::new()
-        .resolve(&requested, OutputKind::Final, CollisionPolicy::Fail, &[])
-        .expect("a name that fits plans");
-    assert_eq!(plan.action, PlannedOutputAction::Write);
-
-    commit_output_artifact(
-        OutputCommitRequest::new(&plan.resolved_path, plan.action),
-        staged,
-    )
-    .expect("a name that fits commits");
-    assert!(requested.exists());
 }

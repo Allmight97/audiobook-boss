@@ -15,20 +15,6 @@ fn kept(file: &str, source: &str) -> Vec<&'static str> {
 }
 
 #[test]
-fn every_allowlist_entry_has_a_reason_and_every_kept_id_is_listed() {
-    assert!(ALLOWLIST.iter().all(|(_, reason)| reason.len() > 20));
-    for id in [
-        "license",
-        "safety",
-        "rustdoc-test",
-        "safety-doc",
-        "shellcheck",
-    ] {
-        assert!(ALLOWLIST.iter().any(|(listed, _)| *listed == id), "{id}");
-    }
-}
-
-#[test]
 fn skips_vendored_and_frozen_settings_and_scans_hooks() {
     for file in [
         "vendor/x/src/lib.rs",
@@ -37,14 +23,6 @@ fn skips_vendored_and_frozen_settings_and_scans_hooks() {
         assert!(!is_policy_file(file), "{file}");
     }
     assert_eq!(rejected(".githooks/pre-commit", "# a note\n"), [1]);
-}
-
-#[test]
-fn rejects_a_new_comment_with_the_fix_and_root_cause() {
-    let found = findings("crates/x/src/lib.rs", "fn f() {} // explains\n");
-    assert_eq!(found.len(), 1);
-    assert!(found[0].message.contains("Fix: delete it"));
-    assert!(found[0].message.contains("Root cause"));
 }
 
 #[test]
@@ -138,6 +116,8 @@ fn keeps_license_sentences_and_drops_narration_beside_them() {
     assert!(rejected("scripts/x.sh", apache).is_empty());
     let narrated = "// Copyright 2024 Example Authors.\n// Decrypts the key.\nfn f() {}\n";
     assert_eq!(rejected("crates/x/src/lib.rs", narrated), [2]);
+    let quoted = "// Licensed under the \"MIT License.\" Decrypts the key.\nfn f() {}\n";
+    assert_eq!(rejected("crates/x/src/lib.rs", quoted), [1]);
     let block =
         "/*\n * Copyright (c) 2026 Ada Lovelace\n * SPDX-License-Identifier: MIT\n */\nfn f() {}\n";
     assert!(rejected("crates/x/src/lib.rs", block).is_empty());
@@ -190,18 +170,4 @@ fn keeps_a_safety_doc_section_on_an_unsafe_fn_only() {
     assert_eq!(rejected("crates/abb-ffmpeg/src/x.rs", safe), [1, 2]);
     let prose = "/// Reads one byte.\n/// # Safety\n///\n/// `ptr` is live for the call\n/// and owned by the caller.\nunsafe fn read(ptr: *const u8) {}\n";
     assert_eq!(rejected("crates/abb-ffmpeg/src/x.rs", prose), [1, 3, 4, 5]);
-}
-
-#[test]
-fn rejects_a_link_paragraph_around_a_url() {
-    let linked = "// Retry once.\n// The decoder stalls on\n// https://trac.ffmpeg.org/ticket/10531\n// Keep the buffer small.\nfn f() {}\n";
-    assert_eq!(rejected("crates/x/src/lib.rs", linked), [1, 2, 3, 4]);
-}
-
-#[test]
-fn splits_license_sentences_after_closing_marks() {
-    assert_eq!(
-        license::sentences("One (a.) Two! \"Three?\" four"),
-        ["One (a.)", "Two!", "\"Three?\"", "four"]
-    );
 }

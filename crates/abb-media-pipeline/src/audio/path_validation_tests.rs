@@ -17,17 +17,6 @@ fn rejects_control_characters_without_filesystem_lookup() {
 }
 
 #[cfg(unix)]
-#[test]
-fn rejects_control_characters_without_lossy_utf8_conversion() {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt;
-
-    assert_invalid_path(PathBuf::from(OsString::from_vec(
-        b"book-\xFF\none.m4b".to_vec(),
-    )));
-}
-
-#[cfg(unix)]
 fn assert_symlink_rejected(error: MediaError) {
     assert!(
         matches!(error, MediaError::InvalidInput(ref message) if message.contains("Symlinks are not supported")),
@@ -71,17 +60,6 @@ fn image_symlinks_are_rejected_before_the_extension_check() {
         let error = validate_input_image_path(&link_path).expect_err("symlink is rejected");
         assert_symlink_rejected(error);
     }
-}
-
-#[test]
-fn missing_audio_input_is_a_file_validation_error() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let error = validate_input_audio_path(&dir.path().join("gone.m4b"))
-        .expect_err("a missing file is rejected");
-    assert!(
-        matches!(error, MediaError::FileValidation(ref message) if message.contains("Cannot read file metadata")),
-        "unexpected error: {error}"
-    );
 }
 
 #[cfg(unix)]

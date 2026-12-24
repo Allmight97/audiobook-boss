@@ -78,21 +78,6 @@ fn write_intent_carries_the_processing_album_sort_for_source_tag_routes() {
 }
 
 #[test]
-fn effective_processing_metadata_rejects_invalid_patch_values() {
-    let patch = MetadataIntentPatch {
-        date: Some(PatchOp::Set("2024-99".to_string())),
-        ..Default::default()
-    };
-
-    let err = plan_metadata_outcome_from(AudiobookMetadata::default(), Some(&patch))
-        .expect_err("invalid patch should fail");
-    assert!(
-        err.to_string().contains("Publication date"),
-        "unexpected error: {err}"
-    );
-}
-
-#[test]
 fn a_source_with_legacy_series_parts_names_its_output_without_them() {
     let source = AudiobookMetadata {
         title: Some("Legacy Source".to_string()),
@@ -102,59 +87,32 @@ fn a_source_with_legacy_series_parts_names_its_output_without_them() {
         subseries_part: Some("2/3".to_string()),
         ..Default::default()
     };
-    let input_path = Path::new("/tmp/source.m4b");
-
-    let outcome = plan_metadata_outcome_from(source, None).expect("source resolves");
-    let naming = outcome.naming_metadata;
-
-    assert_eq!(naming.title(), Some("Legacy Source"));
-    assert_eq!(naming.series(), Some("Series"));
-    assert_eq!(naming.series_part(), None);
-    assert_eq!(naming.subseries(), Some("Subseries"));
-    assert_eq!(naming.subseries_part(), None);
-    let output_path = build_output_path_preview(
-        Path::new("/tmp"),
-        Some(&naming),
-        OutputNamingConfig::default(),
-        Some(input_path),
-        "m4b",
-    )
-    .expect("legacy source naming should no longer fail");
-    assert!(output_path.to_string_lossy().contains("Legacy Source"));
-}
-
-#[test]
-fn a_title_edit_names_the_output_by_the_new_title_without_legacy_parts() {
-    let source = AudiobookMetadata {
-        title: Some("Patched Source".to_string()),
-        series: Some("Series".to_string()),
-        series_part: Some("7/8".to_string()),
-        ..Default::default()
-    };
-    let patch = MetadataIntentPatch {
+    let title_edit = MetadataIntentPatch {
         title: Some(PatchOp::Set("Renamed".to_string())),
         ..Default::default()
     };
-    let input_path = Path::new("/tmp/source.m4b");
 
-    let outcome = plan_metadata_outcome_from(source, Some(&patch)).expect("title edit resolves");
-    let naming = outcome.naming_metadata;
+    for (patch, title) in [(None, "Legacy Source"), (Some(&title_edit), "Renamed")] {
+        let outcome =
+            plan_metadata_outcome_from(source.clone(), patch).expect("legacy source resolves");
+        let naming = outcome.naming_metadata;
 
-    assert_eq!(naming.title(), Some("Renamed"));
-    assert_eq!(naming.series_part(), None);
-    assert_eq!(
-        outcome.effective_metadata.title,
-        Some("Renamed".to_string())
-    );
-    let output_path = build_output_path_preview(
-        Path::new("/tmp"),
-        Some(&naming),
-        OutputNamingConfig::default(),
-        Some(input_path),
-        "m4b",
-    )
-    .expect("a title edit should not fail on an inherited legacy part");
-    assert!(output_path.to_string_lossy().contains("Renamed"));
+        assert_eq!(outcome.effective_metadata.title.as_deref(), Some(title));
+        assert_eq!(naming.title(), Some(title));
+        assert_eq!(naming.series(), Some("Series"));
+        assert_eq!(naming.series_part(), None);
+        assert_eq!(naming.subseries(), Some("Subseries"));
+        assert_eq!(naming.subseries_part(), None);
+        let output_path = build_output_path_preview(
+            Path::new("/tmp"),
+            Some(&naming),
+            OutputNamingConfig::default(),
+            Some(Path::new("/tmp/source.m4b")),
+            "m4b",
+        )
+        .expect("an inherited legacy part does not stop naming");
+        assert!(output_path.to_string_lossy().contains(title));
+    }
 }
 
 #[test]
@@ -177,23 +135,6 @@ fn a_series_edit_keeps_an_inherited_invalid_series_part_visible() {
         err.to_string().contains("Series sequence"),
         "unexpected error: {err}"
     );
-}
-
-#[test]
-fn outcome_plan_populates_naming_from_resolved_metadata() {
-    let patch = MetadataIntentPatch {
-        title: Some(PatchOp::Set("Patched Title".to_string())),
-        series: Some(PatchOp::Set("Series".to_string())),
-        series_part: Some(PatchOp::Set("7".to_string())),
-        ..Default::default()
-    };
-    let outcome = plan_metadata_outcome_from(AudiobookMetadata::default(), Some(&patch))
-        .expect("metadata outcome should resolve");
-    let naming = outcome.naming_metadata;
-
-    assert_eq!(naming.title(), Some("Patched Title"));
-    assert_eq!(naming.series(), Some("Series"));
-    assert_eq!(naming.series_part(), Some("7"));
 }
 
 #[test]

@@ -6,18 +6,7 @@ fn write_file(path: &Path) {
 }
 
 #[test]
-fn supported_audio_import_texts_come_from_canonical_format_table() {
-    assert_eq!(
-        supported_audio_import_extensions(),
-        SUPPORTED_AUDIO_FORMATS
-            .iter()
-            .map(|format| format.extension)
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(
-        supported_audio_import_formats_text(),
-        "MKA, MP3, M4A/M4B, AAC, WAV, and FLAC"
-    );
+fn the_import_support_text_names_every_format_once() {
     assert_eq!(
         supported_audio_import_support_text(),
         "Supports MKA, MP3, M4A/M4B, AAC, WAV, and FLAC audio files"
@@ -64,16 +53,18 @@ fn discover_audio_import_paths_skips_direct_unsupported_files() {
     assert!(actual.skipped.is_empty());
 }
 
-#[cfg(unix)]
 #[test]
 fn discover_audio_import_paths_skips_nested_symlinks() {
     use std::os::unix::fs::symlink;
 
     let temp = TempDir::new().expect("temp dir");
+    let outside = TempDir::new().expect("outside dir");
     let real = temp.path().join("Book 1.m4b");
-    let link = temp.path().join("Book 2.m4b");
+    let outside_pdf = outside.path().join("outside.pdf");
     write_file(&real);
-    symlink(&real, &link).expect("symlink");
+    write_pdf(&outside_pdf, b"%PDF-1.7\noutside");
+    symlink(&real, temp.path().join("Book 2.m4b")).expect("symlink audio");
+    symlink(&outside_pdf, temp.path().join("linked.pdf")).expect("symlink pdf");
 
     let actual = discover_audio_import_paths(&[temp.path().to_path_buf()]);
 
@@ -81,41 +72,8 @@ fn discover_audio_import_paths_skips_nested_symlinks() {
         actual.paths,
         vec![real.canonicalize().expect("canonical real")]
     );
+    assert!(actual.companions.is_empty());
     assert!(actual.skipped.is_empty());
-}
-
-#[cfg(unix)]
-#[test]
-fn discover_audio_import_paths_continues_after_rejected_direct_inputs() {
-    use std::os::unix::fs::symlink;
-
-    let temp = TempDir::new().expect("temp dir");
-    let supported = temp.path().join("Book 1.m4b");
-    let symlink_target = temp.path().join("Book 2.m4b");
-    let symlink_path = temp.path().join("Linked Book.m4b");
-    let missing = temp.path().join("Missing Book.m4b");
-    write_file(&supported);
-    write_file(&symlink_target);
-    symlink(&symlink_target, &symlink_path).expect("symlink");
-
-    let actual =
-        discover_audio_import_paths(&[symlink_path.clone(), missing.clone(), supported.clone()]);
-
-    assert_eq!(
-        actual.paths,
-        vec![supported.canonicalize().expect("canonical supported")]
-    );
-    assert_eq!(
-        skipped_paths(&actual),
-        vec![
-            symlink_path.display().to_string(),
-            missing.display().to_string()
-        ]
-    );
-    assert!(actual.skipped[0]
-        .1
-        .to_string()
-        .contains("Symlinks are not supported"));
 }
 
 #[cfg(unix)]
@@ -342,31 +300,6 @@ fn invalid_companion_pdf_is_skipped_without_blocking_audio_import() {
         .1
         .to_string()
         .contains("magic-byte validation"));
-}
-
-#[cfg(unix)]
-#[test]
-fn nested_symlink_pdf_is_ignored_during_folder_import() {
-    use std::os::unix::fs::symlink;
-
-    let temp = TempDir::new().expect("temp dir");
-    let folder = temp.path().join("book");
-    fs::create_dir(&folder).expect("book dir");
-    let audio = folder.join("book.m4a");
-    let outside_pdf = temp.path().join("outside.pdf");
-    let link_pdf = folder.join("linked.pdf");
-    write_file(&audio);
-    write_pdf(&outside_pdf, b"%PDF-1.7\noutside");
-    symlink(&outside_pdf, &link_pdf).expect("symlink pdf");
-
-    let actual = discover_audio_import_paths(&[folder]);
-
-    assert_eq!(
-        actual.paths,
-        vec![audio.canonicalize().expect("canonical audio")]
-    );
-    assert!(actual.companions.is_empty());
-    assert!(actual.skipped.is_empty());
 }
 
 #[cfg(target_os = "linux")]

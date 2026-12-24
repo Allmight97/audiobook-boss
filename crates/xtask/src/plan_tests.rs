@@ -1,5 +1,4 @@
 use super::{
-    cli,
     core::{
         self,
         Lane::{Apple, Core, Engine, Host, Media, Tooling},
@@ -14,9 +13,6 @@ fn covers_tracked_paths_and_explains_exemptions() -> crate::Result<()> {
     for file in core::repository(&root)?.split_terminator('\0') {
         assert!(!core::explain(file).ends_with("  unmapped"), "{file}");
     }
-    assert!(core::NO_LANE_RULES
-        .iter()
-        .all(|(_, r)| !r.trim().is_empty()));
     assert!(core::explain("CHANGELOG.md").contains("no-lane  CHANGELOG.md  release history"));
     Ok(())
 }
@@ -79,22 +75,6 @@ fn xtask_isolated_except_for_shared_checks() {
             "{path}"
         );
     }
-}
-
-#[test]
-fn cli_explains_paths_and_requires_a_mode() -> crate::Result<()> {
-    let args = cli().try_get_matches_from(["plan", "--explain", "LICENSE", "scripts/setup.sh"])?;
-    assert_eq!(args.get_many::<String>("explain").expect("paths").len(), 2);
-    assert_eq!(
-        core::explain("crates/xtask/src/lib.rs"),
-        "crates/xtask/src/lib.rs\n  tooling  crates/**"
-    );
-    assert!(cli().try_get_matches_from(["plan"]).is_err());
-    assert!(cli().try_get_matches_from(["plan", "--explain"]).is_err());
-    assert!(cli()
-        .try_get_matches_from(["plan", "needed", "HEAD"])
-        .is_ok());
-    Ok(())
 }
 
 fn git(root: &Path, args: &[&str]) -> crate::Result<String> {

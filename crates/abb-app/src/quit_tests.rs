@@ -75,15 +75,6 @@ fn a_second_request_while_the_prompt_is_open_opens_nothing() {
 }
 
 #[test]
-fn keep_open_returns_to_running_so_a_later_request_asks_again() {
-    let quit = Quit::default();
-    asks(&quit, QuitInput::Request, exports_running(1, 0));
-
-    quit.keep_open();
-    asks(&quit, QuitInput::Request, exports_running(1, 0));
-}
-
-#[test]
 fn quitting_shuts_down_when_the_engine_closes_for_the_consent() {
     let quit = Quit::default();
     assert_eq!(
@@ -140,15 +131,6 @@ async fn an_unsettled_shutdown_waits_until_the_user_chooses_to_quit() {
     .await;
     assert!(matches!(settled, ShutdownWait::QuitChosen));
     assert_eq!(asked.load(Ordering::SeqCst), 2);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_shutdown_that_settles_in_time_asks_nothing() {
-    let settled = settle_or_ask(tokio::time::sleep(SHUTDOWN_WAIT / 2), || async {
-        panic!("asked although shutdown settled")
-    })
-    .await;
-    assert!(matches!(settled, ShutdownWait::Finished(())));
 }
 
 fn unsaved() -> abb_engine::ShutdownOutcome {

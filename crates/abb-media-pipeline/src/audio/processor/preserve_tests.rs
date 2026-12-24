@@ -14,7 +14,7 @@ fn inspect_source_fingerprint(path: &std::path::Path) -> String {
 }
 
 #[test]
-fn copying_title_sources_advances_one_shared_progress_interval() {
+fn a_copy_reports_progress_only_inside_the_interval_it_was_given() {
     let tmp = tempfile::tempdir().expect("copy workspace");
     let source = tmp.path().join("source.m4a");
     std::fs::write(&source, vec![7_u8; 2 * 1024 * 1024]).expect("write source");
@@ -36,28 +36,20 @@ fn copying_title_sources_advances_one_shared_progress_interval() {
     copy_with_cancellation(
         &source,
         &fingerprint,
-        &tmp.path().join("one.m4a"),
-        &context,
-        0.0..0.25,
-    )
-    .expect("copy source");
-    copy_with_cancellation(
-        &source,
-        &fingerprint,
-        &tmp.path().join("two.m4a"),
+        &tmp.path().join("staged.m4a"),
         &context,
         0.25..0.5,
     )
     .expect("copy source");
+
     let progress = observed.lock().expect("read progress");
+    let interval = crate::execution::converting_percentage(0.25)
+        ..=crate::execution::converting_percentage(0.5);
     assert!(
-        progress.len() >= 4 && progress.windows(2).all(|pair| pair[0] <= pair[1]),
+        progress.len() >= 2
+            && progress.iter().all(|percent| interval.contains(percent))
+            && progress.windows(2).all(|pair| pair[0] <= pair[1]),
         "{progress:?}"
-    );
-    assert!(
-        progress.last().expect("copy reports progress")
-            < &crate::execution::converting_percentage(1.0),
-        "joining must retain its own progress interval"
     );
 }
 
@@ -97,45 +89,6 @@ fn preserve_copy_rejects_a_source_replaced_with_a_symlink_after_inspection() {
     );
 }
 
-#[test]
-fn preserve_copy_rejects_a_regular_source_replaced_after_inspection() {
-    let tmp = tempfile::tempdir().expect("copy workspace");
-    let source = tmp.path().join("source.m4a");
-    let replacement = tmp.path().join("replacement.m4a");
-    let staged = tmp.path().join("staged.m4a");
-    std::fs::write(&source, b"inspected source").expect("write source");
-    let inspected_path = crate::audio::validate_input_audio_path(&source)
-        .expect("source accepted before scheduler wait");
-    let source_fingerprint = inspect_source_fingerprint(&inspected_path);
-    std::fs::write(&replacement, b"different replacement audio").expect("write replacement");
-    std::fs::remove_file(&source).expect("remove old source");
-    abb_test_fixtures::move_test_file(&replacement, &source);
-    let context = ProcessingContext::new_headless_with_workspace_root(
-        Arc::new(idle_session()),
-        SAMPLE_RATE,
-        OutputConfig::new(tmp.path().join("final.m4a")),
-        tmp.path().join("workspace"),
-    );
-
-    let error = copy_with_cancellation(
-        &inspected_path,
-        &source_fingerprint,
-        &staged,
-        &context,
-        0.0..1.0,
-    )
-    .expect_err("queued regular-file replacement must be rejected before copying");
-
-    assert!(
-        matches!(error, MediaError::InvalidInput(message) if message.contains("changed since"))
-    );
-    assert!(!staged.exists());
-    assert_eq!(
-        std::fs::read(source).expect("unchanged replacement"),
-        b"different replacement audio"
-    );
-}
-
 #[tokio::test]
 async fn preserve_copy_stops_after_cancellation_during_progress() {
     let tmp = tempfile::tempdir().expect("copy workspace");
@@ -165,70 +118,45 @@ async fn preserve_copy_stops_after_cancellation_during_progress() {
 }
 
 #[test]
-fn preserve_copy_rejects_source_truncated_during_copy() {
-    let tmp = tempfile::tempdir().expect("copy workspace");
-    let source = tmp.path().join("source.m4a");
-    let staged = tmp.path().join("staged.m4a");
-    std::fs::write(&source, vec![7_u8; 4 * 1024 * 1024]).expect("write copy source");
-    let source_fingerprint = inspect_source_fingerprint(&source);
-    let source_for_listener = source.clone();
-    let mut context = ProcessingContext::new_headless_with_workspace_root(
-        Arc::new(idle_session()),
-        SAMPLE_RATE,
-        OutputConfig::new(tmp.path().join("final.m4a")),
-        tmp.path().join("workspace"),
-    );
-    context.progress_listener = Arc::new(move |_| {
-        std::fs::File::create(&source_for_listener).expect("truncate source during copy");
-    });
-
-    let error = copy_with_cancellation(&source, &source_fingerprint, &staged, &context, 0.0..1.0)
-        .expect_err("source truncation must be rejected after copy EOF");
-
-    assert!(
-        matches!(error, MediaError::InvalidInput(message) if message.contains("changed since"))
-    );
-    assert_eq!(
-        std::fs::metadata(&source).expect("truncated source").len(),
-        0
-    );
-}
-
-#[test]
-fn preserve_copy_rejects_same_size_source_overwrite_during_copy() {
-    let tmp = tempfile::tempdir().expect("copy workspace");
-    let source = tmp.path().join("source.m4a");
-    let staged = tmp.path().join("staged.m4a");
-    std::fs::write(&source, vec![7_u8; 4 * 1024 * 1024]).expect("write copy source");
-    let source_fingerprint = inspect_source_fingerprint(&source);
-    let source_for_listener = source.clone();
-    let mut context = ProcessingContext::new_headless_with_workspace_root(
-        Arc::new(idle_session()),
-        SAMPLE_RATE,
-        OutputConfig::new(tmp.path().join("final.m4a")),
-        tmp.path().join("workspace"),
-    );
-    context.progress_listener = Arc::new(move |_| {
-        let mut source = std::fs::OpenOptions::new()
-            .write(true)
-            .open(&source_for_listener)
-            .expect("open source during copy");
-        source
-            .write_all(&[9_u8; 4 * 1024 * 1024])
-            .expect("overwrite source during copy");
-        source
-            .set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1))
+fn preserve_copy_rejects_a_source_truncated_or_overwritten_during_copy() {
+    const SIZE: usize = 4 * 1024 * 1024;
+    for (change, replacement) in [("truncated", Vec::new()), ("same size", vec![9_u8; SIZE])] {
+        let tmp = tempfile::tempdir().expect("copy workspace");
+        let source = tmp.path().join("source.m4a");
+        std::fs::write(&source, vec![7_u8; SIZE]).expect("write copy source");
+        let source_fingerprint = inspect_source_fingerprint(&source);
+        let mut context = ProcessingContext::new_headless_with_workspace_root(
+            Arc::new(idle_session()),
+            SAMPLE_RATE,
+            OutputConfig::new(tmp.path().join("final.m4a")),
+            tmp.path().join("workspace"),
+        );
+        let (changed, bytes) = (source.clone(), replacement.clone());
+        context.progress_listener = Arc::new(move |_| {
+            let mut file = std::fs::File::create(&changed).expect("open source during copy");
+            file.write_all(&bytes).expect("change source during copy");
+            file.set_modified(
+                std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1),
+            )
             .expect("set source mtime");
-    });
+        });
 
-    let error = copy_with_cancellation(&source, &source_fingerprint, &staged, &context, 0.0..1.0)
-        .expect_err("same-size source overwrite must be rejected after copy EOF");
+        let error = copy_with_cancellation(
+            &source,
+            &source_fingerprint,
+            &tmp.path().join("staged.m4a"),
+            &context,
+            0.0..1.0,
+        )
+        .expect_err(change);
 
-    assert!(
-        matches!(error, MediaError::InvalidInput(message) if message.contains("changed since"))
-    );
-    assert!(std::fs::read(&source)
-        .expect("overwritten source")
-        .iter()
-        .all(|byte| *byte == 9));
+        assert!(
+            matches!(&error, MediaError::InvalidInput(message) if message.contains("changed since")),
+            "{change}: {error}"
+        );
+        assert!(
+            std::fs::read(&source).expect("changed source") == replacement,
+            "{change}"
+        );
+    }
 }

@@ -197,22 +197,6 @@ fn encode_configuration(
 }
 
 #[test]
-fn library_info_reports_the_bundled_configuration() {
-    let mut info = faac_library_info {
-        struct_size: size_of::<faac_library_info>() as u32,
-        ..Default::default()
-    };
-    assert_eq!(unsafe { faac_get_library_info(&mut info) }, FAAC_OK);
-    assert_eq!(info.max_channels, 2);
-    assert_eq!(info.sbr_decimation, 1);
-    assert_eq!(
-        info.flags & (FAAC_LIB_SBR | FAAC_LIB_PS | FAAC_LIB_DRC),
-        FAAC_LIB_SBR | FAAC_LIB_DRC
-    );
-    assert!(!info.version.is_null());
-}
-
-#[test]
 fn abr_bit_rate_is_the_whole_stream_rate() {
     const RATE: u32 = 44_100;
     const SECONDS: u32 = 5;

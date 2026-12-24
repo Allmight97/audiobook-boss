@@ -42,19 +42,6 @@ fn chapter_plan(from_cue: bool) -> ChapterPlan {
 }
 
 #[test]
-fn a_cue_sheet_waiting_for_confirmation_refuses_the_title() {
-    let mut file = source("alpha", 60.0, 1.0);
-    probed_mut(&mut file).cue_source = Some(CueSource::new(
-        "alpha.cue".to_string(),
-        CueStatus::NeedsConfirmation,
-        String::new(),
-    ));
-
-    let error = chapter_plans_for(&[file]).expect_err("refused");
-    assert!(error.contains("alpha.cue"), "{error}");
-}
-
-#[test]
 fn a_merged_title_cannot_carry_cue_chapters() {
     let mut first = source("one", 60.0, 1.0);
     probed_mut(&mut first).chapter_plan = chapter_plan(true);

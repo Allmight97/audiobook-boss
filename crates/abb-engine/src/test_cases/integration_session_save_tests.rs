@@ -125,52 +125,6 @@ async fn one_save_blanks_author_on_two_titles_and_writes_each_titles_own_edit() 
 }
 
 #[tokio::test]
-async fn a_save_changes_the_title_and_author_the_list_shows() {
-    let desk = Desk::new();
-    let book = desk
-        .audiobook(&desk.root.path().join("library/alpha.m4b"), 0.2)
-        .await;
-    desk.import(&book).await;
-    let listed = |desk: &Desk| {
-        let file = desk
-            .engine
-            .session_snapshot()
-            .titles
-            .expect("titles")
-            .titles
-            .remove(0)
-            .anchor;
-        (file.label, file.artist)
-    };
-    assert_eq!(
-        listed(&desk),
-        ("Alpha".to_string(), Some("Source Author".to_string()))
-    );
-
-    desk.send(SessionIntent::SetField {
-        binding: desk.metadata().binding,
-        field: MetadataField::Title,
-        value: "Renamed".to_string(),
-    })
-    .await;
-    desk.send(SessionIntent::SetField {
-        binding: desk.metadata().binding,
-        field: MetadataField::Author,
-        value: "New Author".to_string(),
-    })
-    .await;
-    assert_eq!(
-        desk.send(SessionIntent::Save).await,
-        SessionOutcome::Applied
-    );
-
-    assert_eq!(
-        listed(&desk),
-        ("Renamed".to_string(), Some("New Author".to_string()))
-    );
-}
-
-#[tokio::test]
 async fn a_save_lists_the_new_file_size_and_keeps_the_resolved_plan() {
     let desk = Desk::new();
     let book = desk
@@ -183,12 +137,18 @@ async fn a_save_lists_the_new_file_size_and_keeps_the_resolved_plan() {
     .await;
     let imported = fs::metadata(&book).expect("source").len();
 
-    desk.send(SessionIntent::SetField {
-        binding: desk.metadata().binding,
-        field: MetadataField::Title,
-        value: "A much longer title than the one the file had ".repeat(40),
-    })
-    .await;
+    let title = ["A much longer title than the one the file had"; 40].join(" ");
+    for (field, value) in [
+        (MetadataField::Title, title.as_str()),
+        (MetadataField::Author, "New Author"),
+    ] {
+        desk.send(SessionIntent::SetField {
+            binding: desk.metadata().binding,
+            field,
+            value: value.to_string(),
+        })
+        .await;
+    }
     assert_eq!(
         desk.send(SessionIntent::Save).await,
         SessionOutcome::Applied
@@ -197,8 +157,11 @@ async fn a_save_lists_the_new_file_size_and_keeps_the_resolved_plan() {
     let saved = fs::metadata(&book).expect("source").len();
     assert_ne!(saved, imported);
     let titles = desk.engine.session_snapshot().titles.expect("titles");
+    let listed = &titles.titles[0].anchor;
+    assert_eq!(listed.label, title);
+    assert_eq!(listed.artist.as_deref(), Some("New Author"));
     assert_eq!(
-        crate::test_cases::support::audio::probed(&titles.titles[0].anchor).size,
+        crate::test_cases::support::audio::probed(listed).size,
         saved as f64
     );
     assert_eq!(titles.total_size_bytes, saved as f64);

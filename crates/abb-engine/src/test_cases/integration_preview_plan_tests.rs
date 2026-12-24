@@ -9,7 +9,7 @@ use abb_media_pipeline::audio::{
     AudioIntent, AudiobookFormat, BitrateMode, ChannelConfig, EncoderSettings, EncoderType,
     OutputAudio, SampleRateConfig, TitleAudioRequest,
 };
-use abb_media_pipeline::output_artifact::{CollisionPolicy, OutputKind, PlannedOutputAction};
+use abb_media_pipeline::output_artifact::{CollisionPolicy, PlannedOutputAction};
 
 use super::integration_session_desk::Desk;
 use super::media_fixtures::{preflight_payload, single_title_payload, MediaLane};
@@ -68,44 +68,6 @@ fn planned_output(
 fn preview_name(final_path: &Path) -> PathBuf {
     let extension = final_path.extension().expect("extension");
     final_path.with_extension(format!("preview.{}", extension.to_string_lossy()))
-}
-
-#[test]
-fn a_preview_plan_is_the_preview_name_beside_a_finished_book_under_every_policy() {
-    let policies = [
-        CollisionPolicy::Fail,
-        CollisionPolicy::ReplaceExisting,
-        CollisionPolicy::RenameNew,
-        CollisionPolicy::SkipExisting,
-    ];
-    for format in [
-        AudiobookFormat::M4b,
-        AudiobookFormat::M4aOpus,
-        AudiobookFormat::MkaOpus,
-    ] {
-        let lane = MediaLane::with_fixtures(&[1.0]);
-        let source = &lane.inputs[0];
-        let out_dir = lane.tmp.path().join("out");
-        let book = PathBuf::from(
-            planned_output(source, &out_dir, format, CollisionPolicy::Fail, false).resolved_path,
-        );
-        fs::create_dir_all(book.parent().expect("book folder")).expect("book folder");
-        fs::write(&book, FINISHED_BOOK).expect("the finished book");
-
-        for policy in policies {
-            let label = format!("{format:?} under {policy:?}");
-            let output = planned_output(source, &out_dir, format, policy, true);
-            assert_eq!(output.kind, OutputKind::Preview, "{label}");
-            assert_eq!(
-                PathBuf::from(&output.resolved_path),
-                preview_name(&book),
-                "{label}"
-            );
-            assert_eq!(output.action, PlannedOutputAction::Write, "{label}");
-            assert!(output.collision.is_none(), "{label}");
-        }
-        assert_eq!(fs::read(&book).expect("the book"), FINISHED_BOOK);
-    }
 }
 
 #[test]

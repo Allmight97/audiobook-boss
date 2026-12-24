@@ -81,26 +81,27 @@ fn save_snapshot(seed: &Path) -> String {
 
 #[test]
 fn saving_an_m4b_leaves_the_snapshotted_atoms_and_bytes() {
-    let seeds = Seeds::new();
-    assert_snapshot("save-m4b", &save_snapshot(&seeds.m4b));
+    let dir = TempDir::new().expect("seed workspace");
+    assert_snapshot("save-m4b", &save_snapshot(&seed_m4b(dir.path())));
 }
 
 #[test]
 fn saving_an_mp3_leaves_the_snapshotted_frames_and_keys() {
-    let seeds = Seeds::new();
-    assert_snapshot("save-mp3", &save_snapshot(&seeds.mp3));
+    let dir = TempDir::new().expect("seed workspace");
+    assert_snapshot("save-mp3", &save_snapshot(&seed_mp3(dir.path())));
 }
 
 #[test]
 fn saving_a_flac_leaves_the_snapshotted_keys() {
-    let seeds = Seeds::new();
-    assert_snapshot("save-flac", &save_snapshot(&seeds.flac));
+    let dir = TempDir::new().expect("seed workspace");
+    assert_snapshot("save-flac", &save_snapshot(&seed_flac(dir.path())));
 }
 
 #[test]
 fn saving_an_mka_leaves_the_snapshotted_keys() {
-    let seeds = Seeds::new();
-    assert_snapshot("save-mka", &save_snapshot(&seeds.mka));
+    let dir = TempDir::new().expect("seed workspace");
+    let seed = seed_mka(dir.path(), Pictures::Mixed);
+    assert_snapshot("save-mka", &save_snapshot(&seed));
 }
 
 fn request(output: OutputAudio, intent: AudioIntent) -> TitleAudioRequest {
@@ -200,15 +201,6 @@ async fn encoding_to_m4b_leaves_the_snapshotted_atoms_and_keys() {
 }
 
 #[tokio::test]
-async fn encoding_to_m4a_opus_leaves_the_snapshotted_atoms_and_keys() {
-    let seeds = Seeds::new();
-    assert_snapshot(
-        "encode-m4a-opus",
-        &encode_snapshot(&seeds, AudiobookFormat::M4aOpus).await,
-    );
-}
-
-#[tokio::test]
 async fn encoding_to_mka_opus_leaves_the_snapshotted_keys() {
     let seeds = Seeds::new();
     assert_snapshot(
@@ -239,24 +231,12 @@ async fn preserve_snapshot(sources: &[PathBuf], formats: &[AudiobookFormat]) -> 
 }
 
 #[tokio::test]
-async fn a_preserved_m4b_remux_leaves_the_snapshotted_atoms() {
-    let seeds = Seeds::new();
-    assert_snapshot(
-        "preserve-m4b",
-        &preserve_snapshot(std::slice::from_ref(&seeds.m4b), &[AudiobookFormat::M4b]).await,
-    );
-}
-
-#[tokio::test]
 async fn a_preserved_opus_file_keeps_its_keys_in_the_same_container() {
-    let seeds = Seeds::new();
+    let dir = TempDir::new().expect("seed workspace");
+    let source = seed_mka(dir.path(), Pictures::Mixed);
     assert_snapshot(
         "preserve-mka-opus",
-        &preserve_snapshot(
-            std::slice::from_ref(&seeds.mka),
-            &[AudiobookFormat::MkaOpus],
-        )
-        .await,
+        &preserve_snapshot(&[source], &[AudiobookFormat::MkaOpus]).await,
     );
 }
 

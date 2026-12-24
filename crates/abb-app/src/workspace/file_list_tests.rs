@@ -1,11 +1,9 @@
 use abb_engine::audio::AudioIntent;
-use abb_engine::session::SortDirection;
 use gpui::{px, Modifiers, TestAppContext, VisualTestContext};
 
 use crate::test_support::{
     click, click_with, open_workspace, press, primary, rig, settle_view, shows, Rig,
 };
-use crate::workspace::inspector::{inspector_view, InspectorContext};
 
 fn labels(rig: &Rig, cx: &VisualTestContext) -> Vec<String> {
     cx.read(|cx| {
@@ -33,16 +31,6 @@ fn selected(rig: &Rig, cx: &VisualTestContext) -> Vec<usize> {
     })
 }
 
-fn context(rig: &Rig, cx: &VisualTestContext) -> InspectorContext {
-    cx.read(|cx| {
-        inspector_view(
-            &rig.link.parts.titles.read(cx).value,
-            &rig.link.parts.selection.read(cx).value,
-        )
-        .context
-    })
-}
-
 fn imported(names: &[&str], cx: &mut TestAppContext) -> (Rig, VisualTestContext) {
     let rig = rig(cx);
     let paths: Vec<_> = names.iter().map(|name| rig.wav(name)).collect();
@@ -61,25 +49,12 @@ fn command() -> Modifiers {
 }
 
 #[gpui::test]
-fn clicks_select_titles_and_the_inspector_follows(cx: &mut TestAppContext) {
+fn a_click_selects_one_title_and_a_command_click_adds_another(cx: &mut TestAppContext) {
     let (rig, mut cx) = imported(&["alpha", "beta"], cx);
-    assert!(shows(&mut cx, "cover-fallback"));
-
     click(&rig, &mut cx, "title-row-1");
     assert_eq!(selected(&rig, &cx), vec![1]);
-    assert_eq!(
-        context(&rig, &cx),
-        InspectorContext::Single {
-            name: "beta.wav".into(),
-            position: "2 of 2".into()
-        }
-    );
-
     click_with(&rig, &mut cx, "title-row-0", command());
     assert_eq!(selected(&rig, &cx), vec![0, 1]);
-    assert_eq!(context(&rig, &cx), InspectorContext::Multi { count: 2 });
-    assert!(shows(&mut cx, "group-enabled"));
-    assert!(shows(&mut cx, "selection-audio"));
 }
 
 #[gpui::test]
@@ -114,43 +89,26 @@ fn select_all_in_the_list_then_group_and_ungroup(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn move_sort_and_restore_reorder_the_list(cx: &mut TestAppContext) {
-    let (rig, mut cx) = imported(&["alpha", "beta"], cx);
-    let initial = labels(&rig, &cx);
-    let mut reversed = initial.clone();
-    reversed.reverse();
+    let imported_order = ["alpha", "beta", "gamma"];
+    let (rig, mut cx) = imported(&imported_order, cx);
+    assert_eq!(labels(&rig, &cx), imported_order);
     assert!(!shows(&mut cx, "restore-order"));
 
     click(&rig, &mut cx, "move-down-0");
-    assert_eq!(labels(&rig, &cx), reversed);
-    click(&rig, &mut cx, "move-up-1");
-    assert_eq!(labels(&rig, &cx), initial);
+    assert_eq!(labels(&rig, &cx), ["beta", "alpha", "gamma"]);
+    click(&rig, &mut cx, "move-up-2");
+    assert_eq!(labels(&rig, &cx), ["beta", "gamma", "alpha"]);
 
     click(&rig, &mut cx, "sort-ascending");
-    assert_eq!(labels(&rig, &cx), ["alpha", "beta"]);
+    assert_eq!(labels(&rig, &cx), ["alpha", "beta", "gamma"]);
     click(&rig, &mut cx, "sort-descending");
-    assert_eq!(labels(&rig, &cx), ["beta", "alpha"]);
-    let direction = cx.read(|cx| rig.link.parts.titles.read(cx).value.sort_direction);
-    assert_eq!(direction, SortDirection::Descending);
-
-    let differs = |cx: &VisualTestContext| {
-        cx.read(|cx| {
-            rig.link
-                .parts
-                .titles
-                .read(cx)
-                .value
-                .order_differs_from_import
-        })
-    };
-    if differs(&cx) {
-        click(&rig, &mut cx, "restore-order");
-    }
-    assert!(!differs(&cx));
+    assert_eq!(labels(&rig, &cx), ["gamma", "beta", "alpha"]);
+    click(&rig, &mut cx, "restore-order");
+    assert_eq!(labels(&rig, &cx), imported_order);
     assert!(!shows(&mut cx, "restore-order"));
 
-    assert_eq!(labels(&rig, &cx), initial);
     click(&rig, &mut cx, "remove-0");
-    assert_eq!(labels(&rig, &cx).len(), 1);
+    assert_eq!(labels(&rig, &cx), ["beta", "gamma"]);
     click(&rig, &mut cx, "clear-all");
     assert!(labels(&rig, &cx).is_empty());
     assert!(shows(&mut cx, "empty-list"));
@@ -165,9 +123,6 @@ fn a_title_audio_override_reaches_the_engine(cx: &mut TestAppContext) {
             .input_id
             .clone()
     });
-    assert!(shows(&mut cx, "drag-grip"));
-    assert!(shows(&mut cx, "title-status-mark"));
-    assert!(shows(&mut cx, "audio-badge"));
     click(&rig, &mut cx, "audio-badge");
     assert!(shows(&mut cx, "audio-panel"));
 
@@ -190,7 +145,6 @@ fn a_title_audio_override_reaches_the_engine(cx: &mut TestAppContext) {
     click(&rig, &mut cx, "audio-encoding-toggle");
     assert!(shows(&mut cx, "dropdown-audio-0-encoder"));
     assert!(shows(&mut cx, "audio-0-bitrate"));
-    assert!(shows(&mut cx, "dropdown-audio-0-channels"));
 
     let preserve = options
         .iter()
@@ -213,7 +167,7 @@ fn a_title_audio_override_reaches_the_engine(cx: &mut TestAppContext) {
             .request
             .intent
     });
-    assert_ne!(intent, AudioIntent::Preserve);
+    assert_eq!(intent, AudioIntent::Auto);
     click(&rig, &mut cx, "audio-panel-close");
     assert!(!shows(&mut cx, "audio-panel"));
 }
@@ -298,18 +252,6 @@ fn tab_to_the_list(rig: &Rig, cx: &mut VisualTestContext) {
         }
     }
     panic!("Tab never reached the file list");
-}
-
-#[gpui::test]
-fn tab_reaches_the_list_and_arrows_then_select_titles(cx: &mut TestAppContext) {
-    let (rig, mut cx) = imported(&["alpha", "beta", "gamma"], cx);
-    tab_to_the_list(&rig, &mut cx);
-    press(&mut cx, "down");
-    settle_view(&rig, &mut cx);
-    assert_eq!(selected(&rig, &cx), vec![0]);
-    press(&mut cx, "down");
-    settle_view(&rig, &mut cx);
-    assert_eq!(selected(&rig, &cx), vec![1]);
 }
 
 #[gpui::test]
@@ -414,12 +356,7 @@ fn invalid_retained_rate_can_be_replaced(cx: &mut TestAppContext) {
         cx.update(|_, cx| rig.link.apply_reply(reply, cx));
     }
     click(&rig, &mut cx, "open-settings");
-    assert!(shows(&mut cx, "dropdown-settings-audio-sample-rate"));
-    let rate = cx
-        .debug_bounds("dropdown-settings-audio-sample-rate")
-        .expect("rate");
-    let warning = cx.debug_bounds("sample-rate-warning").expect("warning");
-    assert!(warning.top() >= rate.bottom());
+    assert!(shows(&mut cx, "sample-rate-warning"));
     click(&rig, &mut cx, "dropdown-settings-audio-sample-rate");
     click(
         &rig,
@@ -438,6 +375,7 @@ fn invalid_retained_rate_can_be_replaced(cx: &mut TestAppContext) {
             .sample_rate),
         SampleRateConfig::Auto
     );
+    assert!(!shows(&mut cx, "sample-rate-warning"));
 }
 
 #[gpui::test]

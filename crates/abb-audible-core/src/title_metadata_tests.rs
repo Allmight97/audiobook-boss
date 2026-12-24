@@ -2,18 +2,15 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn title_metadata_reads_the_title_and_either_pdf_alias() {
-    for key in ["pdf_url", "pdfUrl"] {
-        let metadata = title_metadata_from_value(&json!({
-            "product": { "title": "Book", key: "https://example.test/book.pdf" }
-        }));
-        assert_eq!(metadata.title.as_deref(), Some("Book"), "{key}");
-        assert_eq!(
-            metadata.supplemental_pdf_url.as_deref(),
-            Some("https://example.test/book.pdf"),
-            "{key}"
-        );
-    }
+fn title_metadata_reads_a_nested_title_and_pdf_url() {
+    let metadata = title_metadata_from_value(&json!({
+        "product": { "title": "Book", "pdf_url": "https://example.test/book.pdf" }
+    }));
+    assert_eq!(metadata.title.as_deref(), Some("Book"));
+    assert_eq!(
+        metadata.supplemental_pdf_url.as_deref(),
+        Some("https://example.test/book.pdf")
+    );
 }
 
 #[test]

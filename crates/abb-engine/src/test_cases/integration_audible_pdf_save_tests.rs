@@ -295,40 +295,25 @@ async fn a_pdf_that_fails_its_publish_check_leaves_no_folder_in_the_library() {
 }
 
 #[tokio::test]
-async fn a_pdf_save_with_no_output_folder_is_refused_before_anything_downloads() {
+async fn a_pdf_save_that_cannot_succeed_is_refused_before_anything_downloads() {
     let rig = Rig::new(Download::Pdf);
+    let refused_for = async |reason: &str| {
+        let message = refusal(rig.save_pdf().await);
+        assert!(message.contains(reason), "{message}");
+    };
 
-    let message = refusal(rig.save_pdf().await);
-
-    assert!(message.contains("output folder"), "{message}");
-    assert_eq!(rig.calls.load(Ordering::SeqCst), 0);
-    assert!(rig.job().is_none());
-}
-
-#[tokio::test]
-async fn a_title_without_a_pdf_is_refused() {
-    let rig = Rig::new(Download::Pdf);
+    refused_for("output folder").await;
+    rig.choose_output().await;
     offer_library_title(&rig.remote, TITLE_ID);
-    rig.choose_output().await;
-
-    let message = refusal(rig.save_pdf().await);
-
-    assert!(message.contains("no supplemental PDF"), "{message}");
-    assert_eq!(rig.calls.load(Ordering::SeqCst), 0);
-}
-
-#[tokio::test]
-async fn a_pdf_save_is_refused_for_a_title_that_cannot_be_acquired() {
-    let rig = Rig::new(Download::Pdf);
+    refused_for("no supplemental PDF").await;
     offer_unacquirable_pdf_title(&rig.remote, TITLE_ID);
-    rig.choose_output().await;
+    refused_for("not available for acquisition").await;
+    offer_pdf_title(&rig.remote, TITLE_ID);
+    let _signing_in = rig.session.begin(SessionIntent::Remote {
+        intent: RemoteUiIntent::StartAuth,
+    });
+    refused_for("account change").await;
 
-    let message = refusal(rig.save_pdf().await);
-
-    assert!(
-        message.contains("not available for acquisition"),
-        "{message}"
-    );
     assert_eq!(rig.calls.load(Ordering::SeqCst), 0);
     assert!(rig.job().is_none());
 }
@@ -372,20 +357,6 @@ async fn a_pdf_whose_output_folder_was_cleared_meanwhile_is_not_saved_and_its_do
     assert!(error.message.contains("output folder"), "{}", error.message);
     assert!(rig.audible_message().contains(&error.message));
     assert!(files_under(&rig.output()).is_empty());
-}
-
-#[tokio::test]
-async fn a_pdf_save_is_refused_while_the_account_is_changing() {
-    let rig = Rig::new(Download::Pdf);
-    rig.choose_output().await;
-    let _signing_in = rig.session.begin(SessionIntent::Remote {
-        intent: RemoteUiIntent::StartAuth,
-    });
-
-    let message = refusal(rig.save_pdf().await);
-
-    assert!(message.contains("account change"), "{message}");
-    assert_eq!(rig.calls.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

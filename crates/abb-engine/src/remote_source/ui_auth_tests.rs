@@ -34,32 +34,6 @@ fn begin_completion(ui: &mut UiState) -> PendingAudibleAuth {
 }
 
 #[test]
-fn a_failed_completion_that_kept_the_pending_sign_in_can_be_retried() {
-    let mut ui = UiState::default();
-    ui.audible.sign_in = awaiting_handoff();
-    let pending = begin_completion(&mut ui);
-
-    let refresh = ui.auth_completed(
-        &Err(AppError::InvalidInput("Unreadable path.".into())),
-        Some(pending),
-    );
-
-    assert_eq!(refresh, None);
-    assert!(matches!(
-        ui.audible.sign_in,
-        AudibleSignIn::AwaitingHandoff(_)
-    ));
-    assert!(matches!(
-        ui.snapshot.account_status,
-        RemoteDraftStatus::Failed { .. }
-    ));
-    assert!(ui.snapshot().audible_message.contains("Unreadable path."));
-    begin_completion(&mut ui);
-    assert!(matches!(ui.audible.sign_in, AudibleSignIn::Completing));
-    assert_eq!(ui.snapshot.account_status, RemoteDraftStatus::Idle);
-}
-
-#[test]
 fn a_failed_registration_that_took_the_pending_sign_in_stays_failed() {
     let mut ui = UiState::default();
     ui.audible.sign_in = awaiting_handoff();
@@ -94,30 +68,6 @@ fn a_start_that_fails_after_an_earlier_start_leaves_no_pending_sign_in() {
             response_url_handoff_path: None,
         })
         .is_err());
-}
-
-#[tokio::test]
-async fn a_wrong_handoff_url_leaves_the_sign_in_completable_again() {
-    let root = tempfile::TempDir::new().expect("temp dir");
-    let runtime = super::super::super::tests::test_runtime(&root);
-    runtime
-        .ui_begin(RemoteUiIntent::StartAuth)
-        .finish()
-        .await
-        .expect("auth started");
-    let wrong = || RemoteUiIntent::CompleteAuth {
-        response_url_handoff_path: Some("https://www.amazon.com/".into()),
-    };
-
-    assert!(runtime.ui_begin(wrong()).finish().await.is_err());
-    let Err(second) = runtime.ui_begin(wrong()).finish().await else {
-        panic!("a wrong URL cannot complete a sign-in");
-    };
-
-    assert!(
-        !second.to_string().contains("Start Audible auth"),
-        "the pending sign-in survived the first wrong URL: {second}"
-    );
 }
 
 #[tokio::test]

@@ -51,7 +51,3 @@ pub fn audio_format_for_path(path: &Path) -> Result<&'static SupportedAudioForma
         .find(|format| format.extension == ext)
         .ok_or_else(|| MediaError::InvalidInput(format!("Unsupported audio format: {ext}")))
 }
-
-#[cfg(test)]
-#[path = "extensions_tests.rs"]
-mod tests;

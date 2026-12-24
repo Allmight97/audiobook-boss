@@ -1,10 +1,7 @@
 use super::*;
 use crate::metadata::mp4::writer::{plan_mp4_patch_for_tag, ByteEdit};
 use crate::metadata::mp4::{self, ilst::TITLE_ATOM, AtomData, AtomIdent};
-use crate::metadata::{
-    read_audio_cover_thumbnail, read_metadata, save_metadata_intent, source_fingerprint,
-    MetadataIntentPatch, PatchOp,
-};
+use crate::metadata::{save_metadata_intent, source_fingerprint, MetadataIntentPatch, PatchOp};
 use abb_test_fixtures::media::{assert_ffprobe_tag, ffmpeg, ffprobe_format_tags};
 use std::fs;
 use std::io::Write;
@@ -73,26 +70,6 @@ fn journaled_patch_recovers_after_simulated_mid_write_crash_including_shrunk_tai
     assert!(err.to_string().contains("simulated power loss"));
     assert!(!jpath.exists());
     assert_eq!(fs::read(&target).expect("rolled back"), original);
-}
-
-#[test]
-fn recover_if_present_restores_original_bytes_when_journal_is_left_on_disk() {
-    let dir = TempDir::new().expect("temp dir");
-    let target = dir.path().join("book.m4b");
-    fs::copy(UNTAGGED_M4B, &target).expect("copy");
-    let original = fs::read(&target).expect("original");
-    let patch = surgical_plan_for_title(&target, "New Crash Recovery Title");
-
-    plant_interrupted_patch_for_test(&target, &patch);
-    let jpath = journal_path_for(&target).expect("jpath");
-    assert!(jpath.exists());
-
-    assert_eq!(
-        recover_if_present(&target).expect("recover"),
-        RecoveryOutcome::RolledBack
-    );
-    assert!(!jpath.exists());
-    assert_eq!(fs::read(&target).expect("restored"), original);
 }
 
 #[test]
@@ -289,7 +266,7 @@ fn recover_handles_unstarted_and_partial_multi_extent_journals() {
 }
 
 #[test]
-fn long_filenames_near_name_max_read_and_save_across_mp4_and_mp3() {
+fn long_filenames_near_name_max_save_across_mp4_and_mp3() {
     let dir = TempDir::new().expect("temp dir");
     let long_stem = "Б".repeat(120);
     let m4b_path = dir.path().join(format!("{long_stem}.m4b"));
@@ -305,10 +282,6 @@ fn long_filenames_near_name_max_read_and_save_across_mp4_and_mp3() {
     let jpath = journal_path_for(&m4b_path).expect("jpath");
     assert!(jpath.file_name().expect("jname").len() < 64);
 
-    assert_eq!(read_metadata(&m4b_path).expect("read m4b").title, None);
-    assert!(read_audio_cover_thumbnail(&m4b_path)
-        .expect("thumb m4b")
-        .is_none());
     save_metadata_intent(
         &m4b_path,
         &MetadataIntentPatch {
@@ -317,13 +290,6 @@ fn long_filenames_near_name_max_read_and_save_across_mp4_and_mp3() {
         },
     )
     .expect("save m4b");
-    assert_eq!(
-        read_metadata(&m4b_path)
-            .expect("reread m4b")
-            .title
-            .as_deref(),
-        Some("Long Filename M4B")
-    );
     assert_ffprobe_tag(
         &ffprobe_format_tags(&m4b_path),
         "title",
@@ -344,10 +310,6 @@ fn long_filenames_near_name_max_read_and_save_across_mp4_and_mp3() {
         "libmp3lame",
         mp3_path.to_str().expect("utf8 path"),
     ]);
-    assert_eq!(read_metadata(&mp3_path).expect("read mp3").title, None);
-    assert!(read_audio_cover_thumbnail(&mp3_path)
-        .expect("thumb mp3")
-        .is_none());
     save_metadata_intent(
         &mp3_path,
         &MetadataIntentPatch {

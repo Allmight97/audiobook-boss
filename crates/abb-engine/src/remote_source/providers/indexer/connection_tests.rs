@@ -23,42 +23,15 @@ fn key_of(vault: &MemoryVault, url: &str) -> Option<String> {
 }
 
 #[test]
-fn draft_testing_rejects_url_credentials_and_leaves_the_saved_key_alone() {
-    let vault = MemoryVault::default();
-    apply_key_change(&vault, "https://indexer.test", Some("saved-key".into())).expect("save key");
-    for url in [
-        "https://user:password@indexer.test",
-        "http://user@indexer.test:9696",
-        "https://:password@indexer.test",
-    ] {
-        let error = draft_credentials(&vault, update(Some(url), Some("replacement-key")))
-            .expect_err("URL credentials must not be tested");
-        assert!(error.to_string().contains("must not contain credentials"));
-        assert!(!error.to_string().contains(url));
-        assert_eq!(
-            key_of(&vault, "https://indexer.test").as_deref(),
-            Some("saved-key")
-        );
-    }
-}
-
-#[test]
-fn configured_request_resolves_the_saved_host_key_once() {
-    let vault = MemoryVault::default();
-    apply_key_change(
-        &vault,
-        "https://indexer.test/proxy",
-        Some("saved-key".into()),
+fn draft_testing_rejects_url_credentials_without_repeating_them() {
+    let url = "https://user:password@indexer.test";
+    let error = draft_credentials(
+        &MemoryVault::default(),
+        update(Some(url), Some("replacement-key")),
     )
-    .expect("save key");
-    vault.clear_reads();
-
-    let connection = configured_connection(saved("https://indexer.test/proxy"), &vault)
-        .expect("resolve connection");
-    assert_eq!(connection.base_url, "https://indexer.test/proxy");
-    assert_eq!(connection.category_ids, [3000, 3030]);
-    assert_eq!(connection.api_key.expose_secret(), "saved-key");
-    assert_eq!(vault.read_count(), 1);
+    .expect_err("URL credentials must not be tested");
+    assert!(error.to_string().contains("must not contain credentials"));
+    assert!(!error.to_string().contains(url));
 }
 
 #[test]

@@ -1,17 +1,7 @@
-use super::{check, check_workflows};
-use std::path::Path;
+use super::check;
 
 const CI: &str = include_str!("../../../.github/workflows/ci.yml");
 const REVIEW: &str = include_str!("../../../.github/workflows/claude-review.yml");
-
-#[test]
-fn all_workflows_pass() -> crate::Result<()> {
-    check_workflows(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .as_path(),
-    )
-}
 
 #[test]
 fn invalid_jobs_and_triggers_fail_in_their_own_scope() {

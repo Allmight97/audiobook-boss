@@ -38,20 +38,6 @@ fn result(status: ProcessResultStatus) -> ProcessCommandResult {
 }
 
 #[test]
-fn successful_result_releases_output_parent_cleanup() {
-    let temp_dir = TempDir::new().expect("temp dir");
-    let parent = temp_dir.path().join("author").join("title");
-    let output = output_plan(parent.join("book.m4b"));
-    let mut cleanup = ensure_output_parent_dirs(&records(&temp_dir), temp_dir.path(), [&output])
-        .expect("parent dirs");
-
-    finalize_output_parent_cleanup(Ok(result(ProcessResultStatus::Success)), &mut cleanup)
-        .expect("finalize cleanup");
-
-    assert!(parent.exists(), "released cleanup should leave parent dirs");
-}
-
-#[test]
 fn cancelled_result_cleans_empty_output_parent() {
     let temp_dir = TempDir::new().expect("temp dir");
     let parent = temp_dir.path().join("author").join("title");

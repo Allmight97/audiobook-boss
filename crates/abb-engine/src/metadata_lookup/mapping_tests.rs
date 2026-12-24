@@ -47,6 +47,10 @@ fn an_audible_search_reply_maps_the_fallback_result() {
     assert_eq!(result.title, "Dune: Book One of the Dune Chronicles");
     assert_eq!(result.authors, ["Frank Herbert"]);
     assert_eq!(result.narrators, ["Scott Brick", "Orlagh Cassidy"]);
+    assert_eq!(result.series.as_deref(), Some("Dune"));
+    assert_eq!(result.series_part.as_deref(), Some("1"));
+    assert_eq!(result.subseries.as_deref(), Some("The Dune Sequence"));
+    assert_eq!(result.subseries_part.as_deref(), Some("12"));
     assert_eq!(
         result.description.as_deref(),
         Some("<p>The publisher summary.</p>")
@@ -58,16 +62,6 @@ fn an_audible_search_reply_maps_the_fallback_result() {
         Some("https://m.media-amazon.com/images/I/fixture-cover._SL1024_.jpg")
     );
     assert_eq!(result.audible_only, Some(true));
-}
-
-#[test]
-fn an_audible_fallback_result_keeps_the_series_the_reply_lists() {
-    let result = map_audible_item(audible_reply().products.remove(0));
-
-    assert_eq!(result.series.as_deref(), Some("Dune"));
-    assert_eq!(result.series_part.as_deref(), Some("1"));
-    assert_eq!(result.subseries.as_deref(), Some("The Dune Sequence"));
-    assert_eq!(result.subseries_part.as_deref(), Some("12"));
 }
 
 #[test]

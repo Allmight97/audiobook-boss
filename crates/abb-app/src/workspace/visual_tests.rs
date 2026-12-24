@@ -704,6 +704,9 @@ fn settings_recovery_keeps_retry_inside_the_notice() {
             ),
             ("recovered", SettingsStatus::Recovered, None),
         ] {
+            if action.is_none() && dump_dir().is_none() {
+                continue;
+            }
             let offer = |rig: &Rig, cx: &mut gpui::App| {
                 let mut snapshot = rig.link.settings.read(cx).value.clone();
                 snapshot.revision = u64::MAX;

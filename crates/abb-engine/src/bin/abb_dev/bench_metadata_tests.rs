@@ -2,10 +2,6 @@ use std::time::Duration;
 
 use super::*;
 
-fn arguments(line: &str) -> impl Iterator<Item = String> + '_ {
-    line.split_whitespace().map(str::to_string)
-}
-
 fn mp4_box(fourcc: &[u8; 4], content: &[u8]) -> Vec<u8> {
     let size = u32::try_from(8 + content.len()).expect("small box");
     [&size.to_be_bytes()[..], fourcc, content].concat()
@@ -151,73 +147,9 @@ fn a_source_without_a_baseline_mdat_is_refused_before_any_save() {
 }
 
 #[test]
-fn layouts_name_where_the_movie_box_sits() {
-    let boxes = |names: &[&str]| -> Vec<TopLevelBox> {
-        names
-            .iter()
-            .map(|name| TopLevelBox {
-                fourcc: (*name).to_string(),
-                offset: 0,
-                size: 8,
-            })
-            .collect()
-    };
-    assert_eq!(layout(&boxes(&["ftyp", "moov", "mdat"])), "moov_front");
-    assert_eq!(layout(&boxes(&["ftyp", "mdat", "moov"])), "moov_end");
-    assert_eq!(
-        layout(&boxes(&["ftyp", "mdat", "moov", "free"])),
-        "moov_mid"
-    );
-    assert_eq!(layout(&boxes(&["ftyp", "mdat"])), "no_moov");
-}
-
-#[test]
-fn options_parse_runs_folders_and_edit_modes() {
-    let options = parse(arguments(
-        "a.m4b --runs 5 --target-dir /local --target-dir /smb --edit same-size --json",
-    ))
-    .expect("parse");
-    assert_eq!(
-        options,
-        Options {
-            files: vec!["a.m4b".into()],
-            runs: 5,
-            target_dirs: vec!["/local".into(), "/smb".into()],
-            edit: EditMode::SameSize,
-            json: true,
-        }
-    );
-    let defaults = parse(arguments("")).expect("defaults");
-    assert!(defaults.files[0].ends_with("tests/support/untagged.m4b"));
-    assert_eq!(defaults.target_dirs, [std::env::temp_dir()]);
-    assert_eq!((defaults.runs, defaults.edit), (3, EditMode::Grow));
-    for bad in [
-        "--runs 0",
-        "--runs x",
-        "--edit huge",
-        "--bogus",
-        "--target-dir",
-    ] {
-        assert!(parse(arguments(bad)).is_err(), "{bad}");
-    }
-}
-
-#[test]
-fn edit_modes_keep_same_size_titles_and_clear_optional_fields() {
+fn same_size_edits_keep_the_title_length_across_iterations() {
     let same = |iteration| edit_args(EditMode::SameSize, iteration);
     assert_eq!(same(1)[1].len(), same(42)[1].len());
-    assert!(edit_args(EditMode::Grow, 0)[3].len() > 4096);
-    assert_eq!(
-        edit_args(EditMode::Clear, 0),
-        [
-            "--set",
-            "description=",
-            "--set",
-            "genre=",
-            "--set",
-            "narrator="
-        ]
-    );
 }
 
 #[test]

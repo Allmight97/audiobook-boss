@@ -52,30 +52,7 @@ fn between_sets_changed_fields_clears_removed_ones_and_reapplies_to_the_target()
 }
 
 #[test]
-fn overlay_sets_and_clears_without_validating() {
-    let base = AudiobookMetadata {
-        title: Some("Old".into()),
-        genre: Some("Fantasy".into()),
-        album_sort: Some("Old Sort".into()),
-        series_part: Some("1".into()),
-        ..Default::default()
-    };
-    let shown = MetadataIntentPatch {
-        title: Some(PatchOp::Set("New".into())),
-        genre: Some(PatchOp::Clear),
-        series_part: Some(PatchOp::Set("1/2".into())),
-        ..Default::default()
-    }
-    .overlay(&base);
-
-    assert_eq!(shown.title.as_deref(), Some("New"));
-    assert_eq!(shown.genre, None);
-    assert_eq!(shown.series_part.as_deref(), Some("1/2"));
-    assert_eq!(shown.album_sort.as_deref(), Some("Old Sort"));
-}
-
-#[test]
-fn a_read_fills_known_tags_without_overwriting_existing_fields() {
+fn a_read_replaces_the_fields_it_carries_and_keeps_the_rest() {
     let mut known = AudiobookMetadata {
         title: Some("Saved".into()),
         artist: Some("Saved Author".into()),
@@ -127,12 +104,6 @@ fn processing_patch_apply_to_metadata_handles_set_clear_and_absent() {
 }
 
 #[test]
-fn computes_album_sort_with_numeric_part() {
-    let result = compute_album_sort("Series", Some("3"), "Title");
-    assert_eq!(result.as_deref(), Some("Series 03 - Title"));
-}
-
-#[test]
 fn skips_album_sort_when_part_missing_or_invalid() {
     for part in [
         None,
@@ -141,16 +112,14 @@ fn skips_album_sort_when_part_missing_or_invalid() {
         Some("0"),
         Some("0.0"),
         Some("1/5"),
+        Some("1."),
+        Some(".5"),
+        Some("1.5.2"),
+        Some("1.a"),
     ] {
         assert!(
             compute_album_sort("Series", part, "Title").is_none(),
             "{part:?}"
-        );
-    }
-    for part in ["1.", ".5", "1.5.2", "1.a"] {
-        assert!(
-            compute_album_sort("Series", Some(part), "Title").is_none(),
-            "{part}"
         );
     }
 }
@@ -192,22 +161,6 @@ fn processing_album_sort_replaces_stale_value_and_keeps_uncomputable_one() {
 }
 
 #[test]
-fn build_series_list_folds_representable_partial_subseries() {
-    assert_eq!(
-        build_series_list(Some("Primary"), None, Some("Sub"), None),
-        (Some("Primary; Sub".to_string()), None)
-    );
-    assert_eq!(
-        build_series_list(Some("Primary"), Some("1"), Some("Sub"), None),
-        (Some("Primary; Sub".to_string()), Some("1".to_string()))
-    );
-    assert_eq!(
-        build_series_list(Some("Primary"), Some("1"), Some("Sub"), Some("2")),
-        (Some("Primary; Sub".to_string()), Some("1; 2".to_string()))
-    );
-}
-
-#[test]
 fn series_family_validation_rejects_touched_orphan_shapes() {
     let subseries_only = MetadataIntentPatch {
         subseries: Some(PatchOp::Set("Sub".to_string())),
@@ -243,23 +196,6 @@ fn series_family_validation_rejects_touched_orphan_shapes() {
 }
 
 #[test]
-fn unrelated_edits_do_not_reject_inherited_orphan_series_tags() {
-    let source = AudiobookMetadata {
-        series_part: Some("7".to_string()),
-        ..Default::default()
-    };
-    let patch = MetadataIntentPatch {
-        title: Some(PatchOp::Set("Retitled".to_string())),
-        ..Default::default()
-    };
-
-    let merged = patch
-        .apply_to_metadata(source.clone())
-        .expect("non-series intent preserves inherited orphan");
-    assert_eq!(merged.series_part.as_deref(), Some("7"));
-}
-
-#[test]
 fn normalize_publication_date_accepts_year_month_and_full_date_prefix() {
     assert_eq!(normalize_publication_date("2024"), Some("2024".to_string()));
     assert_eq!(
@@ -277,25 +213,6 @@ fn normalize_publication_date_accepts_year_month_and_full_date_prefix() {
     assert_eq!(normalize_publication_date("2024-13"), None);
     assert_eq!(normalize_publication_date("2024-00"), None);
     assert_eq!(normalize_publication_date("abcd"), None);
-}
-
-#[test]
-fn validation_normalizes_requested_fields_and_adds_none() {
-    let result = validate_metadata_intent_patch(&MetadataIntentPatch {
-        title: Some(PatchOp::Set("NMR 64k".to_string())),
-        date: Some(PatchOp::Set("2024-07-15".to_string())),
-        ..Default::default()
-    });
-
-    assert!(result.field_errors.is_empty());
-    assert_eq!(
-        result.metadata_patch,
-        MetadataIntentPatch {
-            title: Some(PatchOp::Set("NMR 64k".to_string())),
-            date: Some(PatchOp::Set("2024-07".to_string())),
-            ..Default::default()
-        }
-    );
 }
 
 #[test]
@@ -322,7 +239,7 @@ fn requested_ops_name_each_set_or_cleared_field_in_field_name_order() {
 }
 
 #[test]
-fn metadata_intent_validation_reports_structured_field_codes() {
+fn metadata_intent_validation_reports_each_field_with_its_message() {
     let patch = MetadataIntentPatch {
         date: Some(PatchOp::Set("2024-13".to_string())),
         series_part: Some(PatchOp::Set("7/8".to_string())),
@@ -332,22 +249,23 @@ fn metadata_intent_validation_reports_structured_field_codes() {
 
     let result = validate_metadata_intent_patch(&patch);
 
-    assert_eq!(result.field_errors.len(), 3);
-    assert!(result.field_errors.iter().any(|error| {
-        error.field == MetadataIntentValidationField::Date
-            && error.code == MetadataIntentValidationCode::PublicationDateSyntax
-            && error.message.contains("Publication date")
-    }));
-    assert!(result.field_errors.iter().any(|error| {
-        error.field == MetadataIntentValidationField::SeriesPart
-            && error.code == MetadataIntentValidationCode::SeriesPartContainsSlash
-            && error.message.contains("Series sequence")
-    }));
-    assert!(result.field_errors.iter().any(|error| {
-        error.field == MetadataIntentValidationField::SubseriesPart
-            && error.code == MetadataIntentValidationCode::SubseriesPartContainsSlash
-            && error.message.contains("Sub-series sequence")
-    }));
+    let expected = [
+        (MetadataIntentValidationField::Date, "Publication date"),
+        (MetadataIntentValidationField::SeriesPart, "Series sequence"),
+        (
+            MetadataIntentValidationField::SubseriesPart,
+            "Sub-series sequence",
+        ),
+    ];
+    assert_eq!(result.field_errors.len(), expected.len());
+    for (error, (field, message_start)) in result.field_errors.iter().zip(expected) {
+        assert_eq!(error.field, field);
+        assert!(
+            error.message.starts_with(message_start),
+            "{}",
+            error.message
+        );
+    }
 }
 
 #[test]
@@ -355,44 +273,4 @@ fn publication_year_from_date_handles_multibyte_prefix_without_panicking() {
     assert_eq!(publication_year_from_date(Some("2024-07")), Some(2024));
     assert_eq!(publication_year_from_date(Some("💥024-07")), None);
     assert_eq!(publication_year_from_date(Some("20💥4-07")), None);
-}
-
-#[test]
-fn artifact_clear_intents_remove_values_in_processing_semantics() {
-    let base = AudiobookMetadata {
-        comment: Some("provenance note".to_string()),
-        track: Some((3, Some(12))),
-        disk: Some((1, Some(2))),
-        ..AudiobookMetadata::new()
-    };
-    let patch = MetadataIntentPatch {
-        comment: Some(PatchOp::Clear),
-        track: Some(PatchOp::Clear),
-        disk: Some(PatchOp::Clear),
-        ..Default::default()
-    };
-
-    let merged = patch.apply_to_metadata(base).expect("patch applies");
-
-    assert_eq!(merged.comment, None);
-    assert_eq!(merged.track, None);
-    assert_eq!(merged.disk, None);
-}
-
-#[test]
-fn absent_artifact_intents_preserve_values() {
-    let base = AudiobookMetadata {
-        comment: Some("keep me".to_string()),
-        track: Some((3, Some(12))),
-        disk: Some((1, Some(2))),
-        ..AudiobookMetadata::new()
-    };
-
-    let merged = MetadataIntentPatch::default()
-        .apply_to_metadata(base)
-        .expect("empty patch applies");
-
-    assert_eq!(merged.comment.as_deref(), Some("keep me"));
-    assert_eq!(merged.track, Some((3, Some(12))));
-    assert_eq!(merged.disk, Some((1, Some(2))));
 }

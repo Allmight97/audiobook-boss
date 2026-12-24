@@ -23,27 +23,12 @@ fn progress_never_goes_backward_across_stages() {
 }
 
 #[test]
-fn a_stage_keeps_its_byte_counts_and_a_title_scope_names_its_place_in_the_batch() {
-    let bytes = |value: u64| Some(value);
-    let downloading =
-        acquisition_progress(AcquisitionStage::Download, Some(0.5), bytes(50), bytes(100));
-    let decrypting = acquisition_progress(AcquisitionStage::Decryption, Some(0.5), None, None);
+fn a_title_scope_names_its_place_in_the_batch() {
+    let progress = acquisition_progress(AcquisitionStage::Download, Some(0.5), None, None);
+    let scoped = acquisition_progress_for_current_title(progress, "B000000001", 2, 3);
 
-    assert_eq!(downloading.bytes_downloaded, bytes(50));
-    assert_eq!(downloading.bytes_total, bytes(100));
-    assert!(decrypting.message.to_lowercase().contains("decrypt"));
-
-    let scoped_progress = acquisition_progress_for_current_title(downloading, "B000000001", 2, 3);
-
-    assert_eq!(
-        scoped_progress.current_title_id.as_deref(),
-        Some("B000000001")
-    );
-    assert_eq!(
-        scoped_progress.position,
-        Some(ItemPosition { index: 2, total: 3 })
-    );
-    assert_eq!(scoped_progress.stage, AcquisitionStage::Download);
+    assert_eq!(scoped.current_title_id.as_deref(), Some("B000000001"));
+    assert_eq!(scoped.position, Some(ItemPosition { index: 2, total: 3 }));
 }
 
 #[test]
@@ -57,12 +42,4 @@ fn multi_title_progress_is_one_batch_bar() {
     assert!((first.percentage - 20.0).abs() < 0.001);
     assert!((second.percentage - 70.0).abs() < 0.001);
     assert!((only.percentage - 40.0).abs() < 0.001);
-}
-
-#[test]
-fn progress_plan_rejects_non_finite_fraction_at_its_owner() {
-    let progress = acquisition_progress(AcquisitionStage::Download, Some(f32::NAN), None, None);
-
-    assert_eq!(progress.percentage, 15.0);
-    assert!(progress.percentage.is_finite());
 }

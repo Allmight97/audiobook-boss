@@ -31,7 +31,7 @@ fn labels(rig: &Rig, cx: &VisualTestContext) -> Vec<String> {
 }
 
 #[test]
-fn target_index_handles_empty_unselected_and_bounds() {
+fn next_and_prev_start_at_the_ends_when_unselected_and_stop_at_the_last_title() {
     let empty = SelectionSnapshot {
         revision: 0,
         selected_indices: Vec::new(),
@@ -42,21 +42,9 @@ fn target_index_handles_empty_unselected_and_bounds() {
     assert_eq!(target_index(0, &empty, NavTarget::Next), None);
     assert_eq!(target_index(3, &empty, NavTarget::Next), Some(0));
     assert_eq!(target_index(3, &empty, NavTarget::Prev), Some(2));
-    assert_eq!(target_index(3, &empty, NavTarget::First), Some(0));
-    assert_eq!(target_index(3, &empty, NavTarget::Last), Some(2));
-
-    let middle = SelectionSnapshot {
-        revision: 1,
-        selected_indices: vec![1],
-        selected_anchor: Some(1),
-        selected_lead: Some(1),
-        can_group: false,
-    };
-    assert_eq!(target_index(3, &middle, NavTarget::Next), Some(2));
-    assert_eq!(target_index(3, &middle, NavTarget::Prev), Some(0));
 
     let end = SelectionSnapshot {
-        revision: 2,
+        revision: 1,
         selected_indices: vec![2],
         selected_anchor: Some(2),
         selected_lead: Some(2),

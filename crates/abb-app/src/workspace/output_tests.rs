@@ -1,6 +1,6 @@
-use abb_engine::audio::{AudioIntent, AudiobookFormat, ChannelConfig};
+use abb_engine::audio::AudioIntent;
 use abb_engine::output_artifact::NamingPreset;
-use abb_engine::session::{AudioEdit, MetadataField, SessionIntent};
+use abb_engine::session::{MetadataField, SessionIntent};
 use gpui::{Entity, Focusable, TestAppContext, VisualTestContext};
 
 use super::tags::{all_tag_rows, summary_tag_rows};
@@ -55,7 +55,7 @@ async fn custom_template_editing_dispatches_to_the_engine(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-async fn encoder_edits_and_all_twelve_tag_preview_rows_reflect_engine_state(
+async fn title_and_author_edits_reach_the_tag_preview_and_the_encoder_editor_sets_the_intent(
     cx: &mut TestAppContext,
 ) {
     let rig = rig(cx);
@@ -83,61 +83,28 @@ async fn encoder_edits_and_all_twelve_tag_preview_rows_reflect_engine_state(
                 },
                 cx,
             ),
-            rig.link.dispatch_session(
-                SessionIntent::SetDefaultAudio {
-                    edit: AudioEdit::Intent(AudioIntent::Encode),
-                },
-                cx,
-            ),
-            rig.link.dispatch_session(
-                SessionIntent::SetDefaultAudio {
-                    edit: AudioEdit::Format(AudiobookFormat::M4b),
-                },
-                cx,
-            ),
-            rig.link.dispatch_session(
-                SessionIntent::SetDefaultAudio {
-                    edit: AudioEdit::Channels(ChannelConfig::Mono),
-                },
-                cx,
-            ),
         )
     });
     edits.0.await;
     edits.1.await;
-    edits.2.await;
-    edits.3.await;
-    edits.4.await;
     rig.settle();
     cx.update(|_, cx| rig.link.drain_events(cx));
     cx.run_until_parked();
 
-    assert!(cx.debug_bounds("encoder-settings-panel").is_some());
-    assert!(cx.debug_bounds("tags-preview").is_some());
     let tags = cx.read(|cx| rig.link.parts.metadata.read(cx).value.tags.clone());
     let all = all_tag_rows(&tags);
     assert_eq!(all[0], ("Title (Book Title)", "Dune"));
     assert_eq!(all[2], ("Artist (Author)", "Frank Herbert"));
-    assert_eq!(all[11].0, "TCON (Genre)");
     let summary = summary_tag_rows(&tags);
     assert_eq!(summary[0], ("Title", "Dune"));
     assert_eq!(summary[1], ("Author", "Frank Herbert"));
-    assert!(cx.debug_bounds("encoder-toggle").is_some());
     assert!(cx.debug_bounds("dropdown-enc-format").is_none());
     click(&rig, &mut cx, "encoder-toggle");
     assert!(cx.debug_bounds("dropdown-enc-format").is_some());
-    assert_eq!(
-        cx.read(|cx| rig.link.parts.audio.read(cx).value.defaults.choice.channels),
-        ChannelConfig::Mono
-    );
     click(&rig, &mut cx, "dropdown-enc-intent");
     click(&rig, &mut cx, "dropdown-enc-intent-option-1");
     assert_eq!(
         cx.read(|cx| rig.link.parts.audio.read(cx).value.defaults.choice.intent),
         AudioIntent::Preserve
     );
-
-    assert!(cx.debug_bounds("naming-preset-info-popover").is_none());
-    click(&rig, &mut cx, "naming-preset-info");
-    assert!(cx.debug_bounds("naming-preset-info-popover").is_some());
 }

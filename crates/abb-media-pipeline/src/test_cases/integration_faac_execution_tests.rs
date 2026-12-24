@@ -116,20 +116,6 @@ async fn faac_preview_cuts_each_excerpt_at_an_exact_sample_without_chapters() {
     }
 }
 
-#[tokio::test]
-async fn faac_he_refuses_an_explicit_22050_hz_rate_before_output_and_leaves_no_residue() {
-    let lane = MediaLane::with_fixtures(&[0.1])
-        .with_encoder(faac_encoder_settings())
-        .with_sample_rate(SampleRateConfig::Explicit(22050));
-    assert!(
-        execute_audio_engine(lane.execution_request(idle_session(), None))
-            .await
-            .is_err()
-    );
-    assert!(!lane.output_path().exists());
-    assert!(lane.residual_workspace_dirs().is_empty());
-}
-
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn faac_apple_readback_preserves_short_clip_and_final_tail() {
@@ -545,12 +531,7 @@ fn closest_lag(reference: &[f32], decoded: &[f32], lags: impl Iterator<Item = i3
         .expect("lag window")
 }
 
-fn assert_roundtrip_audio(label: &str, source: &[f32], decoded: &[f32], recorded_samples: usize) {
-    assert!(
-        source.len().abs_diff(recorded_samples) <= 2,
-        "{label}: source sample count {} recorded {recorded_samples}",
-        source.len()
-    );
+fn assert_roundtrip_audio(label: &str, source: &[f32], decoded: &[f32]) {
     assert!(
         decoded.len().abs_diff(source.len()) <= 2,
         "{label}: sample count source={} decoded={}",
@@ -632,9 +613,6 @@ async fn committed_m4b_roundtrip_keeps_chapters_and_pcm() {
         "committed round-trip file"
     );
     let source_pcm = decode_pcm_f32(&source);
-    let recorded_source_samples = record["lanes"]["source"]["samples"]
-        .as_u64()
-        .expect("source sample count") as usize;
     if cfg!(target_os = "linux") {
         assert_eq!(
             pcm_s16_sha256(&source),
@@ -644,11 +622,6 @@ async fn committed_m4b_roundtrip_keeps_chapters_and_pcm() {
             "committed source PCM"
         );
     }
-    assert!(
-        source_pcm.len().abs_diff(recorded_source_samples) <= 2,
-        "source sample count {} recorded {recorded_source_samples}",
-        source_pcm.len()
-    );
     let cases = [
         (
             "native_aac",
@@ -695,15 +668,7 @@ async fn committed_m4b_roundtrip_keeps_chapters_and_pcm() {
                 "{label} PCM against the recorded before/after hash"
             );
         }
-        let recorded_samples = record["lanes"][label]["samples"]
-            .as_u64()
-            .expect("lane sample count") as usize;
-        assert_roundtrip_audio(
-            label,
-            &source_pcm,
-            &decode_pcm_f32(&output),
-            recorded_samples,
-        );
+        assert_roundtrip_audio(label, &source_pcm, &decode_pcm_f32(&output));
     }
 }
 

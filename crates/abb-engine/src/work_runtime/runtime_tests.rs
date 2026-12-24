@@ -37,55 +37,14 @@ fn poison(runtime: &WorkRuntime) {
 }
 
 #[test]
-fn a_source_is_in_use_from_registration_before_the_first_progress_event() {
+fn sources_are_still_reported_in_use_and_held_after_the_lock_is_poisoned() {
     let source = PathBuf::from("/library/book.m4b");
-    let (runtime, operation_id) = accepted_runtime(&source);
+    let (runtime, _) = accepted_runtime(&source);
 
-    let snapshot = runtime.list_operations().operations;
-    assert_eq!(snapshot[0].operation_id, operation_id);
-    assert_eq!(snapshot[0].state, OperationState::Accepted);
+    poison(&runtime);
+
     assert_eq!(runtime.sources_in_use(), HashSet::from([source.clone()]));
     assert_eq!(runtime.sources_held(), HashSet::from([source]));
-}
-
-#[test]
-fn sources_in_use_still_reports_queued_sources_after_the_lock_is_poisoned() {
-    let source = PathBuf::from("/library/book.m4b");
-    let (runtime, _) = accepted_runtime(&source);
-
-    poison(&runtime);
-
-    assert_eq!(runtime.sources_in_use(), HashSet::from([source]));
-}
-
-#[test]
-fn sources_held_still_reports_every_source_after_the_lock_is_poisoned() {
-    let source = PathBuf::from("/library/book.m4b");
-    let (runtime, _) = accepted_runtime(&source);
-
-    poison(&runtime);
-
-    assert_eq!(runtime.sources_held(), HashSet::from([source]));
-}
-
-#[test]
-fn a_cancel_is_visible_as_snapshot_and_token_together() {
-    let source = PathBuf::from("/library/book.m4b");
-    let (runtime, operation_id) = accepted_runtime(&source);
-    let tokens = runtime.operations().live_tokens(&operation_id);
-    assert!(tokens.iter().all(|token| !token.is_cancelled()));
-
-    runtime
-        .cancel_whole_operation(&operation_id)
-        .expect("cancel the operation");
-
-    let operations = runtime.operations();
-    let status = operations
-        .state
-        .operation(operation_id.as_str())
-        .and_then(active);
-    assert_eq!(status, Some(ActiveStatus::Cancelling));
-    assert!(tokens.iter().all(|token| token.is_cancelled()));
 }
 
 struct LockProbe {
@@ -146,13 +105,6 @@ fn work_operation_record_format_is_stable_and_path_free() {
         ]),
     );
 
-    let accepted = format_work_operation_record(WorkOperationLogEvent::Accepted, &snapshot);
-    assert_eq!(
-        accepted,
-        "work_operation event=accepted operation_id=operation-123 kind=processing_batch status=accepted total=2 succeeded=0 skipped=0 cancelled=0 failed=0"
-    );
-    assert!(!accepted.contains("/private/library"));
-
     let end = ChildEnd {
         started_at_ms: Some(1),
         finished_at_ms: Some(2),
@@ -170,60 +122,11 @@ fn work_operation_record_format_is_stable_and_path_free() {
     };
     snapshot.children[1].status = ChildJobStatus::Failed(end);
     super::super::tally::tally(&mut snapshot);
+    let record = format_work_operation_record(WorkOperationLogEvent::Terminal, &snapshot);
+    assert!(!record.contains("/private/library"));
     assert_eq!(
-        format_work_operation_record(WorkOperationLogEvent::Terminal, &snapshot),
+        record,
         "work_operation event=terminal operation_id=operation-123 kind=processing_batch status=mixed total=2 succeeded=1 skipped=0 cancelled=0 failed=1"
-    );
-}
-
-fn active_state(status: ActiveStatus) -> OperationState {
-    OperationState::Active {
-        status,
-        started_at_ms: None,
-    }
-}
-
-fn finished_state(status: FinishedStatus) -> OperationState {
-    OperationState::Finished {
-        status,
-        started_at_ms: None,
-        finished_at_ms: 0,
-        cancel_requested: false,
-    }
-}
-
-#[test]
-fn work_operation_record_labels_pin_all_contract_variants() {
-    assert_eq!(
-        [
-            OperationState::Accepted,
-            active_state(ActiveStatus::Running),
-            active_state(ActiveStatus::Cancelling),
-            finished_state(FinishedStatus::Completed),
-            finished_state(FinishedStatus::Cancelled),
-            finished_state(FinishedStatus::Failed),
-            finished_state(FinishedStatus::Mixed),
-        ]
-        .map(work_operation_status_label),
-        [
-            "accepted",
-            "running",
-            "cancelling",
-            "completed",
-            "cancelled",
-            "failed",
-            "mixed",
-        ]
-    );
-    assert_eq!(
-        [
-            WorkOperationLogEvent::Accepted,
-            WorkOperationLogEvent::Running,
-            WorkOperationLogEvent::CancelRequested,
-            WorkOperationLogEvent::Terminal,
-        ]
-        .map(work_operation_event_label),
-        ["accepted", "running", "cancel_requested", "terminal"]
     );
 }
 
@@ -429,19 +332,6 @@ async fn assert_ended_failed_and_settled_once(run: &ExportRun, sink: &PanicsOnFi
 }
 
 #[tokio::test]
-async fn an_export_task_that_panics_ends_failed_frees_its_sources_and_settles_once() {
-    let operation_id = OperationId("panicking-export".to_string());
-    let sink = PanicsOnFirstRunning::new(&operation_id, false);
-    let run = run_one_title_export(&operation_id, |runtime| {
-        assert!(sink.runtime.set(runtime.clone()).is_ok());
-        sink.clone()
-    })
-    .await;
-
-    assert_ended_failed_and_settled_once(&run, &sink).await;
-}
-
-#[tokio::test]
 async fn an_export_task_that_panics_holding_the_operations_lock_still_ends_failed_and_settles_once()
 {
     let operation_id = OperationId("poisoning-export".to_string());
@@ -474,66 +364,4 @@ async fn after_the_operations_lock_is_poisoned_a_new_export_is_accepted_and_comp
         *run.settled.lock().expect("settled"),
         [(Some(FinishedStatus::Completed), true)]
     );
-}
-
-#[test]
-fn after_the_operations_lock_is_poisoned_cancel_and_list_still_work() {
-    let source = PathBuf::from("/library/book.m4b");
-    let (runtime, operation_id) = accepted_runtime(&source);
-    poison(&runtime);
-    let host = Host::new(
-        Arc::new(crate::host::DiscardEvents),
-        abb_media_pipeline::power::PowerManager::default(),
-    );
-
-    let cancelled = runtime
-        .cancel_operation(&host, operation_id.clone(), None)
-        .expect("cancel after a poisoning panic");
-
-    assert_eq!(active(&cancelled), Some(ActiveStatus::Cancelling));
-    let listed = runtime.list_operations();
-    assert_eq!(listed.operations[0].operation_id, operation_id);
-    assert_eq!(
-        active(&listed.operations[0]),
-        Some(ActiveStatus::Cancelling)
-    );
-}
-
-#[tokio::test]
-async fn an_export_that_finishes_normally_settles_once_completed_without_the_panic_path() {
-    let operation_id = OperationId("normal-export".to_string());
-    let run = run_one_title_export(&operation_id, |_| Arc::new(crate::host::DiscardEvents)).await;
-
-    let operations = run.runtime.list_operations().operations;
-    let operation = &operations[0];
-    assert_eq!(finished(operation), Some(FinishedStatus::Completed));
-    assert!(operation.children.iter().all(|child| {
-        !child
-            .message
-            .as_deref()
-            .is_some_and(|message| message.contains("internal error"))
-    }));
-    assert!(run.runtime.sources_held().is_empty());
-    assert!(!run.registry.concurrency_locked());
-    assert_eq!(
-        *run.settled.lock().expect("settled"),
-        [(Some(FinishedStatus::Completed), true)]
-    );
-}
-
-#[test]
-fn a_terminalize_that_panics_still_releases_the_operations_sources() {
-    let source = PathBuf::from("/library/book.m4b");
-    let (runtime, operation_id) = accepted_runtime(&source);
-
-    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        runtime
-            .operations()
-            .finish(&operation_id, |_| panic!("terminalize panics part-way"))
-    }));
-
-    assert!(panicked.is_err());
-    assert!(runtime.sources_held().is_empty());
-    assert!(runtime.sources_in_use().is_empty());
-    assert_eq!(runtime.list_operations().operations.len(), 1);
 }

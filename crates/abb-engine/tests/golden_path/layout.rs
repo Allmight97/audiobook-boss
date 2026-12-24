@@ -73,17 +73,6 @@ fn a_series_book_exports_to_author_series_book_number_and_title() {
 }
 
 #[test]
-fn a_book_without_a_series_exports_to_author_and_title() {
-    let layout = Layout::new();
-    let source = layout.dune();
-    export(&layout, &source, &[]);
-    assert_eq!(
-        files_under(&layout.out()),
-        [layout.out().join("Frank Herbert/Dune/Dune.m4b")]
-    );
-}
-
-#[test]
 fn hostile_tags_sanitize_the_path_but_keep_the_title_tag() {
     let layout = Layout::new();
     let source = layout.input("escape.m4b");

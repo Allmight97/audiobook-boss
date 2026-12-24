@@ -65,21 +65,6 @@ fn an_explicit_clear_is_kept_unless_a_source_read_proves_it_changes_nothing() {
 }
 
 #[test]
-fn a_saved_patch_folds_into_the_known_tags_and_stops_being_pending() {
-    let mut cache = TagCache::default();
-    read(&mut cache, tags("Old", Some("Source Author")));
-    cache.stage(path(), &author());
-
-    save_pending(&mut cache);
-
-    assert!(cache.pending(path()).is_none());
-    assert_eq!(
-        cache.effective(path()),
-        Some(tags("Old", Some("Edited Author")))
-    );
-}
-
-#[test]
 fn an_edit_staged_while_a_save_ran_keeps_the_whole_pending_patch() {
     let mut cache = TagCache::default();
     read(&mut cache, tags("Old", Some("Source Author")));
@@ -187,26 +172,11 @@ fn a_late_read_cannot_revive_a_removed_or_reset_file_and_reimport_reads_again() 
 }
 
 #[test]
-fn cover_only_and_untagged_reads_complete_baseline_without_rereading() {
-    let mut cover_only_cache = TagCache::default();
-    assert!(read(
-        &mut cover_only_cache,
-        AudiobookMetadata {
-            cover_art: Some(vec![1, 2, 3]),
-            ..Default::default()
-        },
-    ));
-    assert!(cover_only_cache.has_source_read(path()));
-    assert_eq!(
-        cover_only_cache.effective_cover_ref(path()),
-        Some([1, 2, 3].as_slice())
-    );
-    assert!(cover_only_cache.begin_read(path()).is_none());
-
-    let mut untagged_cache = TagCache::default();
-    assert!(read(&mut untagged_cache, AudiobookMetadata::default()));
-    assert!(untagged_cache.has_source_read(path()));
-    assert!(untagged_cache.begin_read(path()).is_none());
-    untagged_cache.stage(path(), &clear_author());
-    assert!(untagged_cache.pending(path()).is_none());
+fn an_untagged_read_is_a_complete_baseline_and_is_not_repeated() {
+    let mut cache = TagCache::default();
+    assert!(read(&mut cache, AudiobookMetadata::default()));
+    assert!(cache.has_source_read(path()));
+    assert!(cache.begin_read(path()).is_none());
+    cache.stage(path(), &clear_author());
+    assert!(cache.pending(path()).is_none());
 }

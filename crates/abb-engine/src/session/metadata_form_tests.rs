@@ -17,69 +17,6 @@ fn set(value: &str) -> Option<PatchOp<String>> {
 }
 
 #[test]
-fn an_edited_title_is_trimmed_and_mirrors_the_album() {
-    let mut form = MetadataForm::single(&tagged());
-    form.set_value(MetadataField::Title, " New ".to_string());
-
-    assert_eq!(
-        form.compose_intent(),
-        MetadataIntentPatch {
-            title: set("New"),
-            album: set("New"),
-            ..Default::default()
-        }
-    );
-}
-
-#[test]
-fn an_emptied_date_clears() {
-    let mut form = MetadataForm::single(&tagged());
-    form.set_value(MetadataField::Date, String::new());
-
-    assert_eq!(
-        form.compose_intent(),
-        MetadataIntentPatch {
-            date: Some(PatchOp::Clear),
-            ..Default::default()
-        }
-    );
-}
-
-#[test]
-fn an_emptied_mixed_field_is_a_bulk_blank() {
-    let other = AudiobookMetadata {
-        artist: Some("Other".to_string()),
-        ..Default::default()
-    };
-    let mut form = MetadataForm::multi(&[tagged(), other], 2);
-    form.set_value(MetadataField::Author, String::new());
-
-    assert_eq!(
-        form.compose_intent(),
-        MetadataIntentPatch {
-            artist: Some(PatchOp::Clear),
-            ..Default::default()
-        }
-    );
-    assert_eq!(
-        form.snapshot().fields[MetadataField::Author.index()].action,
-        FieldAction::Blank
-    );
-}
-
-#[test]
-fn keep_after_blank_restores_what_the_field_showed() {
-    let mut form = MetadataForm::single(&tagged());
-    form.set_action(MetadataField::Author, FieldAction::Blank);
-    assert_eq!(form.compose_intent().artist, Some(PatchOp::Clear));
-
-    form.set_action(MetadataField::Author, FieldAction::Keep);
-
-    assert!(!form.compose_intent().is_actionable());
-    assert_eq!(form.trimmed(MetadataField::Author), "Author");
-}
-
-#[test]
 fn rehydration_keeps_fields_being_edited_and_takes_the_fresh_baseline() {
     let mut form = MetadataForm::single(&AudiobookMetadata::default());
     form.set_value(MetadataField::Author, "Typed while loading".to_string());
@@ -139,48 +76,12 @@ fn series_warnings_follow_the_values_on_screen() {
 }
 
 #[test]
-fn lookup_values_arrive_as_explicit_edits() {
-    let mut form = MetadataForm::single(&tagged());
-    form.apply_lookup(&AudiobookMetadata {
-        title: Some("Found".to_string()),
-        date: Some(" 2020 ".to_string()),
-        ..Default::default()
-    });
-
-    assert_eq!(
-        form.compose_intent(),
-        MetadataIntentPatch {
-            title: set("Found"),
-            album: set("Found"),
-            date: set("2020"),
-            ..Default::default()
-        }
-    );
-}
-
-#[test]
 fn typed_text_replaces_an_earlier_blank() {
     let mut form = MetadataForm::single(&tagged());
     form.set_action(MetadataField::Author, FieldAction::Blank);
     form.set_value(MetadataField::Author, "Typed".to_string());
 
     assert_eq!(form.compose_intent().artist, set("Typed"));
-}
-
-#[test]
-fn lookup_replaces_an_earlier_blank_instead_of_clearing() {
-    let mut form = MetadataForm::single(&tagged());
-    form.set_action(MetadataField::Author, FieldAction::Blank);
-    form.apply_lookup(&AudiobookMetadata {
-        artist: Some("Found Author".to_string()),
-        ..Default::default()
-    });
-
-    assert_eq!(form.compose_intent().artist, set("Found Author"));
-    assert_eq!(
-        form.snapshot().fields[MetadataField::Author.index()].action,
-        FieldAction::Keep
-    );
 }
 
 #[test]

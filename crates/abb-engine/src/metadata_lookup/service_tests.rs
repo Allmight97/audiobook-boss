@@ -48,20 +48,6 @@ fn extract_valid_audnexus_asin_rejects_false_positive_tokens() {
 }
 
 #[test]
-fn audible_only_diagnostic_is_reported_once_per_search() {
-    let mut diagnostics = Vec::new();
-
-    push_audible_only_diagnostic_once(&mut diagnostics);
-    push_audible_only_diagnostic_once(&mut diagnostics);
-
-    assert_eq!(diagnostics.len(), 1);
-    assert_eq!(
-        diagnostics[0].kind,
-        MetadataLookupDiagnosticKind::AudnexusDetailUnavailableAudibleOnlyResult
-    );
-}
-
-#[test]
 fn merge_search_results_keeps_audnexus_priority_and_respects_limit() {
     let audnexus_results = vec![
         make_result_with_authors(MetadataSource::Audnexus, "aud-1", "Alpha", &["Author One"]),
@@ -79,6 +65,12 @@ fn merge_search_results_keeps_audnexus_priority_and_respects_limit() {
             "ol-3",
             "Gamma",
             &["Author Three"],
+        ),
+        make_result_with_authors(
+            MetadataSource::Openlibrary,
+            "ol-4",
+            "Delta",
+            &["Author Four"],
         ),
     ];
 
@@ -263,6 +255,7 @@ mod through_providers {
         .await
         .expect("lookup");
 
+        assert_eq!(response.results.len(), 2);
         assert!(response
             .results
             .iter()

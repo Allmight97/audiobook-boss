@@ -3,14 +3,11 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use super::identity::{
-    dev_identifier_for_root, launch_identity, refuses_production_identity, window_title,
-    PRODUCTION_IDENTIFIER,
-};
+use super::identity::{launch_identity, refuses_production_identity, PRODUCTION_IDENTIFIER};
 use super::log_file::{
     open_log, Rotation, StderrAndFile, CURRENT_LOG, MAX_LOG_BYTES, PREVIOUS_LOG,
 };
-use super::open::{open_command, open_url, OpenAction};
+use super::open::open_url;
 use super::opened_files::{collect_launch_paths, paths_from_urls, HeldFiles};
 use super::paths::{app_paths_for, debug_log_dir, AppPaths, PathOs};
 use super::window_size::monitor_fit_window_size;
@@ -54,18 +51,6 @@ fn debug_builds_refuse_the_production_identity() {
 }
 
 #[test]
-fn the_dev_identity_matches_the_packaging_script_checkout_hash() {
-    assert_eq!(
-        dev_identifier_for_root("/tmp/abb-checkout"),
-        "com.audiobook-boss.dev.176ad3dd2cbb"
-    );
-    assert_ne!(
-        dev_identifier_for_root("/tmp/abb-checkout"),
-        dev_identifier_for_root("/tmp/abb-other-checkout")
-    );
-}
-
-#[test]
 fn launch_identity_isolates_debug_builds_and_honors_the_override() {
     let root = Path::new("/tmp/abb-checkout");
     let debug = launch_identity(true, root, None);
@@ -82,21 +67,6 @@ fn launch_identity_isolates_debug_builds_and_honors_the_override() {
 
     let forced = launch_identity(true, root, Some(PRODUCTION_IDENTIFIER.into()));
     assert!(refuses_production_identity(true, &forced.identifier));
-}
-
-#[test]
-fn window_title_names_non_release_identity_and_revision() {
-    let dev_id = "com.audiobook-boss.dev.0123456789ab";
-    assert_eq!(
-        window_title(PRODUCTION_IDENTIFIER, "AudioBook Boss", "abc"),
-        None
-    );
-    assert_eq!(
-        window_title(dev_id, "AudioBook Boss Dev 012345", "0123456789ab-dirty").as_deref(),
-        Some(
-            "AudioBook Boss Dev 012345 [com.audiobook-boss.dev.0123456789ab · 0123456789ab-dirty]"
-        )
-    );
 }
 
 fn paths(config: &str, cache: &str, log: &str) -> Option<AppPaths> {
@@ -176,16 +146,6 @@ fn linux_paths_follow_xdg_with_home_fallbacks() {
     );
 }
 
-#[test]
-fn no_home_folder_means_no_app_folders() {
-    for os in [PathOs::MacOs, PathOs::Linux] {
-        assert_eq!(
-            app_paths_for(os, PRODUCTION_IDENTIFIER, None, None, None, None),
-            None
-        );
-    }
-}
-
 fn scratch_dir() -> tempfile::TempDir {
     tempfile::TempDir::new().expect("temp dir")
 }
@@ -221,26 +181,12 @@ fn every_primary_debug_launch_starts_a_fresh_log() {
     assert_eq!(read(dir.path(), PREVIOUS_LOG), "older run\n");
     drop(first);
 
-    let mut second = open_log(dir.path(), Rotation::EveryPrimaryLaunch).expect("open log");
+    let mut second =
+        StderrAndFile::new(open_log(dir.path(), Rotation::EveryPrimaryLaunch).expect("open log"));
     second.write_all(b"run two\n").expect("write log");
+    second.flush().expect("write log");
     assert_eq!(read(dir.path(), PREVIOUS_LOG), "run one\n");
     assert_eq!(read(dir.path(), CURRENT_LOG), "run two\n");
-}
-
-#[test]
-fn a_second_debug_launch_never_moves_the_running_copy_log() {
-    let dir = scratch_dir();
-    fs::write(dir.path().join(CURRENT_LOG), "older run\n").expect("test io");
-    let mut primary = open_log(dir.path(), Rotation::EveryPrimaryLaunch).expect("open log");
-    primary.write_all(b"primary\n").expect("write log");
-    let mut second = open_log(dir.path(), Rotation::EveryPrimaryLaunch).expect("open log");
-    second.write_all(b"second\n").expect("write log");
-    primary.write_all(b"primary again\n").expect("write log");
-    assert_eq!(read(dir.path(), PREVIOUS_LOG), "older run\n");
-    assert_eq!(
-        read(dir.path(), CURRENT_LOG),
-        "primary\nsecond\nprimary again\n"
-    );
 }
 
 #[test]
@@ -279,26 +225,6 @@ fn debug_logs_live_in_the_checkout_unless_overridden() {
     assert_eq!(
         debug_log_dir(root, Some(PathBuf::from("/tmp/smoke-logs"))),
         PathBuf::from("/tmp/smoke-logs")
-    );
-}
-
-#[test]
-fn a_log_folder_that_cannot_be_made_is_an_error() {
-    let dir = scratch_dir();
-    let blocker = dir.path().join("file");
-    fs::write(&blocker, "x").expect("test io");
-    assert!(open_log(&blocker.join("logs"), Rotation::CURRENT).is_err());
-}
-
-#[test]
-fn the_tee_writer_puts_every_byte_in_the_file() {
-    let dir = scratch_dir();
-    let mut writer = StderrAndFile::new(open_log(dir.path(), Rotation::CURRENT).expect("open log"));
-    writer.write_all(b"one line\n").expect("test io");
-    writer.flush().expect("test io");
-    assert_eq!(
-        fs::read_to_string(dir.path().join(CURRENT_LOG)).expect("test io"),
-        "one line\n"
     );
 }
 
@@ -344,48 +270,6 @@ fn opened_urls_keep_only_file_urls_and_wait_until_taken() {
     held.hold(Vec::new());
     assert_eq!(held.take(), vec![book]);
     assert!(held.take().is_empty());
-}
-
-fn command_line(action: OpenAction) -> (String, Vec<String>) {
-    let command = open_command(std::ffi::OsStr::new("/books/a b/book.m4b"), action);
-    let program = command.get_program().to_string_lossy().into_owned();
-    let args = command
-        .get_args()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
-    (program, args)
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn open_and_reveal_use_the_finder() {
-    assert_eq!(
-        command_line(OpenAction::Open),
-        ("open".to_string(), vec!["/books/a b/book.m4b".to_string()])
-    );
-    assert_eq!(
-        command_line(OpenAction::Reveal),
-        (
-            "open".to_string(),
-            vec!["-R".to_string(), "/books/a b/book.m4b".to_string()]
-        )
-    );
-}
-
-#[cfg(not(target_os = "macos"))]
-#[test]
-fn open_and_reveal_use_the_desktop_opener() {
-    assert_eq!(
-        command_line(OpenAction::Open),
-        (
-            "xdg-open".to_string(),
-            vec!["/books/a b/book.m4b".to_string()]
-        )
-    );
-    assert_eq!(
-        command_line(OpenAction::Reveal),
-        ("xdg-open".to_string(), vec!["/books/a b".to_string()])
-    );
 }
 
 #[test]

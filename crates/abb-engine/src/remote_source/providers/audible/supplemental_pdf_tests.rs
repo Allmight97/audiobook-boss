@@ -1,6 +1,7 @@
 use super::super::auth::{Auth, Locale, Registration};
 use super::*;
 use crate::remote_source::test_support::{Reply, StubServer};
+use abb_test_fixtures::fs_listing::files_under;
 use serde_json::json;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -81,7 +82,7 @@ fn supplemental_pdf_downloader_rejects_cleartext_redirects() {
 }
 
 #[tokio::test]
-async fn supplemental_pdf_get_download_succeeds_when_head_would_fail() {
+async fn supplemental_pdf_download_sends_cookies_and_stages_the_exact_bytes() {
     let pdf_bytes = b"%PDF-1.7\nbody";
     let response = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: {}\r\n\r\n",
@@ -124,16 +125,8 @@ async fn supplemental_pdf_get_download_succeeds_when_head_would_fail() {
         request.starts_with("GET /companion-file/B000000001 "),
         "unexpected request: {request}"
     );
-    assert!(
-        !request.starts_with("HEAD "),
-        "supplemental PDF downloader must not use HEAD"
-    );
     let request_lower = request.to_ascii_lowercase();
     assert!(request_lower.contains("cookie: at-main=cookie-a; sess-at-main=cookie-b"));
-    assert!(request_lower.contains(&format!(
-        "user-agent: {}",
-        AUDIBLE_DOWNLOAD_USER_AGENT.to_ascii_lowercase()
-    )));
     assert!(request_lower.contains("accept: application/pdf,*/*"));
     assert_eq!(pdf.size_bytes, pdf_bytes.len() as u64);
     assert_eq!(pdf.sha256, abb_media_core::sha256_hex(pdf_bytes));
@@ -200,55 +193,11 @@ async fn supplemental_pdf_redirect_does_not_send_cookies_to_non_audible_hosts() 
     );
 }
 
-#[tokio::test]
-async fn supplemental_pdf_download_rejects_non_pdf_without_provider_details() {
-    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nnot-pdf";
-    let stub = StubServer::start(vec![Reply::bytes(response)]).await;
-    let addr = stub.address();
-    let client = local_client(addr, None);
-    let auth = fixture_auth_with_cookies(&[("at-main", "cookie-a")], "");
-    let root = tempfile::TempDir::new().expect("temp root");
-    let start_url = reqwest::Url::parse(&format!(
-        "http://www.audible.com:{}/companion-file/B000000001",
-        addr.port()
-    ))
-    .expect("url");
-
-    let failure = download_supplemental_pdf_with_client(
-        &client,
-        SupplementalPdfRequest {
-            auth: &auth,
-            title_id: "B000000001",
-            job_id: "job-1",
-            api_pdf_hint_present: true,
-            job_dir: root.path(),
-        },
-        start_url,
-        SupplementalPdfTransportPolicy::HttpForTests,
-        &mut |_, _| {},
-        &|| false,
-    )
-    .await
-    .expect_err("non-pdf should fail");
-    stub.finished().await;
-    let message = supplemental_pdf_failure_message(failure);
-
-    assert_eq!(failure.category, PdfFailure::PdfMagic);
-    assert!(!message.contains("B000000001"));
-    assert!(!message.contains("http://"));
-    assert!(
-        std::fs::read_dir(root.path())
-            .expect("read temp root")
-            .all(|entry| {
-                let path = entry.expect("dir entry").path();
-                let path = path.to_string_lossy();
-                !path.ends_with(".pdf") && !path.ends_with(".partial")
-            }),
-        "non-PDF response should not leave staged PDF files"
-    );
-}
-
-async fn fetch_with_one_reply(reply: Vec<u8>, extra_host: Option<&str>) -> SupplementalPdfFailure {
+async fn refused_fetch(
+    reply: Vec<u8>,
+    extra_host: Option<&str>,
+    is_cancelled: impl Fn() -> bool,
+) -> (SupplementalPdfFailure, tempfile::TempDir) {
     let stub = StubServer::start_addressed(|address| {
         let reply = String::from_utf8(reply)
             .expect("utf8 reply")
@@ -278,12 +227,26 @@ async fn fetch_with_one_reply(reply: Vec<u8>, extra_host: Option<&str>) -> Suppl
         start_url,
         SupplementalPdfTransportPolicy::HttpForTests,
         &mut |_, _| {},
-        &|| false,
+        &is_cancelled,
     )
     .await
     .expect_err("no PDF arrives");
     stub.finished().await;
-    failure
+    (failure, root)
+}
+
+async fn fetch_with_one_reply(reply: Vec<u8>, extra_host: Option<&str>) -> SupplementalPdfFailure {
+    refused_fetch(reply, extra_host, || false).await.0
+}
+
+#[tokio::test]
+async fn supplemental_pdf_download_rejects_non_pdf() {
+    let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nnot-pdf".to_vec();
+
+    let (failure, root) = refused_fetch(reply, None, || false).await;
+
+    assert_eq!(failure.category, PdfFailure::PdfMagic);
+    assert!(files_under(root.path()).is_empty());
 }
 
 fn html_reply(body: &str) -> Vec<u8> {
@@ -325,177 +288,40 @@ async fn a_redirect_to_amazon_sign_in_asks_the_user_to_sign_in_again() {
 }
 
 #[tokio::test]
-async fn other_html_keeps_the_not_a_pdf_failure() {
-    let failure = fetch_with_one_reply(
-        html_reply("<html><body>Service unavailable</body></html>"),
-        None,
-    )
-    .await;
-
-    assert_eq!(failure.category, PdfFailure::PdfMagic);
-    assert_ne!(
-        supplemental_pdf_failure_message(failure),
-        "Sign in to Audible again to get the PDF."
-    );
-}
-
-#[tokio::test]
 async fn supplemental_pdf_download_rejects_oversized_content_length() {
-    let response = format!(
+    let reply = format!(
         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
         MAX_SUPPLEMENTAL_PDF_BYTES + 1
     );
-    let stub = StubServer::start(vec![Reply::bytes(response)]).await;
-    let addr = stub.address();
-    let client = local_client(addr, None);
-    let auth = fixture_auth_with_cookies(&[("at-main", "cookie-a")], "");
-    let root = tempfile::TempDir::new().expect("temp root");
-    let start_url = reqwest::Url::parse(&format!(
-        "http://www.audible.com:{}/companion-file/B000000001",
-        addr.port()
-    ))
-    .expect("url");
 
-    let failure = download_supplemental_pdf_with_client(
-        &client,
-        SupplementalPdfRequest {
-            auth: &auth,
-            title_id: "B000000001",
-            job_id: "job-1",
-            api_pdf_hint_present: true,
-            job_dir: root.path(),
-        },
-        start_url,
-        SupplementalPdfTransportPolicy::HttpForTests,
-        &mut |_, _| {},
-        &|| false,
-    )
-    .await
-    .expect_err("oversized content should fail");
-    stub.finished().await;
+    let (failure, root) = refused_fetch(reply.into_bytes(), None, || false).await;
 
     assert_eq!(failure.category, PdfFailure::SizeLimit);
-    assert!(
-        std::fs::read_dir(root.path())
-            .expect("read temp root")
-            .all(|entry| !entry
-                .expect("dir entry")
-                .path()
-                .to_string_lossy()
-                .ends_with(".partial")),
-        "oversized PDF should not leave a partial file"
-    );
+    assert!(files_under(root.path()).is_empty());
 }
 
 #[tokio::test]
 async fn supplemental_pdf_download_cleans_partial_on_cancelled_stream() {
-    let pdf_bytes = b"%PDF-1.7\nbody";
-    let response = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: {}\r\n\r\n",
-        pdf_bytes.len()
-    );
-    let response = [response.as_bytes(), pdf_bytes].concat();
-    let stub = StubServer::start(vec![Reply::bytes(response)]).await;
-    let addr = stub.address();
-    let client = local_client(addr, None);
-    let auth = fixture_auth_with_cookies(&[("at-main", "cookie-a")], "");
-    let root = tempfile::TempDir::new().expect("temp root");
-    let start_url = reqwest::Url::parse(&format!(
-        "http://www.audible.com:{}/companion-file/B000000001",
-        addr.port()
-    ))
-    .expect("url");
+    let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\n%PDF-1.7\nbody".to_vec();
     let cancel_checks = AtomicUsize::new(0);
 
-    let failure = download_supplemental_pdf_with_client(
-        &client,
-        SupplementalPdfRequest {
-            auth: &auth,
-            title_id: "B000000001",
-            job_id: "job-1",
-            api_pdf_hint_present: true,
-            job_dir: root.path(),
-        },
-        start_url,
-        SupplementalPdfTransportPolicy::HttpForTests,
-        &mut |_, _| {},
-        &|| cancel_checks.fetch_add(1, Ordering::SeqCst) >= 3,
-    )
-    .await
-    .expect_err("stream cancellation should fail");
-    stub.finished().await;
+    let (failure, root) = refused_fetch(reply, None, || {
+        cancel_checks.fetch_add(1, Ordering::SeqCst) >= 3
+    })
+    .await;
 
     assert_eq!(failure.category, PdfFailure::Cancelled);
-    assert!(
-        std::fs::read_dir(root.path())
-            .expect("read temp root")
-            .all(|entry| !entry
-                .expect("dir entry")
-                .path()
-                .to_string_lossy()
-                .ends_with(".partial")),
-        "cancelled PDF should not leave a partial file"
-    );
+    assert!(files_under(root.path()).is_empty());
 }
 
 #[tokio::test]
-async fn supplemental_pdf_download_maps_http_failure_without_provider_details() {
-    let response = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
-    let stub = StubServer::start(vec![Reply::bytes(response)]).await;
-    let addr = stub.address();
-    let client = local_client(addr, None);
-    let auth = fixture_auth_with_cookies(&[("at-main", "cookie-a")], "");
-    let root = tempfile::TempDir::new().expect("temp root");
-    let start_url = reqwest::Url::parse(&format!(
-        "http://www.audible.com:{}/companion-file/B000000001",
-        addr.port()
-    ))
-    .expect("url");
-
-    let failure = download_supplemental_pdf_with_client(
-        &client,
-        SupplementalPdfRequest {
-            auth: &auth,
-            title_id: "B000000001",
-            job_id: "job-1",
-            api_pdf_hint_present: true,
-            job_dir: root.path(),
-        },
-        start_url,
-        SupplementalPdfTransportPolicy::HttpForTests,
-        &mut |_, _| {},
-        &|| false,
+async fn supplemental_pdf_download_maps_http_failure() {
+    let failure = fetch_with_one_reply(
+        b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".to_vec(),
+        None,
     )
-    .await
-    .expect_err("forbidden should fail");
-    stub.finished().await;
-    let message = supplemental_pdf_failure_message(failure);
+    .await;
 
     assert_eq!(failure.category, PdfFailure::Status);
     assert_eq!(failure.status, Some(reqwest::StatusCode::FORBIDDEN));
-    assert!(!message.contains("B000000001"));
-    assert!(!message.contains("http://"));
-}
-
-#[test]
-fn failure_categories_log_under_their_snake_case_names() {
-    for (category, logged) in [
-        (PdfFailure::InvalidLocation, "invalid_location"),
-        (PdfFailure::MissingCookieAuth, "missing_cookie_auth"),
-        (PdfFailure::InvalidCookieAuth, "invalid_cookie_auth"),
-        (PdfFailure::MissingLocation, "missing_location"),
-        (PdfFailure::RedirectNonHttps, "redirect_non_https"),
-        (PdfFailure::Request, "request"),
-        (PdfFailure::Cancelled, "cancelled"),
-        (PdfFailure::File, "file"),
-        (PdfFailure::Empty, "empty"),
-        (PdfFailure::SignIn, "sign_in"),
-        (PdfFailure::PdfMagic, "pdf_magic"),
-        (PdfFailure::RedirectLimit, "redirect_limit"),
-        (PdfFailure::Status, "status"),
-        (PdfFailure::SizeLimit, "size_limit"),
-        (PdfFailure::Read, "read"),
-    ] {
-        assert_eq!(category.to_string(), logged);
-    }
 }

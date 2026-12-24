@@ -33,30 +33,7 @@ async fn wait_cancelled(rig: &Rig) -> crate::session::preview::PreviewSnapshot {
 
 #[tokio::test]
 async fn preview_cancel_stops_a_scheduler_wait_and_survives_a_dropped_host_reply() {
-    let rig = rig();
-    let lane = crate::test_cases::media_fixtures::MediaLane::with_fixtures(&[0.2]);
-    let source = lane
-        .export(abb_media_pipeline::metadata::MetadataIntentPatch {
-            title: Some(abb_media_pipeline::metadata::PatchOp::Set(
-                "Preview".to_string(),
-            )),
-            ..Default::default()
-        })
-        .await;
-    std::fs::create_dir_all(rig._config.path().join("previews")).expect("preview folder");
-    rig.send(SessionIntent::Import {
-        paths: vec![source.to_string_lossy().into_owned()],
-    })
-    .await;
-    rig.send(SessionIntent::SetOutputDirectory {
-        directory: rig
-            ._config
-            .path()
-            .join("previews")
-            .to_string_lossy()
-            .into_owned(),
-    })
-    .await;
+    let (rig, _lane) = imported_preview_rig(&[0.2]).await;
     let custom = rig._config.path().join("custom.png");
     image::RgbImage::from_pixel(1, 1, image::Rgb([180, 20, 90]))
         .save(&custom)

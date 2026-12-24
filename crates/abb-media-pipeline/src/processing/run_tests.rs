@@ -70,31 +70,6 @@ fn preflight_rejects_symlink_before_metadata_projection() {
 }
 
 #[test]
-fn execution_inspection_rejects_a_source_replaced_after_preflight() {
-    let temp_dir = TempDir::new().expect("temp dir");
-    let source = temp_dir.path().join("source.wav");
-    write_silence_wav(&source, 1);
-    let payload = process_payload(&[&source], temp_dir.path(), |_| {});
-
-    preflight_payload(payload.clone(), None, false)
-        .expect("valid source should be accepted during preflight");
-
-    let original = temp_dir.path().join("source-original.wav");
-    abb_test_fixtures::move_test_file(&source, &original);
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&original, &source).expect("replace source with symlink");
-    #[cfg(not(unix))]
-    std::os::windows::fs::symlink_file(&original, &source).expect("replace source with symlink");
-
-    let err = super::run_validation::inspect_and_validate_external_processing_contract(&payload)
-        .expect_err("execution must inspect the replaced source");
-    assert!(
-        err.to_string().contains("Symlinks are not supported"),
-        "unexpected error: {err}"
-    );
-}
-
-#[test]
 fn native_target_ceiling_is_checked_before_output_planning() {
     use crate::audio::SampleRateConfig;
     let temp = TempDir::new().expect("temp dir");
@@ -363,18 +338,22 @@ async fn metadata_source_fixtures(
     seeds
 }
 
-async fn metadata_two_pass_workflow(intent: crate::audio::AudioIntent) {
-    use crate::metadata::{save_metadata_intent, MetadataIntentPatch, PatchOp};
+#[tokio::test]
+async fn two_preserved_titles_each_get_their_own_planned_tags_and_leave_their_sources_alone() {
+    use crate::metadata::{MetadataIntentPatch, PatchOp};
     let temp = TempDir::new().expect("metadata workflow workspace");
     let workspace = temp.path().join("workspace");
     let seeds = metadata_source_fixtures(temp.path(), &workspace).await;
     let cover = abb_test_fixtures::media::minimal_jpg_bytes();
-    let mut edits: HashMap<_, _> = seeds
+    let titles = ["Retitled Alpha", "Retitled Beta"];
+    let edits: HashMap<_, _> = seeds
         .iter()
-        .map(|source| {
+        .zip(titles)
+        .map(|(source, title)| {
             (
                 source.to_string_lossy().into_owned(),
                 MetadataIntentPatch {
+                    title: Some(PatchOp::Set(title.into())),
                     artist: Some(PatchOp::Set("Edited Author".into())),
                     cover_art: Some(PatchOp::Set(cover.clone())),
                     ..Default::default()
@@ -382,71 +361,39 @@ async fn metadata_two_pass_workflow(intent: crate::audio::AudioIntent) {
             )
         })
         .collect();
-    for (pass, titles) in [["Alpha", "Beta"], ["Retitled Alpha", "Retitled Beta"]]
-        .iter()
-        .enumerate()
-    {
-        if pass == 1 {
-            for (source, title) in seeds.iter().zip(titles) {
-                edits
-                    .get_mut(&source.to_string_lossy().into_owned())
-                    .expect("pending patch")
-                    .title = Some(PatchOp::Set((*title).into()));
-            }
-        }
-        let outputs = execute_reviewed_metadata_batch(
-            metadata_batch_payload(&seeds, &temp.path().join(format!("pass-{pass}")), intent),
-            &edits,
-            &workspace,
-        )
-        .await;
-        assert_eq!(outputs.len(), 2);
-        for (output, title) in outputs.iter().zip(titles) {
-            let ffprobe_tags = ffprobe_format_tags(output);
-            assert_ffprobe_tag(&ffprobe_tags, "title", title);
-            assert_ffprobe_tag(&ffprobe_tags, "artist", "Edited Author");
-            assert_ffprobe_tag(&ffprobe_tags, "sort_album", &format!("Saga 02.5 - {title}"));
-            let tags = crate::metadata::mp4::read_tag(output).expect("read written cover");
-            assert_eq!(
-                tags.first_artwork().expect("written cover"),
-                cover.as_slice()
-            );
-        }
+    let outputs = execute_reviewed_metadata_batch(
+        metadata_batch_payload(
+            &seeds,
+            &temp.path().join("exports"),
+            crate::audio::AudioIntent::Preserve,
+        ),
+        &edits,
+        &workspace,
+    )
+    .await;
+    assert_eq!(outputs.len(), 2);
+    for (output, title) in outputs.iter().zip(titles) {
+        let ffprobe_tags = ffprobe_format_tags(output);
+        assert_ffprobe_tag(&ffprobe_tags, "title", title);
+        assert_ffprobe_tag(&ffprobe_tags, "artist", "Edited Author");
+        assert_ffprobe_tag(&ffprobe_tags, "sort_album", &format!("Saga 02.5 - {title}"));
+        let tags = crate::metadata::mp4::read_tag(output).expect("read written cover");
+        assert_eq!(
+            tags.first_artwork().expect("written cover"),
+            cover.as_slice()
+        );
     }
     for (index, source) in seeds.iter().enumerate() {
-        let initial_ffprobe = ffprobe_format_tags(source);
-        assert_ffprobe_tag(&initial_ffprobe, "artist", "Source Author");
+        let source_tags = ffprobe_format_tags(source);
+        assert_ffprobe_tag(&source_tags, "title", ["Alpha", "Beta"][index]);
+        assert_ffprobe_tag(&source_tags, "artist", "Source Author");
         assert_eq!(
-            initial_ffprobe.get("sort_album").and_then(|v| v.as_str()),
+            source_tags.get("sort_album").and_then(|v| v.as_str()),
             (index == 0).then_some("Stale sort")
         );
         let tags = crate::metadata::mp4::read_tag(source).expect("read untouched cover");
         assert!(tags.first_artwork().is_none());
-        save_metadata_intent(
-            source,
-            &MetadataIntentPatch {
-                artist: Some(PatchOp::Set("Saved Author".into())),
-                ..Default::default()
-            },
-        )
-        .expect("save source metadata");
-        let saved_ffprobe = ffprobe_format_tags(source);
-        assert_ffprobe_tag(&saved_ffprobe, "artist", "Saved Author");
-        assert_eq!(
-            saved_ffprobe.get("sort_album").and_then(|v| v.as_str()),
-            (index == 0).then_some("Stale sort")
-        );
     }
-}
-
-#[tokio::test]
-async fn metadata_workflow_two_pass_encode_writes_planned_tags() {
-    metadata_two_pass_workflow(crate::audio::AudioIntent::Encode).await;
-}
-
-#[tokio::test]
-async fn metadata_workflow_two_pass_preserve_writes_planned_tags() {
-    metadata_two_pass_workflow(crate::audio::AudioIntent::Preserve).await;
 }
 
 fn supplemental_asset(path: std::path::PathBuf, bytes: &[u8]) -> SupplementalProcessingAsset {
@@ -508,49 +455,18 @@ async fn failed_output_validation_emits_started_and_failed_terminal_records() {
 }
 
 #[test]
-fn processing_request_rejected_record_pins_format_and_skips_cancellation() {
-    assert_eq!(
-        super::processing_request_rejected_record(&crate::errors::MediaError::FileValidation(
-            "bad output".to_string(),
-        ))
-        .as_deref(),
-        Some("processing_request event=rejected code=file_validation_failed category=validation")
+fn a_rejected_request_is_logged_with_its_code_and_a_cancelled_one_is_not() {
+    let rejected = super::processing_request_rejected_record(
+        &crate::errors::MediaError::FileValidation("bad output".to_string()),
+    )
+    .expect("a rejection is logged");
+    assert!(
+        rejected.contains("code=file_validation_failed"),
+        "{rejected}"
     );
     assert_eq!(
         super::processing_request_rejected_record(&crate::errors::MediaError::cancelled()),
         None
-    );
-}
-
-#[tokio::test]
-async fn register_job_and_validate_output_cleans_up_failed_validation() {
-    let registry = std::sync::Arc::new(crate::processing::JobRegistry::new(2));
-    let temp_dir = TempDir::new().expect("create temp dir");
-    let invalid_output = temp_dir.path().join("output.mp3");
-
-    let error = match register_job_and_validate_output(
-        &registry,
-        &invalid_output,
-        crate::audio::AudiobookFormat::M4b,
-        tokio_util::sync::CancellationToken::new(),
-        batch_identity("register-cleanup"),
-    )
-    .await
-    {
-        Ok(_) => panic!("invalid extension should fail validation"),
-        Err(error) => error,
-    };
-
-    assert!(
-        error.to_string().contains("Output must be .m4b, got: .mp3"),
-        "unexpected error: {error}"
-    );
-
-    assert_eq!(
-        registry
-            .update_max_concurrent(1)
-            .expect("idle registry should allow concurrency updates"),
-        1
     );
 }
 

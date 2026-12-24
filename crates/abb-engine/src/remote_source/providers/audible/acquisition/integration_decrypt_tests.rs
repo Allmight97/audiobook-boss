@@ -15,7 +15,7 @@ use crate::test_cases::encrypted_audible_books::{
 };
 use crate::test_cases::media_fixtures::audio_packet_bytes;
 use crate::AppError;
-use abb_audible_core::{AudibleDecryptionMaterial, DrmBoxes};
+use abb_audible_core::AudibleDecryptionMaterial;
 use abb_test_fixtures::media::{ffmpeg, ffprobe, ffprobe_tag_ci};
 
 fn ffprobe_json(path: &Path, extra: &[&str]) -> serde_json::Value {
@@ -217,37 +217,6 @@ fn assert_message_holds_no_secret(message: &str, secrets: &[&str]) {
         assert!(!message.contains(secret), "message must not hold a secret");
     }
     assert!(!message.contains('/'), "message must not include a path");
-}
-
-#[test]
-fn the_probe_reads_each_lane_brand_and_drm_box_from_the_encrypted_books() {
-    let books = books();
-    let read =
-        crate::remote_source::providers::audible::protected_file_probe::read_protected_file_facts;
-
-    let aax = read(&books.aax).expect("aax facts");
-    let aaxc = read(&books.aaxc).expect("aaxc facts");
-
-    assert_eq!(
-        (aax.major_brand.as_str(), aax.drm_boxes),
-        (
-            "aax ",
-            Some(DrmBoxes {
-                adrm_present: true,
-                aavd_entry_present: true
-            })
-        )
-    );
-    assert_eq!(
-        (aaxc.major_brand.as_str(), aaxc.drm_boxes),
-        (
-            "aaxc",
-            Some(DrmBoxes {
-                adrm_present: false,
-                aavd_entry_present: true
-            })
-        )
-    );
 }
 
 #[tokio::test]

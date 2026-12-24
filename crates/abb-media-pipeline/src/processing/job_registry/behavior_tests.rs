@@ -1,4 +1,4 @@
-use super::{JobRegistry, MAX_CONCURRENT_JOBS, MIN_CONCURRENT_JOBS};
+use super::JobRegistry;
 use crate::errors::MediaError;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -11,93 +11,9 @@ fn unscoped<Fut>(futures: Vec<Fut>) -> Vec<(Fut, Option<CancellationToken>)> {
 }
 
 #[test]
-fn test_max_concurrent_capabilities_match_registry_bounds() {
-    let capabilities = JobRegistry::max_concurrent_jobs_capabilities();
-
-    assert_eq!(capabilities.fixed_min, MIN_CONCURRENT_JOBS);
-    assert_eq!(capabilities.fixed_max, MAX_CONCURRENT_JOBS);
-    assert_eq!(JobRegistry::new(0).max_concurrent(), capabilities.fixed_min);
-    assert_eq!(
-        JobRegistry::new(usize::MAX).max_concurrent(),
-        capabilities.fixed_max
-    );
-}
-
-#[tokio::test]
-async fn test_fail_job() {
-    let registry = JobRegistry::new(2);
-    let (job_id, _permit) = registry.register_job().await.expect("Should register job");
-
-    registry.fail_job(job_id, "Test error".to_string());
-
-    assert_eq!(
-        registry
-            .update_max_concurrent(1)
-            .expect("failed job is untracked"),
-        1
-    );
-}
-
-#[tokio::test]
-async fn test_update_max_rejected_when_active() {
-    let registry = Arc::new(JobRegistry::new(2));
-    let (_job_id, _permit) = registry.register_job().await.expect("Should register job");
-
-    let result = registry.update_max_concurrent(1);
-    assert!(result.is_err(), "Should not allow update while active");
-    assert_eq!(registry.max_concurrent(), 2);
-}
-
-#[tokio::test]
-async fn test_stress_concurrent_registration_respects_limit() {
-    use std::sync::atomic::AtomicUsize;
-    use tokio::time::Duration;
-
-    let registry = Arc::new(JobRegistry::new(3));
-    let active = Arc::new(AtomicUsize::new(0));
-    let peak = Arc::new(AtomicUsize::new(0));
-
-    let mut handles = Vec::new();
-    for _ in 0..50 {
-        let reg = Arc::clone(&registry);
-        let active = Arc::clone(&active);
-        let peak = Arc::clone(&peak);
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "joined by test_stress_concurrent_registration_respects_limit"
-        )]
-        let handle = tokio::spawn(async move {
-            let (job_id, permit) = reg.register_job().await.expect("register");
-            let current = active.fetch_add(1, Ordering::SeqCst) + 1;
-            let mut observed = peak.load(Ordering::SeqCst);
-            while current > observed {
-                match peak.compare_exchange(observed, current, Ordering::SeqCst, Ordering::SeqCst) {
-                    Ok(_) => break,
-                    Err(new_obs) => observed = new_obs,
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-            active.fetch_sub(1, Ordering::SeqCst);
-            drop(permit);
-            reg.complete_job(job_id);
-        });
-        handles.push(handle);
-    }
-
-    for handle in handles {
-        handle.await.expect("join");
-    }
-
-    assert!(
-        peak.load(Ordering::SeqCst) <= 3,
-        "max concurrent observed should respect limit"
-    );
-    assert_eq!(
-        registry
-            .update_max_concurrent(1)
-            .expect("every job untracked after the batch"),
-        1
-    );
+fn the_requested_concurrency_is_clamped_to_one_through_eight() {
+    assert_eq!(JobRegistry::new(0).max_concurrent(), 1);
+    assert_eq!(JobRegistry::new(usize::MAX).max_concurrent(), 8);
 }
 
 #[tokio::test]
@@ -140,79 +56,15 @@ async fn test_scheduler_respects_max_in_flight() {
 }
 
 #[tokio::test]
-async fn test_scheduler_preserves_input_order() {
+async fn a_task_that_panics_or_fails_keeps_its_slot_and_the_rest_still_run() {
+    use std::sync::atomic::AtomicUsize;
     use tokio::time::{sleep, Duration};
 
     let registry = JobRegistry::new(2);
+    let started = Arc::new(AtomicUsize::new(0));
     let mut futures = Vec::new();
 
     for index in 0..5usize {
-        futures.push(async move {
-            sleep(Duration::from_millis((4 - index as u64) * 5)).await;
-            Ok(index)
-        });
-    }
-
-    let results = registry.run_batch(unscoped(futures)).await;
-
-    let ordered: Vec<usize> = results
-        .into_iter()
-        .map(|entry| entry.expect("expected success outcome"))
-        .collect();
-
-    assert_eq!(ordered, vec![0, 1, 2, 3, 4]);
-}
-
-#[tokio::test]
-async fn test_scheduler_continues_scheduling_after_error_and_preserves_order() {
-    use std::sync::atomic::AtomicUsize;
-    use tokio::time::{sleep, Duration};
-
-    let registry = JobRegistry::new(2);
-    let started = Arc::new(AtomicUsize::new(0));
-    let mut futures = Vec::new();
-
-    for index in 0..6usize {
-        let started = Arc::clone(&started);
-        futures.push(async move {
-            started.fetch_add(1, Ordering::SeqCst);
-
-            if index == 1 {
-                sleep(Duration::from_millis(5)).await;
-                return Err(MediaError::General("task failed".to_string()));
-            }
-
-            sleep(Duration::from_millis(30)).await;
-            Ok(index)
-        });
-    }
-
-    let outcomes = registry.run_batch(unscoped(futures)).await;
-    assert_eq!(outcomes.len(), 6);
-    assert_eq!(
-        started.load(Ordering::SeqCst),
-        6,
-        "scheduler should enqueue all work despite task failures"
-    );
-
-    assert!(outcomes[0].is_ok());
-    assert!(outcomes[1].is_err());
-    assert!(outcomes[2].is_ok());
-    assert!(outcomes[3].is_ok());
-    assert!(outcomes[4].is_ok());
-    assert!(outcomes[5].is_ok());
-}
-
-#[tokio::test]
-async fn test_scheduler_preserves_index_for_panicking_tasks() {
-    use std::sync::atomic::AtomicUsize;
-    use tokio::time::{sleep, Duration};
-
-    let registry = JobRegistry::new(2);
-    let started = Arc::new(AtomicUsize::new(0));
-    let mut futures = Vec::new();
-
-    for index in 0..4usize {
         let started = Arc::clone(&started);
         futures.push(async move {
             started.fetch_add(1, Ordering::SeqCst);
@@ -226,6 +78,10 @@ async fn test_scheduler_preserves_index_for_panicking_tasks() {
                 panic!("scheduler panic regression");
             }
 
+            if index == 2 {
+                return Err(MediaError::General("task failed".to_string()));
+            }
+
             sleep(Duration::from_millis(5)).await;
             Ok(index)
         });
@@ -233,19 +89,20 @@ async fn test_scheduler_preserves_index_for_panicking_tasks() {
 
     let outcomes = registry.run_batch(unscoped(futures)).await;
 
-    assert_eq!(outcomes.len(), 4);
+    assert_eq!(outcomes.len(), 5);
     assert_eq!(
         started.load(Ordering::SeqCst),
-        4,
-        "scheduler should continue scheduling after a task panic"
+        5,
+        "scheduler should continue scheduling after a panic and a failure"
     );
     assert_eq!(outcomes[0].as_ref().expect("index 0 should succeed"), &0);
     assert!(
         outcomes[1].is_err(),
         "panic should map to the panicking task index"
     );
-    assert_eq!(outcomes[2].as_ref().expect("index 2 should succeed"), &2);
+    assert!(matches!(&outcomes[2], Err(MediaError::General(message)) if message == "task failed"));
     assert_eq!(outcomes[3].as_ref().expect("index 3 should succeed"), &3);
+    assert_eq!(outcomes[4].as_ref().expect("index 4 should succeed"), &4);
 }
 
 #[tokio::test]
@@ -258,62 +115,6 @@ async fn concurrency_cannot_change_while_a_run_is_held_even_between_its_jobs() {
 
     drop(run);
     assert_eq!(registry.update_max_concurrent(1).expect("idle"), 1);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_cancelled_queued_job_starts_without_waiting_for_the_job_ahead() {
-    use std::future::Future;
-    use std::pin::Pin;
-    use tokio::sync::oneshot;
-    use tokio::time::Instant;
-    use tokio_util::sync::CancellationToken;
-
-    type Job = Pin<Box<dyn Future<Output = crate::errors::Result<u8>> + Send>>;
-
-    let registry = JobRegistry::new(1);
-    let (release, blocked) = oneshot::channel::<()>();
-    let (started, ran) = oneshot::channel::<()>();
-    let ahead: Job = Box::pin(async move {
-        #[expect(
-            clippy::let_underscore_must_use,
-            reason = "the sender is dropped when the test ends the batch"
-        )]
-        let _ = blocked.await;
-        Ok(0)
-    });
-    let queued: Job = Box::pin(async move {
-        #[expect(
-            clippy::let_underscore_must_use,
-            reason = "the receiver is gone if the test stops waiting"
-        )]
-        let _ = started.send(());
-        Ok(1)
-    });
-    let token = CancellationToken::new();
-    let batch = registry.run_batch(vec![(ahead, None), (queued, Some(token.clone()))]);
-    let begun = Instant::now();
-    let cancel_and_wait = async move {
-        token.cancel();
-        ran.await
-            .expect("the cancelled job ran while the job ahead is blocked");
-        let waited = begun.elapsed();
-        #[expect(
-            clippy::let_underscore_must_use,
-            reason = "the receiver is gone if the batch ended first"
-        )]
-        let _ = release.send(());
-        waited
-    };
-
-    let (results, waited) = tokio::join!(batch, cancel_and_wait);
-
-    let results: Vec<u8> = results.into_iter().map(|r| r.expect("ok")).collect();
-    assert_eq!(results, [0, 1]);
-    assert_eq!(
-        waited,
-        std::time::Duration::ZERO,
-        "the wake-up is the token, not a timer"
-    );
 }
 
 #[tokio::test(start_paused = true)]

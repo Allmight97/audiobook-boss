@@ -1,4 +1,4 @@
-use super::{allocated_audio_frame, SampleAccumulator, SanitizeReport};
+use super::{allocated_audio_frame, SampleAccumulator};
 use abb_ffmpeg::{AudioFrame, ChannelLayout, SampleFormat};
 
 const PLANAR: SampleFormat = SampleFormat::F32_PLANAR;
@@ -95,22 +95,6 @@ fn packed_float_samples_clamp_finite_overshoot_and_zero_non_finite_values() {
         .expect("push");
 
     assert_eq!(packed_values(&ready[0], 5), [1.0, -1.0, 0.5, 0.0, 0.0]);
-}
-
-#[test]
-fn sanitize_log_level_warns_only_for_non_finite_samples_or_large_clipping() {
-    let level = |samples: &[f32]| {
-        let mut report = SanitizeReport::default();
-        for &sample in samples {
-            report.sanitize(sample);
-        }
-        report.level()
-    };
-
-    assert_eq!(level(&[0.5, -0.9]), None);
-    assert_eq!(level(&[1.05, -1.1]), Some(log::Level::Debug));
-    assert_eq!(level(&[1.5]), Some(log::Level::Warn));
-    assert_eq!(level(&[0.2, f32::NAN]), Some(log::Level::Warn));
 }
 
 #[test]

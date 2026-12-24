@@ -266,21 +266,6 @@ impl Mp4Tag {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn add_data(&mut self, ident: AtomIdent, value: AtomData) {
-        if let Some(existing) = self.entries.iter_mut().find_map(|entry| match entry {
-            IlstEntry::Item(item) if item.ident == ident => Some(item),
-            IlstEntry::Item(_) | IlstEntry::Raw(_) => None,
-        }) {
-            existing.data.push(value);
-        } else {
-            self.entries.push(IlstEntry::Item(IlstItem {
-                ident,
-                data: vec![value],
-            }));
-        }
-    }
-
     pub(crate) fn remove(&mut self, ident: &AtomIdent) {
         self.entries
             .retain(|entry| !matches!(entry, IlstEntry::Item(item) if &item.ident == ident));
@@ -392,11 +377,6 @@ impl Mp4Tag {
             AtomIdent::Fourcc(MEDIA_TYPE_ATOM),
             AtomData::BeSigned(vec![2]),
         );
-    }
-
-    #[cfg(test)]
-    pub(crate) fn media_type_code(&self) -> Option<i64> {
-        self.first_be_int(MEDIA_TYPE_ATOM)
     }
 }
 

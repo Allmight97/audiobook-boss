@@ -55,7 +55,6 @@ pub(crate) struct MemoryVault {
     secrets: Mutex<HashMap<String, SecretString>>,
     reads: Arc<AtomicUsize>,
     set_calls: Mutex<Vec<String>>,
-    delete_calls: Mutex<Vec<String>>,
     read_trap: Option<ReadTrap>,
     write_failure: Option<Failure>,
     delete_failure: Option<Failure>,
@@ -127,20 +126,12 @@ impl MemoryVault {
         self.reads.load(Ordering::SeqCst)
     }
 
-    pub(crate) fn clear_reads(&self) {
-        self.reads.store(0, Ordering::SeqCst);
-    }
-
     pub(crate) fn read_counter(&self) -> Arc<AtomicUsize> {
         self.reads.clone()
     }
 
     pub(crate) fn set_calls(&self) -> Vec<String> {
         self.set_calls.lock().expect("test vault").clone()
-    }
-
-    pub(crate) fn delete_calls(&self) -> Vec<String> {
-        self.delete_calls.lock().expect("test vault").clone()
     }
 }
 
@@ -180,10 +171,6 @@ impl SecretVault for MemoryVault {
     }
 
     fn delete_secret(&self, key: &str) -> Result<()> {
-        self.delete_calls
-            .lock()
-            .expect("test vault")
-            .push(key.to_string());
         if let Some(gate) = &self.delete_gate {
             gate.wait();
         }
@@ -397,12 +384,6 @@ impl StubServer {
 
     pub(crate) async fn only_request(&self) -> CapturedRequest {
         self.served(1).await.remove(0)
-    }
-
-    pub(crate) async fn nothing_more_arrives(&self) -> bool {
-        let before = self.connections();
-        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-        self.connections() == before
     }
 
     pub(crate) async fn served(&self, replies: usize) -> Vec<CapturedRequest> {

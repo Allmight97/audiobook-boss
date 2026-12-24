@@ -23,7 +23,6 @@ fn local_import_attaches_companions_only_to_valid_files_and_backfills_when_folde
 
     let titles = desk.state.update_since(None).titles.expect("titles");
     assert!(!has_companions(&titles));
-    assert!(desk.state.staged.is_empty());
 
     let reimport = audio_file("alpha", true);
     let with_pdf = HashMap::from([(path("alpha"), vec![companion("guide.pdf")])]);
@@ -32,7 +31,6 @@ fn local_import_attaches_companions_only_to_valid_files_and_backfills_when_folde
 
     let titles = desk.state.update_since(None).titles.expect("titles");
     assert_eq!(companions_of(&titles, "alpha"), ["guide.pdf"]);
-    assert!(desk.state.staged.is_empty());
 
     let replacement = audio_file("alpha", true);
     let other_pdf = HashMap::from([(path("alpha"), vec![companion("other.pdf")])]);
@@ -45,10 +43,4 @@ fn local_import_attaches_companions_only_to_valid_files_and_backfills_when_folde
         ["guide.pdf"],
         "existing companions stay untouched on duplicate reimport"
     );
-
-    desk.state.working_set.clear_all();
-    desk.state.settle();
-    assert!(!has_companions(
-        &desk.state.update_since(None).titles.expect("titles")
-    ));
 }

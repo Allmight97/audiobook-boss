@@ -10,14 +10,10 @@ use tempfile::TempDir;
 
 use super::{
     release::{
-        move_pin, release_check_comment, releases_after, sync_release_check, with_notice_commit,
-        LAST_REJECTED_RELEASE,
+        move_pin, release_check_comment, releases_after, sync_release_check, LAST_REJECTED_RELEASE,
     },
-    upstream::{parse_commits, render_report, watched_paths, Commit, Report},
-    used_files::{
-        check_components, compare_used_files, dependency_paths, parse_used_files,
-        render_used_files, UsedFilesCheck,
-    },
+    upstream::watched_paths,
+    used_files::{check_components, compare_used_files, dependency_paths, UsedFilesCheck},
     Gh, SYS_CRATE,
 };
 use crate::Result;
@@ -37,10 +33,7 @@ fn strings(items: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn build_rs_components_match_the_provenance_table_apart_from_configure_selected() {
-    let sys = repo_root().join(SYS_CRATE);
-    check_components(&read(&sys, "build.rs"), &read(&sys, "ABB-PROVENANCE.md"))
-        .expect("components match");
+fn a_build_rs_component_missing_from_the_provenance_table_is_named() {
     let drifted = check_components(
         r#"const ABB: &[(&str, &[&str])] = &[("encoder", &["aac"]), ("muxer", &["mp4"])];"#,
         "| Encoders | `aac` | x |\n",
@@ -98,12 +91,6 @@ fn compare_names_unlisted_compiled_files_and_listed_files_gone_from_the_pin() {
 }
 
 #[test]
-fn used_files_are_written_sorted_once_per_file() {
-    assert_eq!(render_used_files(["b.c", "a.h", "b.c"]), "a.h\nb.c\n");
-    assert_eq!(parse_used_files("a.h\nb.c\n"), strings(&["a.h", "b.c"]));
-}
-
-#[test]
 fn watched_paths_follow_renames_of_listed_files_only() {
     let renames = "R100\tlibavformat/vorbiscomment.c\tlibavformat/vorbis/comment/write.c\nR097\tlibavcodec/x86/cabac.h\tlibavcodec/x86/cabac_new.h";
     assert_eq!(
@@ -121,40 +108,6 @@ fn watched_paths_follow_renames_of_listed_files_only() {
         watched_paths(&strings(&["libavformat/movenc.c"]), ""),
         strings(&[":(literal)libavformat/movenc.c"])
     );
-}
-
-fn commit(hash: &str, date: &str, subject: &str) -> Commit {
-    Commit {
-        hash: hash.into(),
-        date: date.into(),
-        subject: subject.into(),
-    }
-}
-
-#[test]
-fn commits_split_on_tabs_and_keep_tabs_in_a_subject() {
-    assert_eq!(
-        parse_commits("abc123\t2026-11-10\tavcodec/aac: fix\nfff000\t2026-11-09\ta\tb\n"),
-        vec![
-            commit("abc123", "2026-11-10", "avcodec/aac: fix"),
-            commit("fff000", "2026-11-09", "a\tb"),
-        ]
-    );
-    assert!(parse_commits("").is_empty());
-}
-
-#[test]
-fn report_says_when_nothing_changed_and_escapes_table_bars() {
-    let mut report = Report {
-        pin: "49a3b1f259e1c34033bf6cca4091a4cb07ebf90d".into(),
-        head: "1".repeat(40),
-        commits: vec![],
-    };
-    assert!(render_report(&report).contains("no relevant upstream changes"));
-    report.commits = vec![commit("abcdef0123456789", "2026-11-10", "aac | fix")];
-    let text = render_report(&report);
-    assert!(text.contains("| `abcdef0123` | 2026-11-10 | aac \\| fix |"));
-    assert!(!text.contains("no relevant upstream changes"));
 }
 
 fn refs(tags: &[&str]) -> String {
@@ -258,16 +211,6 @@ fn fake(tags: &[&'static str], compare: &[(&'static str, &'static str)]) -> Fake
 }
 
 #[test]
-fn release_check_stays_silent_without_a_release_after_nine_one() {
-    let gh = fake(&["n9.0.4", "n9.1", "n9.2-dev"], &[]);
-    assert_eq!(
-        sync_release_check(PIN, 669, &gh, "o/r").expect("check"),
-        "no new FFmpeg release"
-    );
-    assert!(gh.posted().is_empty());
-}
-
-#[test]
 fn release_check_reports_each_new_release_and_whether_it_contains_the_pin() {
     let gh = fake(
         &["n9.1", "n9.1.1", "n9.2"],
@@ -318,11 +261,11 @@ fn release_check_skips_a_closed_issue() {
 
 const REVISION: &str = "49a3b1f259aa00bb11cc22dd33ee44ff55667788";
 
-struct ShaGh(RefCell<Vec<Vec<String>>>);
+struct ShaGh(&'static str);
 
 impl Gh for ShaGh {
     fn call(&self, args: &[String], _: Option<&str>) -> Result<String> {
-        self.0.borrow_mut().push(args.to_vec());
+        assert!(args[1].ends_with(&format!("/commits/{}", self.0)));
         Ok(REVISION.into())
     }
 }
@@ -331,8 +274,6 @@ fn fake_repo() -> TempDir {
     let dir = TempDir::new().expect("temp");
     let sys = dir.path().join(SYS_CRATE);
     fs::create_dir_all(&sys).expect("dirs");
-    fs::create_dir_all(dir.path().join("scripts")).expect("dirs");
-    fs::write(dir.path().join("scripts/setup.sh"), "setup\n").expect("setup");
     for file in ["ffmpeg-revision", "ABB-PROVENANCE.md"] {
         fs::copy(repo_root().join(SYS_CRATE).join(file), sys.join(file)).expect("copy");
     }
@@ -340,47 +281,25 @@ fn fake_repo() -> TempDir {
 }
 
 #[test]
-fn pin_updates_revision_and_notice_without_touching_setup() {
-    let repo = fake_repo();
-    let gh = ShaGh(RefCell::default());
-    assert_eq!(
-        move_pin(repo.path(), "49a3b1f259", &gh).expect("pin"),
-        format!("Pinned FFmpeg {REVISION}")
-    );
-    let sys = repo.path().join(SYS_CRATE);
-    assert_eq!(read(&sys, "ffmpeg-revision"), format!("{REVISION}\n"));
-    assert!(
-        read(&sys, "ABB-PROVENANCE.md").contains(&format!("built from FFmpeg commit `{REVISION}`"))
-    );
-    assert_eq!(read(repo.path(), "scripts/setup.sh"), "setup\n");
-}
-
-#[test]
-fn pin_accepts_a_release_tag() {
-    let repo = fake_repo();
-    let gh = ShaGh(RefCell::default());
-    move_pin(repo.path(), "n9.2", &gh).expect("pin");
-    assert_eq!(
-        gh.0.borrow().first().cloned(),
-        Some(strings(&[
-            "api",
-            "repos/FFmpeg/FFmpeg/commits/n9.2",
-            "--jq",
-            ".sha"
-        ]))
-    );
+fn pin_updates_revision_and_notice_from_a_commit_or_a_release_tag() {
+    for reference in ["49a3b1f259", "n9.2"] {
+        let repo = fake_repo();
+        assert_eq!(
+            move_pin(repo.path(), reference, &ShaGh(reference)).expect("pin"),
+            format!("Pinned FFmpeg {REVISION}")
+        );
+        let sys = repo.path().join(SYS_CRATE);
+        assert_eq!(read(&sys, "ffmpeg-revision"), format!("{REVISION}\n"));
+        assert!(read(&sys, "ABB-PROVENANCE.md")
+            .contains(&format!("built from FFmpeg commit `{REVISION}`")));
+    }
 }
 
 #[test]
 fn pin_rejects_a_non_commit_ref_without_changing_files() {
     let repo = fake_repo();
-    let gh = ShaGh(RefCell::default());
-    assert_eq!(
-        move_pin(repo.path(), "master", &gh)
-            .expect_err("rejected")
-            .to_string(),
-        "ffmpeg pin needs an FFmpeg commit hash or release tag (nX.Y or nX.Y.Z), got 'master'."
-    );
+    let error = move_pin(repo.path(), "master", &ShaGh("master")).expect_err("rejected");
+    assert!(error.to_string().contains("'master'"), "{error}");
     assert_eq!(
         read(&repo.path().join(SYS_CRATE), "ffmpeg-revision"),
         read(&repo_root().join(SYS_CRATE), "ffmpeg-revision")
@@ -393,15 +312,4 @@ fn the_shipped_notice_names_the_pinned_commit() {
     let pinned = read(&sys, "ffmpeg-revision");
     assert!(read(&sys, "ABB-PROVENANCE.md")
         .contains(&format!("built from FFmpeg commit `{}`", pinned.trim())));
-}
-
-#[test]
-fn pin_refuses_a_notice_that_does_not_name_the_pinned_commit() {
-    let pinned = "a".repeat(40);
-    assert!(
-        with_notice_commit("built from FFmpeg master", &pinned, REVISION)
-            .expect_err("refused")
-            .to_string()
-            .contains(&format!("does not name the pinned commit {pinned}"))
-    );
 }

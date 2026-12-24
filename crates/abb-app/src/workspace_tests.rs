@@ -1,4 +1,4 @@
-use abb_engine::session::{MetadataStatus, SessionIntent, SubmissionStatus, SubmitRefusal};
+use abb_engine::session::{MetadataStatus, SubmissionStatus, SubmitRefusal};
 use abb_engine::work_runtime::{
     ActiveStatus, ChildCounts, OperationId, OperationSnapshot, OperationState, ProgressSnapshot,
     WorkOperationsSnapshot, WorkProgressStage,
@@ -175,27 +175,11 @@ fn encode_without_an_output_folder_shows_the_submission_refusal(cx: &mut TestApp
 }
 
 #[gpui::test]
-async fn an_existing_output_opens_the_collision_dialog_and_escape_cancels_it(
-    cx: &mut TestAppContext,
-) {
+fn an_existing_output_opens_the_collision_dialog_and_escape_cancels_it(cx: &mut TestAppContext) {
     let rig = rig(cx);
-    let book = rig.wav("book");
-    let out_dir = rig.folder.path().join("out");
-    std::fs::create_dir_all(&out_dir).expect("output dir");
     let (view, mut cx) = open_workspace(&rig, cx);
-    let imported = rig.import(&[book]);
-    cx.update(|_, cx| rig.link.apply_reply(imported, cx));
-    let directory = out_dir.to_string_lossy().into_owned();
-    cx.update(|_, cx| {
-        rig.link
-            .dispatch_session(SessionIntent::SetOutputDirectory { directory }, cx)
-    })
-    .await;
-    for _ in 0..2 {
-        cx.update(|_, cx| rig.link.dispatch_session(SessionIntent::Submit, cx))
-            .await;
-        settle_view(&rig, &mut cx);
-    }
+    rig.submit_collision();
+    settle_view(&rig, &mut cx);
 
     assert!(shows(&mut cx, "collision-dialog"));
     assert!(shows(&mut cx, "collision-item"));
@@ -219,22 +203,9 @@ async fn an_existing_output_opens_the_collision_dialog_and_escape_cancels_it(
 }
 
 #[gpui::test]
-fn workspace_opens_and_closes_settings_remote_and_lookup_modals(cx: &mut TestAppContext) {
+fn the_import_menu_replaces_the_add_menu_and_opens_the_picked_lane(cx: &mut TestAppContext) {
     let rig = rig(cx);
-    let book = rig.wav("book");
     let (_view, mut cx) = open_workspace(&rig, cx);
-    let imported = rig.import(&[book]);
-    cx.update(|_, cx| rig.link.apply_reply(imported, cx));
-
-    click(&rig, &mut cx, "open-settings");
-    assert!(shows(&mut cx, "app-settings-modal"));
-    click(&rig, &mut cx, "app-settings-close");
-    assert!(!shows(&mut cx, "app-settings-modal"));
-
-    click(&rig, &mut cx, "open-remote-source");
-    assert!(shows(&mut cx, "remote-source-modal"));
-    click(&rig, &mut cx, "remote-source-close");
-    assert!(!shows(&mut cx, "remote-source-modal"));
 
     click(&rig, &mut cx, "add-split-caret");
     assert!(shows(&mut cx, "add-split-dropdown"));
@@ -253,12 +224,6 @@ fn workspace_opens_and_closes_settings_remote_and_lookup_modals(cx: &mut TestApp
     );
     click(&rig, &mut cx, "remote-source-close");
     assert!(!shows(&mut cx, "remote-source-modal"));
-
-    click(&rig, &mut cx, "title-row-0");
-    click(&rig, &mut cx, "metadata-lookup");
-    assert!(shows(&mut cx, "metadata-lookup-modal"));
-    click(&rig, &mut cx, "metadata-lookup-close");
-    assert!(!shows(&mut cx, "metadata-lookup-modal"));
 }
 
 #[gpui::test]

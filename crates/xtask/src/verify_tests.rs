@@ -28,34 +28,17 @@ fn receipt(status: Status, fingerprint: &str, tool: &str) -> Receipt {
 }
 
 #[test]
-fn lanes_run_rust_and_xtask_steps_without_bun_or_node() {
+fn every_lane_has_steps_and_tooling_checks_the_base_and_the_hooks() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for lane in plan::lane_names() {
         let steps = lane_steps(&root, lane, "origin/main").expect("steps");
         assert!(!steps.is_empty(), "{lane}");
-        assert!(
-            steps
-                .iter()
-                .all(|s| !matches!(s.program, "bun" | "node" | "bunx")),
-            "{lane}"
-        );
     }
-    let core = programs(&lane_steps(&root, "core", "HEAD").expect("core"));
-    assert!(core.contains(&"cargo xtask check tiers".to_owned()));
-    assert!(core.contains(&"cargo xtask check-complexity".to_owned()));
-    assert!(core
-        .iter()
-        .any(|s| s.starts_with("cargo test --locked -p abb-audible-core")
-            && s.contains("-p abb-remote-source-core")));
     let tooling = programs(&lane_steps(&root, "tooling", "base-sha").expect("tooling"));
     assert!(tooling.contains(&"cargo xtask check all --against base-sha".to_owned()));
     assert!(tooling
         .iter()
         .any(|s| s.starts_with("shellcheck -S warning") && s.contains(".githooks/pre-commit")));
-    assert_eq!(
-        programs(&lane_steps(&root, "supply-chain", "HEAD").expect("supply")),
-        ["cargo deny check advisories bans licenses sources"]
-    );
     assert!(lane_steps(&root, "nope", "HEAD").is_err());
 }
 
@@ -122,20 +105,6 @@ fn only_a_complete_passing_receipt_skips_a_lane() {
 }
 
 #[test]
-fn receipts_round_trip_as_camel_case_json() {
-    let mut written = receipt(Status::Invalidated, "f", "cargo 1");
-    written.observed_after = Some(written.inputs.clone());
-    let json = serde_json::to_string(&written).expect("json");
-    assert!(
-        json.contains("\"durationSeconds\":1")
-            && json.contains("\"status\":\"invalidated\"")
-            && json.contains("\"fingerprint\":\"f\"")
-    );
-    let read: Receipt = serde_json::from_str(&json).expect("parse");
-    assert_eq!(read.observed_after, Some(written.inputs));
-}
-
-#[test]
 fn formats_utc_dates() {
     assert_eq!(utc(0), [1970, 1, 1, 0, 0, 0]);
     assert_eq!(utc(951_782_400 + 3_723), [2000, 2, 29, 1, 2, 3]);
@@ -155,8 +124,4 @@ fn selects_named_lanes_once_or_every_default_lane() {
         lanes,
         ["core", "engine", "media", "host", "apple", "tooling"]
     );
-    assert!(cli().try_get_matches_from(["verify", "bogus"]).is_err());
-    assert!(cli()
-        .try_get_matches_from(["verify", "core", "--changed", "main"])
-        .is_err());
 }

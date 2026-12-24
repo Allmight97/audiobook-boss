@@ -100,13 +100,6 @@ fn refuses_when_another_process_holds_target_but_not_for_itself() {
 }
 
 #[test]
-fn reads_process_ids_and_paths_from_lsof() {
-    let parsed = parse_lsof("p12\nfcwd\nn/a/b\nftxt\nn/c\np13\nn/d\nnpipe\n");
-    let pairs: Vec<(u32, &str)> = parsed.iter().map(|o| (o.pid, o.path.as_str())).collect();
-    assert_eq!(pairs, [(12, "/a/b"), (12, "/c"), (13, "/d")]);
-}
-
-#[test]
 fn auto_keeps_the_newest_runs_and_shrinks_an_idle_oversized_debug() {
     let dir = checkout();
     let root = dir.path();

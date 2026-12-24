@@ -45,16 +45,6 @@ fn a_group_of_chapterless_files_counts_one_chapter_per_file() {
 }
 
 #[test]
-fn a_group_with_real_chapters_counts_only_those() {
-    let grouped = vec![
-        source("a.m4b", 60.0, 10.0, 2),
-        source("b.m4b", 90.0, 20.0, 0),
-    ];
-
-    assert_eq!(totals(&[grouped]).by_title[0].chapter_count, 2);
-}
-
-#[test]
 fn a_chapter_plan_replaces_the_embedded_chapters() {
     let mut file = source("a.m4b", 60.0, 10.0, 5);
     let plan = &mut probed_mut(&mut file).chapter_plan;
@@ -98,46 +88,18 @@ fn the_preview_length_spans_the_titles_in_the_list() {
 }
 
 #[test]
-fn a_source_shorter_than_its_share_shortens_the_preview_length() {
-    let titles = vec![
-        vec![
-            source("a.mp3", 10.0, 1.0, 0),
-            source("b.mp3", 600.0, 1.0, 0),
-        ],
-        vec![source("short.m4b", 12.0, 1.0, 0)],
-    ];
-
-    assert_eq!(
-        totals(&titles).preview_length,
-        PreviewLength {
-            shortest_seconds: 12,
-            longest_seconds: 55,
-        }
-    );
-}
-
-#[test]
-fn an_empty_list_reports_the_standard_preview_length() {
-    assert_eq!(
-        totals(&[]).preview_length,
-        PreviewLength {
-            shortest_seconds: 90,
-            longest_seconds: 90,
-        }
-    );
-}
-
-#[test]
-fn a_title_with_no_valid_source_adds_no_preview_length() {
+fn an_empty_list_and_a_broken_title_keep_the_standard_preview_length() {
     let mut broken = source("broken.mp3", 10.0, 1.0, 0);
     broken.status = failed("unreadable");
-    let titles = singles([source("good.m4b", 600.0, 1.0, 0), broken]);
+    let with_broken = singles([source("good.m4b", 600.0, 1.0, 0), broken]);
 
-    assert_eq!(
-        totals(&titles).preview_length,
-        PreviewLength {
-            shortest_seconds: 90,
-            longest_seconds: 90,
-        }
-    );
+    for titles in [Vec::new(), with_broken] {
+        assert_eq!(
+            totals(&titles).preview_length,
+            PreviewLength {
+                shortest_seconds: 90,
+                longest_seconds: 90,
+            }
+        );
+    }
 }

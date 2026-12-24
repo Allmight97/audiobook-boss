@@ -38,20 +38,6 @@ fn cleartext_redirect_is_rejected() {
 }
 
 #[test]
-fn content_range_mismatch_is_rejected() {
-    assert_eq!(
-        classify_download_response(
-            HTTP_PARTIAL_CONTENT,
-            true,
-            4096,
-            None,
-            Some("bytes 0-6143/8192"),
-        ),
-        Err(DownloadResponseError::ContentRange)
-    );
-}
-
-#[test]
 fn a_resumed_partial_reply_needs_a_content_range_at_the_offset() {
     for content_range in [
         None,
@@ -78,13 +64,15 @@ fn a_fresh_partial_reply_without_a_content_range_uses_its_length() {
 }
 
 #[test]
-fn parses_star_total_as_unknown() {
+fn a_resumed_reply_with_an_unknown_total_adds_its_length_to_the_offset() {
     assert_eq!(
-        parse_content_range("bytes 0-6143/*"),
-        Some(ParsedContentRange {
-            start: 0,
-            end: 6143,
-            total: None
-        })
+        classify_download_response(
+            HTTP_PARTIAL_CONTENT,
+            true,
+            4096,
+            Some(2048),
+            Some("bytes 4096-6143/*")
+        ),
+        Ok(Some(6144))
     );
 }

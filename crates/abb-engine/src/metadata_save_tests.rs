@@ -29,15 +29,12 @@ async fn metadata_batch_returns_ordered_per_file_failures_without_aborting() {
         progress.push(event)
     })
     .await;
-    let result = &batch;
 
-    assert_eq!(result.summary.total, 2);
-    assert_eq!(result.summary.succeeded, 0);
-    assert_eq!(result.summary.failed, 2);
-    assert_eq!(result.children[0].0, 0);
-    assert_eq!(result.children[1].0, 1);
-    assert_eq!(result.children[0].1, ProcessResultStatus::Failed);
-    assert_eq!(result.children[1].1, ProcessResultStatus::Failed);
+    assert_eq!(batch.summary.total, 2);
+    assert_eq!(batch.summary.succeeded, 0);
+    assert_eq!(batch.summary.failed, 2);
+    assert_eq!(batch.children[0].0, 0);
+    assert_eq!(batch.children[1].0, 1);
     assert_eq!(progress.len(), 4);
     assert_eq!(progress[0].stage, EventStage::Writing);
     assert_eq!(progress[1].stage, EventStage::Failed);
@@ -58,39 +55,38 @@ async fn metadata_batch_returns_ordered_per_file_failures_without_aborting() {
 }
 
 #[tokio::test]
-async fn metadata_batch_cancels_remaining_items_between_writes() {
-    let items = vec![
-        SaveItem {
-            revision: 1,
-            path: "/definitely/missing-a.m4b".into(),
-            patch: title_patch("A"),
-        },
-        SaveItem {
-            revision: 1,
-            path: "/definitely/missing-b.m4b".into(),
-            patch: title_patch("B"),
-        },
-    ];
-    let cancellation =
-        CancellationChecker::new(crate::test_cases::support::session::cancelled_token());
-    let mut progress = Vec::new();
+async fn cancelling_during_a_write_finishes_that_file_and_cancels_the_rest() {
+    let items = ["A", "B"].map(|name| SaveItem {
+        revision: 1,
+        path: name.into(),
+        patch: title_patch(name),
+    });
+    let token = tokio_util::sync::CancellationToken::new();
+    let mut stages = Vec::new();
 
-    let result = save_metadata_batch_impl(&items, cancellation, save_metadata_item, |event| {
-        progress.push(event)
-    })
+    let batch = save_metadata_batch_impl(
+        &items,
+        CancellationChecker::new(token.clone()),
+        |_, _| Ok(None),
+        |event| {
+            token.cancel();
+            stages.push((event.input_index, event.stage));
+        },
+    )
     .await;
 
-    assert_eq!(result.summary.total, 2);
-    assert_eq!(result.summary.succeeded, 0);
-    assert_eq!(result.summary.failed, 0);
-    assert_eq!(result.summary.cancelled, 2);
-    assert!(result
-        .children
-        .iter()
-        .all(|entry| entry.1 == ProcessResultStatus::Cancelled));
-    assert!(progress
-        .iter()
-        .all(|event| event.stage == EventStage::Cancelled));
+    assert_eq!(batch.summary.succeeded, 1);
+    assert_eq!(batch.summary.cancelled, 1);
+    assert_eq!(batch.children[0].1, ProcessResultStatus::Success);
+    assert_eq!(batch.children[1].1, ProcessResultStatus::Cancelled);
+    assert_eq!(
+        stages,
+        [
+            (0, EventStage::Writing),
+            (0, EventStage::Completed),
+            (1, EventStage::Cancelled)
+        ]
+    );
 }
 
 struct LockProbe {

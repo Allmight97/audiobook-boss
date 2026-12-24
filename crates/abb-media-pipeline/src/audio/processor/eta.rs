@@ -64,7 +64,3 @@ impl Default for EtaEstimator {
 #[cfg(test)]
 #[path = "eta_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "eta_regression_tests.rs"]
-mod regression_tests;
