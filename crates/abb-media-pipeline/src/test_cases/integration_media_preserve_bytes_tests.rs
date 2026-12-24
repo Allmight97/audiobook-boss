@@ -8,6 +8,9 @@ use crate::audio::{
     get_file_list_info, AacDecoder, AudioIntent, OutputAudio, SampleRateConfig, TitleAudioRequest,
 };
 use abb_test_fixtures::media::decode_pcm_f32;
+use abb_test_fixtures::mp4_atoms::{
+    append_ilst_items, mp4_fourcc_data, mp4_fourcc_utf8, mp4_freeform_utf8, read_ilst_atoms,
+};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
@@ -108,6 +111,73 @@ async fn a_preserved_m4b_whose_chapters_differ_is_remuxed_with_the_snapshotted_b
         "remux premise: a chapter past the audio end is dropped from the accepted plan"
     );
     assert_snapshot("preserve-bytes-m4b-remux", &snapshot_of(&source).await);
+}
+
+fn atoms_apart_from_movement(path: &Path) -> Vec<String> {
+    let movement = ["\u{a9}mvn", "\u{a9}mvi", "shwm"];
+    read_ilst_atoms(path)
+        .iter()
+        .filter(|atom| !movement.contains(&atom.ident.display_name().as_str()))
+        .map(|atom| format!("{atom:?}"))
+        .collect()
+}
+
+async fn atoms_kept_by_preserving(dir: &Path, chapters: &[(u64, &str)]) -> Vec<String> {
+    let source = chaptered_seed(dir, chapters);
+    let gapless = " 00000000 00000840 000001CA 0000000000003F31";
+    append_ilst_items(
+        &source,
+        &[
+            mp4_fourcc_utf8(*b"\xa9pub", "Seed Publisher"),
+            mp4_fourcc_utf8(*b"\xa9nrt", "Seed Narrator"),
+            mp4_fourcc_utf8(*b"\xa9too", "Seed Encoder"),
+            mp4_fourcc_data(*b"rate", 21, &[0, 80]),
+            mp4_freeform_utf8("com.apple.iTunes", "ISBN", "9780000000002"),
+            mp4_freeform_utf8("com.apple.iTunes", "iTunSMPB", gapless),
+            mp4_freeform_utf8("com.pilabor.tone", "AUDIBLE_ASIN", "B000000001"),
+        ],
+    );
+    let payload = single_title_payload(
+        &source,
+        &dir.join("out"),
+        TitleAudioRequest {
+            output: OutputAudio::M4b {
+                settings: native_encoder_settings(),
+            },
+            intent: AudioIntent::Preserve,
+            sample_rate: SampleRateConfig::Auto,
+        },
+    );
+    let (output, _) = run_planned_title(payload, None, &dir.join("work"))
+        .await
+        .expect("export");
+    assert!(
+        decode_pcm_f32(&output) == decode_pcm_f32(&source),
+        "the decoded audio changed"
+    );
+    atoms_apart_from_movement(&output)
+}
+
+#[tokio::test]
+async fn repairing_chapters_keeps_every_tag_a_plain_copy_keeps_but_movement() {
+    let dir = TempDir::new().expect("seed workspace");
+    let copied =
+        atoms_kept_by_preserving(&dir.path().join("copy"), &[(0, "One"), (250, "Two")]).await;
+    let repaired = atoms_kept_by_preserving(
+        &dir.path().join("remux"),
+        &[(0, "One"), (250, "Two"), (900, "Late")],
+    )
+    .await;
+
+    assert_eq!(repaired, copied);
+    for kept in [
+        "Seed Publisher",
+        "9780000000002",
+        "00000840",
+        "AUDIBLE_ASIN",
+    ] {
+        assert!(repaired.iter().any(|atom| atom.contains(kept)), "{kept}");
+    }
 }
 
 #[tokio::test]

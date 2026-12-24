@@ -1,5 +1,5 @@
 # untouched
-sha256: 776b38718662a877fbf5b8bb4a75b19b331ec7a220e4ed9cfddd3af7cced0cff
+sha256: f3c43a90d7bfd52920700c2eac5cb8d8c9f408e44bc8bad5931d16e68d1ebc06
 chapters: [(Some("One"), 0, 250), (Some("Two"), 250, 500)]
 container: mov,mp4,m4a,3gp,3g2,mj2
 format tags, in file order:
@@ -8,19 +8,24 @@ format tags, in file order:
   compatible_brands="isomiso2mp41"
   title="Seed Title"
   artist="Seed Author"
-  album_artist="Seed Author"
-  composer="Seed Narrator"
+  album_artist="Seed Album Artist"
   album="Seed Album"
-  date="2001-02"
-  encoder=<varies>
-  comment="Seed Comment"
+  composer="Seed Narrator"
   genre="Seed Genre"
+  date="2001-02-03"
+  comment="Seed Comment"
   description="Seed Description"
-  media_type="2"
-  disc="1/3"
-  SERIES="Lower Series"
-  SERIES-PART="1"
   sort_album="Lower Series 01 - Seed Title"
+  track="0"
+  disc="1/3"
+  show="Show Series"
+  sort_show="Show Sort"
+  episode_sort="5"
+  episode_id="Episode Name"
+  SERIES="Upper Series"
+  SERIES-PART="9"
+  ASIN="B000000001"
+  media_type="2"
 streams:
   0 audio AAC Disposition(DEFAULT)
     language="und"
@@ -51,27 +56,32 @@ as ABB reads it:
 MP4 atoms, in file order:
   ©nam "Seed Title"
   ©ART "Seed Author"
-  aART "Seed Author"
-  ©wrt "Seed Narrator"
+  aART "Seed Album Artist"
   ©alb "Seed Album"
-  ©day "2001-02"
-  ©too <varies>
-  ©cmt "Seed Comment"
+  ©wrt "Seed Narrator"
   ©gen "Seed Genre"
+  ©day "2001-02-03"
+  ©cmt "Seed Comment"
   desc "Seed Description"
-  stik [2]
+  soal "Lower Series 01 - Seed Title"
+  trkn [0, 0, 0, 0, 0, 0, 0, 0]
+  disk [0, 0, 0, 1, 0, 3, 0, 0]
+  tvsh "Show Series"
+  sosn "Show Sort"
+  tves [0, 0, 0, 5]
+  tven "Episode Name"
+  ----:com.apple.iTunes:series "Lower Series"
+  ----:com.apple.iTunes:SERIES "Upper Series"
+  ----:com.apple.iTunes:series-part "1"
+  ----:com.apple.iTunes:SERIES-PART "9"
+  ----:com.apple.iTunes:ASIN "B000000001"
   covr png 73 bytes sha256 c175e8295a7be547
   covr jpeg 1303 bytes sha256 f20e86d37462cf39
   covr png 73 bytes sha256 661e96d71ecc8d91
-  disk [0, 0, 0, 1, 0, 3, 0, 0]
-  ----:com.apple.iTunes:series "Lower Series"
-  ----:com.apple.iTunes:SERIES "Lower Series"
-  ----:com.apple.iTunes:series-part "1"
-  ----:com.apple.iTunes:SERIES-PART "1"
-  soal "Lower Series 01 - Seed Title"
+  stik [2]
 
 # set-all
-sha256: 0a619e86a8659e0174ce0b8c0719d0fbe3dd990c785e7b7bb14d5d99d9b77dc4
+sha256: 846f49cfc8dbd62e8ca50194e6e1d461c9369572b60cd491b9bbb821a357923b
 chapters: [(Some("One"), 0, 250), (Some("Two"), 250, 500)]
 container: mov,mp4,m4a,3gp,3g2,mj2
 format tags, in file order:
@@ -81,19 +91,19 @@ format tags, in file order:
   title="Set Title"
   artist="Set Author"
   album_artist="Set Author"
-  composer="Set Narrator"
   album="Set Album"
-  date="2020-05"
-  encoder=<varies>
-  comment="Set Comment"
+  composer="Set Narrator"
   genre="Set Genre"
+  date="2020-05"
+  comment="Set Comment"
   description="Set Description"
-  media_type="2"
-  disc="1/2"
   sort_album="Set Sort"
+  track="2/9"
+  disc="1/2"
+  ASIN="B000000001"
+  media_type="2"
   SERIES="Set Series; Set Subseries"
   SERIES-PART="2; 3"
-  track="2/9"
 streams:
   0 audio AAC Disposition(DEFAULT)
     language="und"
@@ -124,19 +134,19 @@ MP4 atoms, in file order:
   ©nam "Set Title"
   ©ART "Set Author"
   aART "Set Author"
-  ©wrt "Set Narrator"
   ©alb "Set Album"
-  ©day "2020-05"
-  ©too <varies>
-  ©cmt "Set Comment"
+  ©wrt "Set Narrator"
   ©gen "Set Genre"
+  ©day "2020-05"
+  ©cmt "Set Comment"
   desc "Set Description"
-  stik [2]
-  covr jpeg 1303 bytes sha256 f20e86d37462cf39
-  disk [0, 0, 0, 1, 0, 2, 0, 0]
   soal "Set Sort"
+  trkn [0, 0, 0, 2, 0, 9, 0, 0]
+  disk [0, 0, 0, 1, 0, 2, 0, 0]
+  ----:com.apple.iTunes:ASIN "B000000001"
+  covr jpeg 1303 bytes sha256 f20e86d37462cf39
+  stik [2]
   ----:com.apple.iTunes:series "Set Series; Set Subseries"
   ----:com.apple.iTunes:SERIES "Set Series; Set Subseries"
   ----:com.apple.iTunes:series-part "2; 3"
   ----:com.apple.iTunes:SERIES-PART "2; 3"
-  trkn [0, 0, 0, 2, 0, 9, 0, 0]

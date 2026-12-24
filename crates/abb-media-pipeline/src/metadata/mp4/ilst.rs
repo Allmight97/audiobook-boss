@@ -169,6 +169,12 @@ impl Mp4Tag {
         })
     }
 
+    pub(crate) fn is_itunes_list(&self) -> bool {
+        let names_a_key_by_index =
+            |item: &IlstItem| matches!(item.ident, AtomIdent::Fourcc([0, _, _, _]));
+        !self.entries.is_empty() && !self.items().any(names_a_key_by_index)
+    }
+
     pub(crate) fn parse_ilst(ilst_content: &[u8]) -> Result<Self> {
         Self::parse_ilst_with(ilst_content, false)
     }

@@ -132,6 +132,21 @@ pub(crate) fn write_metadata_with_plan_stats(
     })
 }
 
+pub(crate) fn restore_source_tag(path: &Path, mut source: Mp4Tag) -> Result<()> {
+    remove_movement_atoms(&mut source);
+    source.set_media_type_audiobook();
+    crate::diagnostics::stage_with("metadata_mp4_tags", path, || {
+        let stats = writer::write_tag_with_stats(path, &source)?;
+        Ok(((), stats.log_fields()))
+    })
+}
+
+fn remove_movement_atoms(tag: &mut Mp4Tag) {
+    tag.remove_fourcc(MOVEMENT_ATOM);
+    tag.remove_fourcc(MOVEMENT_INDEX_ATOM);
+    tag.remove_fourcc(SHOW_MOVEMENT_ATOM);
+}
+
 pub(crate) fn tag_to_metadata(tag: &Mp4Tag) -> AudiobookMetadata {
     let mut metadata = AudiobookMetadata::new();
     metadata.title = tag.first_fourcc_string(TITLE_ATOM).map(str::to_string);
@@ -171,9 +186,7 @@ pub(crate) fn apply_write_plan(tag: &mut Mp4Tag, plan: &MetadataWritePlan) -> Re
     }
     tag.set_media_type_audiobook();
     if plan.series_touched {
-        tag.remove_fourcc(MOVEMENT_ATOM);
-        tag.remove_fourcc(MOVEMENT_INDEX_ATOM);
-        tag.remove_fourcc(SHOW_MOVEMENT_ATOM);
+        remove_movement_atoms(tag);
     }
     match plan.album_sort.as_ref() {
         Some(PatchOp::Set(value)) => tag.set_fourcc_utf8(ALBUM_SORT_ATOM, value),
