@@ -4,14 +4,15 @@ use abb_engine::audio::{
 use abb_engine::session::{
     AudioChoice, AudioChoiceFacts, FormatOption, SessionIntent, SizeEstimate, TitleAudio, TitlePlan,
 };
-use gpui::{anchored, div, point, prelude::*, px, AnyElement, Context, Edges, SharedString};
+use gpui::{anchored, div, point, prelude::*, px, AnyElement, Context, Edges, Role};
 
 use super::default_audio::{sample_rate_label, AudioTarget, Disclosure, Editor};
 use super::text::{channel_label, format_file_size};
 use super::WorkspaceView;
 use crate::theme::{color, Theme};
 use crate::ui::{
-    action_button, button, compact, focusable, muted, overlay, panel, Layer, Tone, LABEL_TEXT,
+    action_button, compact, focusable, icon_button, muted, overlay, panel, said, Layer, Tone,
+    LABEL_TEXT,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,7 +168,7 @@ fn kv_row(label: &'static str, value: String, theme: &Theme) -> AnyElement {
             div()
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(color(theme.text_primary))
-                .child(SharedString::from(value)),
+                .child(said(value)),
         )
         .into_any_element()
 }
@@ -251,6 +252,8 @@ fn opus_compatibility(
                         }
                     }))
                     .child("Player compatibility"),
+                Role::Link,
+                "Player compatibility",
                 theme,
             ))
             .into_any_element(),
@@ -281,7 +284,7 @@ pub fn apply_defaults_link(
             );
         }))
         .child("Apply App Settings");
-    focusable(link, theme)
+    focusable(link, Role::Button, "Apply App Settings", theme)
 }
 
 pub fn title_panel(
@@ -320,12 +323,13 @@ pub fn title_panel(
                 .child(
                     div()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(SharedString::from(copy.heading)),
+                        .child(said(copy.heading)),
                 )
                 .child(action_button(
-                    compact(button(
+                    compact(icon_button(
                         ("audio-panel-close", index),
                         "×",
+                        "Close audio settings",
                         Tone::Ghost,
                         theme,
                     ))

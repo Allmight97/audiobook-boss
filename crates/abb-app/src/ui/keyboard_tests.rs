@@ -68,7 +68,7 @@ fn open(trapped: bool, cx: &mut TestAppContext) -> (Entity<Harness>, Pressed, Vi
     let log = Rc::clone(&pressed);
     let window = cx.add_window(move |window, cx| {
         let harness = cx.new(|cx| Harness {
-            field: TextField::new("Title", |_, _, _| {}, window, cx),
+            field: TextField::new("Book Title", "Title", |_, _, _| {}, window, cx),
             root: cx.focus_handle(),
             trap: cx.focus_handle(),
             trapped,

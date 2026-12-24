@@ -24,6 +24,7 @@ fn open(cx: &mut TestAppContext) -> (Entity<Harness>, Rc<RefCell<Vec<String>>>, 
     let seen = Rc::clone(&changes);
     let window = cx.add_window(move |window, cx| {
         let field = TextField::new(
+            "Book Title",
             "Title",
             move |value, _, _| seen.borrow_mut().push(value.to_string()),
             window,

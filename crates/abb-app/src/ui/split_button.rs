@@ -1,14 +1,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, App, Background, ClickEvent, Div, FontWeight, Rgba, SharedString,
+    div, prelude::*, px, App, Background, ClickEvent, Div, FontWeight, Rgba, Role, SharedString,
     Stateful, Window,
 };
 
 use crate::theme::{alpha_color, color, Theme};
 use crate::ui::dropdown::MenuToggle;
 use crate::ui::menu::{Menu, MenuAnchor, MenuItem};
-use crate::ui::{focusable, primary_gradient, primary_hover_gradient, BUTTON_TEXT};
+use crate::ui::{focusable, inert, primary_gradient, primary_hover_gradient, BUTTON_TEXT};
 
 pub type ClickAction = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub type OptionPick = Box<dyn Fn(&mut Window, &mut App)>;
@@ -146,10 +146,12 @@ impl RenderOnce for SplitButton {
                 main.cursor_pointer()
                     .hover(move |style| style.bg(hover_bg).text_color(hover_text))
                     .on_click(spec.on_main),
+                Role::Button,
+                spec.label,
                 theme,
             )
         } else {
-            main.cursor_default().into_any_element()
+            inert(main.cursor_default(), Role::Button, spec.label)
         };
         let (items, picks): (Vec<MenuItem>, Vec<OptionPick>) = spec
             .options
@@ -168,7 +170,7 @@ impl RenderOnce for SplitButton {
         let toggle = spec.on_toggle;
         let caret_menu = Menu {
             id: spec.dropdown_id.into(),
-            label: spec.label.into(),
+            label: SharedString::from(format!("{} options", spec.label)),
             value: None,
             trigger: caret,
             items,

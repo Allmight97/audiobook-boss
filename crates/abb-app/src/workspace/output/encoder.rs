@@ -1,9 +1,9 @@
 use abb_engine::session::AudioSnapshot;
-use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Context};
 
 use super::panel::OutputAndTagsPanel;
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, compact, field_label, muted, Tone, LABEL_TEXT};
+use crate::ui::{action_button, button, compact, field_label, muted, said, Tone, LABEL_TEXT};
 use crate::workspace::default_audio::{refusal_text, summary_text, Editor};
 
 pub(super) fn render(
@@ -32,6 +32,11 @@ pub(super) fn render(
                 Tone::Secondary,
                 theme,
             ))
+            .accessibility_label(if open {
+                "Done editing audio defaults"
+            } else {
+                "Edit audio defaults"
+            })
             .debug_selector(|| "encoder-toggle".into()),
             true,
             cx.listener(|view, _, _, cx| {
@@ -53,7 +58,7 @@ pub(super) fn render(
                 .debug_selector(|| "audio-edit-refusal".into())
                 .text_size(px(LABEL_TEXT))
                 .text_color(color(theme.text_error))
-                .child(SharedString::from(refusal_text(refusal)))
+                .child(said(refusal_text(refusal)))
         }));
     if !open {
         return section.into_any_element();

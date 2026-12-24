@@ -139,7 +139,9 @@ fn field(
                     Tone::Secondary
                 };
                 action_button(
-                    compact(button(format!("{key:?}-{text}"), text, tone, theme)),
+                    compact(button(format!("{key:?}-{text}"), text, tone, theme))
+                        .accessibility_label(format!("{text} {label}"))
+                        .aria_selected(snapshot.action == action),
                     true,
                     cx.listener(move |panel, _, _, cx| {
                         let intent = SessionIntent::SetFieldAction {
@@ -159,7 +161,7 @@ fn field(
         .into_any_element()
 }
 
-fn label(field: MetadataField) -> &'static str {
+pub(super) fn label(field: MetadataField) -> &'static str {
     match field {
         MetadataField::Title => "Book Title",
         MetadataField::Date => "Publication Date",

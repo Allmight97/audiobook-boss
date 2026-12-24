@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::{
     anchored, div, point, prelude::*, px, Anchor, App, Bounds, Div, ElementId, FocusHandle,
-    IntoElement, Pixels, RenderOnce, SharedString, Stateful, StyleRefinement, Window,
+    IntoElement, Pixels, RenderOnce, Role, SharedString, Stateful, StyleRefinement, Window,
 };
 use gpui_base::actions::{SelectDown, SelectUp};
 use gpui_base::{A11yDisabledExt as _, ElementExt as _, Select};
@@ -182,6 +182,7 @@ fn list(
             let focused_row = focused_row.clone();
             div()
                 .id(selector.clone())
+                .accessibility_id(selector.clone())
                 .debug_selector(move || selector.to_string())
                 .px(px(12.0))
                 .py(px(5.0))
@@ -197,6 +198,9 @@ fn list(
                     toggle(false, window, cx);
                     pick(index, window, cx);
                 })
+                .role(Role::ListBoxOption)
+                .aria_label(item.label.clone())
+                .aria_selected(item.chosen)
                 .child(item.label)
                 .track_control_focus(row)
         });

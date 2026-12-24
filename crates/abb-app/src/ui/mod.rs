@@ -7,10 +7,13 @@ pub mod scroll;
 pub mod split_button;
 pub mod text_field;
 
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::panic::Location;
+
 use gpui::{
     deferred, div, linear_color_stop, linear_gradient, point, prelude::*, px, relative, Anchored,
-    AnyElement, App, Background, BoxShadow, ClickEvent, Div, ElementId, FontWeight, IntoElement,
-    SharedString, Stateful, StyleRefinement, Window,
+    AnyElement, App, Background, BoxShadow, ClickEvent, Div, Element, ElementId, FontWeight,
+    IntoElement, Role, SharedString, Stateful, StyleRefinement, Text, Window,
 };
 use gpui_base::{A11yDisabledExt as _, Button, Checkbox, CheckboxState, Progress, SelectableText};
 
@@ -115,16 +118,42 @@ pub fn styled_button(
     theme: &Theme,
 ) -> Button {
     if !enabled {
-        return shape(Button::new(id))
+        return named(id, label)
             .disabled(true)
             .bg(color(theme.button_disabled_fill))
             .border_1()
             .border_color(color(theme.button_disabled_border))
             .text_color(color(theme.button_disabled_text))
-            .cursor_default()
-            .child(label.into());
+            .cursor_default();
     }
     button(id, label, tone, theme)
+}
+
+fn named(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    let (id, label) = (id.into(), label.into());
+    shape(Button::new(id.clone()))
+        .accessibility_id(id.to_string())
+        .accessibility_label(label.clone())
+        .child(label)
+}
+
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    glyph: &'static str,
+    name: impl Into<SharedString>,
+    tone: Tone,
+    theme: &Theme,
+) -> Button {
+    button(id, glyph, tone, theme).accessibility_label(name)
+}
+
+#[track_caller]
+pub fn said(text: impl Into<SharedString>) -> Text {
+    let text = text.into();
+    let mut hasher = DefaultHasher::new();
+    Location::caller().hash(&mut hasher);
+    text.hash(&mut hasher);
+    Text::new(ElementId::Integer(hasher.finish()), text)
 }
 
 pub fn button(
@@ -148,10 +177,9 @@ pub fn button(
     } else {
         Ring::Inside
     };
-    let base = focus_ring(shape(Button::new(id)), side, theme)
+    let base = focus_ring(named(id, label), side, theme)
         .text_color(color(colors.text))
-        .cursor_pointer()
-        .child(label.into());
+        .cursor_pointer();
     let base = match tone {
         Tone::Primary => base.bg(primary_gradient(theme)).shadow_sm(),
         Tone::Secondary | Tone::Danger | Tone::Ghost => match colors.fill {
@@ -208,9 +236,32 @@ pub fn focus_ring<E: InteractiveElement>(element: E, side: Ring, theme: &Theme) 
     element.focus_visible(move |style: StyleRefinement| style.shadow(ring))
 }
 
-pub fn focusable(element: Stateful<Div>, theme: &Theme) -> AnyElement {
-    focus_ring(element.tab_index(0), Ring::Inside, theme)
-        .a11y_disabled(false)
+fn semantic(element: Stateful<Div>, role: Role, name: impl Into<SharedString>) -> Stateful<Div> {
+    let id = Element::id(&element);
+    element
+        .role(role)
+        .aria_label(name)
+        .when_some(id, |element, id| element.accessibility_id(id.to_string()))
+}
+
+pub fn focusable(
+    element: Stateful<Div>,
+    role: Role,
+    name: impl Into<SharedString>,
+    theme: &Theme,
+) -> AnyElement {
+    focus_ring(
+        semantic(element, role, name).tab_index(0),
+        Ring::Inside,
+        theme,
+    )
+    .a11y_disabled(false)
+    .into_any_element()
+}
+
+pub fn inert(element: Stateful<Div>, role: Role, name: impl Into<SharedString>) -> AnyElement {
+    semantic(element, role, name)
+        .a11y_disabled(true)
         .into_any_element()
 }
 
@@ -259,30 +310,38 @@ pub fn inset(theme: &Theme) -> Div {
         .bg(color(theme.bg_inset))
 }
 
+pub fn said_for(key: impl Into<ElementId>, text: impl Into<SharedString>) -> Text {
+    Text::new(key.into(), text.into())
+}
+
+#[track_caller]
 pub fn section_header(text: impl Into<SharedString>) -> Div {
     div()
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(px(15.0))
-        .child(text.into())
+        .child(said(text))
 }
 
+#[track_caller]
 pub fn title_header(text: impl Into<SharedString>) -> Div {
     div()
         .font_weight(FontWeight::BOLD)
         .text_size(px(18.0))
         .whitespace_nowrap()
-        .child(text.into())
+        .child(said(text))
 }
 
+#[track_caller]
 pub fn field_label(text: impl Into<SharedString>, theme: &Theme) -> Div {
     div()
         .text_size(px(LABEL_TEXT))
         .font_weight(FontWeight::MEDIUM)
         .text_color(color(theme.text_secondary))
         .whitespace_nowrap()
-        .child(text.into())
+        .child(said(text))
 }
 
+#[track_caller]
 pub fn chip(text: impl Into<SharedString>, theme: &Theme) -> Div {
     div()
         .flex_none()
@@ -293,22 +352,27 @@ pub fn chip(text: impl Into<SharedString>, theme: &Theme) -> Div {
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color(theme.text_secondary))
-        .child(text.into())
+        .child(said(text))
 }
 
+#[track_caller]
 pub fn muted(text: impl Into<SharedString>, theme: &Theme) -> Div {
     div()
         .text_size(px(LABEL_TEXT))
         .text_color(color(theme.text_muted))
-        .child(text.into())
+        .child(said(text))
 }
 
 pub fn selectable_text(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
     text_color: u32,
-) -> Div {
+) -> Stateful<Div> {
+    let (id, text) = (id.into(), text.into());
     div()
+        .id(ElementId::from((id.clone(), "readable")))
+        .role(Role::Label)
+        .aria_value(text.clone())
         .text_sm()
         .text_color(color(text_color))
         .child(SelectableText::new(id, text))

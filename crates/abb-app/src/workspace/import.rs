@@ -5,14 +5,13 @@ use abb_engine::audio::supported_audio_import_support_text;
 use abb_engine::session::SessionIntent;
 use gpui::{
     div, prelude::*, px, AnyElement, Context, ExternalPaths, IntoElement, PathPromptOptions,
-    SharedString,
 };
 
 use super::text::notice_text;
 use super::{Scene, WorkspaceView};
 use crate::theme::{color, Theme};
 use crate::ui::split_button::{SplitButton, SplitOption, SplitTone};
-use crate::ui::{action_button, button, focus_ring, Ring, Tone, BODY_TEXT, LINE_HEIGHT};
+use crate::ui::{action_button, button, focus_ring, said, Ring, Tone, BODY_TEXT, LINE_HEIGHT};
 use gpui_base::Button;
 
 const ADD_MENU: &str = "add-local";
@@ -176,7 +175,9 @@ pub fn actions(
     let unlocked = !scene.titles.order_locked;
     let clear = (!scene.titles.titles.is_empty()).then(|| {
         action_button(
-            button("clear-all", "Clear", Tone::Danger, theme).debug_selector(|| "clear-all".into()),
+            button("clear-all", "Clear", Tone::Danger, theme)
+                .accessibility_label("Clear all titles")
+                .debug_selector(|| "clear-all".into()),
             unlocked,
             cx.listener(|view, _, _, cx| view.dispatch(SessionIntent::ClearAll, cx)),
         )
@@ -213,7 +214,7 @@ pub fn notice(scene: &Scene, theme: &Theme) -> Option<AnyElement> {
             .text_sm()
             .children(
                 text.lines()
-                    .map(|line| div().child(SharedString::from(line.to_string())))
+                    .map(|line| div().child(said(line.to_string())))
                     .collect::<Vec<_>>(),
             )
             .into_any_element(),
@@ -225,6 +226,8 @@ pub fn drop_zone(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> i
     let accent = color(theme.accent);
     let hover_bg = color(theme.bg_hover);
     let zone = focus_ring(Button::new("drop-zone"), Ring::Inside, theme)
+        .accessibility_id("drop-zone")
+        .accessibility_label("Choose audio files")
         .line_height(gpui::relative(LINE_HEIGHT))
         .debug_selector(move || {
             if empty {
@@ -249,12 +252,14 @@ pub fn drop_zone(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> i
         .text_color(color(theme.text_secondary))
         .hover(move |style| style.border_color(accent).bg(hover_bg))
         .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(accent).bg(hover_bg))
-        .child("Drop files or folders here, click to choose files, or use Add Folder")
+        .child(said(
+            "Drop files or folders here, click to choose files, or use Add Folder",
+        ))
         .child(
             div()
                 .text_xs()
                 .text_color(color(theme.text_muted))
-                .child(SharedString::from(supported_audio_import_support_text())),
+                .child(said(supported_audio_import_support_text())),
         );
     let zone = if empty {
         zone.flex_1().min_h(px(120.0))

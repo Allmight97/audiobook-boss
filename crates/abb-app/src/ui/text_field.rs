@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Entity, Focusable, IntoElement, SharedString,
+    div, prelude::*, px, AnyElement, App, Entity, Focusable, IntoElement, Role, SharedString,
     Subscription, Window,
 };
 use gpui_base::input::{
-    Input, InputBaseState, InputEvent, InputMode, InputModeKind, InputState, Textarea,
-    TextareaMode, TextareaState,
+    Input, InputAccessibility, InputBaseState, InputEvent, InputMode, InputModeKind, InputState,
+    Textarea, TextareaMode, TextareaState,
 };
 use gpui_base::A11yDisabledExt as _;
 
@@ -22,13 +22,21 @@ pub struct Field<M: InputModeKind> {
 pub type TextField = Field<InputMode>;
 pub type TextArea = Field<TextareaMode>;
 
+fn semantics(role: Role, name: SharedString, placeholder: SharedString) -> InputAccessibility {
+    InputAccessibility::new(Some(role))
+        .with_label(Some(name))
+        .with_placeholder(Some(placeholder))
+}
+
 impl<M: InputModeKind> Field<M> {
     fn watch(
         state: Entity<InputBaseState<M>>,
+        accessibility: InputAccessibility,
         on_change: ChangeHandler,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
+        state.update(cx, |state, _| state.set_accessibility(accessibility));
         let subscription = window.subscribe(&state, cx, move |state, event, window, cx| {
             if matches!(event, InputEvent::Change) {
                 let value = state.read(cx).value();
@@ -70,29 +78,34 @@ impl<M: InputModeKind> Field<M> {
 
 impl TextField {
     pub fn new(
+        name: impl Into<SharedString>,
         placeholder: impl Into<SharedString>,
         on_change: impl Fn(SharedString, &mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
         let placeholder = placeholder.into();
+        let accessibility = semantics(Role::TextInput, name.into(), placeholder.clone());
         let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-        Self::watch(state, Rc::new(on_change), window, cx)
+        Self::watch(state, accessibility, Rc::new(on_change), window, cx)
     }
 
     pub fn password(
+        name: impl Into<SharedString>,
         placeholder: impl Into<SharedString>,
         on_change: impl Fn(SharedString, &mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
         let placeholder = placeholder.into();
+        let accessibility = semantics(Role::PasswordInput, name.into(), placeholder.clone())
+            .with_value_exposed(false);
         let state = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(placeholder)
                 .masked(true)
         });
-        Self::watch(state, Rc::new(on_change), window, cx)
+        Self::watch(state, accessibility, Rc::new(on_change), window, cx)
     }
 
     pub fn render(&self, theme: &Theme) -> AnyElement {
@@ -105,6 +118,7 @@ impl TextField {
 
 impl TextArea {
     pub fn new(
+        name: impl Into<SharedString>,
         placeholder: impl Into<SharedString>,
         rows: usize,
         on_change: impl Fn(SharedString, &mut Window, &mut App) + 'static,
@@ -112,12 +126,13 @@ impl TextArea {
         cx: &mut App,
     ) -> Self {
         let placeholder = placeholder.into();
+        let accessibility = semantics(Role::MultilineTextInput, name.into(), placeholder.clone());
         let state = cx.new(|cx| {
             let mut state = TextareaState::new(window, cx).placeholder(placeholder);
             state.set_auto_grow(rows, rows.max(1) * 4, cx);
             state
         });
-        Self::watch(state, Rc::new(on_change), window, cx)
+        Self::watch(state, accessibility, Rc::new(on_change), window, cx)
     }
 
     pub fn render(&self, theme: &Theme) -> AnyElement {

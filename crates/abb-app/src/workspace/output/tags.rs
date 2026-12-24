@@ -1,10 +1,11 @@
 use abb_engine::session::{OutputSnapshot, SessionIntent, TagPreview};
-use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Context};
 
 use super::panel::OutputAndTagsPanel;
 use crate::theme::{color, Theme};
 use crate::ui::{
-    action_button, button, compact, muted, section_header, styled_button, Tone, LABEL_TEXT,
+    action_button, button, compact, muted, said_for, section_header, styled_button, Tone,
+    LABEL_TEXT,
 };
 
 pub(super) fn all_tag_rows(tags: &TagPreview) -> [(&'static str, &str); 12] {
@@ -70,11 +71,14 @@ fn tag_table<const N: usize>(
                         .truncate()
                         .text_size(px(LABEL_TEXT))
                         .text_color(color(theme.text_primary))
-                        .child(SharedString::from(if value.is_empty() {
-                            "—".to_string()
-                        } else {
-                            value.to_string()
-                        })),
+                        .child(said_for(
+                            label.to_string(),
+                            if value.is_empty() {
+                                "—".to_string()
+                            } else {
+                                value.to_string()
+                            },
+                        )),
                 )
         }))
         .into_any_element()

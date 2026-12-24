@@ -444,5 +444,9 @@ pub(crate) fn select_all_listener(cx: &Context<WorkspaceView>) -> SelectAllHandl
 mod tests;
 
 #[cfg(test)]
+#[path = "workspace/drivable_tests.rs"]
+mod drivable_tests;
+
+#[cfg(test)]
 #[path = "workspace/visual_tests.rs"]
 mod visual_tests;

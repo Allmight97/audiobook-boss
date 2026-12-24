@@ -1,14 +1,14 @@
 use abb_engine::session::CoverEdit;
 use abb_engine::session::{CoverNotice, MetadataSnapshot, SessionIntent};
 use gpui::{
-    div, img, prelude::*, px, App, ExternalPaths, IntoElement, ObjectFit, PathPromptOptions,
-    SharedString, StyledImage,
+    div, img, prelude::*, px, App, ExternalPaths, IntoElement, ObjectFit, PathPromptOptions, Role,
+    StyledImage,
 };
 
 use crate::theme::{alpha_color, color, Theme};
 use crate::ui::cover_cache::CoverEntry;
 use crate::ui::{
-    action_button, button, compact, field_label, focus_ring, focusable, muted, Ring, Tone,
+    action_button, button, compact, field_label, focus_ring, focusable, muted, said, Ring, Tone,
     BODY_TEXT, LINE_HEIGHT,
 };
 use gpui_base::Button;
@@ -34,7 +34,7 @@ fn cover_content(entry: Option<CoverEntry>, loading: bool, theme: &Theme) -> gpu
             .text_size(px(BODY_TEXT))
             .text_center()
             .text_color(color(theme.text_muted))
-            .child(SharedString::from(if loading {
+            .child(said(if loading {
                 "Loading…"
             } else if failed {
                 "Cover could not be shown"
@@ -92,9 +92,15 @@ fn cover_box(
                 );
             }))
             .child("✕");
-        focusable(clear, theme)
+        focusable(clear, Role::Button, "Remove cover", theme)
     });
     let area = focus_ring(Button::new("cover-art-area"), Ring::Inside, theme)
+        .accessibility_id("cover-art-area")
+        .accessibility_label(if has_cover {
+            "Replace cover"
+        } else {
+            "Choose cover"
+        })
         .line_height(gpui::relative(LINE_HEIGHT))
         .debug_selector(|| "cover-art-area".into())
         .relative()
@@ -165,7 +171,8 @@ pub(super) fn render(
                         .child(panel.cover_url.render(theme)),
                 )
                 .child(action_button(
-                    compact(button("cover-load-url", "Load", Tone::Secondary, theme)),
+                    compact(button("cover-load-url", "Load", Tone::Secondary, theme))
+                        .accessibility_label("Load cover from URL"),
                     !loading,
                     cx.listener(move |panel, _, _, cx| {
                         let url = panel.cover_url.value(cx).to_string();
@@ -180,7 +187,8 @@ pub(super) fn render(
                 )),
         )
         .child(action_button(
-            compact(button("cover-paste", "Paste URL", Tone::Ghost, theme)),
+            compact(button("cover-paste", "Paste URL", Tone::Ghost, theme))
+                .accessibility_label("Paste cover URL"),
             !loading,
             cx.listener(move |panel, _, _, cx| panel.paste_cover(cx)),
         ))

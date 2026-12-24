@@ -19,7 +19,7 @@ use crate::ui::cover_cache::CoverCache;
 use crate::ui::dialog::{dialog, DialogSlots, ModalFocus};
 use crate::ui::dropdown::{menu_toggle, MenuToggle};
 use crate::ui::text_field::TextField;
-use crate::ui::{action_button, button, muted, Tone, LABEL_TEXT};
+use crate::ui::{action_button, button, muted, said, Tone, LABEL_TEXT};
 use formatting::{queue_context, status_message, StatusTone};
 
 const MODAL_ID: &str = "metadata-lookup-modal";
@@ -47,6 +47,7 @@ impl MetadataLookupModal {
     ) -> Self {
         let syncing = Rc::new(Cell::new(false));
         let title_query = query_field(
+            "Lookup title or ASIN",
             "Book title or ASIN (e.g., B01234ABCD)",
             link.clone(),
             Rc::clone(&syncing),
@@ -55,6 +56,7 @@ impl MetadataLookupModal {
             cx,
         );
         let author_query = query_field(
+            "Lookup author",
             "Author",
             link.clone(),
             Rc::clone(&syncing),
@@ -174,7 +176,7 @@ impl Render for MetadataLookupModal {
                     .debug_selector(|| "metadata-lookup-status".into())
                     .text_size(px(LABEL_TEXT))
                     .text_color(color(status_color))
-                    .child(SharedString::from(status.text))
+                    .child(said(status.text))
             }));
         let body = div()
             .flex()
@@ -212,6 +214,7 @@ impl Render for MetadataLookupModal {
 }
 
 fn query_field(
+    name: &'static str,
     placeholder: &'static str,
     link: SessionLink,
     syncing: Rc<Cell<bool>>,
@@ -220,6 +223,7 @@ fn query_field(
     cx: &mut App,
 ) -> TextField {
     TextField::new(
+        name,
         placeholder,
         move |value, _, cx| {
             if syncing.get() {

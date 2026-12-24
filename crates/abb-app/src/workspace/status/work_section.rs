@@ -1,6 +1,6 @@
 use abb_engine::processing::OutputUpdateStatus;
 use abb_engine::work_runtime::{ChildJobSnapshot, OperationSnapshot, WorkOperationsSnapshot};
-use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString, Stateful};
 
 use super::operation_message;
 use super::panel::StatusAndWorkPanel;
@@ -9,8 +9,8 @@ use super::timing::{
 };
 use crate::theme::{color, Theme};
 use crate::ui::{
-    action_button, button, compact, muted, panel, progress_bar, section_header, selectable_text,
-    Tone, BODY_TEXT, LABEL_TEXT,
+    action_button, button, compact, muted, panel, progress_bar, said, section_header,
+    selectable_text, Tone, BODY_TEXT, LABEL_TEXT,
 };
 
 fn title_and_status(op: &OperationSnapshot, theme: &Theme) -> gpui::Div {
@@ -28,7 +28,7 @@ fn title_and_status(op: &OperationSnapshot, theme: &Theme) -> gpui::Div {
                 .truncate()
                 .text_size(px(BODY_TEXT))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(SharedString::from(op.title.clone())),
+                .child(said(op.title.clone())),
         )
         .child(
             div()
@@ -36,7 +36,7 @@ fn title_and_status(op: &OperationSnapshot, theme: &Theme) -> gpui::Div {
                 .text_size(px(LABEL_TEXT))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color(theme.text_secondary))
-                .child(SharedString::from(operation_status_text(op))),
+                .child(said(operation_status_text(op))),
         )
 }
 
@@ -87,9 +87,10 @@ fn has_warning(child: &ChildJobSnapshot) -> bool {
         )
 }
 
-fn child_details(child: &ChildJobSnapshot, theme: &Theme) -> gpui::Div {
+fn child_details(child: &ChildJobSnapshot, theme: &Theme) -> Stateful<gpui::Div> {
     let warning = |text: &String| muted(text.clone(), theme).text_color(color(theme.text_error));
     div()
+        .id(SharedString::from(child.child_job_id.clone()))
         .flex()
         .flex_col()
         .flex_none()
@@ -142,6 +143,7 @@ fn operation_row(
                 Tone::Danger,
                 theme,
             ))
+            .accessibility_label(format!("Cancel {}", op.title))
             .debug_selector(|| "cancel-work".into()),
             true,
             cx.listener(move |view, _, _, cx| view.cancel_work(cancel_id.clone(), None, cx)),
@@ -154,6 +156,11 @@ fn operation_row(
                 if expanded { "Hide" } else { "Details" },
                 Tone::Ghost,
                 theme,
+            ))
+            .accessibility_label(format!(
+                "{} details for {}",
+                if expanded { "Hide" } else { "Show" },
+                op.title
             ))
             .debug_selector(|| "work-details-toggle".into()),
             true,

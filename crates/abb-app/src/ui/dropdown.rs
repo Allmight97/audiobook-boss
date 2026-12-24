@@ -31,6 +31,7 @@ pub struct Dropdown {
     label: SharedString,
     options: Vec<SharedString>,
     selected: Option<usize>,
+    unselected: Option<SharedString>,
     open: bool,
     disabled: bool,
     theme: Theme,
@@ -50,6 +51,7 @@ impl Dropdown {
             label: label.into(),
             options,
             selected: None,
+            unselected: None,
             open: false,
             disabled: false,
             theme: *theme,
@@ -60,6 +62,11 @@ impl Dropdown {
 
     pub fn selected(mut self, selected: Option<usize>) -> Self {
         self.selected = selected;
+        self
+    }
+
+    pub fn unselected(mut self, text: impl Into<SharedString>) -> Self {
+        self.unselected = Some(text.into());
         self
     }
 
@@ -89,6 +96,7 @@ impl RenderOnce for Dropdown {
         let current = self
             .selected
             .and_then(|index| self.options.get(index).cloned())
+            .or(self.unselected)
             .unwrap_or_else(|| self.label.clone());
         let theme = &self.theme;
         let id = self.id.clone();

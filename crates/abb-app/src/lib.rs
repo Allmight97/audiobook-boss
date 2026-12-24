@@ -1,6 +1,7 @@
 #![deny(unsafe_code)]
 
 mod bridge;
+mod covered;
 mod launch;
 mod link;
 mod platform;

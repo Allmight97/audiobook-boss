@@ -5,7 +5,9 @@ use gpui_base::{Button, Checkbox, CheckboxState};
 use super::RemoteSourceModal;
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::cover_thumb;
-use crate::ui::{action_button, button, check_box, compact, focus_ring, Ring, Tone, LINE_HEIGHT};
+use crate::ui::{
+    action_button, button, check_box, compact, focus_ring, said, Ring, Tone, LINE_HEIGHT,
+};
 
 pub const TITLE_ROW_PITCH: f32 = 70.0;
 pub const TITLE_LIST_MAX_HEIGHT: f32 = 420.0;
@@ -42,6 +44,9 @@ pub fn render_title_row(
         Ring::Inside,
         theme,
     )
+    .accessibility_id(format!("remote-title-toggle-{}", state.index))
+    .accessibility_label(title.title.clone())
+    .aria_selected(state.selected)
     .line_height(relative(LINE_HEIGHT))
     .items_start()
     .justify_start()
@@ -72,7 +77,7 @@ pub fn render_title_row(
     let pdf_actions = title.supplemental_pdf_available.then(|| {
         pdf_controls(
             state.index,
-            &title.title_id,
+            title,
             state.include_pdf,
             acquirable,
             state.busy,
@@ -91,6 +96,7 @@ pub fn render_title_row(
         theme.bg_input
     };
     div()
+        .id(SharedString::from(title.title_id.clone()))
         .h(px(TITLE_ROW_PITCH))
         .pb(px(TITLE_ROW_GAP))
         .child(
@@ -118,20 +124,20 @@ fn one_line(text: String, tone: u32) -> gpui::Div {
         .w_full()
         .truncate()
         .text_color(color(tone))
-        .child(SharedString::from(text))
+        .child(said(text))
 }
 
 fn pdf_controls(
     index: usize,
-    title_id: &str,
+    title: &RemoteTitle,
     include_pdf: bool,
     acquirable: bool,
     busy: bool,
     theme: &Theme,
     cx: &Context<RemoteSourceModal>,
 ) -> AnyElement {
-    let toggle_id = title_id.to_string();
-    let save_id = title_id.to_string();
+    let toggle_id = title.title_id.clone();
+    let save_id = title.title_id.clone();
     let on_toggle = cx.listener(move |view, _: &(), _, cx| {
         view.dispatch_remote(
             RemoteUiIntent::TogglePdf {
@@ -147,7 +153,7 @@ fn pdf_controls(
     )
     .checked(include_pdf)
     .disabled(!acquirable)
-    .accessibility_label("PDF")
+    .accessibility_label(format!("Include PDF for {}", title.title))
     .on_change(move |_: CheckboxState, _, window, cx| on_toggle(&(), window, cx))
     .flex()
     .flex_row()
@@ -170,7 +176,8 @@ fn pdf_controls(
                 "Save PDF",
                 Tone::Secondary,
                 theme,
-            )),
+            ))
+            .accessibility_label(format!("Save PDF for {}", title.title)),
             acquirable && !busy,
             cx.listener(move |view, _, _, cx| {
                 view.dispatch_remote(

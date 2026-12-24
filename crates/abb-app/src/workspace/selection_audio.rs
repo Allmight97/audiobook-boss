@@ -4,7 +4,7 @@ use gpui::{anchored, div, point, prelude::*, px, AnyElement, Context, Edges, Sha
 use super::audio::{apply_defaults_link, editor_rows};
 use super::{Scene, WorkspaceView};
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, compact, muted, overlay, panel, Layer, Tone};
+use crate::ui::{action_button, button, compact, icon_button, muted, overlay, panel, Layer, Tone};
 
 pub fn selection_trigger(
     view: &WorkspaceView,
@@ -79,8 +79,14 @@ fn selection_panel(
                             SharedString::from(format!("Audio for {count} selected titles")),
                         ))
                         .child(action_button(
-                            compact(button("selection-audio-close", "×", Tone::Ghost, theme))
-                                .debug_selector(|| "selection-audio-close".into()),
+                            compact(icon_button(
+                                "selection-audio-close",
+                                "×",
+                                "Close audio settings",
+                                Tone::Ghost,
+                                theme,
+                            ))
+                            .debug_selector(|| "selection-audio-close".into()),
                             true,
                             cx.listener(|view, _, _, cx| view.close_selection_audio(cx)),
                         )),

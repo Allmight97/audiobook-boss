@@ -59,6 +59,7 @@ impl AppSettingsModal {
             }
         };
         let indexer_url_field = TextField::new(
+            "Indexer URL",
             "https://prowlarr.example.com",
             edit(|base_url| RemoteUiIntent::EditConnection {
                 base_url: Some(base_url),
@@ -69,6 +70,7 @@ impl AppSettingsModal {
             cx,
         );
         let indexer_api_key_field = TextField::password(
+            "Indexer API key",
             "Enter API key",
             edit(|api_key| RemoteUiIntent::EditConnection {
                 base_url: None,

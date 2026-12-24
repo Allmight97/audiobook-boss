@@ -1,11 +1,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::TestAppContext;
+use gpui::{TestAppContext, VisualTestContext, WindowVisibility};
 
 use super::import_opened_files;
+use crate::covered::{UNWATCHED, WATCHED};
 use crate::platform::HeldFiles;
-use crate::test_support::{rig, Rig};
+use crate::test_support::{rig, Rig, Tree};
 
 fn wait_for_titles(rig: &Rig, expected: usize, cx: &mut TestAppContext) {
     for _ in 0..400 {
@@ -39,11 +40,7 @@ fn opened_files_reach_session_titles_before_and_after_launch(cx: &mut TestAppCon
     wait_for_titles(&rig, 2, cx);
 }
 
-#[gpui::test]
-fn close_and_quit_hold_the_window_during_export_review(cx: &mut TestAppContext) {
-    use crate::shell::QuitApp;
-    let rig = rig(cx);
-    rig.submit_collision();
+fn main_window(rig: &Rig, cx: &mut TestAppContext) -> VisualTestContext {
     cx.update(|cx| {
         gpui_base::init(cx);
         super::open_main(
@@ -58,7 +55,45 @@ fn close_and_quit_hold_the_window_during_export_review(cx: &mut TestAppContext) 
     });
     cx.run_until_parked();
     let window = cx.read(|cx| cx.windows()[0]);
-    let mut visual = gpui::VisualTestContext::from_window(window, cx);
+    VisualTestContext::from_window(window, cx)
+}
+
+fn redraws_during(wait: Duration, cx: &mut VisualTestContext) -> u64 {
+    let before = Tree::last_drawn(cx).frame;
+    cx.executor().advance_clock(wait);
+    cx.run_until_parked();
+    Tree::last_drawn(cx).frame - before
+}
+
+#[gpui::test]
+fn a_covered_window_keeps_its_controls_current_until_it_is_shown_again(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let mut cx = main_window(&rig, cx);
+    Tree::read(&mut cx);
+    assert_eq!(redraws_during(UNWATCHED, &mut cx), 0);
+
+    cx.simulate_visibility_change(WindowVisibility::Hidden);
+    cx.simulate_visibility_change(WindowVisibility::Visible);
+    cx.simulate_visibility_change(WindowVisibility::Hidden);
+    for _ in 0..3 {
+        assert_eq!(redraws_during(WATCHED, &mut cx), 1, "one redraw per wait");
+    }
+
+    cx.simulate_visibility_change(WindowVisibility::Visible);
+    redraws_during(WATCHED, &mut cx);
+    assert_eq!(
+        redraws_during(UNWATCHED, &mut cx),
+        0,
+        "a shown window rests"
+    );
+}
+
+#[gpui::test]
+fn close_and_quit_hold_the_window_during_export_review(cx: &mut TestAppContext) {
+    use crate::shell::QuitApp;
+    let rig = rig(cx);
+    rig.submit_collision();
+    let mut visual = main_window(&rig, cx);
     assert!(!visual.simulate_close());
     visual.run_until_parked();
     assert_eq!(

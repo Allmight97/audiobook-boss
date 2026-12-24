@@ -57,7 +57,7 @@ impl RenderOnce for Bitrate {
         } = self;
         let key = SharedString::from(format!("{id}-{target:?}-{min}-{max}"));
         let field = window.use_keyed_state(key, cx, |window, cx| {
-            let input = TextField::new("Mixed", |_, _, _| {}, window, cx);
+            let input = TextField::new("Bitrate (kbps)", "Mixed", |_, _, _| {}, window, cx);
             let original = Rc::new(std::cell::Cell::new(current));
             let last = original.clone();
             let subscription =

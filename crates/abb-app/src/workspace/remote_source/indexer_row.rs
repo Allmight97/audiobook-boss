@@ -1,12 +1,12 @@
 use abb_engine::remote_source::{
     ReleaseGrabSnapshot, ReleaseGrabStatus, RemoteRelease, RemoteUiIntent,
 };
-use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, Role, SharedString};
 
 use super::format::{format_release_size_bytes, grab_button_label, release_protocol_label};
 use super::RemoteSourceModal;
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, chip, focusable, muted, Tone};
+use crate::ui::{action_button, button, chip, focusable, muted, said, Tone};
 
 pub struct ReleaseRowState<'a> {
     pub index: usize,
@@ -33,6 +33,7 @@ pub fn render_release_row(
         theme.bg_panel
     };
     div()
+        .id(SharedString::from(release.key.clone()))
         .flex()
         .flex_row()
         .items_start()
@@ -43,13 +44,20 @@ pub fn render_release_row(
         .border_1()
         .border_color(color(border))
         .bg(color(bg))
-        .child(release_main(state.index, release, theme, cx))
+        .child(release_main(
+            state.index,
+            state.selected,
+            release,
+            theme,
+            cx,
+        ))
         .child(release_actions(release, state, theme, cx))
         .into_any_element()
 }
 
 fn release_main(
     index: usize,
+    selected: bool,
     release: &RemoteRelease,
     theme: &Theme,
     cx: &Context<RemoteSourceModal>,
@@ -89,7 +97,7 @@ fn release_main(
             div()
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(SharedString::from(release.title.clone())),
+                .child(said(release.title.clone())),
         )
         .child(
             div()
@@ -105,7 +113,12 @@ fn release_main(
                 })
                 .child(muted(facts, theme)),
         );
-    focusable(select, theme)
+    focusable(
+        select.aria_selected(selected),
+        Role::ListBoxOption,
+        release.title.clone(),
+        theme,
+    )
 }
 
 fn release_actions(
@@ -129,7 +142,8 @@ fn release_actions(
             grab_button_label(grab),
             Tone::Secondary,
             theme,
-        ),
+        )
+        .accessibility_label(format!("{} {}", grab_button_label(grab), release.title)),
         !busy && !sent,
         cx.listener(move |view, _, _, cx| {
             view.dispatch_remote(
@@ -148,7 +162,8 @@ fn release_actions(
                 "View details ↗",
                 Tone::Ghost,
                 theme,
-            ),
+            )
+            .accessibility_label(format!("View details for {}", release.title)),
             true,
             cx.listener(move |view, _, _, cx| {
                 view.open_detail_url(key.clone(), url.clone(), cx);
@@ -183,6 +198,6 @@ fn error_line(message: String, theme: &Theme) -> AnyElement {
     div()
         .text_xs()
         .text_color(color(theme.text_error))
-        .child(SharedString::from(message))
+        .child(said(message))
         .into_any_element()
 }

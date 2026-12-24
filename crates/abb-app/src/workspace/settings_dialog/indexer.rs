@@ -1,12 +1,12 @@
 use abb_engine::remote_source::{
     ConnectionTest, IndexerDraftSnapshot, RemoteDraftStatus, RemoteUiIntent,
 };
-use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight};
 
 use super::{checkbox_option, AppSettingsModal};
 use crate::theme::{color, Theme};
 use crate::ui::info_tip::{info_tip, InfoTipSlots, TipEvent};
-use crate::ui::{action_button, button, muted, section_header, Tone};
+use crate::ui::{action_button, button, muted, said, section_header, Tone};
 
 fn toggled_categories(selected: &[u32], id: u32) -> Vec<u32> {
     if selected.contains(&id) {
@@ -31,7 +31,7 @@ fn help_content(theme: &Theme) -> AnyElement {
             div()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_sm()
-                .child("Use HTTPS when available"),
+                .child(said("Use HTTPS when available")),
         )
         .child(muted(
             "HTTPS encrypts your API key, searches, and results and verifies the server’s identity.",
@@ -106,9 +106,7 @@ fn category_picker(
             .debug_selector(|| "indexer-category-required".into())
             .text_sm()
             .text_color(color(theme.text_error))
-            .child(SharedString::from(format!(
-                "One category is required.{recommended}"
-            )))
+            .child(said(format!("One category is required.{recommended}")))
     });
     div()
         .flex()
@@ -159,7 +157,7 @@ fn status_lines(connection: &IndexerDraftSnapshot, theme: &Theme) -> Vec<AnyElem
                 .debug_selector(move || selector.into())
                 .text_sm()
                 .text_color(color(text_color))
-                .child(SharedString::from(message))
+                .child(said(message))
                 .into_any_element(),
         )
     })
@@ -203,6 +201,7 @@ pub(super) fn render(
         .child(section_header("Indexer connection"))
         .child(info_tip(
             InfoTipSlots {
+                name: "About the indexer connection",
                 trigger: "app-settings-indexer-help-toggle",
                 card: "app-settings-indexer-help",
                 width: 360.0,

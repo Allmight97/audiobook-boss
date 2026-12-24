@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{anchored, div, prelude::*, px, AnyElement, App, Edges, Window};
+use gpui::{anchored, div, prelude::*, px, AnyElement, App, Edges, Role, Window};
 
 use crate::theme::{color, Theme};
 use crate::ui::{focusable, overlay, Layer};
@@ -43,6 +43,7 @@ impl InfoTip {
 }
 
 pub struct InfoTipSlots {
+    pub name: &'static str,
     pub trigger: &'static str,
     pub card: &'static str,
     pub width: f32,
@@ -106,6 +107,8 @@ pub fn info_tip(
                 .on_hover(move |hovered, window, cx| hover(&TipEvent::Hover(*hovered), window, cx))
                 .on_click(move |_, window, cx| click(&TipEvent::Click { shown: state }, window, cx))
                 .child("i"),
+            Role::Button,
+            slots.name,
             theme,
         ))
         .children(card)

@@ -59,18 +59,31 @@ impl MetadataPanel {
             .map(|field| {
                 (
                     field,
-                    TextField::new(placeholder(field), edit(field), window, cx),
+                    TextField::new(
+                        form::label(field),
+                        placeholder(field),
+                        edit(field),
+                        window,
+                        cx,
+                    ),
                 )
             })
             .collect();
         let description = TextArea::new(
+            form::label(MetadataField::Description),
             "Description",
             2,
             edit(MetadataField::Description),
             window,
             cx,
         );
-        let cover_url = TextField::new("Paste image URL (https://...)", |_, _, _| {}, window, cx);
+        let cover_url = TextField::new(
+            "Cover image URL",
+            "Paste image URL (https://...)",
+            |_, _, _| {},
+            window,
+            cx,
+        );
         let cover_url_enter =
             cx.subscribe(cover_url.state(), |panel, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {

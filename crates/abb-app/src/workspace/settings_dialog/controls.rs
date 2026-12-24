@@ -1,10 +1,13 @@
 use abb_engine::app_settings::SettingsIntent;
-use gpui::{div, prelude::*, px, AnyElement, App, Context, ElementId, SharedString, Window};
+use gpui::{
+    accesskit::Toggled, div, prelude::*, px, AnyElement, App, Context, ElementId, Role,
+    SharedString, Window,
+};
 use gpui_base::{Checkbox, CheckboxState};
 
 use super::AppSettingsModal;
 use crate::theme::{color, Theme};
-use crate::ui::{focus_ring, focusable, section_header, Ring};
+use crate::ui::{focus_ring, focusable, inert, section_header, Ring};
 
 pub(super) fn rule(theme: &Theme) -> gpui::Div {
     div().w_full().h(px(1.0)).bg(color(theme.border_primary))
@@ -95,15 +98,22 @@ pub(super) fn radio_option(
                 .border_color(color(ring_color))
                 .children(dot),
         )
-        .child(div().text_sm().child(label));
+        .child(div().text_sm().child(label.clone()))
+        .aria_toggled(if selected {
+            Toggled::True
+        } else {
+            Toggled::False
+        });
     if disabled {
-        row.opacity(0.5).cursor_default().into_any_element()
+        inert(row.opacity(0.5).cursor_default(), Role::RadioButton, label)
     } else {
         focusable(
             row.cursor_pointer()
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.dispatch_settings(intent.clone(), cx);
                 })),
+            Role::RadioButton,
+            label,
             theme,
         )
     }

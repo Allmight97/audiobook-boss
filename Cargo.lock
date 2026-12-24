@@ -16,6 +16,7 @@ dependencies = [
  "gpui_platform_apple",
  "image",
  "log",
+ "serde_json",
  "sha2",
  "tempfile",
  "tokio",

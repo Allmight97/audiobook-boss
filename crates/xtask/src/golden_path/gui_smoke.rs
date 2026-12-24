@@ -103,6 +103,25 @@ pub(super) fn button_token(state: &Value, label: &Regex) -> Option<String> {
         })
 }
 
+pub(super) fn screen_locked(state: &Value) -> bool {
+    state
+        .get("degraded_reason")
+        .and_then(Value::as_str)
+        .is_some_and(|reason| reason.starts_with("screen_locked"))
+}
+
+pub(super) fn named<'a>(state: &'a Value, name: &str) -> Option<&'a Value> {
+    state.get("elements")?.as_array()?.iter().find(|element| {
+        ["title", "name", "label", "description"]
+            .iter()
+            .any(|key| element.get(key).and_then(Value::as_str) == Some(name))
+    })
+}
+
+fn token_of(element: &Value) -> Option<String> {
+    element.get("element_token")?.as_str().map(str::to_owned)
+}
+
 pub(super) fn missing_landmarks(state_text: &str) -> Vec<&'static str> {
     LANDMARKS
         .into_iter()
@@ -133,14 +152,29 @@ impl Session<'_> {
     }
 
     fn state(&self, evidence: &str, screenshot: &str) -> Result<(Value, String)> {
-        let args = self.target(json!({ "tree_format": "elements", "max_elements": 200 }));
+        let args = self.target(json!({ "tree_format": "elements", "max_elements": 1000 }));
         let text = self.cua(
             "get_window_state",
             args,
             Some(&self.harness.evidence(screenshot)),
         )?;
         fs::write(self.harness.evidence(evidence), &text)?;
-        Ok((serde_json::from_str(&text)?, text))
+        let state = serde_json::from_str(&text)?;
+        ensure(!screen_locked(&state), || {
+            "the Mac's screen is locked, which hides every window's controls; unlock it and run again".into()
+        })?;
+        Ok((state, text))
+    }
+
+    fn wait_for<T>(&self, what: &str, look: impl Fn(&Value) -> Option<T>) -> Result<T> {
+        for _ in 0..10 {
+            sleep(Duration::from_millis(500));
+            let (state, _) = self.state("gui-smoke-latest.json", "gui-smoke-latest.png")?;
+            if let Some(found) = look(&state) {
+                return Ok(found);
+            }
+        }
+        Err(format!("ABB did not show {what} (see gui-smoke-latest.json)").into())
     }
 
     fn click(&self, token: &str, evidence: &str) -> Result<()> {
@@ -297,6 +331,9 @@ fn find_metadata(session: &Session) -> Result<(String, String)> {
     Err("the app accessibility tree did not expose Find Metadata button (see gui-smoke-launch.json)".into())
 }
 
+const LOOKUP_FIELD: &str = "Lookup title or ASIN";
+const TYPED: &str = "Typed by the smoke test";
+
 fn drive(session: &mut Session) -> Result<()> {
     wait_for_window(session)?;
     let (token, launch_text) = find_metadata(session)?;
@@ -305,19 +342,22 @@ fn drive(session: &mut Session) -> Result<()> {
         format!("missing expected UI landmarks: {missing:?} (see gui-smoke-launch.json)")
     })?;
     session.click(&token, "gui-smoke-click-lookup.json")?;
-    sleep(Duration::from_millis(500));
-    let (lookup, text) = session.state("gui-smoke-lookup.json", "gui-smoke-lookup.png")?;
-    ensure(
-        Regex::new("(?i)search|lookup|audible|open library")?.is_match(&text),
-        || {
-            "Metadata lookup dialog did not open after clicking Find Metadata (see gui-smoke-lookup.json)".into()
-        },
-    )?;
-    if let Some(close) = button_token(&lookup, &Regex::new("(?i)close|cancel")?) {
-        session.click(&close, "gui-smoke-close-lookup.json")?;
-        sleep(Duration::from_millis(300));
-    }
-    Ok(())
+    let lookup_field = || {
+        session.wait_for("the lookup title field", |state| {
+            named(state, LOOKUP_FIELD).and_then(token_of)
+        })
+    };
+    session.click(&lookup_field()?, "gui-smoke-focus-lookup.json")?;
+    let typing = json!({ "element_token": lookup_field()?, "text": TYPED });
+    session.cua("type_text", session.target(typing), None)?;
+    let close = session.wait_for("the typed lookup title", |state| {
+        let typed = named(state, LOOKUP_FIELD)?.get("value")?.as_str()? == TYPED;
+        typed.then(|| named(state, "Close").and_then(token_of))?
+    })?;
+    session.click(&close, "gui-smoke-close-lookup.json")?;
+    session.wait_for("the closed lookup dialog", |state| {
+        named(state, LOOKUP_FIELD).is_none().then_some(())
+    })
 }
 
 pub(super) fn app_log_clean(text: &str) -> bool {

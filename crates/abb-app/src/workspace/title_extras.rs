@@ -6,7 +6,7 @@ use super::drag::{DragGhost, DraggedSource};
 use super::text::{audio_properties, basename, file_details};
 use super::{Scene, WorkspaceView};
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, muted, Tone};
+use crate::ui::{action_button, button, icon_button, muted, said, Tone};
 
 fn cue_label(choice: CueChoice) -> &'static str {
     match choice {
@@ -131,6 +131,22 @@ fn restart(
         .into_any_element()
 }
 
+fn source_text(file: &AudioFile, theme: &Theme) -> gpui::Div {
+    div()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .child(div().text_sm().child(said(basename(file))))
+        .child(
+            muted(
+                format!("{} · {}", file_details(file), audio_properties(file)),
+                theme,
+            )
+            .text_xs(),
+        )
+}
+
 fn source_row(
     title_id: &str,
     position: usize,
@@ -203,30 +219,28 @@ fn source_row(
     };
     row.child(grip)
         .child(muted((position + 1).to_string(), theme))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .flex_col()
-                .child(div().text_sm().child(SharedString::from(label)))
-                .child(
-                    muted(
-                        format!("{} · {}", file_details(file), audio_properties(file)),
-                        theme,
-                    )
-                    .text_xs(),
-                ),
-        )
+        .child(source_text(file, theme))
         .child(action_button(
-            button(("source-up", position), "↑", Tone::Ghost, theme)
-                .debug_selector(move || format!("source-up-{position}")),
+            icon_button(
+                ("source-up", position),
+                "↑",
+                format!("Move {label} up"),
+                Tone::Ghost,
+                theme,
+            )
+            .debug_selector(move || format!("source-up-{position}")),
             !locked && position > 0,
             mover(position.saturating_sub(1)),
         ))
         .child(action_button(
-            button(("source-down", position), "↓", Tone::Ghost, theme)
-                .debug_selector(move || format!("source-down-{position}")),
+            icon_button(
+                ("source-down", position),
+                "↓",
+                format!("Move {label} down"),
+                Tone::Ghost,
+                theme,
+            )
+            .debug_selector(move || format!("source-down-{position}")),
             !locked && position + 1 < count,
             mover(position + 1),
         ))
@@ -255,6 +269,11 @@ fn sources(
             Tone::Ghost,
             theme,
         )
+        .accessibility_label(format!(
+            "{} {count} files in {}",
+            if expanded { "Hide" } else { "Show" },
+            title.anchor.label
+        ))
         .debug_selector(move || format!("sources-toggle-{index}")),
         true,
         cx.listener(move |view, _, _, cx| view.toggle_expanded(&toggle_id, cx)),

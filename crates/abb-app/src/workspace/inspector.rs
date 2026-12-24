@@ -2,10 +2,11 @@ use std::collections::BTreeSet;
 
 use abb_engine::audio::AudioFile;
 use abb_engine::session::{SelectionSnapshot, SourceSnapshot, TitlesSnapshot};
-use gpui::{div, prelude::*, px, IntoElement, SharedString};
+use gpui::{div, prelude::*, px, IntoElement};
 
 use super::text::{basename, format_bitrate, format_file_size};
 use crate::theme::{color, Theme};
+use crate::ui::{said, said_for};
 
 const UNKNOWN: &str = "---";
 
@@ -179,23 +180,23 @@ fn context_line(view: &InspectorView, theme: &Theme) -> gpui::Div {
     match &view.context {
         InspectorContext::Empty => line
             .text_color(color(theme.text_muted))
-            .child("No file selected"),
+            .child(said("No file selected")),
         InspectorContext::Single { name, position } => line
             .child(
                 div()
                     .flex_1()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .truncate()
-                    .child(SharedString::from(name.clone())),
+                    .child(said(name.clone())),
             )
             .child(
                 div()
                     .text_color(color(theme.text_muted))
-                    .child(SharedString::from(position.clone())),
+                    .child(said(position.clone())),
             ),
         InspectorContext::Multi { count } => line
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .child(SharedString::from(format!("{count} files selected"))),
+            .child(said(format!("{count} files selected"))),
     }
 }
 
@@ -211,13 +212,13 @@ pub fn render(view: &InspectorView, theme: &Theme) -> impl IntoElement {
                     .w(px(96.0))
                     .flex_none()
                     .text_color(color(theme.text_muted))
-                    .child(label),
+                    .child(said(label)),
             )
             .child(
                 div()
                     .flex_1()
                     .truncate()
-                    .child(SharedString::from(value.to_string())),
+                    .child(said_for(label, value.to_string())),
             )
     });
     div()

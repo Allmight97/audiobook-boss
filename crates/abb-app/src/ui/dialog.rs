@@ -1,5 +1,5 @@
 use gpui::{
-    actions, div, prelude::*, px, AnyElement, App, FocusHandle, IntoElement, KeyBinding,
+    actions, div, prelude::*, px, AnyElement, App, FocusHandle, IntoElement, KeyBinding, Role,
     SharedString, Window,
 };
 use gpui_base::FocusTrapElement;
@@ -73,6 +73,7 @@ pub fn dialog(
     theme: &Theme,
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let name = slots.title.clone();
     let header = match slots.header_action {
         Some(action) => div()
             .flex()
@@ -99,6 +100,9 @@ pub fn dialog(
     });
     let card = div()
         .id((id, 0usize))
+        .role(Role::Dialog)
+        .accessibility_id(id)
+        .aria_label(name)
         .key_context(DIALOG_CONTEXT)
         .on_action(move |_: &DismissDialog, window, cx| on_dismiss(window, cx))
         .flex()

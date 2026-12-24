@@ -1,6 +1,6 @@
 use abb_engine::metadata_lookup::{MetadataSource, OnlineMetadataResult};
 use abb_engine::session::{LookupSnapshot, SessionIntent};
-use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight};
 
 use super::formatting::{
     format_duration_hours, format_publication_date, format_series_summary, joined_or_dash,
@@ -10,7 +10,7 @@ use super::MetadataLookupModal;
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::{cover_thumb, CoverEntry};
 use crate::ui::scroll::scroll_y;
-use crate::ui::{action_button, button, compact, muted, Tone, LABEL_TEXT};
+use crate::ui::{action_button, button, compact, muted, said, Tone, LABEL_TEXT};
 
 const COVER_THUMB_SIZE: f32 = 56.0;
 
@@ -82,7 +82,7 @@ fn meta_line(text: String, theme: &Theme) -> AnyElement {
     div()
         .text_size(px(LABEL_TEXT))
         .text_color(color(theme.text_secondary))
-        .child(SharedString::from(text))
+        .child(said(text))
         .into_any_element()
 }
 
@@ -101,7 +101,7 @@ fn source_badge(result: &OnlineMetadataResult, theme: &Theme) -> AnyElement {
         .border_color(color(theme.border_secondary))
         .text_size(px(11.0))
         .text_color(color(text_color))
-        .child(source_label(result))
+        .child(said(source_label(result)))
         .into_any_element()
 }
 
@@ -161,7 +161,7 @@ fn result_card(
                 .pb(px(2.0))
                 .text_size(px(13.5))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(SharedString::from(result.title.clone())),
+                .child(said(result.title.clone())),
         )
         .child(meta_line(joined_or_dash("Author", &result.authors), theme))
         .child(meta_line(
@@ -177,6 +177,11 @@ fn result_card(
             "Use Metadata",
             Tone::Secondary,
             theme,
+        ))
+        .accessibility_label(format!(
+            "Use Metadata from result {}: {}",
+            index + 1,
+            result.title
         ))
         .debug_selector(move || format!("metadata-lookup-apply-{index}")),
         true,

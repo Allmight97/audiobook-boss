@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use crate::bridge::{BridgeConfig, EngineBridge};
+use crate::covered::keep_controls_current;
 use crate::link::SessionLink;
 use crate::platform::{
     monitor_fit_window_size, production_identity_refusal, window_title, AppPaths, HeldFiles,
@@ -156,6 +157,7 @@ fn open_main(identity: &LaunchIdentity, link: SessionLink, held: Arc<HeldFiles>,
     let view_link = link.clone();
     let opened = cx.open_window(options, |window, cx| {
         window.on_window_should_close(cx, |_, cx| !shell::hold_quit(cx));
+        keep_controls_current(window, cx);
         let workspace = cx.new(|cx| WorkspaceView::new(view_link, window, cx));
         cx.new(|cx| gpui_base::Root::new(workspace, window, cx))
     });

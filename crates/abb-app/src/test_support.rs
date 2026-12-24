@@ -166,6 +166,135 @@ pub fn settle_view(rig: &Rig, cx: &mut gpui::VisualTestContext) {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     cx.run_until_parked();
+    assert_eq!(
+        unreachable_controls(&Tree::read(cx)),
+        Vec::<String>::new(),
+        "every control has a role and a readable name an agent can find"
+    );
+}
+
+#[derive(Clone, Debug)]
+pub struct Node {
+    pub role: String,
+    pub name: String,
+    pub value: String,
+    pub selected: bool,
+    pub actions: Vec<String>,
+    pub source: String,
+}
+
+#[derive(Debug)]
+pub struct Tree {
+    pub nodes: Vec<Node>,
+    pub tab_stops: usize,
+    pub frame: u64,
+}
+
+impl Tree {
+    pub fn read(cx: &mut gpui::VisualTestContext) -> Self {
+        cx.simulate_accessibility_activation();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        Self::last_drawn(cx)
+    }
+
+    pub fn last_drawn(cx: &mut gpui::VisualTestContext) -> Self {
+        let json = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("an accessibility tree");
+        let tree: serde_json::Value = serde_json::from_str(&json).expect("tree JSON");
+        let nodes = tree["nodes"].as_object().expect("nodes").values();
+        Self {
+            nodes: nodes.map(Node::parse).collect(),
+            tab_stops: tree["frame"]["tab_stop_count"]
+                .as_u64()
+                .and_then(|count| usize::try_from(count).ok())
+                .expect("a tab stop count"),
+            frame: tree["frame"]["frame_number"].as_u64().expect("a frame"),
+        }
+    }
+
+    pub fn find(&self, role: &str, name: &str) -> Option<&Node> {
+        self.nodes
+            .iter()
+            .find(|node| node.role == role && node.name == name)
+    }
+
+    pub fn says(&self, text: &str) -> bool {
+        self.nodes.iter().any(|node| node.value.contains(text))
+    }
+}
+
+impl Node {
+    fn parse(node: &serde_json::Value) -> Self {
+        let aria = &node["aria"];
+        let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_string();
+        Self {
+            role: text(&aria["role"]),
+            name: text(&aria["label"]),
+            value: text(&aria["value"]),
+            selected: aria["selected"].as_bool().unwrap_or_default(),
+            actions: aria["on_action"]
+                .as_array()
+                .map(|actions| actions.iter().map(text).collect())
+                .unwrap_or_default(),
+            source: format!("{} {}", node["element_id"], node["source_location"]),
+        }
+    }
+
+    fn accepts(&self, action: &str) -> bool {
+        self.actions.iter().any(|offered| offered == action)
+    }
+}
+
+const CONTROLS: [&str; 11] = [
+    "Button",
+    "CheckBox",
+    "ComboBox",
+    "Link",
+    "ListBoxOption",
+    "MultilineTextInput",
+    "PasswordInput",
+    "RadioButton",
+    "Switch",
+    "Tab",
+    "TextInput",
+];
+
+pub fn unreachable_controls(tree: &Tree) -> Vec<String> {
+    let controls: Vec<&Node> = tree
+        .nodes
+        .iter()
+        .filter(|node| {
+            CONTROLS.contains(&node.role.as_str())
+                || node.accepts("Click")
+                || node.accepts("SetValue")
+        })
+        .collect();
+    let mut found: Vec<String> = controls
+        .iter()
+        .filter(|node| !node.name.chars().any(char::is_alphanumeric))
+        .map(|node| format!("unnamed {} {:?} at {}", node.role, node.name, node.source))
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    found.extend(
+        controls
+            .iter()
+            .filter(|node| !seen.insert((&node.role, &node.name)))
+            .map(|node| format!("repeated {} {:?} at {}", node.role, node.name, node.source)),
+    );
+    let focusable = tree
+        .nodes
+        .iter()
+        .filter(|node| node.accepts("Focus"))
+        .count();
+    if focusable < tree.tab_stops {
+        found.push(format!(
+            "{} of {} tab stops are missing from the tree",
+            tree.tab_stops - focusable,
+            tree.tab_stops
+        ));
+    }
+    found
 }
 
 pub fn shows(cx: &mut gpui::VisualTestContext, selector: &'static str) -> bool {

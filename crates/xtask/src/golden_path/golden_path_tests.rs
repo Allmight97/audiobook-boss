@@ -10,7 +10,7 @@ use super::{
     },
     gui_smoke::{
         app_log_clean, button_token, check_permissions, disposable_dirs, main_window,
-        missing_landmarks, smoke_env, smoke_identifier,
+        missing_landmarks, named, screen_locked, smoke_env, smoke_identifier,
     },
     selected_features, setup_env,
     tools::{all_titles_ready, run_captured, Capture, Probe},
@@ -236,6 +236,24 @@ fn buttons_are_found_by_label_and_role() {
     assert_eq!(button_token(&state, &find), Some("s:2".to_owned()));
     let close = Regex::new("(?i)close|cancel").expect("regex");
     assert_eq!(button_token(&state, &close), None);
+}
+
+#[test]
+fn a_control_is_found_by_its_exact_name() {
+    let state = json!({ "elements": [
+        { "label": "Close audio settings", "element_token": "s:1" },
+        { "label": "Close", "element_token": "s:2" }
+    ]});
+    let close = named(&state, "Close").expect("the close button");
+    assert_eq!(close["element_token"], "s:2");
+    assert_eq!(named(&state, "Clos"), None);
+}
+
+#[test]
+fn a_locked_screen_is_told_apart_from_missing_controls() {
+    let locked = json!({ "degraded_reason": "screen_locked: no tree", "elements": [] });
+    assert!(screen_locked(&locked));
+    assert!(!screen_locked(&json!({ "elements": [] })));
 }
 
 #[test]

@@ -12,7 +12,7 @@ use super::{operation_message, stage_label};
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::cover_thumb;
 use crate::ui::{
-    action_button, button, chip, compact, muted, panel, progress_bar, styled_button, Tone,
+    action_button, button, chip, compact, muted, panel, progress_bar, said, styled_button, Tone,
     BODY_TEXT, LABEL_TEXT,
 };
 use crate::workspace::text::submission_text;
@@ -124,6 +124,7 @@ fn child_row(
         }
     });
     div()
+        .id(SharedString::from(child.child_job_id.clone()))
         .flex_none()
         .debug_selector(|| "queue-job-row".into())
         .flex()
@@ -137,7 +138,7 @@ fn child_row(
                 .min_w(px(0.0))
                 .truncate()
                 .text_sm()
-                .child(SharedString::from(child.label.clone())),
+                .child(said(child.label.clone())),
         )
         .child(muted(child_status_text(child), theme))
         .child(action_button(
@@ -146,7 +147,8 @@ fn child_row(
                 "Cancel",
                 Tone::Danger,
                 theme,
-            )),
+            ))
+            .accessibility_label(format!("Cancel {}", child.label)),
             can_cancel,
             cancel,
         ))
@@ -234,6 +236,7 @@ fn action_buttons(
                 cancel_enabled,
                 theme,
             )
+            .accessibility_label("Cancel processing")
             .on_click(cancel_action),
         )
         .into_any_element()
@@ -247,19 +250,19 @@ fn progress_header(pct: f32, status_text: String, eta: Option<String>, theme: &T
         .justify_between()
         .gap(px(8.0))
         .text_size(px(LABEL_TEXT))
-        .child(SharedString::from(format!("Progress: {pct:.1}%")))
+        .child(said(format!("Progress: {pct:.1}%")))
         .child(
             div()
                 .flex()
                 .flex_row()
                 .gap(px(6.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(SharedString::from(status_text))
+                .child(said(status_text))
                 .children(eta.map(|eta| {
                     div()
                         .debug_selector(|| "status-eta".into())
                         .text_color(color(theme.text_muted))
-                        .child(SharedString::from(format!("· {eta}")))
+                        .child(said(format!("· {eta}")))
                 })),
         )
 }
@@ -276,7 +279,7 @@ fn step_line(step_text: String, concurrency: String, theme: &Theme) -> gpui::Div
                 .min_w(px(0.0))
                 .text_size(px(BODY_TEXT))
                 .truncate()
-                .child(SharedString::from(step_text)),
+                .child(said(step_text)),
         )
         .child(muted(concurrency, theme).flex_none())
 }
@@ -357,7 +360,7 @@ pub(super) fn render(
                 .debug_selector(|| "submission-status".into())
                 .text_sm()
                 .text_color(color(tone))
-                .child(SharedString::from(submission_text(submission))),
+                .child(said(submission_text(submission))),
         );
     }
     if let Some(op) = focused_op.filter(|_| has_children) {
