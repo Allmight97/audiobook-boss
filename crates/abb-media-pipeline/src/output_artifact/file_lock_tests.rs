@@ -42,6 +42,24 @@ fn an_existing_file_locks_the_same_under_either_unicode_form() {
     assert_eq!(lock_key(&precomposed), lock_key(&decomposed));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_file_not_yet_written_locks_the_same_under_every_name_the_volume_treats_as_one() {
+    let folder = tempfile::TempDir::new().expect("folder");
+    let key = |name: &str| lock_key(&folder.path().join(name));
+    for (one, other) in [
+        ("Mis\u{e9}rables", "MISE\u{301}RABLES"),
+        ("Stra\u{df}e", "STRASSE"),
+        (
+            "\u{39f}\u{394}\u{39f}\u{3a3}",
+            "\u{3bf}\u{3b4}\u{3bf}\u{3c3}",
+        ),
+    ] {
+        assert_eq!(key(one), key(other), "{one} {other}");
+    }
+    assert_ne!(key("I\u{15f}\u{131}k"), key("I\u{15f}ik"));
+}
+
 #[test]
 fn a_changed_file_has_a_different_identity() {
     let folder = tempfile::TempDir::new().expect("folder");
