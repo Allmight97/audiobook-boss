@@ -66,9 +66,9 @@ operating system.
 
 ## Development
 
-Run `cargo xtask verify` after setup. For focused verification use
-`cargo xtask verify --changed origin/main`. To see which lanes cover a file,
-run `cargo xtask plan --explain <path>`.
+While working, run only the tests that prove the change in hand, or one lane
+such as `cargo xtask verify core`. To see which lanes cover a file, run
+`cargo xtask plan --explain <path>`.
 
 Every push runs `cargo xtask verify --changed origin/main` through the
 pre-push hook that `bash scripts/setup.sh` installs. The hook judges the pushed

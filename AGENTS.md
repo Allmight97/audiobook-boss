@@ -3,9 +3,10 @@
 This is the only agent guide. Learn how the code works from the code, its
 tests and Git history. Run Cargo from here.
 
-Set up with `bash scripts/setup.sh`. Verify with
-`cargo xtask verify --changed origin/main` or a single lane. Verification,
-setup probes (`--check`, `--print-env`) and planning need no approval.
+Set up with `bash scripts/setup.sh`. While working, agents and subagents run
+only tests that prove the change in hand. The pre-push hook runs the full check
+once, when the PR or agreed changes are finished. Verification, setup probes
+(`--check`, `--print-env`) and planning need no approval.
 
 ## Golden Path
 
@@ -78,7 +79,7 @@ Prefer end-to-end proof: drive intents, then read snapshots or output files.
 `cargo xtask golden-path` does this with whole exports.
 Use core tests for pure logic with many cases, engine tests for slow or
 nondeterministic work, and GPUI tests for view state and dispatch. Before
-adding any other narrow test, look for a way to reach the case end to end.
+adding another narrow test, try to reach the case end to end.
 Write the expected names of an exported surface by hand, not from the registry
 under test. Integration proofs that need private items live in the crate's
 `src/test_cases`; helpers that need no engine live in
@@ -101,16 +102,16 @@ should prompt the next look.
 ## Delivery
 
 - Review with [REVIEW.md](REVIEW.md). Record work that outlasts this session
-  with `issue-hygiene`, and publish issues only on request. An open issue is a
-  candidate plan: check its claims against main before acting on it.
-- Push verified slices to main; open a PR only for a technical need you can
-  name. The pre-push hook is the merge gate, so fix what it reports and push
-  again. If GitHub refuses the push, report the exact error and stop. A
-  checkout without the hook, such as the GitHub action's, pushes a branch and
-  opens a PR instead.
+  with `issue-hygiene`, and publish issues only on request. Check an
+  open issue's claims against main before acting on it.
+- Push finished work to main; open a PR only for a technical need you can
+  name. The hook is the merge gate, so fix what it reports and push again. If
+  GitHub refuses the push, report the exact error and stop. A checkout without
+  the hook, such as the GitHub action's, pushes a branch and opens a PR
+  instead.
 - After pushing to main, finish without waiting for GitHub CI. Before your next
   push to main, look once at its last finished CI run and fix any failure
   first. Only a release waits for CI.
-- Land bot PRs by pushing them from a local checkout so the hook runs.
+- Land bot PRs from a local checkout so the hook runs.
 - For releases follow [the release policy](docs/DECISIONS.md#releases)
   before bumping. Hold further main pushes until publication finishes.
