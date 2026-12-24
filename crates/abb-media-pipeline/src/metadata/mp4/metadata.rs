@@ -451,7 +451,7 @@ fn read_covr_item_cover(
                         MediaError::General(format!("Failed to read covr payload: {error}"))
                     })?;
                 }
-                if parse_data_atom(&[&header[..], &bytes[..]].concat())?.is_some() {
+                if parse_data_atom(&[&header[..], &bytes[..]].concat()).is_some() {
                     return Ok(Some(bytes));
                 }
             }
