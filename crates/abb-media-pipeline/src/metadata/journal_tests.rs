@@ -18,6 +18,29 @@ fn surgical_plan_for_title(path: &Path, title: &str) -> SurgicalPatch {
     plan_mp4_patch_for_tag(path, &tag).expect("plan")
 }
 
+fn assert_set_aside(target: &Path) {
+    let journal = journal_path_for(target).expect("journal path");
+    let kept = fs::read(&journal).expect("read the journal");
+    let before = fs::read(target).expect("read the target");
+
+    assert_eq!(
+        recover_if_present(target).expect("recover"),
+        RecoveryOutcome::SetAside
+    );
+
+    assert!(!journal.exists(), "the journal no longer blocks the file");
+    let stem = journal.file_stem().expect("stem").to_string_lossy();
+    let aside: Vec<_> = fs::read_dir(target.parent().expect("folder"))
+        .expect("list the folder")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "unmatched"))
+        .filter(|path| path.to_string_lossy().contains(stem.as_ref()))
+        .collect();
+    assert_eq!(aside.len(), 1, "{aside:?}");
+    assert_eq!(fs::read(&aside[0]).expect("read the kept journal"), kept);
+    assert_eq!(fs::read(target).expect("reread the target"), before);
+}
+
 #[test]
 fn recover_discards_corrupt_or_truncated_journal_and_preserves_target() {
     let dir = TempDir::new().expect("temp dir");
@@ -192,37 +215,73 @@ fn rollback_and_fail_error_redacts_parent_directory_paths() {
 }
 
 #[test]
-fn recover_refuses_stale_journal_when_target_was_replaced_or_retagged_externally() {
+fn a_journal_is_set_aside_when_its_target_was_replaced_or_retagged_externally() {
     let dir = TempDir::new().expect("temp dir");
     let target = dir.path().join("replaced.m4b");
     fs::copy(UNTAGGED_M4B, &target).expect("copy");
     let patch = surgical_plan_for_title(&target, "Title Before Replacement");
     plant_interrupted_patch_for_test(&target, &patch);
-    let jpath = journal_path_for(&target).expect("jpath");
-    assert!(jpath.exists());
 
     let mut different_len = fs::read(UNTAGGED_M4B).expect("read");
     different_len.extend_from_slice(b"extra-replaced-bytes");
     fs::write(&target, &different_len).expect("replace with different len");
-    let err = recover_if_present(&target).expect_err("different-len replacement must refuse");
-    assert!(err.to_string().contains("stale metadata journal"), "{err}");
-    assert!(jpath.exists(), "journal must remain when refused");
-    assert_eq!(fs::read(&target).expect("read"), different_len);
+    assert_set_aside(&target);
 
     let same_len_target = dir.path().join("retagged-same-len.m4b");
     fs::copy(UNTAGGED_M4B, &same_len_target).expect("copy");
     let same_patch = surgical_plan_for_title(&same_len_target, "Expected Interrupted Title");
     plant_interrupted_patch_for_test(&same_len_target, &same_patch);
-    let same_jpath = journal_path_for(&same_len_target).expect("jpath");
     let first_extent = &same_patch.edits[0];
     let mut external_bytes = fs::read(&same_len_target).expect("read");
     external_bytes[first_extent.offset as usize] ^= 0x5A;
     fs::write(&same_len_target, &external_bytes).expect("write externally altered bytes");
 
-    let err = recover_if_present(&same_len_target).expect_err("same-len mutation must refuse");
-    assert!(err.to_string().contains("stale metadata journal"), "{err}");
-    assert!(same_jpath.exists(), "journal must remain when refused");
-    assert_eq!(fs::read(&same_len_target).expect("read"), external_bytes);
+    assert_set_aside(&same_len_target);
+}
+
+#[test]
+fn a_fresh_copy_under_an_interrupted_books_name_imports_reads_and_saves() {
+    let dir = TempDir::new().expect("temp dir");
+    let target = dir.path().join("book.m4b");
+    fs::copy(UNTAGGED_M4B, &target).expect("copy");
+    let patch = surgical_plan_for_title(&target, "Interrupted");
+    plant_interrupted_patch_for_test(&target, &patch);
+    ffmpeg([
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=d=3",
+        "-c:a",
+        "aac",
+        "-metadata",
+        "title=Fresh",
+        "-f",
+        "mp4",
+        target.to_str().expect("utf8 path"),
+    ]);
+
+    let info = crate::audio::get_file_list_info(
+        std::slice::from_ref(&target),
+        crate::audio::AacDecoder::Auto,
+    )
+    .expect("import");
+    assert!(info.files[0].is_ready(), "{:?}", info.files[0].status);
+    let read = read_metadata(&target).expect("read");
+    assert_eq!(read.title.as_deref(), Some("Fresh"));
+    save_metadata_intent(
+        &target,
+        &MetadataIntentPatch {
+            genre: Some(PatchOp::Set("Mystery".into())),
+            ..Default::default()
+        },
+    )
+    .expect("save");
+    let saved = read_metadata(&target).expect("reread");
+    assert_eq!(saved.title.as_deref(), Some("Fresh"));
+    assert_eq!(saved.genre.as_deref(), Some("Mystery"));
 }
 
 #[test]
@@ -547,7 +606,7 @@ fn recover_rolls_back_partial_extending_write_and_tombstoned_relocation() {
 }
 
 #[test]
-fn recover_refuses_when_untouched_mdat_anchor_was_replaced_with_same_length_file() {
+fn a_journal_is_set_aside_when_the_audio_was_replaced_at_the_same_length() {
     let dir = TempDir::new().expect("temp dir");
     let target = dir.path().join("anchor-tamper.m4b");
     fs::copy(UNTAGGED_M4B, &target).expect("copy");
@@ -571,8 +630,5 @@ fn recover_refuses_when_untouched_mdat_anchor_was_replaced_with_same_length_file
     tampered[(mdat_start + 16) as usize] ^= 0xA5;
     fs::write(&target, &tampered).expect("write tampered mdat");
 
-    let err = recover_if_present(&target).expect_err("anchor mismatch must refuse");
-    assert!(err.to_string().contains("stale metadata journal"), "{err}");
-    assert!(jpath.exists(), "journal must remain when refused");
-    assert_eq!(fs::read(&target).expect("target untouched"), tampered);
+    assert_set_aside(&target);
 }

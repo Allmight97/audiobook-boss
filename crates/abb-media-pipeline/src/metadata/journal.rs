@@ -19,6 +19,7 @@ const FLOCK_POLL_STEP: Duration = Duration::from_millis(25);
 pub(crate) enum RecoveryOutcome {
     None,
     DiscardedCorrupt,
+    SetAside,
     RolledBack,
 }
 
@@ -85,15 +86,19 @@ pub(crate) fn recover_if_present(target: &Path) -> Result<RecoveryOutcome> {
         return Ok(RecoveryOutcome::DiscardedCorrupt);
     };
 
-    let restored = restore_from_parsed(target, &journal_path, &parsed)?;
-    if !restored {
-        return Ok(RecoveryOutcome::None);
+    let outcome = restore_from_parsed(target, &journal_path, &parsed)?;
+    match outcome {
+        RecoveryOutcome::RolledBack => log::warn!(
+            "Rolled back interrupted metadata write for {} from journal",
+            artifact_id(target)
+        ),
+        RecoveryOutcome::SetAside => log::warn!(
+            "Set aside a metadata journal that does not match {}; the file is unchanged",
+            artifact_id(target)
+        ),
+        RecoveryOutcome::None | RecoveryOutcome::DiscardedCorrupt => {}
     }
-    log::warn!(
-        "Rolled back interrupted metadata write for {} from journal",
-        artifact_id(target)
-    );
-    Ok(RecoveryOutcome::RolledBack)
+    Ok(outcome)
 }
 
 #[cfg(unix)]
@@ -496,7 +501,11 @@ fn rollback_and_fail(
     }
 }
 
-fn restore_from_parsed(target: &Path, journal_path: &Path, parsed: &ParsedJournal) -> Result<bool> {
+fn restore_from_parsed(
+    target: &Path,
+    journal_path: &Path,
+    parsed: &ParsedJournal,
+) -> Result<RecoveryOutcome> {
     let mut file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -505,16 +514,12 @@ fn restore_from_parsed(target: &Path, journal_path: &Path, parsed: &ParsedJourna
     #[cfg(unix)]
     let _ = lock_exclusive_with_budget(&file, target, true, FLOCK_WAIT_BUDGET, FLOCK_POLL_STEP)?;
     if !journal_path.exists() {
-        return Ok(false);
+        return Ok(RecoveryOutcome::None);
     }
     match classify_target_against_journal(&mut file, parsed)? {
         TargetJournalMatch::Mismatch => {
-            drop(file);
-            return Err(MediaError::FileValidation(format!(
-                "Refusing to roll back stale metadata journal for '{}': file no longer matches the interrupted write (journal kept at {})",
-                crate::errors::sanitize_path_for_display(target),
-                crate::errors::sanitize_path_for_display(journal_path)
-            )));
+            set_journal_aside(journal_path)?;
+            return Ok(RecoveryOutcome::SetAside);
         }
         TargetJournalMatch::AlreadyOriginal => {}
         TargetJournalMatch::MatchesInterruptedWrite => {
@@ -527,7 +532,21 @@ fn restore_from_parsed(target: &Path, journal_path: &Path, parsed: &ParsedJourna
         Err(error) => return Err(MediaError::Io(error)),
     }
     drop(file);
-    Ok(true)
+    Ok(RecoveryOutcome::RolledBack)
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "moves a journal to a new unique name, so it cannot replace a user file"
+)]
+fn set_journal_aside(journal_path: &Path) -> Result<()> {
+    let aside = journal_path.with_extension(format!("{}.unmatched", uuid::Uuid::new_v4().simple()));
+    match std::fs::rename(journal_path, aside) {
+        Ok(()) => sync_parent_dir_best_effort(journal_path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(MediaError::Io(error)),
+    }
+    Ok(())
 }
 
 fn classify_target_against_journal(
