@@ -26,9 +26,9 @@ a file.
   the selected contract cannot be met.
 - Load `abb-gpui` before changing or reviewing `crates/abb-app`. For
   version-sensitive GPUI or gpui-base behavior use `library-research`.
-- Call a module through the surface it exports (its Public API Strip), not its
-  private files. Core crates are package boundaries. Internal contracts can
-  change freely; change their callers and proof with them.
+- Call a module through the surface it exports, not its private files. Core
+  crates are package boundaries. Internal contracts can change freely; change
+  their callers and proof with them.
 - Logs may name fields, actions, sizes and formats, never tag values, artwork
   bytes or provider secrets.
 - Recover a poisoned lock with `PoisonError::into_inner`, so one panic does
