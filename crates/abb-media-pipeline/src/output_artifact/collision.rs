@@ -1,7 +1,9 @@
 use super::types::{OutputCollision, OutputCollisionKind};
 use crate::errors::{sanitize_path_for_display, MediaError, Result};
 use abb_output_artifact_core::RenameOption;
+use icu_normalizer::DecomposingNormalizer;
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -121,18 +123,44 @@ fn canonicalize_best_effort(path: &Path) -> Option<PathBuf> {
     Some(canonical)
 }
 
-fn compare_case_folded(path: &Path) -> String {
-    path.to_string_lossy().to_lowercase()
+pub(super) fn name_as_file_systems_compare(name: &OsStr) -> String {
+    let name = name.to_string_lossy();
+    if name.is_ascii() {
+        return name.to_ascii_lowercase();
+    }
+    let decomposer = DecomposingNormalizer::new_nfd();
+    let folded: String = decomposer
+        .normalize(&name)
+        .chars()
+        .flat_map(char::to_lowercase)
+        .flat_map(full_case_fold)
+        .collect();
+    decomposer.normalize(&folded).into_owned()
+}
+
+fn full_case_fold(lowercase: char) -> impl Iterator<Item = char> {
+    const DOTLESS_I: char = '\u{131}';
+    let (kept, folded) = if lowercase == DOTLESS_I {
+        (Some(lowercase), None)
+    } else {
+        (
+            None,
+            Some(lowercase.to_uppercase().flat_map(char::to_lowercase)),
+        )
+    };
+    kept.into_iter().chain(folded.into_iter().flatten())
 }
 
 pub(crate) fn find_case_insensitive_claim_conflict(
     candidate: &Path,
     claimed: &HashSet<PathBuf>,
 ) -> Option<PathBuf> {
-    let folded = compare_case_folded(candidate);
+    let folded = name_as_file_systems_compare(candidate.as_os_str());
     claimed
         .iter()
-        .find(|path| compare_case_folded(path) == folded && path.as_path() != candidate)
+        .find(|path| {
+            path.as_path() != candidate && name_as_file_systems_compare(path.as_os_str()) == folded
+        })
         .cloned()
 }
 
@@ -153,7 +181,7 @@ fn find_disk_entry(candidate: &Path, cache: &mut OutputCollisionCache) -> Result
     let candidate_name = candidate
         .file_name()
         .ok_or_else(|| MediaError::InvalidInput("Invalid output filename".to_string()))?;
-    let folded_name = candidate_name.to_string_lossy().to_lowercase();
+    let folded_name = name_as_file_systems_compare(candidate_name);
     let entries = cache.disk_entries_for_dir(parent)?;
 
     if let Some(exact) = entries
@@ -166,7 +194,7 @@ fn find_disk_entry(candidate: &Path, cache: &mut OutputCollisionCache) -> Result
         .iter()
         .find(|path| {
             path.file_name()
-                .is_some_and(|name| name.to_string_lossy().to_lowercase() == folded_name)
+                .is_some_and(|name| name_as_file_systems_compare(name) == folded_name)
         })
         .cloned())
 }

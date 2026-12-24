@@ -14,6 +14,7 @@ abb-metadata-core = { path = "../abb-metadata-core" }
 abb-output-artifact-core = { path = "../abb-output-artifact-core" }
 abb-ffmpeg = { path = "../abb-ffmpeg" }
 faac-sys = { path = "../../vendor/faac-sys" }
+icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 serde = { version = "1.0.228", features = ["derive"] }
 thiserror = "2.0.18"

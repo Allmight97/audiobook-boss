@@ -413,6 +413,94 @@ fn opus_bitrate_accepts_24_and_rejects_511(cx: &mut TestAppContext) {
     assert!(cx.read(|cx| rig.link.notices.read(cx).refusal.is_some()));
 }
 
+fn title_bitrate(rig: &Rig, cx: &VisualTestContext) -> u16 {
+    cx.read(|cx| {
+        let title = &rig.link.parts.titles.read(cx).value.titles[0];
+        rig.link.parts.audio.read(cx).value.titles[&title.anchor.input_id]
+            .facts
+            .bitrate_kbps
+    })
+}
+
+fn type_title_bitrate(rig: &Rig, cx: &mut VisualTestContext, digits: &str) {
+    if !shows(cx, "audio-panel") {
+        click(rig, cx, "audio-badge");
+    }
+    if !shows(cx, "audio-0-bitrate") {
+        click(rig, cx, "audio-encoding-toggle");
+    }
+    click(rig, cx, "audio-0-bitrate");
+    cx.simulate_keystrokes(&format!("{} {digits}", primary("a")));
+    cx.run_until_parked();
+}
+
+fn click_outside_the_panel(rig: &Rig, cx: &mut VisualTestContext) {
+    cx.simulate_click(gpui::point(px(5.0), px(5.0)), Modifiers::none());
+    settle_view(rig, cx);
+}
+
+fn with_an_encoded_title(cx: &mut TestAppContext) -> (Rig, VisualTestContext) {
+    use abb_engine::session::{AudioEdit, SessionIntent};
+    let (rig, mut cx) = imported(&["alpha"], cx);
+    let title = cx.read(|cx| {
+        let titles = &rig.link.parts.titles.read(cx).value.titles;
+        titles[0].anchor.input_id.clone()
+    });
+    let reply = rig.reply(SessionIntent::SetTitleAudio {
+        title_ids: vec![title],
+        edit: AudioEdit::Intent(AudioIntent::Encode),
+    });
+    cx.update(|_, cx| rig.link.apply_reply(reply, cx));
+    cx.update(|window, _| window.activate_window());
+    settle_view(&rig, &mut cx);
+    (rig, cx)
+}
+
+#[gpui::test]
+fn a_typed_bitrate_is_saved_however_the_field_is_left(cx: &mut TestAppContext) {
+    let (rig, mut cx) = with_an_encoded_title(cx);
+
+    type_title_bitrate(&rig, &mut cx, "8 8");
+    press(&mut cx, "tab");
+    settle_view(&rig, &mut cx);
+    assert_eq!(title_bitrate(&rig, &cx), 88, "Tab");
+    assert!(shows(&mut cx, "audio-panel"));
+
+    type_title_bitrate(&rig, &mut cx, "9 6");
+    click_outside_the_panel(&rig, &mut cx);
+    assert!(!shows(&mut cx, "audio-panel"));
+    assert_eq!(title_bitrate(&rig, &cx), 96, "a click outside");
+
+    type_title_bitrate(&rig, &mut cx, "8 0");
+    click(&rig, &mut cx, "audio-panel-close");
+    assert!(!shows(&mut cx, "audio-panel"));
+    assert_eq!(title_bitrate(&rig, &cx), 80, "the close button");
+
+    type_title_bitrate(&rig, &mut cx, "7 2");
+    click(&rig, &mut cx, "audio-encoding-toggle");
+    assert!(!shows(&mut cx, "audio-0-bitrate"));
+    assert_eq!(title_bitrate(&rig, &cx), 72, "folding the settings away");
+    assert!(cx.read(|cx| rig.link.notices.read(cx).refusal.is_none()));
+}
+
+#[gpui::test]
+fn leaving_an_unusable_bitrate_says_so_and_escape_discards_a_typed_one(cx: &mut TestAppContext) {
+    let (rig, mut cx) = with_an_encoded_title(cx);
+    let before = title_bitrate(&rig, &cx);
+
+    type_title_bitrate(&rig, &mut cx, "9 6");
+    press(&mut cx, "escape");
+    settle_view(&rig, &mut cx);
+    assert!(!shows(&mut cx, "audio-panel"));
+    assert_eq!(title_bitrate(&rig, &cx), before);
+    assert!(cx.read(|cx| rig.link.notices.read(cx).refusal.is_none()));
+
+    type_title_bitrate(&rig, &mut cx, "9 9 9 9");
+    click_outside_the_panel(&rig, &mut cx);
+    assert_eq!(title_bitrate(&rig, &cx), before);
+    assert!(cx.read(|cx| rig.link.notices.read(cx).refusal.is_some()));
+}
+
 #[test]
 fn sample_rate_labels_keep_the_full_rate() {
     use abb_engine::audio::SampleRateConfig;

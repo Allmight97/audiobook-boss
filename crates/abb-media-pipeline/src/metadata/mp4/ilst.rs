@@ -1,5 +1,5 @@
 use super::boxes::{encode_box, encode_full_box, parse_child_slices, parse_child_slices_strict};
-use crate::errors::{MediaError, Result};
+use crate::errors::Result;
 use std::fmt;
 
 pub(crate) const TITLE_ATOM: [u8; 4] = *b"\xa9nam";
@@ -66,18 +66,28 @@ pub(crate) enum AtomData {
     Reserved(Vec<u8>),
     Utf8(String),
     Utf16(String),
+    UndecodableText {
+        code: u32,
+        data: Vec<u8>,
+        shown: String,
+    },
     Jpeg(Vec<u8>),
     Png(Vec<u8>),
     BeSigned(Vec<u8>),
     Bmp(Vec<u8>),
-    Unknown { code: u32, data: Vec<u8> },
+    Unknown {
+        code: u32,
+        data: Vec<u8>,
+    },
     RawBox(Vec<u8>),
 }
 
 impl AtomData {
     pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
-            Self::Utf8(value) | Self::Utf16(value) => Some(value.as_str()),
+            Self::Utf8(value) | Self::Utf16(value) | Self::UndecodableText { shown: value, .. } => {
+                Some(value.as_str())
+            }
             Self::Reserved(_)
             | Self::Jpeg(_)
             | Self::Png(_)
@@ -94,6 +104,7 @@ impl AtomData {
             Self::Reserved(_)
             | Self::Utf8(_)
             | Self::Utf16(_)
+            | Self::UndecodableText { .. }
             | Self::BeSigned(_)
             | Self::Unknown { .. }
             | Self::RawBox(_) => None,
@@ -109,7 +120,7 @@ impl AtomData {
             Self::Png(_) => PNG_TYPE,
             Self::BeSigned(_) => BE_SIGNED_TYPE,
             Self::Bmp(_) => BMP_TYPE,
-            Self::Unknown { code, .. } => *code,
+            Self::Unknown { code, .. } | Self::UndecodableText { code, .. } => *code,
             Self::RawBox(_) => RESERVED_TYPE,
         }
     }
@@ -125,7 +136,8 @@ impl AtomData {
             | Self::Png(bytes)
             | Self::BeSigned(bytes)
             | Self::Bmp(bytes)
-            | Self::Unknown { data: bytes, .. } => bytes.clone(),
+            | Self::Unknown { data: bytes, .. }
+            | Self::UndecodableText { data: bytes, .. } => bytes.clone(),
             Self::Utf8(text) => text.as_bytes().to_vec(),
             Self::Utf16(text) => text
                 .encode_utf16()
@@ -167,6 +179,12 @@ impl Mp4Tag {
             IlstEntry::Item(item) => Some(item),
             IlstEntry::Raw(_) => None,
         })
+    }
+
+    pub(crate) fn is_itunes_list(&self) -> bool {
+        let names_a_key_by_index =
+            |item: &IlstItem| matches!(item.ident, AtomIdent::Fourcc([0, _, _, _]));
+        !self.entries.is_empty() && !self.items().any(names_a_key_by_index)
     }
 
     pub(crate) fn parse_ilst(ilst_content: &[u8]) -> Result<Self> {
@@ -306,6 +324,7 @@ impl Mp4Tag {
                 AtomData::Reserved(_)
                 | AtomData::Utf8(_)
                 | AtomData::Utf16(_)
+                | AtomData::UndecodableText { .. }
                 | AtomData::Jpeg(_)
                 | AtomData::Png(_)
                 | AtomData::BeSigned(_)
@@ -350,6 +369,7 @@ impl Mp4Tag {
                 AtomData::Reserved(_)
                 | AtomData::Utf8(_)
                 | AtomData::Utf16(_)
+                | AtomData::UndecodableText { .. }
                 | AtomData::Jpeg(_)
                 | AtomData::Png(_)
                 | AtomData::BeSigned(_)
@@ -397,7 +417,7 @@ fn parse_ilst_entry(
     let mut data = Vec::new();
     for slice in child_slices {
         if &slice.fourcc == b"data" {
-            if let Some(datum) = parse_data_atom(slice.content(body))? {
+            if let Some(datum) = parse_data_atom(slice.content(body)) {
                 data.push(datum);
             } else {
                 data.push(AtomData::RawBox(body[slice.start..slice.end].to_vec()));
@@ -440,7 +460,7 @@ fn parse_freeform_entry(body: &[u8], full_item: &[u8], strict: bool) -> Result<I
                 }
             }
             b"data" => {
-                if let Some(datum) = parse_data_atom(content)? {
+                if let Some(datum) = parse_data_atom(content) {
                     data.push(datum);
                 } else {
                     data.push(AtomData::RawBox(body[slice.start..slice.end].to_vec()));
@@ -463,22 +483,26 @@ fn parse_freeform_entry(body: &[u8], full_item: &[u8], strict: bool) -> Result<I
     }))
 }
 
-pub(crate) fn parse_data_atom(content: &[u8]) -> Result<Option<AtomData>> {
+pub(crate) fn parse_data_atom(content: &[u8]) -> Option<AtomData> {
     if content.len() < 8 {
-        return Ok(None);
+        return None;
     }
     if content[0] != 0 {
-        return Ok(None);
+        return None;
     }
     let code = u32::from_be_bytes([0, content[1], content[2], content[3]]);
     let payload = &content[8..];
-    let parsed = match code {
+    Some(match code {
         RESERVED_TYPE => AtomData::Reserved(payload.to_vec()),
-        UTF8_TYPE => AtomData::Utf8(
-            String::from_utf8(payload.to_vec())
-                .map_err(|error| MediaError::General(format!("Invalid UTF-8 MP4 atom: {error}")))?,
-        ),
-        UTF16_TYPE => AtomData::Utf16(decode_utf16_be(payload)?),
+        UTF8_TYPE => match std::str::from_utf8(payload) {
+            Ok(text) => AtomData::Utf8(text.to_string()),
+            Err(_) => AtomData::UndecodableText {
+                code,
+                data: payload.to_vec(),
+                shown: payload.iter().map(|&byte| char::from(byte)).collect(),
+            },
+        },
+        UTF16_TYPE => parse_utf16_be(payload),
         JPEG_TYPE => AtomData::Jpeg(payload.to_vec()),
         PNG_TYPE => AtomData::Png(payload.to_vec()),
         BE_SIGNED_TYPE => AtomData::BeSigned(payload.to_vec()),
@@ -487,24 +511,20 @@ pub(crate) fn parse_data_atom(content: &[u8]) -> Result<Option<AtomData>> {
             code: other,
             data: payload.to_vec(),
         },
-    };
-    Ok(Some(parsed))
+    })
 }
 
-fn decode_utf16_be(bytes: &[u8]) -> Result<String> {
-    if !bytes.len().is_multiple_of(2) {
-        return Err(MediaError::General(
-            "Odd byte length in UTF-16 MP4 atom".to_string(),
-        ));
+fn parse_utf16_be(bytes: &[u8]) -> AtomData {
+    let (pairs, odd_byte) = bytes.as_chunks::<2>();
+    let units: Vec<u16> = pairs.iter().map(|&pair| u16::from_be_bytes(pair)).collect();
+    match String::from_utf16(&units) {
+        Ok(text) if odd_byte.is_empty() => AtomData::Utf16(text),
+        _ => AtomData::UndecodableText {
+            code: UTF16_TYPE,
+            data: bytes.to_vec(),
+            shown: String::from_utf16_lossy(&units),
+        },
     }
-    let units: Vec<u16> = bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&pair| u16::from_be_bytes(pair))
-        .collect();
-    String::from_utf16(&units)
-        .map_err(|error| MediaError::General(format!("Invalid UTF-16 MP4 atom: {error}")))
 }
 
 fn decode_be_signed(bytes: &[u8]) -> i64 {

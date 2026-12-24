@@ -31,7 +31,9 @@ fn collision_kind_label(kind: OutputCollisionKind) -> &'static str {
         OutputCollisionKind::BatchDuplicate => "Duplicate output path in this batch",
         OutputCollisionKind::SourceDestinationOverlap => "Matches a source audio file path",
         OutputCollisionKind::CanonicalPathOverlap => "Resolves to the same file on disk",
-        OutputCollisionKind::CaseInsensitiveMatch => "Matches an existing file with different case",
+        OutputCollisionKind::CaseInsensitiveMatch => {
+            "Matches a file name written with different case or accents"
+        }
     }
 }
 

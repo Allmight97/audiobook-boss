@@ -251,6 +251,45 @@ async fn two_titles_differing_only_by_case_never_overwrite_each_other() {
 }
 
 #[tokio::test]
+async fn replacing_one_file_with_two_titles_whose_names_it_matches_keeps_both() {
+    for (existing, first, second) in [
+        ("Caf\u{e9}", "Caf\u{e9}", "Cafe\u{301}"),
+        ("Cafe\u{301}", "Caf\u{e9}", "Cafe\u{301}"),
+        ("Stra\u{df}e", "Stra\u{df}e", "STRASSE"),
+    ] {
+        let desk = Desk::new();
+        let books = desk.root.path().join("books");
+        write_wav(&books.join("one.wav"), 1, Some(first), Some("Same Author"));
+        write_wav(&books.join("two.wav"), 2, Some(second), Some("Same Author"));
+        let exports = desk.root.path().join("exports");
+        let old = exports.join(format!("Same Author/{existing}/{existing}.m4b"));
+        desk.audiobook(&old, 5.0).await;
+        desk.send(SessionIntent::Import {
+            paths: vec![books.to_string_lossy().into_owned()],
+        })
+        .await;
+        desk.prepare_export().await;
+        desk.send(SessionIntent::Submit).await;
+        while submission(&desk) == Some(SubmissionStatus::ReviewRequired) {
+            desk.send(SessionIntent::ChooseCollisionPolicy {
+                review_id: collision_review(&desk).review_id,
+                policy: CollisionPolicy::ReplaceExisting,
+            })
+            .await;
+        }
+
+        let operation = desk.finish_submitted_export().await;
+
+        assert_eq!(
+            desk.export_status(&operation),
+            Some(FinishedStatus::Completed)
+        );
+        let outputs = files_under(&exports);
+        assert_eq!(output_seconds(&outputs), [1, 2], "{outputs:?}");
+    }
+}
+
+#[tokio::test]
 async fn two_titles_differing_only_by_unicode_form_never_overwrite_each_other() {
     let nfc = "Caf\u{e9}";
     let nfd = "Cafe\u{301}";

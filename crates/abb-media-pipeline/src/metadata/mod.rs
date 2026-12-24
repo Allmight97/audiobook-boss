@@ -172,6 +172,19 @@ pub(crate) fn remux_preserved_audio_container(
     {
         return Ok(());
     }
+    let itunes_tag = if same_container && target.is_mp4_family() {
+        Some(mp4::read_tag(path)?).filter(mp4::Mp4Tag::is_itunes_list)
+    } else {
+        None
+    };
+    if let Some(source_tag) = itunes_tag {
+        let passthrough = PassthroughMetadata {
+            chapters: chapters.to_vec(),
+            ..Default::default()
+        };
+        remux::rewrite_metadata_with_ffmpeg_plan_as(path, None, Some(&passthrough), &target)?;
+        return mp4::restore_source_tag(path, source_tag);
+    }
     let mut metadata = read_metadata(path)?;
     let cover_art = if same_container {
         metadata.cover_art = None;

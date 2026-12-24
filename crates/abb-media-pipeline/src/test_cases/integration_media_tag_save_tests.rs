@@ -2,7 +2,7 @@ use super::media_fixtures::{audio_packet_bytes, picture_payloads, MediaLane};
 use crate::audio::{get_file_list_info, AacDecoder};
 use crate::metadata::{
     read_audio_cover_thumbnail, read_metadata, remux_preserved_audio_container,
-    save_metadata_intent, AudiobookMetadata, MetadataIntentPatch, PatchOp,
+    save_metadata_intent, AudiobookMetadata, ChapterSpec, MetadataIntentPatch, PatchOp,
 };
 use abb_test_fixtures::media::{ffmpeg, minimal_jpg_bytes, write_sine_mp3};
 use abb_test_fixtures::wav::write_sine_wav;
@@ -275,6 +275,36 @@ fn a_container_change_carries_an_mka_png_cover_into_m4b_as_png() {
     remux_preserved_audio_container(&path, "m4b", &[]).expect("container change");
 
     assert_eq!(picture_payloads(&path), [(abb_ffmpeg::CodecId::PNG, png)]);
+}
+
+#[test]
+fn a_chapter_repair_translates_tags_stored_outside_an_itunes_list() {
+    let dir = TempDir::new().expect("temp dir");
+    for (layout, options) in [
+        ("keys", ["-f", "mp4", "-movflags", "use_metadata_tags"]),
+        ("quicktime", ["-f", "mov", "-movflags", "faststart"]),
+    ] {
+        let path = dir.path().join(format!("{layout}.m4b"));
+        let input = ["-v", "error", "-f", "lavfi", "-i", "sine=d=1", "-c:a"];
+        let tags = ["aac", "-metadata", "title=Kept"];
+        ffmpeg(
+            input
+                .into_iter()
+                .chain(tags)
+                .chain(options)
+                .chain([path.to_str().expect("utf8 path")]),
+        );
+        let chapters = [ChapterSpec {
+            title: Some("One".to_string()),
+            start_ms: 0,
+            end_ms: 500,
+        }];
+
+        remux_preserved_audio_container(&path, "m4b", &chapters).expect("chapter repair");
+
+        let read = read_metadata(&path).expect("reread");
+        assert_eq!(read.title.as_deref(), Some("Kept"), "{layout}");
+    }
 }
 
 #[tokio::test]

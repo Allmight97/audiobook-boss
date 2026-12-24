@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Condvar, LazyLock, Mutex, PoisonError};
 use std::time::SystemTime;
 
+use super::collision::name_as_file_systems_compare;
 use crate::errors::{MediaError, Result};
 
 static WRITERS: LazyLock<(Mutex<HashSet<PathBuf>>, Condvar)> =
@@ -45,7 +46,7 @@ fn lock_key(path: &Path) -> PathBuf {
         }
     });
     if cfg!(any(target_os = "macos", target_os = "windows")) {
-        PathBuf::from(key.to_string_lossy().to_lowercase())
+        PathBuf::from(name_as_file_systems_compare(key.as_os_str()))
     } else {
         key
     }
