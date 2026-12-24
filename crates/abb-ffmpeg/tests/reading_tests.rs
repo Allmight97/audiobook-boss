@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use abb_ffmpeg::{CodecId, Input, Medium, Packet, SecretOptions};
+use abb_ffmpeg::{
+    log_level, set_log_level, CodecId, Input, LogLevel, Medium, Packet, SecretOptions,
+};
 use tempfile::TempDir;
 
 const RATE: u32 = 44_100;
@@ -68,4 +70,13 @@ fn a_packet_knows_where_it_came_from_until_that_is_cleared() {
     assert!(!packet.data().is_empty());
     packet.clear_position();
     assert_eq!(packet.position(), None);
+}
+
+#[test]
+fn the_log_level_reads_back_as_it_was_set() {
+    set_log_level(LogLevel::Info);
+    assert_eq!(log_level(), Some(LogLevel::Info));
+
+    set_log_level(LogLevel::Warning);
+    assert_eq!(log_level(), Some(LogLevel::Warning));
 }

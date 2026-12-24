@@ -10,6 +10,10 @@ fn a_sign_in_saved_by_audible_api_0_1_0_reads_and_saves_unchanged() {
 
     let saved: Value = serde_json::from_str(AUDIBLE_API_0_1_0_SAVED_SIGN_IN).expect("json");
     assert_eq!(serde_json::to_value(&auth).expect("serialize"), saved);
+    assert_eq!(
+        serde_json::to_value(Locale::united_states()).expect("serialize"),
+        saved["locale"]
+    );
     assert_eq!(auth.locale.domain, "com");
     assert_eq!(auth.device_registration.device_serial, SERIAL);
     assert_eq!(

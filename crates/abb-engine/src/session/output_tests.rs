@@ -27,9 +27,11 @@ fn assert_no_error_prefix(reason: &str) {
 }
 
 #[test]
-fn an_unknown_template_token_is_named_with_no_error_prefix() {
-    let reason = reason_for("{foo}");
+fn a_refused_template_names_its_problem_with_no_error_prefix() {
+    for (template, problem) in [("{foo}", "{foo}"), ("../{title}", "traversal")] {
+        let reason = reason_for(template);
 
-    assert_no_error_prefix(&reason);
-    assert!(reason.contains("{foo}"), "{reason}");
+        assert_no_error_prefix(&reason);
+        assert!(reason.contains(problem), "{reason}");
+    }
 }

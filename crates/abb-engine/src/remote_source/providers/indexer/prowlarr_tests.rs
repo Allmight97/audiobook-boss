@@ -650,3 +650,29 @@ async fn a_grab_that_times_out_may_already_be_sent_so_it_is_unconfirmed() {
         "Prowlarr did not answer in time, so this release may already be sent. Check your downloader before you Retry."
     );
 }
+
+#[tokio::test]
+async fn search_returns_auth_diagnostic_for_rejected_api_key() {
+    let host = "prowlarr.test";
+    let stub = StubServer::start(vec![Reply::json("401 Unauthorized", "{}")]).await;
+
+    let adapter = ReqwestProwlarrAdapter::with_client(local_client(host, stub.address()));
+    let outcome = adapter
+        .search(
+            &format!("http://{host}"),
+            &SecretString::from("bad-key".to_string()),
+            &ProwlarrSearchParams {
+                query: "test".to_string(),
+                category_ids: vec![3030],
+            },
+        )
+        .await
+        .expect("search");
+
+    assert!(outcome.releases.is_empty());
+    assert_eq!(outcome.diagnostics.len(), 1);
+    assert_eq!(
+        outcome.diagnostics[0].kind,
+        RemoteAcquisitionFailureKind::AuthRequired
+    );
+}
