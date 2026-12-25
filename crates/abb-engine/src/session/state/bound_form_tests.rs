@@ -170,6 +170,9 @@ fn a_failed_second_read_of_a_title_whose_tags_arrived_reports_nothing() {
         .working_set
         .append_analyzed(vec![audio_file("alpha", true)], &audio_request());
     let mut reads = desk.state.rebind();
+    desk.state.working_set.clear_selection();
+    reads.extend(desk.state.rebind());
+    desk.state.working_set.select_file(0, ONE);
     reads.extend(desk.state.rebind());
     assert_eq!(
         reads.len(),

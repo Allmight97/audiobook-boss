@@ -2,7 +2,7 @@ use super::{
     aac_object_type_from_parameters, build_aac_decoder_candidates_for_object_type,
     build_decoder_candidates_from_parameters, detect_aac_decoder_availability,
     parse_aac_audio_object_type, AacDecoder, AacDecoderAvailability, AudioStreamParams,
-    DecoderCandidate,
+    SourceDecoder,
 };
 use abb_ffmpeg::{profile, AudioFrame, AudioShape, ChannelLayout, CodecId, Rational, SampleFormat};
 
@@ -83,8 +83,8 @@ fn linked_ffmpeg_provides_required_aac_decoders() {
 
 #[test]
 fn aac_candidates_put_apple_first_only_for_xhe_aac() {
-    const DEFAULT: DecoderCandidate = DecoderCandidate::Default;
-    const APPLE: DecoderCandidate = DecoderCandidate::Named("aac_at");
+    const DEFAULT: SourceDecoder = SourceDecoder::Default;
+    const APPLE: SourceDecoder = SourceDecoder::Named("aac_at");
     for (object_type, aac_at, expected) in [
         (2, true, vec![DEFAULT, APPLE]),
         (2, false, vec![DEFAULT]),
@@ -123,16 +123,16 @@ fn a_chosen_faad_is_the_only_candidate_for_the_profiles_it_decodes_and_never_off
         let params = stream_params(codec, profile, None);
         let candidates = build_decoder_candidates_from_parameters(&params, AacDecoder::Faad);
         if faad {
-            assert_eq!(candidates, [DecoderCandidate::Faad], "{codec:?} {profile}");
+            assert_eq!(candidates, [SourceDecoder::Faad], "{codec:?} {profile}");
         } else {
             assert!(
-                candidates.contains(&DecoderCandidate::Default)
-                    && !candidates.contains(&DecoderCandidate::Faad),
+                candidates.contains(&SourceDecoder::Default)
+                    && !candidates.contains(&SourceDecoder::Faad),
                 "{codec:?} {profile}: {candidates:?}"
             );
         }
         if codec == CodecId::MP3 {
-            assert_eq!(candidates, [DecoderCandidate::Default]);
+            assert_eq!(candidates, [SourceDecoder::Default]);
         }
     }
 }

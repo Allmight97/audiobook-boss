@@ -115,7 +115,7 @@ fn single(file: &AudioFile, position: String, combined: String) -> InspectorView
             .filter(|channels| *channels > 0)
             .map_or("N/A".to_string(), |channels| format!("{channels} ch")),
         codec: optional_text(probed.codec_label.as_deref()),
-        decoder: optional_text(Some(&probed.selected_decoder)),
+        decoder: optional_text(Some(probed.selected_decoder.label())),
         file_size: if probed.size > 0.0 {
             format_file_size(probed.size)
         } else {
@@ -160,7 +160,7 @@ pub fn inspector_view(titles: &TitlesSnapshot, selection: &SelectionSnapshot) ->
                         .and_then(|probed| probed.codec_label.as_deref())
                 }),
                 decoder: shared_text(&files, |file| {
-                    file.probed().map(|probed| probed.selected_decoder.as_str())
+                    file.probed().map(|probed| probed.selected_decoder.label())
                 }),
                 ..InspectorView::blank(InspectorContext::Multi { count: many.len() }, combined)
             }

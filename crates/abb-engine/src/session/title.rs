@@ -169,7 +169,7 @@ impl Title {
     }
 }
 
-pub(super) fn moved_index(index: usize, from: usize, to: usize) -> usize {
+fn moved_index(index: usize, from: usize, to: usize) -> usize {
     if index == from {
         to
     } else if from < to && index > from && index <= to {

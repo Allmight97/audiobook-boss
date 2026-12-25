@@ -24,6 +24,14 @@ pub struct OpenedInput {
     pub unused_options: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IndexEntry {
+    pub position: i64,
+    pub size: i32,
+    pub timestamp: i64,
+    pub discarded: bool,
+}
+
 impl Input {
     pub fn open(path: &Path, options: &SecretOptions) -> Result<OpenedInput> {
         let url = path_text(path, Step::OpenInput)?;
@@ -137,7 +145,7 @@ impl Input {
         Some(unsafe { std::slice::from_raw_parts(picture.data, size) }.to_vec())
     }
 
-    pub fn indexed_byte_ranges(&self, index: usize) -> Option<Vec<(i64, i64)>> {
+    pub fn index_entries(&self, index: usize) -> Option<Vec<IndexEntry>> {
         let stream = self.0.stream(index, Step::ReadStreamInfo).ok()?;
         let stream = ptr::from_ref(stream).cast_mut();
         // SAFETY: the index calls only read the stream, and each entry's fields
@@ -148,7 +156,12 @@ impl Input {
                 .map(|entry| {
                     sys::avformat_index_get_entry(stream, entry)
                         .as_ref()
-                        .map(|entry| (entry.pos, i64::from(entry.size())))
+                        .map(|entry| IndexEntry {
+                            position: entry.pos,
+                            size: entry.size(),
+                            timestamp: entry.timestamp,
+                            discarded: entry.flags() & sys::AVINDEX_DISCARD_FRAME != 0,
+                        })
                 })
                 .collect()
         }

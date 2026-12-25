@@ -20,7 +20,7 @@ pub use encoder::{
     encoder_takes_options, has_encoder, AudioEncoder, EncoderRequest, OpenedEncoder,
 };
 pub use error::{Error, Result, Step};
-pub use input::{Input, OpenedInput};
+pub use input::{IndexEntry, Input, OpenedInput};
 pub use output::{AacStream, Muxer, Output, PictureKind};
 pub use packet::{Packet, SkipSamples};
 pub use resampler::{AudioShape, Resampler};

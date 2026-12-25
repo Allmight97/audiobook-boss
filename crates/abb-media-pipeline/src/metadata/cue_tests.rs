@@ -1,4 +1,17 @@
 use super::*;
+
+fn inspect(
+    path: &Path,
+    embedded: &mut Vec<ChapterSpec>,
+) -> Result<(ChapterPlan, Option<CueSource>)> {
+    let reading = ChapterReading {
+        duration_ms: 2000,
+        length_estimated: false,
+        source_fingerprint: source_fingerprint(path)?,
+    };
+    inspect_chapter_source(path, reading, embedded, &CueListings::default())
+}
+
 #[test]
 fn sibling_cue_association_diagnostics_and_accepted_plan_isolation() {
     let tmp = tempfile::TempDir::new().expect("intake tempdir");
@@ -17,13 +30,11 @@ fn sibling_cue_association_diagnostics_and_accepted_plan_isolation() {
         "FILE \"two.mp3\" MP3\nTRACK 01 AUDIO\nTITLE \"Second\"\nINDEX 01 00:01:00",
     )
     .expect("standard sidecar");
-    let (first, cue) =
-        inspect_chapter_source(&one, 2000, false, &mut Vec::new()).expect("first intake");
+    let (first, cue) = inspect(&one, &mut Vec::new()).expect("first intake");
     let cue = cue.expect("first sidecar");
     assert_eq!(cue.status, CueStatus::NeedsConfirmation);
     assert!(cue.message.contains("stale.mp3"));
-    let (second, cue) =
-        inspect_chapter_source(&two, 2000, false, &mut Vec::new()).expect("second intake");
+    let (second, cue) = inspect(&two, &mut Vec::new()).expect("second intake");
     assert_eq!(cue.expect("standard sidecar").status, CueStatus::Ready);
     std::fs::write(dir.join("one.cue"), "FILE \"../unsafe.mp3\" MP3")
         .expect("change sidecar after intake");
@@ -71,7 +82,7 @@ fn sibling_cue_association_diagnostics_and_accepted_plan_isolation() {
             .contains("CUE-bearing")
     );
     assert_eq!(
-        inspect_chapter_source(&one, 2000, false, &mut Vec::new())
+        inspect(&one, &mut Vec::new())
             .expect("invalid diagnostic")
             .1
             .expect("sidecar")
@@ -82,7 +93,7 @@ fn sibling_cue_association_diagnostics_and_accepted_plan_isolation() {
     assert!(validate_chapter_plan(&one, 2000, &first).is_err());
     std::fs::write(dir.join("two.CUE"), "duplicate").expect("ambiguous sidecar");
     assert_eq!(
-        inspect_chapter_source(&two, 2000, false, &mut Vec::new())
+        inspect(&two, &mut Vec::new())
             .expect("ambiguous diagnostic")
             .1
             .expect("sidecar")
@@ -90,7 +101,7 @@ fn sibling_cue_association_diagnostics_and_accepted_plan_isolation() {
         CueStatus::Invalid
     );
     assert_eq!(
-        inspect_chapter_source(&two, 2000, false, &mut second.chapters.clone())
+        inspect(&two, &mut second.chapters.clone())
             .expect("embedded precedence")
             .1
             .expect("sidecar")

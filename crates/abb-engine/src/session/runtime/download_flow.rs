@@ -1,3 +1,4 @@
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -11,7 +12,7 @@ use crate::session::output::OutputPlan;
 use crate::session::state::SessionState;
 use crate::work_runtime::OperationSnapshot;
 use crate::{AppError, AppErrorEnvelope};
-use abb_media_pipeline::audio;
+use abb_media_pipeline::audio::{self, InspectedFile};
 use abb_media_pipeline::output_artifact::{
     publish_supplemental_pdf, SupplementalOutputAssetCommitRequest, SupplementalProcessingAsset,
 };
@@ -169,8 +170,10 @@ impl Session {
                 message: error.to_string(),
             });
         }
+        let (admitted_analyzed, tags) = self.keep_import_reads(admitted_analyzed);
         let listed = self
             .when_list_unlocked(|state| {
+                state.note_imported_tags(tags.clone());
                 list_acquired(
                     state,
                     job_id,
@@ -292,7 +295,7 @@ fn analyze_acquired_title(
     title_id: &str,
     paths: &[PathBuf],
     aac_decoder: abb_media_pipeline::audio::AacDecoder,
-) -> crate::Result<Vec<abb_media_pipeline::audio::AudioFile>> {
+) -> crate::Result<Vec<InspectedFile>> {
     let discovery = audio::discover_audio_import_paths(paths);
     if let Some((_, error)) = discovery.skipped.into_iter().next() {
         return Err(AppError::FileValidation(format!(
@@ -304,23 +307,21 @@ fn analyze_acquired_title(
             "Title '{title_id}' is missing one or more expected audio parts."
         )));
     }
-    let analyzed = audio::get_file_list_info(&discovery.paths, aac_decoder).map_err(|error| {
-        AppError::FileValidation(format!("Title '{title_id}' could not be analyzed: {error}"))
-    })?;
-    if analyzed.files.len() != paths.len() {
-        return Err(AppError::FileValidation(format!(
-            "Title '{title_id}' did not analyze every expected audio part."
-        )));
-    }
-    if let Some(invalid) = analyzed.files.iter().find(|file| !file.is_ready()) {
+    let mut analyzed = Vec::with_capacity(paths.len());
+    audio::inspect_files(&discovery.paths, aac_decoder, |inspected| {
+        analyzed.push(inspected);
+        ControlFlow::Continue(())
+    });
+    if let Some(invalid) = analyzed.iter().find(|read| !read.file.is_ready()) {
         let reason = invalid
+            .file
             .error()
             .unwrap_or("audio analysis marked the part invalid");
         return Err(AppError::FileValidation(format!(
             "Title '{title_id}' could not be imported: {reason}"
         )));
     }
-    Ok(analyzed.files)
+    Ok(analyzed)
 }
 
 fn list_acquired(

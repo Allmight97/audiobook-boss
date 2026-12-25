@@ -17,7 +17,6 @@ mod faad_decoder;
 mod finalize;
 mod frame_pipeline;
 mod he_timing;
-mod measured_length;
 mod prepare;
 mod preserve;
 mod preserve_merge;
@@ -32,6 +31,7 @@ pub(crate) fn validate_preserved_title(files: &[AudioFile]) -> Result<()> {
     Ok(())
 }
 mod preview_state;
+mod reading;
 pub(in crate::audio) mod resolution;
 mod run_diagnostics;
 mod staging;
@@ -39,10 +39,12 @@ mod streams;
 mod workspace;
 
 pub use decoder::codec_library_versions;
-pub(in crate::audio) use measured_length::measured_length_seconds;
+pub use preserve_merge::JoinShape;
+pub(in crate::audio) use preserve_merge::{read_join, trimmed_join};
+pub use reading::probe_builtin_audio_decoder;
+pub(in crate::audio) use reading::{read_audio, AudioReading};
 pub(crate) use streams::assess_preservation;
-pub(in crate::audio) use streams::inspect_audio_decoder;
-pub use streams::probe_builtin_audio_decoder;
+pub use streams::SourceDecoder;
 
 #[derive(Debug)]
 pub struct AudioRunOutcome {

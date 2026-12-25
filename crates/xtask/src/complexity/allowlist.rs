@@ -38,12 +38,6 @@ pub(super) const EXEMPTIONS: &[Exemption] = &[
         reason: "Encoder setup stages propagate FFmpeg errors",
     },
     Exemption {
-        path: "crates/abb-media-pipeline/src/metadata/embedded_cover.rs",
-        function: "read_id3_cover",
-        ceiling: 27,
-        reason: "ID3 tag and frame bounds checks",
-    },
-    Exemption {
         path: "crates/abb-media-pipeline/src/metadata/remux.rs",
         function: "remux_into",
         ceiling: 21,

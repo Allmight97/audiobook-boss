@@ -111,7 +111,8 @@ impl SessionState {
                 .tags
                 .pending(&target)
                 .is_some_and(|pending| pending.patch.cover_art.is_some())
-            || self.tags.has_source_read(&target);
+            || self.tags.has_source_read(&target)
+            || self.tags.is_reading(&target);
         if answered {
             return None;
         }

@@ -25,16 +25,23 @@ pub fn read_metadata<P: AsRef<Path>>(file_path: P) -> Result<AudiobookMetadata> 
         return Ok(metadata);
     }
 
-    let ictx = crate::metadata::open_input(path)?;
+    metadata_of_input(&crate::metadata::open_input(path)?, path)
+}
 
-    if Container::of_input(&ictx).is_mp4_family() {
-        drop(ictx);
+pub(crate) fn metadata_of_input(input: &Input, path: &Path) -> Result<AudiobookMetadata> {
+    if Container::of_input(input).is_mp4_family() {
         let mut metadata = mp4::read_metadata(path)?;
         metadata.cover_art = normalize_cover_art(metadata.cover_art);
         return Ok(metadata);
     }
+    read_metadata_with_ffmpeg_input(input)
+}
 
-    read_metadata_with_ffmpeg_input(&ictx)
+pub(crate) fn has_attached_picture(input: &Input) -> bool {
+    input
+        .streams()
+        .iter()
+        .any(|stream| input.attached_picture(stream.index).is_some())
 }
 
 fn read_metadata_with_ffmpeg_input(ictx: &Input) -> Result<AudiobookMetadata> {

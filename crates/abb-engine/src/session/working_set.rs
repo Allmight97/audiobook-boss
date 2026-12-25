@@ -8,7 +8,7 @@ use abb_media_pipeline::metadata::{CueChoice, CueStatus, MetadataIntentPatch, Pa
 use abb_media_pipeline::natural_order::natural_cmp;
 use abb_media_pipeline::output_artifact::SupplementalProcessingAsset;
 
-use super::title::{moved_index, Source, SourceSnapshot, Title, TitleSnapshot};
+use super::title::{Source, SourceSnapshot, Title, TitleSnapshot};
 use super::title_status;
 use super::title_totals::{list_totals, PreviewLength};
 
@@ -71,9 +71,9 @@ pub struct SelectionSnapshot {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct WorkingSet {
     titles: Vec<Title>,
-    selected_indices: Vec<usize>,
-    selected_anchor: Option<usize>,
-    selected_lead: Option<usize>,
+    selected: HashSet<String>,
+    selected_anchor: Option<String>,
+    selected_lead: Option<String>,
     sort_direction: SortDirection,
     order_locked: bool,
     notice: Option<InputNotice>,
@@ -81,6 +81,7 @@ pub(crate) struct WorkingSet {
     next_import_ordinal: u64,
     titles_changes: u64,
     audio_changes: u64,
+    clears: u64,
 }
 
 impl WorkingSet {
@@ -122,15 +123,15 @@ impl WorkingSet {
     pub(crate) fn selection(&self, revision: u64) -> SelectionSnapshot {
         SelectionSnapshot {
             revision,
-            selected_indices: self.selected_indices.clone(),
-            selected_anchor: self.selected_anchor,
-            selected_lead: self.selected_lead,
+            selected_indices: self.selected_indices(),
+            selected_anchor: self.index_of_selected(&self.selected_anchor),
+            selected_lead: self.index_of_selected(&self.selected_lead),
             can_group: self.can_group(),
         }
     }
 
     fn can_group(&self) -> bool {
-        !self.order_locked && self.selected_indices.len() >= 2
+        !self.order_locked && self.selected.len() >= 2
     }
 
     pub(crate) fn titles_changes(&self) -> u64 {
@@ -145,8 +146,34 @@ impl WorkingSet {
         self.audio_changes
     }
 
-    pub(crate) fn selected_indices(&self) -> &[usize] {
-        &self.selected_indices
+    pub(crate) fn clears(&self) -> u64 {
+        self.clears
+    }
+
+    pub(crate) fn selected_indices(&self) -> Vec<usize> {
+        self.titles
+            .iter()
+            .enumerate()
+            .filter(|(_, title)| self.selected.contains(title.id()))
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    fn index_of_selected(&self, id: &Option<String>) -> Option<usize> {
+        id.as_deref().and_then(|id| self.index_of(id))
+    }
+
+    fn id_at(&self, index: usize) -> Option<String> {
+        self.titles.get(index).map(|title| title.id().to_string())
+    }
+
+    fn select_only(&mut self, indices: std::ops::Range<usize>) {
+        self.selected = indices.filter_map(|index| self.id_at(index)).collect();
+    }
+
+    fn mark(&mut self, anchor: usize, lead: usize) {
+        self.selected_anchor = self.id_at(anchor);
+        self.selected_lead = self.id_at(lead);
     }
 
     pub(crate) fn titles(&self) -> &[Title] {
@@ -192,9 +219,9 @@ impl WorkingSet {
     }
 
     pub(crate) fn selected_titles(&self) -> Vec<&Title> {
-        self.selected_indices
+        self.titles
             .iter()
-            .filter_map(|index| self.titles.get(*index))
+            .filter(|title| self.selected.contains(title.id()))
             .collect()
     }
 
@@ -252,26 +279,27 @@ impl WorkingSet {
         analyzed: Vec<AudioFile>,
         default_audio: &TitleAudioRequest,
     ) {
-        self.touch();
-        let mut seen = self.source_paths();
-        let replace = self.titles.is_empty();
-        let mut appended = Vec::new();
-        for file in analyzed {
-            if seen.insert(file.path.clone()) {
-                appended.push(file);
-            }
-        }
-        if !replace && appended.is_empty() {
-            self.notice = Some(InputNotice::DuplicatesOnly);
-            return;
-        }
+        let started_empty = self.titles.is_empty();
+        let added = self.append(analyzed, default_audio);
+        self.finish_append(started_empty, added);
+    }
 
-        if replace {
+    pub(crate) fn append(
+        &mut self,
+        analyzed: Vec<AudioFile>,
+        default_audio: &TitleAudioRequest,
+    ) -> usize {
+        if self.titles.is_empty() {
             self.import_ordinal_by_path.clear();
             self.next_import_ordinal = 0;
             self.sort_direction = SortDirection::None;
         }
-        for file in appended {
+        let before = self.titles.len();
+        let mut seen = self.source_paths();
+        for file in analyzed {
+            if !seen.insert(file.path.clone()) {
+                continue;
+            }
             if !self.import_ordinal_by_path.contains_key(&file.path) {
                 self.import_ordinal_by_path
                     .insert(file.path.clone(), self.next_import_ordinal);
@@ -279,133 +307,89 @@ impl WorkingSet {
             }
             self.titles.push(Title::new(file, default_audio.clone()));
         }
-        if replace {
-            let single_valid = self.titles.len() == 1 && self.titles[0].anchor().is_ready();
-            self.selected_indices = if single_valid { vec![0] } else { Vec::new() };
-            self.selected_anchor = single_valid.then_some(0);
-            self.selected_lead = self.selected_anchor;
+        let added = self.titles.len() - before;
+        if added > 0 {
+            self.sort_titles();
+            self.notice = None;
+            self.touch();
         }
-        self.notice = None;
+        added
+    }
+
+    pub(crate) fn finish_append(&mut self, started_empty: bool, added: usize) {
+        if added == 0 && !started_empty {
+            self.set_notice(InputNotice::DuplicatesOnly);
+        }
+        let alone = started_empty && self.titles.len() == 1 && self.titles[0].anchor().is_ready();
+        if alone && self.selected.is_empty() {
+            self.select_only(0..1);
+            self.mark(0, 0);
+        }
     }
 
     pub(crate) fn select_title(&mut self, title_id: &str, modifiers: SelectionModifiers) {
-        let Some(index) = self.index_of(title_id) else {
-            return;
-        };
-        if modifiers.range {
-            self.selected_anchor = self.anchor_index();
+        if let Some(index) = self.index_of(title_id) {
+            self.select_file(index, modifiers);
         }
-        self.select_file(index, modifiers);
-    }
-
-    fn anchor_index(&self) -> Option<usize> {
-        let id = self
-            .selected_anchor
-            .and_then(|index| self.titles.get(index))
-            .map(Title::id)?;
-        self.index_of(id)
     }
 
     pub(crate) fn select_file(&mut self, index: usize, modifiers: SelectionModifiers) {
-        if index >= self.titles.len() {
+        let Some(id) = self.id_at(index) else {
             return;
-        }
+        };
         if modifiers.range {
-            if let Some(anchor) = self.selected_anchor {
-                let (start, end) = (anchor.min(index), anchor.max(index));
-                self.selected_indices = (start..=end).collect();
-                self.selected_lead = Some(index);
+            if let Some(anchor) = self.index_of_selected(&self.selected_anchor) {
+                self.select_only(anchor.min(index)..anchor.max(index) + 1);
+                self.selected_lead = Some(id);
                 return;
             }
         }
         if modifiers.multi {
-            if let Some(position) = self.selected_indices.iter().position(|i| *i == index) {
-                self.selected_indices.remove(position);
-                self.selected_anchor = self.selected_indices.last().copied();
-                self.selected_lead = self.selected_anchor;
-            } else {
-                self.selected_indices.push(index);
-                self.selected_indices.sort_unstable();
-                self.selected_anchor = Some(index);
-                self.selected_lead = Some(index);
+            if self.selected.remove(&id) {
+                self.selected_anchor = self.last_selected();
+                self.selected_lead = self.selected_anchor.clone();
+                return;
             }
-            return;
+        } else {
+            self.selected.clear();
         }
-        self.selected_indices = vec![index];
-        self.selected_anchor = Some(index);
-        self.selected_lead = Some(index);
+        self.selected.insert(id);
+        self.mark(index, index);
+    }
+
+    fn last_selected(&self) -> Option<String> {
+        self.selected_titles()
+            .last()
+            .map(|title| title.id().to_string())
     }
 
     pub(crate) fn select_all(&mut self) {
         if self.titles.is_empty() {
             return;
         }
-        self.selected_indices = (0..self.titles.len()).collect();
-        self.selected_anchor = Some(0);
-        self.selected_lead = Some(self.titles.len() - 1);
+        self.select_only(0..self.titles.len());
+        self.mark(0, self.titles.len() - 1);
     }
 
     pub(crate) fn clear_selection(&mut self) {
-        self.selected_indices.clear();
+        self.selected.clear();
         self.selected_anchor = None;
         self.selected_lead = None;
     }
 
     fn reanchor(&mut self) {
-        self.selected_indices.sort_unstable();
-        let anchored = self
-            .selected_anchor
-            .is_some_and(|anchor| self.selected_indices.contains(&anchor));
+        let selected =
+            |id: &Option<String>| id.as_ref().is_some_and(|id| self.selected.contains(id));
+        let (anchored, leaded) = (
+            selected(&self.selected_anchor),
+            selected(&self.selected_lead),
+        );
         if !anchored {
-            self.selected_anchor = self.selected_indices.last().copied();
+            self.selected_anchor = self.last_selected();
         }
-        let leaded = self
-            .selected_lead
-            .is_some_and(|lead| self.selected_indices.contains(&lead));
         if !leaded {
-            self.selected_lead = self.selected_anchor;
+            self.selected_lead = self.selected_anchor.clone();
         }
-    }
-
-    fn selected_ids(&self) -> (HashSet<String>, Option<String>, Option<String>) {
-        let ids = self
-            .selected_titles()
-            .into_iter()
-            .map(|title| title.id().to_string())
-            .collect();
-        let anchor = self
-            .selected_anchor
-            .and_then(|index| self.titles.get(index))
-            .map(|title| title.id().to_string());
-        let lead = self
-            .selected_lead
-            .and_then(|i| self.titles.get(i))
-            .map(|title| title.id().to_owned());
-        (ids, anchor, lead)
-    }
-
-    fn restore_selection(
-        &mut self,
-        ids: &HashSet<String>,
-        anchor: Option<String>,
-        lead: Option<String>,
-    ) {
-        self.selected_indices = self
-            .titles
-            .iter()
-            .enumerate()
-            .filter(|(_, title)| ids.contains(title.id()))
-            .map(|(index, _)| index)
-            .collect();
-        self.selected_anchor = match anchor {
-            Some(anchor) => self
-                .index_of(&anchor)
-                .or_else(|| self.selected_indices.first().copied()),
-            None => self.selected_indices.last().copied(),
-        };
-        self.selected_lead = lead
-            .and_then(|id| self.index_of(&id))
-            .or(self.selected_anchor);
     }
 
     pub(crate) fn remove_file(&mut self, index: usize) -> Vec<AudioFile> {
@@ -413,30 +397,13 @@ impl WorkingSet {
             return Vec::new();
         }
         self.touch();
-        let removed = self.titles.remove(index).source_files();
+        let removed = self.titles.remove(index);
+        self.selected.remove(removed.id());
+        self.reanchor();
+        let removed = removed.source_files();
         for source in &removed {
             self.import_ordinal_by_path.remove(&source.path);
         }
-        self.selected_indices = self
-            .selected_indices
-            .iter()
-            .filter(|selected| **selected != index)
-            .map(|selected| {
-                if *selected > index {
-                    selected - 1
-                } else {
-                    *selected
-                }
-            })
-            .collect();
-        let shift = |value: Option<usize>| match value {
-            Some(pos) if pos > index => Some(pos - 1),
-            Some(pos) if pos == index => None,
-            other => other,
-        };
-        self.selected_anchor = shift(self.selected_anchor);
-        self.selected_lead = shift(self.selected_lead);
-        self.reanchor();
         removed
     }
 
@@ -451,6 +418,7 @@ impl WorkingSet {
     pub(crate) fn reset(&mut self) {
         *self = Self {
             titles_changes: self.titles_changes + 1,
+            clears: self.clears + 1,
             ..Self::default()
         };
     }
@@ -466,19 +434,6 @@ impl WorkingSet {
         };
         self.touch();
         self.titles.swap(index, target);
-        let swap = |value: usize| {
-            if value == index {
-                target
-            } else if value == target {
-                index
-            } else {
-                value
-            }
-        };
-        self.selected_indices = self.selected_indices.iter().map(|i| swap(*i)).collect();
-        self.selected_anchor = self.selected_anchor.map(swap);
-        self.selected_lead = self.selected_lead.map(swap);
-        self.reanchor();
         self.sort_direction = SortDirection::None;
     }
 
@@ -490,11 +445,6 @@ impl WorkingSet {
         self.touch();
         let moved = self.titles.remove(from);
         self.titles.insert(to, moved);
-        let remap = |index: usize| moved_index(index, from, to);
-        self.selected_indices = self.selected_indices.iter().map(|i| remap(*i)).collect();
-        self.selected_indices.sort_unstable();
-        self.selected_anchor = self.selected_anchor.map(remap);
-        self.selected_lead = self.selected_lead.map(remap);
         self.sort_direction = SortDirection::None;
     }
 
@@ -503,12 +453,19 @@ impl WorkingSet {
             return;
         }
         self.touch();
-        let (ids, anchor, lead) = self.selected_ids();
-        let direction = if self.sort_direction == SortDirection::Ascending {
+        self.sort_direction = if self.sort_direction == SortDirection::Ascending {
             SortDirection::Descending
         } else {
             SortDirection::Ascending
         };
+        self.sort_titles();
+    }
+
+    fn sort_titles(&mut self) {
+        let direction = self.sort_direction;
+        if direction == SortDirection::None {
+            return;
+        }
         self.titles.sort_by(|left, right| {
             let ordering = natural_cmp(
                 &basename(&left.anchor().path),
@@ -520,8 +477,6 @@ impl WorkingSet {
                 ordering.reverse()
             }
         });
-        self.sort_direction = direction;
-        self.restore_selection(&ids, anchor, lead);
     }
 
     pub(crate) fn restore_import_order(&mut self) {
@@ -536,12 +491,10 @@ impl WorkingSet {
             return;
         }
         self.touch();
-        let (ids, anchor, lead) = self.selected_ids();
         let ordinals = &self.import_ordinal_by_path;
         self.titles
             .sort_by_key(|title| ordinals.get(&title.anchor().path).copied().unwrap_or(0));
         self.sort_direction = SortDirection::None;
-        self.restore_selection(&ids, anchor, lead);
     }
 
     pub(super) fn set_order_locked(&mut self, locked: bool) {
@@ -555,9 +508,7 @@ impl WorkingSet {
         if !self.can_group() {
             return false;
         }
-        let mut indices = self.selected_indices.clone();
-        indices.sort_unstable();
-        indices.retain(|index| *index < self.titles.len());
+        let indices = self.selected_indices();
         let Some(&first) = indices.first() else {
             return false;
         };
@@ -572,9 +523,8 @@ impl WorkingSet {
         };
         self.touch();
         self.titles.insert(first, joined);
-        self.selected_indices = vec![first];
-        self.selected_anchor = Some(first);
-        self.selected_lead = Some(first);
+        self.select_only(first..first + 1);
+        self.mark(first, first);
         self.sort_direction = SortDirection::None;
         true
     }
@@ -593,9 +543,8 @@ impl WorkingSet {
         let pieces = self.titles.remove(index).split();
         let count = pieces.len();
         self.titles.splice(index..index, pieces);
-        self.selected_indices = (index..index + count).collect();
-        self.selected_anchor = Some(index);
-        self.selected_lead = Some(index + count - 1);
+        self.select_only(index..index + count);
+        self.mark(index, index + count - 1);
         true
     }
 

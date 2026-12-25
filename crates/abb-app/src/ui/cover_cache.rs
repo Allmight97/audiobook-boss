@@ -23,6 +23,7 @@ pub struct CoverCache {
     link: SessionLink,
     entries: HashMap<String, CoverEntry>,
     order: VecDeque<String>,
+    displayed: Option<String>,
 }
 
 pub fn image_format(bytes: &[u8]) -> Option<ImageFormat> {
@@ -54,7 +55,19 @@ impl CoverCache {
             link,
             entries: HashMap::new(),
             order: VecDeque::new(),
+            displayed: None,
         }
+    }
+
+    pub fn show(&mut self, address: Option<&str>, cx: &mut Context<Self>) -> Option<CoverEntry> {
+        if self.displayed.as_deref() != address {
+            if let Some(replaced) =
+                std::mem::replace(&mut self.displayed, address.map(str::to_owned))
+            {
+                self.forget(&replaced, cx);
+            }
+        }
+        address.map(|address| self.request(address, cx))
     }
 
     pub fn request(&mut self, address: &str, cx: &mut Context<Self>) -> CoverEntry {
@@ -62,7 +75,7 @@ impl CoverCache {
             self.touch(address);
             return entry;
         }
-        self.insert(address.to_string(), CoverEntry::Loading);
+        self.insert(address.to_string(), CoverEntry::Loading, cx);
         let fetch = self.link.cover_by_address(address.to_string());
         let address = address.to_string();
         cx.spawn(async move |cache, cx| {
@@ -80,8 +93,11 @@ impl CoverCache {
             };
             let settled = cache.update(cx, |cache, cx| {
                 if let Some(slot) = cache.entries.get_mut(&address) {
+                    if let CoverEntry::Ready(image) = &entry {
+                        image.claim_asset(cx);
+                    }
                     *slot = entry;
-                    cache.evict_settled();
+                    cache.evict_settled(cx);
                     cx.notify();
                 }
             });
@@ -99,10 +115,16 @@ impl CoverCache {
 
     pub fn retry(&mut self, address: &str, cx: &mut Context<Self>) {
         if self.entries.get(address) == Some(&CoverEntry::Failed) {
-            self.entries.remove(address);
-            self.order.retain(|key| key != address);
+            self.forget(address, cx);
             self.request(address, cx);
             cx.notify();
+        }
+    }
+
+    fn forget(&mut self, address: &str, cx: &mut Context<Self>) {
+        self.order.retain(|key| key != address);
+        if let Some(CoverEntry::Ready(image)) = self.entries.remove(address) {
+            image.release_asset(cx);
         }
     }
 
@@ -114,13 +136,13 @@ impl CoverCache {
         }
     }
 
-    fn insert(&mut self, address: String, entry: CoverEntry) {
+    fn insert(&mut self, address: String, entry: CoverEntry, cx: &mut Context<Self>) {
         self.order.push_back(address.clone());
         self.entries.insert(address, entry);
-        self.evict_settled();
+        self.evict_settled(cx);
     }
 
-    fn evict_settled(&mut self) {
+    fn evict_settled(&mut self, cx: &mut Context<Self>) {
         let mut index = 0;
         while self.order.len() > MAX_COVERS && index < self.order.len() {
             let settled = self
@@ -132,8 +154,8 @@ impl CoverCache {
                 index += 1;
                 continue;
             }
-            if let Some(key) = self.order.remove(index) {
-                self.entries.remove(&key);
+            if let Some(key) = self.order.get(index).cloned() {
+                self.forget(&key, cx);
             }
         }
     }

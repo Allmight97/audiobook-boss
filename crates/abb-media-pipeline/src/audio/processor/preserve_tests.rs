@@ -7,10 +7,7 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 fn inspect_source_fingerprint(path: &std::path::Path) -> String {
-    crate::metadata::inspect_chapter_source(path, 1_000, false, &mut Vec::new())
-        .expect("inspect source identity")
-        .0
-        .source_fingerprint
+    crate::metadata::source_fingerprint(path).expect("source identity")
 }
 
 #[test]

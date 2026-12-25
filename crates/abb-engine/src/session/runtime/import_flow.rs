@@ -1,14 +1,19 @@
-use std::collections::HashMap;
+use std::ops::ControlFlow;
 use std::path::PathBuf;
+use std::time::Duration;
+
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use super::{blocking, Bound, Rest, Session};
 use crate::session::intent::SessionOutcome;
-use crate::session::state::SessionState;
+use crate::session::state::{ImportRun, Landing, SessionState};
 use crate::session::working_set::InputNotice;
 use crate::{AppErrorEnvelope, Result};
 use abb_media_pipeline::audio;
-use abb_media_pipeline::audio::AudioFile;
-use abb_media_pipeline::output_artifact::SupplementalProcessingAsset;
+use abb_media_pipeline::audio::{AudioFile, InspectedFile};
+use abb_media_pipeline::metadata::AudiobookMetadata;
+
+const LIST_REFRESH: Duration = Duration::from_millis(50);
 
 impl Session {
     fn import_failed(&self, notice: InputNotice) -> SessionOutcome {
@@ -76,38 +81,88 @@ impl Session {
                 InputNotice::SkippedPaths { skipped }
             });
         }
+        let run = ImportRun::new(discovered.len(), companions, skipped);
         let aac_decoder = self.inner.deps.settings.aac_decoder();
-        let analyzed = match blocking(move || {
-            Ok(audio::get_file_list_info(&discovered, aac_decoder)?)
-        })
-        .await
-        {
-            Ok(analyzed) => analyzed,
-            Err(error) => {
-                return self.import_failed(InputNotice::AnalysisFailed {
-                    error: AppErrorEnvelope::from(&error),
-                })
-            }
-        };
-
-        let bound = self
-            .list_imported(analyzed.files, companions, skipped)
-            .await;
-        self.complete_reads(bound).await;
-        SessionOutcome::Applied
+        let (sender, arrivals) = tokio::sync::mpsc::unbounded_channel();
+        let (bound_sender, bound) = tokio::sync::mpsc::unbounded_channel();
+        let inspect = blocking(move || {
+            audio::inspect_files(&discovered, aac_decoder, |inspected| {
+                match sender.send(inspected) {
+                    Ok(()) => ControlFlow::Continue(()),
+                    Err(_) => ControlFlow::Break(()),
+                }
+            });
+            Ok(())
+        });
+        let (inspected, (), ()) = tokio::join!(
+            inspect,
+            self.land_arrivals(run, arrivals, bound_sender),
+            self.complete_reads_as_bound(bound),
+        );
+        match inspected {
+            Ok(()) => SessionOutcome::Applied,
+            Err(error) => self.import_failed(InputNotice::AnalysisFailed {
+                error: AppErrorEnvelope::from(&error),
+            }),
+        }
     }
 
-    async fn list_imported(
+    async fn land_arrivals(
         &self,
-        mut files: Vec<AudioFile>,
-        companions: HashMap<PathBuf, Vec<SupplementalProcessingAsset>>,
-        skipped: Vec<audio::SkippedImportPath>,
-    ) -> Bound {
-        self.when_list_unlocked(|state| {
-            state.import_local(std::mem::take(&mut files), &companions, &skipped);
-            Bound::rebind(state)
-        })
-        .await
+        mut run: ImportRun,
+        mut arrivals: UnboundedReceiver<InspectedFile>,
+        reads: UnboundedSender<Bound>,
+    ) {
+        while let Some(first) = arrivals.recv().await {
+            let mut batch = vec![first];
+            while let Ok(next) = arrivals.try_recv() {
+                batch.push(next);
+            }
+            let (mut files, mut tags) = self.keep_import_reads(batch);
+            let (landing, bound) = self
+                .when_list_unlocked(|state| {
+                    let landing = state.land_import(&mut run, std::mem::take(&mut files));
+                    state.note_imported_tags(std::mem::take(&mut tags));
+                    (landing, Bound::rebind(state))
+                })
+                .await;
+            self.publish();
+            if !bound.reads.is_empty() && reads.send(bound).is_err() {
+                return;
+            }
+            if landing == Landing::Finished {
+                return;
+            }
+            tokio::time::sleep(LIST_REFRESH).await;
+        }
+    }
+
+    async fn complete_reads_as_bound(&self, mut bound: UnboundedReceiver<Bound>) {
+        while let Some(bound) = bound.recv().await {
+            self.complete_reads(bound).await;
+            self.publish();
+        }
+    }
+
+    pub(super) fn keep_import_reads(
+        &self,
+        inspected: Vec<InspectedFile>,
+    ) -> (Vec<AudioFile>, Vec<(PathBuf, AudiobookMetadata)>) {
+        let mut files = Vec::with_capacity(inspected.len());
+        let mut tags = Vec::with_capacity(inspected.len());
+        for read in inspected {
+            if let (Some(stat), Some(thumbnail)) = (&read.stat, read.thumbnail) {
+                self.inner
+                    .network
+                    .covers
+                    .remember_embedded(&read.file.path, stat, thumbnail);
+            }
+            if let Some(text) = read.tags {
+                tags.push((read.file.path.clone(), text));
+            }
+            files.push(read.file);
+        }
+        (files, tags)
     }
 
     pub(super) async fn when_list_unlocked<T>(

@@ -113,7 +113,9 @@ async fn settings_chosen_before_quitting_are_in_effect_after_relaunch_and_shape_
     assert_eq!(format.extension(), "mka");
     let titles = desk.engine.session_snapshot().titles.expect("titles part");
     assert_eq!(
-        crate::test_cases::support::audio::probed(&titles.titles[0].anchor).selected_decoder,
+        crate::test_cases::support::audio::probed(&titles.titles[0].anchor)
+            .selected_decoder
+            .label(),
         "FAAD3 (bundled)"
     );
     quit(&desk).await;

@@ -1,35 +1,46 @@
 use super::cover_art::format::{detect_cover_art_format, detect_image_dimensions, CoverFormat};
-use crate::errors::{sanitize_path_for_display, MediaError, Result};
+use crate::errors::{MediaError, Result};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 const COVER_ART_MAX_DIMENSION: u32 = 800;
 const THUMBNAIL_MAX_DIMENSION: u32 = 128;
 const COVER_ART_JPEG_QUALITY: u8 = 85;
 const COVER_ART_MAX_INPUT_DIMENSION: u32 = 4096;
 const THUMBNAIL_MAX_INPUT_DIMENSION: u32 = 4096;
-pub(crate) const THUMBNAIL_MAX_ENCODED_BYTES: usize = 10 * 1024 * 1024;
+const THUMBNAIL_MAX_ENCODED_BYTES: usize = 10 * 1024 * 1024;
 const THUMBNAIL_MAX_DECODER_ALLOC_BYTES: u64 = 96 * 1024 * 1024;
 
 pub fn read_audio_cover_thumbnail(path: &Path) -> Result<Option<Vec<u8>>> {
-    render_cover_thumbnail(read_embedded_cover_bytes(path)?)
+    super::read_metadata(path)?
+        .cover_art
+        .as_deref()
+        .map(render_display_thumbnail)
+        .transpose()
 }
 
-fn read_embedded_cover_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
-    if !path.exists() {
-        return Err(MediaError::FileValidation(format!(
-            "File not found: {}",
-            sanitize_path_for_display(path)
-        )));
+type Rendered = Arc<OnceLock<Option<Arc<[u8]>>>>;
+
+#[derive(Default)]
+pub(crate) struct CoverThumbnails(Mutex<HashMap<[u8; 32], Rendered>>);
+
+impl CoverThumbnails {
+    pub(crate) fn render(&self, cover: &[u8]) -> Option<Arc<[u8]>> {
+        let digest = Sha256::digest(cover).into();
+        let rendered = Arc::clone(
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(digest)
+                .or_default(),
+        );
+        rendered
+            .get_or_init(|| render_display_thumbnail(cover).ok().map(Arc::from))
+            .clone()
     }
-
-    super::journal::recover_if_present(path)?;
-
-    if super::mp4::looks_like_mp4_family_file(path)? {
-        return super::mp4::read_bounded_cover_art(path, THUMBNAIL_MAX_ENCODED_BYTES);
-    }
-
-    super::embedded_cover::read_bounded_non_mp4_cover_art(path)
 }
 
 pub fn optimize_cover_art(bytes: &[u8]) -> Result<Vec<u8>> {
@@ -66,13 +77,6 @@ fn cover_art_meets_write_target(bytes: &[u8]) -> bool {
                 && (width as u32) <= COVER_ART_MAX_DIMENSION
                 && (height as u32) <= COVER_ART_MAX_DIMENSION
         })
-}
-
-fn render_cover_thumbnail(cover_art: Option<Vec<u8>>) -> Result<Option<Vec<u8>>> {
-    cover_art
-        .as_deref()
-        .map(render_display_thumbnail)
-        .transpose()
 }
 
 pub fn render_display_thumbnail(bytes: &[u8]) -> Result<Vec<u8>> {

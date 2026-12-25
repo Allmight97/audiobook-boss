@@ -1,22 +1,20 @@
 use super::decoder::AudioDecoder;
 use super::faad_decoder::FaadDecoder;
-use crate::audio::{AacDecoder, AudioPreservation, DecoderSelection};
+use crate::audio::{AacDecoder, AudioPreservation};
 use crate::errors::{sanitize_path_for_display, MediaError, Result};
-use abb_ffmpeg::{profile, AudioFrame, AudioShape, CodecId, Input, Packet, Progress, Rational};
+use abb_ffmpeg::{profile, AudioShape, CodecId, Input, Rational};
 use std::path::Path;
 
-const AAC_DECODER_PROBE_PACKET_LIMIT: usize = 128;
-const AAC_DECODER_PROBE_MIN_FRAMES: usize = 8;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DecoderCandidate {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SourceDecoder {
+    #[default]
     Default,
     Named(&'static str),
     Faad,
 }
 
-impl DecoderCandidate {
-    fn stable_id(self) -> &'static str {
+impl SourceDecoder {
+    pub(in crate::audio) fn id(self) -> &'static str {
         match self {
             Self::Default => "default",
             Self::Named(name) => name,
@@ -24,19 +22,12 @@ impl DecoderCandidate {
         }
     }
 
-    fn display_label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Default => "FFmpeg default decoder",
             Self::Named("aac_at") => "Apple AAC",
             Self::Named(name) => name,
             Self::Faad => "FAAD3 (bundled)",
-        }
-    }
-
-    fn selection(self) -> DecoderSelection {
-        DecoderSelection {
-            decoder_id: self.stable_id().to_string(),
-            decoder_label: self.display_label().to_string(),
         }
     }
 }
@@ -45,26 +36,6 @@ impl DecoderCandidate {
 struct AacDecoderAvailability {
     default_aac: bool,
     aac_at: bool,
-}
-
-pub(super) struct OpenedAudioInput {
-    pub(super) input: Input,
-    pub(super) decoder: AudioDecoder,
-    pub(super) stream_index: usize,
-    pub(super) time_base: Rational,
-    pub(super) selected_decoder: DecoderSelection,
-    codec_label: Option<String>,
-    codec_id: CodecId,
-    decode_window: Option<super::he_timing::HeDecodeWindow>,
-}
-
-pub(crate) struct AudioDecoderInspection {
-    pub sample_rate: u32,
-    pub channels: u32,
-    pub bitrate: Option<u32>,
-    pub selected_decoder: DecoderSelection,
-    pub codec_label: Option<String>,
-    pub codec_id: CodecId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,12 +50,8 @@ pub(super) struct AudioStreamParams {
     pub(super) extradata: Option<Vec<u8>>,
 }
 
-fn open_input_context(path: &Path) -> Result<Input> {
-    open_input_with(path, &abb_ffmpeg::SecretOptions::default())
-}
-
-fn open_input_with(path: &Path, options: &abb_ffmpeg::SecretOptions) -> Result<Input> {
-    Input::open(path, options)
+pub(super) fn open_input_context(path: &Path) -> Result<Input> {
+    Input::open(path, &abb_ffmpeg::SecretOptions::default())
         .map(|opened| opened.input)
         .map_err(|e| {
             MediaError::General(format!(
@@ -126,23 +93,21 @@ fn detect_aac_decoder_availability() -> AacDecoderAvailability {
     }
 }
 
-fn build_named_aac_decoder_candidates(
-    availability: AacDecoderAvailability,
-) -> Vec<DecoderCandidate> {
+fn build_named_aac_decoder_candidates(availability: AacDecoderAvailability) -> Vec<SourceDecoder> {
     let mut candidates = Vec::new();
 
     if cfg!(target_os = "macos") && availability.aac_at {
-        candidates.push(DecoderCandidate::Named("aac_at"));
+        candidates.push(SourceDecoder::Named("aac_at"));
     }
 
     candidates
 }
 
-fn build_aac_decoder_candidates(availability: AacDecoderAvailability) -> Vec<DecoderCandidate> {
+fn build_aac_decoder_candidates(availability: AacDecoderAvailability) -> Vec<SourceDecoder> {
     let mut candidates = Vec::new();
 
     if availability.default_aac {
-        candidates.push(DecoderCandidate::Default);
+        candidates.push(SourceDecoder::Default);
     }
 
     candidates.extend(build_named_aac_decoder_candidates(availability));
@@ -153,11 +118,11 @@ fn build_aac_decoder_candidates(availability: AacDecoderAvailability) -> Vec<Dec
 fn build_aac_decoder_candidates_for_object_type(
     availability: AacDecoderAvailability,
     audio_object_type: Option<u32>,
-) -> Vec<DecoderCandidate> {
+) -> Vec<SourceDecoder> {
     if audio_object_type == Some(42) && availability.aac_at {
         let mut candidates = build_named_aac_decoder_candidates(availability);
         if availability.default_aac {
-            candidates.push(DecoderCandidate::Default);
+            candidates.push(SourceDecoder::Default);
         }
         return candidates;
     }
@@ -178,12 +143,12 @@ fn uses_faad(params: &AudioStreamParams, decoder: AacDecoder) -> bool {
 fn build_decoder_candidates_from_parameters(
     params: &AudioStreamParams,
     decoder: AacDecoder,
-) -> Vec<DecoderCandidate> {
+) -> Vec<SourceDecoder> {
     if params.codec != CodecId::AAC {
-        return vec![DecoderCandidate::Default];
+        return vec![SourceDecoder::Default];
     }
     if uses_faad(params, decoder) {
-        return vec![DecoderCandidate::Faad];
+        return vec![SourceDecoder::Faad];
     }
 
     let availability = detect_aac_decoder_availability();
@@ -213,20 +178,20 @@ fn format_decoder_selection_failure(
     )
 }
 
-fn open_audio_decoder_from_parameters(
+pub(super) fn open_audio_decoder(
     input: &Input,
     params: &AudioStreamParams,
-    candidate: DecoderCandidate,
+    candidate: SourceDecoder,
     path: &Path,
 ) -> Result<AudioDecoder> {
-    if candidate == DecoderCandidate::Faad {
+    if candidate == SourceDecoder::Faad {
         let bit_rate = params.bit_rate.max(0) as usize;
         let decoder = FaadDecoder::open(path, params.index, params.extradata.as_deref())?;
         return Ok(AudioDecoder::faad(decoder, params.time_base, bit_rate));
     }
     let named = match candidate {
-        DecoderCandidate::Named(name) => Some(name),
-        DecoderCandidate::Default | DecoderCandidate::Faad => None,
+        SourceDecoder::Named(name) => Some(name),
+        SourceDecoder::Default | SourceDecoder::Faad => None,
     };
     open_ffmpeg_decoder(input, params.index, named, path).map(AudioDecoder::ffmpeg)
 }
@@ -367,7 +332,7 @@ fn aac_label_from_parameters(params: &AudioStreamParams) -> Option<&'static str>
     aac_object_type_from_parameters(params).and_then(aac_audio_object_type_label)
 }
 
-fn derive_codec_label(params: &AudioStreamParams, profile: i32) -> Option<String> {
+pub(super) fn derive_codec_label(params: &AudioStreamParams, profile: i32) -> Option<String> {
     let codec_id = params.codec;
 
     if codec_id == CodecId::AAC {
@@ -385,220 +350,41 @@ fn derive_codec_label(params: &AudioStreamParams, profile: i32) -> Option<String
     friendly_codec_label_from_id(codec_id)
 }
 
-fn layer_failure(error: abb_ffmpeg::Error) -> MediaError {
-    MediaError::General(error.to_string())
+fn is_he_aac(params: &AudioStreamParams) -> bool {
+    matches!(aac_object_type_from_parameters(params), Some(5 | 29))
 }
 
-fn count_ready_frames(
-    decoder: &mut AudioDecoder,
-    frame: &mut AudioFrame,
-) -> std::result::Result<usize, abb_ffmpeg::Error> {
-    let mut decoded = 0;
-    loop {
-        match decoder.receive_frame(frame) {
-            Ok(Progress::Ready) => decoded += usize::from(frame.samples() > 0),
-            Ok(Progress::NeedsInput | Progress::Finished) => return Ok(decoded),
-            Err(error) if error.os_error().is_some() => return Ok(decoded),
-            Err(error) => return Err(error),
-        }
-    }
-}
-
-fn probe_decoder_candidate(path: &Path, candidate: DecoderCandidate) -> Result<()> {
-    let mut ictx = open_input_context(path)?;
-    let params = best_audio_stream(&ictx, path)?;
-    let stream_index = params.index;
-    let mut decoder = open_audio_decoder_from_parameters(&ictx, &params, candidate, path)?;
-
-    let mut packets_seen = 0usize;
-    let mut decoded_frames = 0usize;
-    let mut hit_packet_limit = false;
-    let mut packet = Packet::new().map_err(layer_failure)?;
-    let mut frame = AudioFrame::empty().map_err(layer_failure)?;
-    while ictx.read_packet_skipping_invalid(&mut packet) {
-        if packet.stream_index() != stream_index {
-            continue;
-        }
-
-        packets_seen += 1;
-        decoder.send_packet(&packet).map_err(|e| {
-            MediaError::General(format!(
-                "Decoder '{}' rejected packet {} for '{}': {}",
-                candidate.stable_id(),
-                packets_seen,
-                sanitize_path_for_display(path),
-                e
-            ))
-        })?;
-
-        decoded_frames += count_ready_frames(&mut decoder, &mut frame).map_err(|e| {
-            MediaError::General(format!(
-                "Decoder '{}' failed receiving frames for '{}': {}",
-                candidate.stable_id(),
-                sanitize_path_for_display(path),
-                e
-            ))
-        })?;
-
-        if packets_seen >= AAC_DECODER_PROBE_PACKET_LIMIT {
-            hit_packet_limit = true;
-            break;
-        }
-    }
-
-    #[expect(
-        clippy::let_underscore_must_use,
-        reason = "the drain below reports a decoder failure"
-    )]
-    let _ = decoder.send_eof();
-    decoded_frames += count_ready_frames(&mut decoder, &mut frame).map_err(|e| {
-        MediaError::General(format!(
-            "Decoder '{}' failed during drain for '{}': {}",
-            candidate.stable_id(),
-            sanitize_path_for_display(path),
-            e
-        ))
-    })?;
-
-    if decoded_frames >= AAC_DECODER_PROBE_MIN_FRAMES || (!hit_packet_limit && decoded_frames > 0) {
-        Ok(())
+pub(super) fn decoder_choices(
+    input: &Input,
+    params: &AudioStreamParams,
+    aac_decoder: AacDecoder,
+) -> Result<Vec<SourceDecoder>> {
+    let window = super::he_timing::HeDecodeWindow::from_input(input, is_he_aac(params))?;
+    Ok(if window.is_none() {
+        build_decoder_candidates_from_parameters(params, aac_decoder)
+    } else if uses_faad(params, aac_decoder) {
+        vec![SourceDecoder::Faad]
     } else {
-        Err(MediaError::General(format!(
-            "Decoder '{}' only decoded {} frames within {} packets for '{}'",
-            candidate.stable_id(),
-            decoded_frames,
-            AAC_DECODER_PROBE_PACKET_LIMIT,
-            sanitize_path_for_display(path)
-        )))
-    }
+        vec![SourceDecoder::Default]
+    })
 }
 
-pub fn probe_builtin_audio_decoder(path: &Path) -> Result<()> {
-    probe_decoder_candidate(path, DecoderCandidate::Default)
-}
-
-fn select_decoder_candidate(
+pub(super) fn selection_failure(
     path: &Path,
     params: &AudioStreamParams,
-    decoder: AacDecoder,
-) -> Result<DecoderCandidate> {
-    let candidates = build_decoder_candidates_from_parameters(params, decoder);
-    let attempted_labels = candidates
-        .iter()
-        .map(|candidate| candidate.stable_id())
-        .collect::<Vec<_>>();
-
-    let mut first_failure = None;
-
-    for candidate in candidates {
-        match probe_decoder_candidate(path, candidate) {
-            Ok(()) => return Ok(candidate),
-            Err(error) => {
-                log::warn!(
-                    "decoder_probe path={} decoder={} status=failed err={}",
-                    sanitize_path_for_display(path),
-                    candidate.stable_id(),
-                    error
-                );
-                if first_failure.is_none() {
-                    first_failure = Some(error.to_string());
-                }
-            }
-        }
-    }
-
-    let first_failure =
-        first_failure.unwrap_or_else(|| "No decoder candidates available".to_string());
-
+    choices: &[SourceDecoder],
+    first_failure: Option<&str>,
+) -> MediaError {
     let codec_label = aac_label_from_parameters(params)
         .map(str::to_owned)
         .or_else(|| friendly_codec_label_from_id(params.codec));
-    Err(MediaError::General(format_decoder_selection_failure(
+    let attempted: Vec<_> = choices.iter().map(|choice| choice.id()).collect();
+    MediaError::General(format_decoder_selection_failure(
         path,
         codec_label.as_deref(),
-        &attempted_labels,
-        &first_failure,
-    )))
-}
-
-pub(super) fn open_best_audio_decoder(
-    path: &Path,
-    aac_decoder: AacDecoder,
-) -> Result<OpenedAudioInput> {
-    log::debug!("Opening FFmpeg input context...");
-    let inspect_ctx = open_input_context(path)?;
-    let params = best_audio_stream(&inspect_ctx, path)?;
-    let faad_forced = uses_faad(&params, aac_decoder);
-    let he = matches!(aac_object_type_from_parameters(&params), Some(5 | 29));
-    let decode_window = super::he_timing::HeDecodeWindow::from_input(&inspect_ctx, he)?;
-    drop(inspect_ctx);
-    let selected_candidate = if decode_window.is_some() {
-        let candidate = if faad_forced {
-            DecoderCandidate::Faad
-        } else {
-            DecoderCandidate::Default
-        };
-        probe_decoder_candidate(path, candidate)?;
-        let he_access_units =
-            |error| MediaError::General(format!("Cannot open HE-AAC access units: {error}"));
-        let mut options = abb_ffmpeg::SecretOptions::default();
-        options
-            .push("ignore_editlist", "1")
-            .map_err(he_access_units)?;
-        let input = Input::open(path, &options).map_err(he_access_units)?.input;
-        let params = best_audio_stream(&input, path)?;
-        let decoder = open_audio_decoder_from_parameters(&input, &params, candidate, path)?;
-        let codec_label = derive_codec_label(&params, decoder.profile());
-        return Ok(OpenedAudioInput {
-            input,
-            decoder,
-            stream_index: params.index,
-            time_base: params.time_base,
-            selected_decoder: candidate.selection(),
-            codec_label,
-            codec_id: params.codec,
-            decode_window,
-        });
-    } else {
-        select_decoder_candidate(path, &params, aac_decoder)?
-    };
-
-    let input = open_input_context(path)?;
-    let params = best_audio_stream(&input, path)?;
-    let decoder = open_audio_decoder_from_parameters(&input, &params, selected_candidate, path)?;
-    let codec_label = derive_codec_label(&params, decoder.profile());
-
-    Ok(OpenedAudioInput {
-        input,
-        decoder,
-        stream_index: params.index,
-        time_base: params.time_base,
-        selected_decoder: selected_candidate.selection(),
-        codec_label,
-        codec_id: params.codec,
-        decode_window,
-    })
-}
-
-pub(crate) fn inspect_audio_decoder(
-    path: &Path,
-    aac_decoder: AacDecoder,
-) -> Result<AudioDecoderInspection> {
-    let opened = open_best_audio_decoder(path, aac_decoder)?;
-    let sample_rate = opened.decoder.rate();
-    let channels = opened.decoder.channels() as u32;
-    let bitrate = match opened.decoder.bit_rate() {
-        0 => None,
-        v => Some(v as u32),
-    };
-    Ok(AudioDecoderInspection {
-        sample_rate,
-        channels,
-        bitrate,
-        selected_decoder: opened.selected_decoder,
-        codec_label: opened.codec_label,
-        codec_id: opened.codec_id,
-    })
+        &attempted,
+        first_failure.unwrap_or("No decoder candidates available"),
+    ))
 }
 
 pub(crate) fn assess_preservation(
@@ -634,36 +420,38 @@ pub(crate) struct DecodingInput {
     pub(crate) decode_window: Option<super::he_timing::HeDecodeWindow>,
 }
 
+fn open_without_edit_list(path: &Path) -> Result<Input> {
+    let he_access_units =
+        |error| MediaError::General(format!("Cannot open HE-AAC access units: {error}"));
+    let mut options = abb_ffmpeg::SecretOptions::default();
+    options
+        .push("ignore_editlist", "1")
+        .map_err(he_access_units)?;
+    Ok(Input::open(path, &options).map_err(he_access_units)?.input)
+}
+
 pub(crate) fn setup_decoder_and_resampler(
     input_path: &Path,
     encoder: &super::encoder::EncoderSession,
-    aac_decoder: AacDecoder,
+    source_decoder: SourceDecoder,
 ) -> Result<DecodingInput> {
     log::info!(
         "🔧 Setting up decoder for input file: {}",
         sanitize_path_for_display(input_path)
     );
-
-    if !input_path.exists() {
-        return Err(MediaError::FileValidation(format!(
-            "Input file does not exist: {}",
-            sanitize_path_for_display(input_path)
-        )));
+    let mut input = open_input_context(input_path)?;
+    let mut params = best_audio_stream(&input, input_path)?;
+    let decode_window = super::he_timing::HeDecodeWindow::from_input(&input, is_he_aac(&params))?;
+    if decode_window.is_some() {
+        input = open_without_edit_list(input_path)?;
+        params = best_audio_stream(&input, input_path)?;
     }
-    log::info!("✓ Input file exists and is accessible");
-
-    let OpenedAudioInput {
-        input,
-        mut decoder,
-        stream_index,
-        selected_decoder,
-        decode_window,
-        ..
-    } = open_best_audio_decoder(input_path, aac_decoder)?;
+    let stream_index = params.index;
+    let mut decoder = open_audio_decoder(&input, &params, source_decoder, input_path)?;
     log::info!(
         "✓ Audio decoder opened successfully (selected_id={} selected_label={})",
-        selected_decoder.decoder_id.as_str(),
-        selected_decoder.decoder_label.as_str()
+        source_decoder.id(),
+        source_decoder.label()
     );
 
     decoder.log_open_and_summary(sanitize_path_for_display(input_path));

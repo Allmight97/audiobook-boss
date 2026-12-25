@@ -177,8 +177,11 @@ fn decode_inputs(
             .and_then(|name| name.to_str())
             .unwrap_or("unknown")
             .to_string();
+        let probed = file
+            .probed()
+            .ok_or_else(|| MediaError::InvalidInput("Every title source must be valid.".into()))?;
         decode_input(
-            &file.path,
+            (&file.path, probed.selected_decoder),
             encoder,
             index,
             &mut ctx,
@@ -191,7 +194,7 @@ fn decode_inputs(
 }
 
 fn decode_input(
-    input_path: &Path,
+    (input_path, source_decoder): (&Path, super::streams::SourceDecoder),
     encoder: &mut EncoderSession,
     file_index: usize,
     ctx: &mut FramePipelineCtx,
@@ -223,7 +226,7 @@ fn decode_input(
         mut resampler,
         stream_index,
         decode_window,
-    } = super::streams::setup_decoder_and_resampler(input_path, encoder, ctx.context.aac_decoder)?;
+    } = super::streams::setup_decoder_and_resampler(input_path, encoder, source_decoder)?;
     if let Some(input_facts) = input_facts {
         input_facts.push(format!(
             "file={} codec={} decoder={} rate={} channels={}",

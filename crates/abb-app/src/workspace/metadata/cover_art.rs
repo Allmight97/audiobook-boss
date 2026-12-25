@@ -55,10 +55,8 @@ fn cover_box(
     let loading = metadata.cover.loading;
     let accent = color(theme.accent);
     let hover_bg = color(theme.bg_hover);
-    let entry = metadata.cover.image.as_deref().map(|address| {
-        panel
-            .covers
-            .update(cx, |cache, cx| cache.request(address, cx))
+    let entry = panel.covers.update(cx, |cache, cx| {
+        cache.show(metadata.cover.image.as_deref(), cx)
     });
     let content = cover_content(entry, loading, theme);
     let has_cover = metadata.cover.image.is_some();

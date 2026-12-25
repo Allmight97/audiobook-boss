@@ -1,4 +1,6 @@
-use crate::audio::{AudioFile, AudioPreservation, AudioStatus, ProbedAudio};
+use crate::audio::{
+    AacDecoder, AudioFile, AudioPreservation, AudioStatus, ProbedAudio, SourceDecoder,
+};
 use crate::metadata::ChapterPlan;
 use std::path::PathBuf;
 
@@ -12,7 +14,9 @@ pub(crate) fn probed_audio() -> ProbedAudio {
         channels: None,
         codec_label: None,
         preservation: AudioPreservation::NotCopyable(None),
-        selected_decoder: String::new(),
+        join: Err("not inspected".to_string()),
+        selected_decoder: SourceDecoder::Default,
+        aac_decoder: AacDecoder::Auto,
         chapters: Vec::new(),
         chapter_plan: ChapterPlan {
             chapters: Vec::new(),
@@ -20,6 +24,7 @@ pub(crate) fn probed_audio() -> ProbedAudio {
             source_fingerprint: String::new(),
         },
         cue_source: None,
+        has_cover: false,
         cover: None,
     }
 }

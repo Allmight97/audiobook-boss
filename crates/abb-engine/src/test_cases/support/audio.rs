@@ -22,7 +22,9 @@ pub(crate) fn probed_audio() -> abb_media_pipeline::audio::ProbedAudio {
         channels: None,
         codec_label: None,
         preservation: abb_media_pipeline::audio::AudioPreservation::NotCopyable(None),
-        selected_decoder: String::new(),
+        join: Err("not inspected".to_string()),
+        selected_decoder: abb_media_pipeline::audio::SourceDecoder::Default,
+        aac_decoder: abb_media_pipeline::audio::AacDecoder::Auto,
         chapters: Vec::new(),
         chapter_plan: abb_media_pipeline::metadata::ChapterPlan {
             chapters: Vec::new(),
@@ -30,6 +32,7 @@ pub(crate) fn probed_audio() -> abb_media_pipeline::audio::ProbedAudio {
             source_fingerprint: String::new(),
         },
         cue_source: None,
+        has_cover: false,
         cover: None,
     }
 }

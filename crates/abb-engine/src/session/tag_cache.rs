@@ -25,9 +25,16 @@ enum SourceReadState {
 
 #[derive(Debug, Default)]
 struct PathTagEntry {
+    imported: Option<AudiobookMetadata>,
     known: Option<AudiobookMetadata>,
     pending: Option<PendingIntent>,
     read_state: SourceReadState,
+}
+
+impl PathTagEntry {
+    fn base(&self) -> Option<&AudiobookMetadata> {
+        self.imported.as_ref().or(self.known.as_ref())
+    }
 }
 
 #[derive(Debug, Default)]
@@ -38,6 +45,13 @@ pub(crate) struct TagCache {
 }
 
 impl TagCache {
+    pub(crate) fn note_imported(&mut self, path: &Path, text: AudiobookMetadata) {
+        let entry = self.entries.entry(path.to_path_buf()).or_default();
+        if entry.read_state != SourceReadState::Read && entry.known.is_none() {
+            entry.imported = Some(text);
+        }
+    }
+
     pub(crate) fn begin_read(&mut self, path: &Path) -> Option<ReadTicket> {
         let entry = self.entries.entry(path.to_path_buf()).or_default();
         let token = match entry.read_state {
@@ -67,8 +81,23 @@ impl TagCache {
             return false;
         }
         entry.read_state = SourceReadState::Read;
+        entry.imported = None;
         entry.known.get_or_insert_default().fill_from(metadata);
         true
+    }
+
+    pub(crate) fn read_failed(&mut self, ticket: &ReadTicket) {
+        if let Some(entry) = self.entries.get_mut(&ticket.path) {
+            if entry.read_state == SourceReadState::Reading(ticket.token) {
+                entry.read_state = SourceReadState::Unread;
+            }
+        }
+    }
+
+    pub(crate) fn is_reading(&self, path: &Path) -> bool {
+        self.entries
+            .get(path)
+            .is_some_and(|entry| matches!(entry.read_state, SourceReadState::Reading(_)))
     }
 
     pub(crate) fn has_source_read(&self, path: &Path) -> bool {
@@ -81,14 +110,11 @@ impl TagCache {
         let entry = self.entries.get(path)?;
         match &entry.pending {
             Some(pending) => Some(
-                pending.patch.overlay(
-                    entry
-                        .known
-                        .as_ref()
-                        .unwrap_or(&AudiobookMetadata::default()),
-                ),
+                pending
+                    .patch
+                    .overlay(entry.base().unwrap_or(&AudiobookMetadata::default())),
             ),
-            None => entry.known.clone(),
+            None => entry.base().cloned(),
         }
     }
 
@@ -102,8 +128,7 @@ impl TagCache {
             Some(PatchOp::Set(bytes)) => Some(bytes.as_slice()),
             Some(PatchOp::Clear) => None,
             None => entry
-                .known
-                .as_ref()
+                .base()
                 .and_then(|metadata| metadata.cover_art.as_deref()),
         };
         cover.filter(|bytes| !bytes.is_empty())
@@ -119,8 +144,7 @@ impl TagCache {
             Some(PatchOp::Set(value)) => Some(value.as_str()),
             Some(PatchOp::Clear) => None,
             None => entry
-                .known
-                .as_ref()
+                .base()
                 .and_then(|metadata| metadata.album_sort.as_deref()),
         }
     }
@@ -162,6 +186,9 @@ impl TagCache {
         }
         let known = entry.known.get_or_insert_default();
         *known = saved.overlay(known);
+        if let Some(imported) = &mut entry.imported {
+            *imported = saved.overlay(imported);
+        }
         if entry
             .pending
             .as_ref()
