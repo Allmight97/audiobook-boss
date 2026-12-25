@@ -133,7 +133,6 @@ pub(crate) fn write_metadata_with_plan_stats(
 }
 
 pub(crate) fn restore_source_tag(path: &Path, mut source: Mp4Tag) -> Result<()> {
-    remove_movement_atoms(&mut source);
     source.set_media_type_audiobook();
     crate::diagnostics::stage_with("metadata_mp4_tags", path, || {
         let stats = writer::write_tag_with_stats(path, &source)?;

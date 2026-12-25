@@ -47,7 +47,7 @@ a file.
 - A release build uses the installed app's settings, sign-ins and caches. Set
   `ABB_APP_IDENTIFIER` to another name before you run one.
 - Ask before turning an old saved setting into a different new one, or writing
-  Apple's movement tags (`MVNM`, `MVIN`), which ABB leaves out.
+  Apple's movement tags (`MVNM`, `MVIN`), which ABB never adds.
 - Fix a FAAC or FAAD3 defect by moving to a newer upstream version. Never edit
   `vendor/faac-sys/upstream/`; no check catches it.
 - Update a dependency by hand only for a concrete reason, and skip versions

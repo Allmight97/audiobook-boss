@@ -1,5 +1,5 @@
 # untouched
-sha256: f3c43a90d7bfd52920700c2eac5cb8d8c9f408e44bc8bad5931d16e68d1ebc06
+sha256: 5a6cb2fe5f783fb55d72746f15dcbdc9ce37b49fd7dded29c044350e280102cc
 chapters: [(Some("One"), 0, 250), (Some("Two"), 250, 500)]
 container: mov,mp4,m4a,3gp,3g2,mj2
 format tags, in file order:
@@ -70,6 +70,9 @@ MP4 atoms, in file order:
   sosn "Show Sort"
   tves [0, 0, 0, 5]
   tven "Episode Name"
+  ©mvn "Movement Name"
+  ©mvi [0, 4]
+  shwm [1]
   ----:com.apple.iTunes:series "Lower Series"
   ----:com.apple.iTunes:SERIES "Upper Series"
   ----:com.apple.iTunes:series-part "1"

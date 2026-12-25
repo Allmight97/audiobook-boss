@@ -113,15 +113,6 @@ async fn a_preserved_m4b_whose_chapters_differ_is_remuxed_with_the_snapshotted_b
     assert_snapshot("preserve-bytes-m4b-remux", &snapshot_of(&source).await);
 }
 
-fn atoms_apart_from_movement(path: &Path) -> Vec<String> {
-    let movement = ["\u{a9}mvn", "\u{a9}mvi", "shwm"];
-    read_ilst_atoms(path)
-        .iter()
-        .filter(|atom| !movement.contains(&atom.ident.display_name().as_str()))
-        .map(|atom| format!("{atom:?}"))
-        .collect()
-}
-
 async fn atoms_kept_by_preserving(dir: &Path, chapters: &[(u64, &str)]) -> Vec<String> {
     let source = chaptered_seed(dir, chapters);
     let gapless = " 00000000 00000840 000001CA 0000000000003F31";
@@ -155,11 +146,14 @@ async fn atoms_kept_by_preserving(dir: &Path, chapters: &[(u64, &str)]) -> Vec<S
         decode_pcm_f32(&output) == decode_pcm_f32(&source),
         "the decoded audio changed"
     );
-    atoms_apart_from_movement(&output)
+    read_ilst_atoms(&output)
+        .iter()
+        .map(|atom| format!("{atom:?}"))
+        .collect()
 }
 
 #[tokio::test]
-async fn repairing_chapters_keeps_every_tag_a_plain_copy_keeps_but_movement() {
+async fn repairing_chapters_keeps_every_tag_a_plain_copy_keeps() {
     let dir = TempDir::new().expect("seed workspace");
     let copied =
         atoms_kept_by_preserving(&dir.path().join("copy"), &[(0, "One"), (250, "Two")]).await;
@@ -175,6 +169,7 @@ async fn repairing_chapters_keeps_every_tag_a_plain_copy_keeps_but_movement() {
         "9780000000002",
         "00000840",
         "AUDIBLE_ASIN",
+        "Movement Name",
     ] {
         assert!(repaired.iter().any(|atom| atom.contains(kept)), "{kept}");
     }
