@@ -4,6 +4,25 @@ All notable changes to AudioBook Boss™ will be documented in this file.
 
 ## [Unreleased]
 
+## [1.23.0] - 2026-12-24
+
+### Added
+
+- VoiceOver and automation tools can now find, read and operate ABB's controls by name, including text fields, dropdowns and status text. The indexer key is never read out.
+- A new app icon: an open book with a play button.
+
+### Fixed
+
+- Two titles whose names differ only in accents or letter case no longer overwrite each other when they replace an existing file. The second book gets a numbered name.
+- Repairing the chapters of an M4B whose audio is kept no longer drops tags ABB doesn't edit, such as ASIN, ISBN, publisher and Apple's movement tags, or shortens a full date to a month.
+- An M4B with a badly encoded text tag can be opened, edited and exported.
+- After an interrupted tag save, a fresh copy of the same book can be imported and saved without deleting a hidden file first.
+- A typed bitrate is saved when you press Tab, click elsewhere or close the panel, not only when you press Enter.
+
+### Changed
+
+- Updated the bundled FFmpeg to upstream master `66415b5ac9`, which fixes memory-safety bugs in reading some AAC, Opus, AC-3 and cover image data.
+
 ## [1.22.1] - 2026-12-17
 
 ### Fixed
