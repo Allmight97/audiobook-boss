@@ -97,7 +97,7 @@ impl BitrateEntry {
 
 impl BitrateField {
     fn new(entry: BitrateEntry, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = TextField::new("Mixed", |_, _, _| {}, window, cx);
+        let input = TextField::new("Bitrate (kbps)", "Mixed", |_, _, _| {}, window, cx);
         let entry = Rc::new(entry);
         let settling = Rc::clone(&entry);
         let subscription = window.subscribe(input.state(), cx, move |state, event, window, cx| {

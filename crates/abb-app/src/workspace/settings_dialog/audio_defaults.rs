@@ -1,9 +1,9 @@
 use abb_engine::session::AudioSnapshot;
-use gpui::{div, prelude::*, AnyElement, Context, SharedString};
+use gpui::{div, prelude::*, AnyElement, Context};
 
 use super::{section, AppSettingsModal};
 use crate::theme::{color, Theme};
-use crate::ui::muted;
+use crate::ui::{muted, said};
 use crate::workspace::default_audio::{refusal_text, Editor};
 
 pub(super) fn render(
@@ -32,7 +32,7 @@ pub(super) fn render(
                 .debug_selector(|| "app-settings-audio-refusal".into())
                 .text_sm()
                 .text_color(color(theme.text_error))
-                .child(SharedString::from(refusal_text(refusal)))
+                .child(said(refusal_text(refusal)))
         }))
         .children(editor.rows(audio))
         .into_any_element()

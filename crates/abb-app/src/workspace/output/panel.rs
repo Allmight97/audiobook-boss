@@ -33,6 +33,7 @@ impl OutputAndTagsPanel {
     pub fn new(link: SessionLink, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let link_edit = link.clone();
         let template_field = TextField::new(
+            "Naming template",
             "{author}/{title}",
             move |value, _, cx| {
                 link_edit
@@ -210,6 +211,7 @@ fn naming_preset_info(
 ) -> AnyElement {
     info_tip(
         InfoTipSlots {
+            name: "About naming presets",
             trigger: "naming-preset-info",
             card: "naming-preset-info-popover",
             width: 260.0,

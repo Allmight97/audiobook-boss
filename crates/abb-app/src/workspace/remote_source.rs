@@ -64,6 +64,7 @@ impl RemoteSourceModal {
         let notify = Rc::new(cx.listener(|_, _: &(), _, cx| cx.notify()));
         let release_notify = Rc::clone(&notify);
         let handoff_field = TextField::new(
+            "Audible sign-in handoff",
             "Final Amazon URL or handoff file path",
             |_, _, _| {},
             window,
@@ -71,13 +72,17 @@ impl RemoteSourceModal {
         );
         let title_filter_field = TextField::new(
             "Filter loaded titles",
+            "Filter loaded titles",
             move |_, window, cx| notify(&(), window, cx),
             window,
             cx,
         );
-        let indexer_author_field = TextField::new("Author", |_, _, _| {}, window, cx);
-        let indexer_title_field = TextField::new("Title", |_, _, _| {}, window, cx);
+        let indexer_author_field =
+            TextField::new("Release author", "Author", |_, _, _| {}, window, cx);
+        let indexer_title_field =
+            TextField::new("Release title", "Title", |_, _, _| {}, window, cx);
         let release_filter_field = TextField::new(
+            "Filter loaded releases",
             "Filter loaded releases",
             move |_, window, cx| release_notify(&(), window, cx),
             window,

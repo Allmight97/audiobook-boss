@@ -7,7 +7,10 @@ use super::{
         changed_tags, chapter_lines, decoded_seconds, lost_tags, same_chapters, same_length,
         tag_lines,
     },
-    gui_smoke::{app_log_clean, disposable_dirs, main_window, smoke_env, smoke_identifier},
+    gui_smoke::{
+        app_log_clean, disposable_dirs, main_window, named, screen_locked, smoke_env,
+        smoke_identifier,
+    },
     tools::{all_titles_ready, run_captured, Capture, Probe},
 };
 
@@ -140,6 +143,24 @@ fn the_main_window_skips_sharing_indicators_and_small_windows() {
         { "window_id": 7, "bounds": { "width": 1200, "height": 800 } }
     ]});
     assert_eq!(main_window(&windows.to_string()), Some(7));
+}
+
+#[test]
+fn a_control_is_found_by_its_exact_name() {
+    let state = json!({ "elements": [
+        { "label": "Close audio settings", "element_token": "s:1" },
+        { "label": "Close", "element_token": "s:2" }
+    ]});
+    let close = named(&state, "Close").expect("the close button");
+    assert_eq!(close["element_token"], "s:2");
+    assert_eq!(named(&state, "Clos"), None);
+}
+
+#[test]
+fn a_locked_screen_is_told_apart_from_missing_controls() {
+    let locked = json!({ "degraded_reason": "screen_locked: no tree", "elements": [] });
+    assert!(screen_locked(&locked));
+    assert!(!screen_locked(&json!({ "elements": [] })));
 }
 
 #[test]

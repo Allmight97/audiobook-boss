@@ -1,5 +1,5 @@
 use abb_engine::remote_source::{ProviderId, RemoteUiIntent, RemoteUiSnapshot};
-use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Context, Role, SharedString};
 use gpui_base::FocusTrapElement;
 
 use super::{RemoteSourceModal, PROVIDER_MENU};
@@ -7,7 +7,9 @@ use crate::theme::{alpha_color, color, Theme};
 use crate::ui::dialog::{DismissDialog, DIALOG_CONTEXT};
 use crate::ui::dropdown::Dropdown;
 use crate::ui::scroll::scroll_y;
-use crate::ui::{action_button, button, muted, overlay, section_header, Layer, Tone};
+use crate::ui::{action_button, button, muted, overlay, said, section_header, Layer, Tone};
+
+const TITLE: &str = "Acquire Audiobooks";
 
 pub struct ModalContent {
     pub connected: bool,
@@ -26,6 +28,9 @@ pub fn render_modal(
     let status = content.status;
     let card = div()
         .id(("remote-source-modal", 0usize))
+        .role(Role::Dialog)
+        .accessibility_id("remote-source-modal")
+        .aria_label(TITLE)
         .key_context(DIALOG_CONTEXT)
         .on_action(cx.listener(|view, _: &DismissDialog, window, cx| view.close(window, cx)))
         .flex()
@@ -62,7 +67,7 @@ pub fn render_modal(
                     .bg(color(theme.bg_main))
                     .text_sm()
                     .text_color(color(theme.text_secondary))
-                    .child(SharedString::from(status)),
+                    .child(said(status)),
             )
         })
         .child(scroll_y(
@@ -117,7 +122,7 @@ fn render_header(
         .items_center()
         .justify_between()
         .gap(px(8.0))
-        .child(section_header("Acquire Audiobooks"))
+        .child(section_header(TITLE))
         .child(
             div()
                 .flex()

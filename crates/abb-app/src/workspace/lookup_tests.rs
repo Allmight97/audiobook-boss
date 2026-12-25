@@ -296,9 +296,11 @@ fn a_failed_lookup_cover_offers_retry(cx: &mut TestAppContext) {
     dispatch_open(&rig, &mut visual);
     let mut result = mock_result("Alpha");
     result.cover = Some("elsewhere/0/failed".into());
-    replace_lookup_snapshot(&rig, &mut visual, vec![result], None);
+    let results = vec![result.clone(), result];
+    replace_lookup_snapshot(&rig, &mut visual, results, None);
     let cache = cx.read(|cx| modal.read(cx).covers.clone());
     crate::test_support::settled_cover(&cache, "elsewhere/0/failed", cx).expect("settled cover");
+    settle_view(&rig, &mut visual);
     assert!(shows(&mut visual, "lookup-retry-cover"));
     let changes = crate::test_support::notifications(&cache, cx);
     click(&rig, &mut visual, "lookup-retry-cover");

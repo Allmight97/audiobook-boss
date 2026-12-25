@@ -2,7 +2,9 @@ use std::rc::Rc;
 
 use abb_engine::app_settings::{ConcurrencyPreference, SettingsIntent};
 use abb_engine::session::{SessionIntent, SortDirection};
-use gpui::{div, prelude::*, px, relative, Context, ExternalPaths, IntoElement, SharedString};
+use gpui::{
+    div, prelude::*, px, relative, Context, ExternalPaths, IntoElement, Role, SharedString,
+};
 
 use super::inspector::{inspector_view, render as inspector};
 use super::list_nav::NavTarget;
@@ -205,6 +207,9 @@ pub fn render(
                 .child(import::drop_zone(scene, theme, cx))
                 .child(
                     focus_ring(div().id("file-list"), Ring::Inside, theme)
+                        .role(Role::ListBox)
+                        .accessibility_id("file-list")
+                        .aria_label("Titles")
                         .key_context(FILE_LIST_CONTEXT)
                         .track_focus(&view.list_focus)
                         .on_action(select_all_listener(cx))

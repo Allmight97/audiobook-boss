@@ -1,12 +1,12 @@
 use abb_engine::remote_source::{
     AcquisitionJobState, AcquisitionSnapshot, RemoteLibrarySnapshot, RemoteUiIntent,
 };
-use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Context};
 
 use super::format::{bytes_label, progress_title_label};
 use super::RemoteSourceModal;
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, muted, progress_bar, Tone};
+use crate::ui::{action_button, button, muted, progress_bar, said, Tone};
 
 pub fn render_progress_card(
     job: &AcquisitionSnapshot,
@@ -66,8 +66,8 @@ pub fn render_progress_card(
                 .justify_between()
                 .gap(px(8.0))
                 .text_sm()
-                .child(SharedString::from(label))
-                .child(SharedString::from(percent)),
+                .child(said(label))
+                .child(said(percent)),
         )
         .children(bytes)
         .children(cancel.map(|button| div().flex().justify_end().child(button)))

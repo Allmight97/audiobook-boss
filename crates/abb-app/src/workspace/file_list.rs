@@ -1,6 +1,6 @@
 use abb_engine::audio::AudioStatus;
 use abb_engine::session::{MoveDirection, SessionIntent, TitleSnapshot};
-use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Role, SharedString};
 
 use super::audio::{audio_copy, estimate_text, title_panel};
 use super::drag::{DragGhost, DraggedTitle};
@@ -8,22 +8,26 @@ use super::text::{audio_properties, title_details};
 use super::{click_modifiers, title_extras, Scene, WorkspaceView};
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::cover_thumb;
-use crate::ui::{action_button, button, chip, focusable, muted, Tone};
+use crate::ui::{action_button, chip, focusable, icon_button, inert, muted, said, Tone};
 
 struct RowFacts {
     index: usize,
     id: String,
+    label: String,
     selected: bool,
     locked: bool,
     last: bool,
 }
 
 fn status_mark(status: &AudioStatus, theme: &Theme) -> AnyElement {
-    let (glyph, tone) = match status {
-        AudioStatus::Failed { .. } => ("✗", theme.text_error),
-        AudioStatus::Ready(_) | AudioStatus::RemovedFinished => ("✓", theme.text_success),
+    let (glyph, name, tone) = match status {
+        AudioStatus::Failed { .. } => ("✗", "Failed", theme.text_error),
+        AudioStatus::Ready(_) | AudioStatus::RemovedFinished => ("✓", "Ready", theme.text_success),
     };
     div()
+        .id("title-status-mark")
+        .role(Role::Image)
+        .aria_label(name)
         .debug_selector(|| "title-status-mark".into())
         .flex_none()
         .w(px(14.0))
@@ -96,8 +100,9 @@ fn audio_inline(
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(color(fg))
         .child(copy.glyph);
+    let name = format!("Audio settings for {}", facts.label);
     let trigger = if facts.locked {
-        trigger.opacity(0.4).into_any_element()
+        inert(trigger.opacity(0.4), Role::Button, name)
     } else {
         focusable(
             trigger
@@ -108,6 +113,8 @@ fn audio_inline(
                     view.audio_trigger = window.focused(cx);
                     view.toggle_audio_panel(&id, cx);
                 })),
+            Role::Button,
+            name,
             theme,
         )
     };
@@ -135,7 +142,7 @@ fn audio_inline(
                 } else {
                     theme.text_muted
                 }))
-                .child(SharedString::from(copy.summary)),
+                .child(said(copy.summary)),
         )
         .into_any_element();
     Some((badge, estimate))
@@ -179,7 +186,7 @@ fn info(
                         .debug_selector(move || format!("title-label-{index}"))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .truncate()
-                        .child(SharedString::from(anchor.label.clone())),
+                        .child(said(anchor.label.clone())),
                 )
                 .children((files > 1).then(|| chip(format!("{files} files"), theme)))
                 .children(has_pdf.then(|| chip("PDF", theme)))
@@ -199,13 +206,21 @@ fn info(
 fn controls(facts: &RowFacts, theme: &Theme, cx: &Context<WorkspaceView>) -> AnyElement {
     let (up_id, down_id, remove_id) = (facts.id.clone(), facts.id.clone(), facts.id.clone());
     let index = facts.index;
+    let label = &facts.label;
     div()
         .flex()
         .flex_row()
         .gap(px(2.0))
         .child(action_button(
-            button("move-up", "▲", Tone::Ghost, theme)
-                .debug_selector(move || format!("move-up-{index}")),
+            icon_button(
+                "move-up",
+                "▲",
+                format!("Move {label} up"),
+                Tone::Ghost,
+                theme,
+            )
+            .accessibility_id(format!("move-up-{index}"))
+            .debug_selector(move || format!("move-up-{index}")),
             index > 0 && !facts.locked,
             cx.listener(move |view, _, _, cx| {
                 let title_id = up_id.clone();
@@ -219,8 +234,15 @@ fn controls(facts: &RowFacts, theme: &Theme, cx: &Context<WorkspaceView>) -> Any
             }),
         ))
         .child(action_button(
-            button("move-down", "▼", Tone::Ghost, theme)
-                .debug_selector(move || format!("move-down-{index}")),
+            icon_button(
+                "move-down",
+                "▼",
+                format!("Move {label} down"),
+                Tone::Ghost,
+                theme,
+            )
+            .accessibility_id(format!("move-down-{index}"))
+            .debug_selector(move || format!("move-down-{index}")),
             !facts.last && !facts.locked,
             cx.listener(move |view, _, _, cx| {
                 let title_id = down_id.clone();
@@ -235,7 +257,8 @@ fn controls(facts: &RowFacts, theme: &Theme, cx: &Context<WorkspaceView>) -> Any
             }),
         ))
         .child(action_button(
-            button("remove", "×", Tone::Ghost, theme)
+            icon_button("remove", "×", format!("Remove {label}"), Tone::Ghost, theme)
+                .accessibility_id(format!("remove-{index}"))
                 .debug_selector(move || format!("remove-{index}")),
             !facts.locked,
             cx.listener(move |view, _, _, cx| {
@@ -267,6 +290,10 @@ fn row(
     let cover = cover_thumb(&view.covers, cover_address.as_deref(), 40.0, theme, cx);
     let select = div()
         .id("title-select")
+        .role(Role::ListBoxOption)
+        .accessibility_id(format!("title-row-{index}"))
+        .aria_label(facts.label.clone())
+        .aria_selected(facts.selected)
         .debug_selector(move || format!("title-row-{index}"))
         .flex_1()
         .min_w(px(0.0))
@@ -350,6 +377,7 @@ pub fn render_row(
     let facts = RowFacts {
         index,
         id: title.anchor.input_id.clone(),
+        label: title.anchor.label.clone(),
         selected: scene.selection.selected_indices.contains(&index),
         locked: scene.titles.order_locked,
         last: index + 1 == count,

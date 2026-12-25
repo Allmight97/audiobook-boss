@@ -183,6 +183,10 @@ fn an_existing_output_opens_the_collision_dialog_and_escape_cancels_it(cx: &mut 
 
     assert!(shows(&mut cx, "collision-dialog"));
     assert!(shows(&mut cx, "collision-item"));
+    let tree = crate::test_support::Tree::read(&mut cx);
+    let reason = "Already exists in the output folder";
+    let rows = tree.nodes.iter().filter(|node| node.value == reason);
+    assert_eq!(rows.count(), 2, "each clashing book says why");
     assert!(shows(&mut cx, "collision-overwrite"));
     assert!(shows(&mut cx, "collision-skip"));
     cx.simulate_keystrokes("escape");

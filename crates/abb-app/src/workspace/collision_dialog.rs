@@ -9,7 +9,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 use super::{Scene, WorkspaceView};
 use crate::theme::{color, Theme};
 use crate::ui::dialog::{dialog, DialogSlots};
-use crate::ui::{action_button, button, inset, muted, selectable_text, Tone};
+use crate::ui::{action_button, button, inset, muted, said, selectable_text, Tone};
 
 pub const TITLE: &str = "Resolve Existing File Conflicts";
 
@@ -66,6 +66,10 @@ fn output_row(output: &PlannedOutput, theme: &Theme) -> AnyElement {
         .as_ref()
         .map(|info| collision_kind_label(info.kind));
     div()
+        .id(SharedString::from(format!(
+            "collision-{:?}-{}",
+            output.kind, output.input_path
+        )))
         .debug_selector(|| "collision-item".into())
         .flex()
         .flex_col()
@@ -76,7 +80,7 @@ fn output_row(output: &PlannedOutput, theme: &Theme) -> AnyElement {
         .child(
             div()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(SharedString::from(name)),
+                .child(said(name)),
         )
         .children(reason.map(|text| muted(text, theme)))
         .child(muted(parent, theme))
@@ -256,7 +260,11 @@ pub fn render_restart(
                         .flex()
                         .flex_row()
                         .gap(px(6.0))
-                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("From:"))
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(said("From:")),
+                        )
                         .child(selectable_text(
                             "restart-from-path",
                             offer.from.clone(),
@@ -268,7 +276,11 @@ pub fn render_restart(
                         .flex()
                         .flex_row()
                         .gap(px(6.0))
-                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("To:"))
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(said("To:")),
+                        )
                         .child(selectable_text(
                             "restart-to-path",
                             offer.to.clone(),

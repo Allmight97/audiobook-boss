@@ -4,7 +4,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
 use super::labels::{format_concurrency, format_encoder_defaults, format_output_defaults};
 use super::{radio_option, section, AppSettingsModal};
 use crate::theme::Theme;
-use crate::ui::{action_button, button, muted, Tone};
+use crate::ui::{action_button, button, muted, said, Tone};
 
 fn summary_row(label: &'static str, value: String, theme: &Theme) -> AnyElement {
     div()
@@ -16,7 +16,7 @@ fn summary_row(label: &'static str, value: String, theme: &Theme) -> AnyElement 
             div()
                 .w(px(140.0))
                 .font_weight(FontWeight::MEDIUM)
-                .child(label),
+                .child(said(label)),
         )
         .child(div().flex_1().child(muted(value, theme)))
         .into_any_element()

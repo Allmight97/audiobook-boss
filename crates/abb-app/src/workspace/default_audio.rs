@@ -9,14 +9,14 @@ use abb_engine::session::{
     AudioChoice, AudioChoiceFacts, AudioEdit, AudioField, AudioRefusal, AudioSnapshot,
     FaacRateControl, SessionIntent,
 };
-use gpui::{div, prelude::*, px, AnyElement, Div, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Div, Role, SharedString};
 
 use super::audio::{format_with_codec, intent_label};
 use crate::link::SessionLink;
 use crate::theme::{color, Theme};
 use crate::ui::dropdown::{Dropdown, MenuToggle};
 use crate::ui::split_button::ClickAction;
-use crate::ui::{chip, focusable, muted, BODY_TEXT};
+use crate::ui::{chip, focusable, muted, said, BODY_TEXT};
 
 #[derive(Debug)]
 pub(super) enum AudioTarget {
@@ -200,8 +200,14 @@ impl Editor<'_> {
                     .text_color(color(self.theme.text_primary))
                     .cursor_pointer()
                     .on_click(disclosure.on_toggle)
-                    .child(title);
-                rows.push(focusable(trigger, self.theme));
+                    .aria_expanded(disclosure.open)
+                    .child(title.clone());
+                rows.push(focusable(
+                    trigger,
+                    Role::Button,
+                    "Encoding settings",
+                    self.theme,
+                ));
                 if disclosure.open {
                     builder.conversion_rows(choice, facts, &mut rows);
                 }
@@ -250,7 +256,8 @@ impl RowBuilder<'_> {
             .collect();
         let link = editor.link.clone();
         let target = Rc::clone(&self.target);
-        let dropdown = Dropdown::new(id.clone(), fallback, labels, editor.theme)
+        let dropdown = Dropdown::new(id.clone(), label, labels, editor.theme)
+            .unselected(fallback)
             .selected(selected)
             .disabled(disabled)
             .open(editor.open == Some(id.as_ref()))
@@ -452,7 +459,7 @@ impl RowBuilder<'_> {
                     .bg(color(editor.theme.bg_inset))
                     .text_size(px(BODY_TEXT))
                     .text_color(color(editor.theme.text_secondary))
-                    .child(readonly_profile_label(facts))
+                    .child(said(readonly_profile_label(facts)))
                     .child(chip("read-only", editor.theme)),
             )
             .into_any_element()
