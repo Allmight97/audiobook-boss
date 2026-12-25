@@ -117,7 +117,7 @@ impl Probe<'_> {
         let mut tally = Tally::default();
         let mut packet = Packet::new().map_err(layer_failure)?;
         let mut frame = AudioFrame::empty().map_err(layer_failure)?;
-        while tally.packets < PROBE_PACKET_LIMIT {
+        while tally.packets < PROBE_PACKET_LIMIT || (strict && tally.frames < PROBE_MIN_FRAMES) {
             if !self.next(&mut packet, strict)? {
                 tally.ended = true;
                 break;

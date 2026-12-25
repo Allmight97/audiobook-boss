@@ -41,7 +41,7 @@ pub(crate) fn has_attached_picture(input: &Input) -> bool {
     input
         .streams()
         .iter()
-        .any(|stream| input.attached_picture(stream.index).is_some())
+        .any(|stream| input.has_attached_picture(stream.index))
 }
 
 fn read_metadata_with_ffmpeg_input(ictx: &Input) -> Result<AudiobookMetadata> {

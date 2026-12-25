@@ -9,7 +9,7 @@ use abb_ffmpeg::{IndexEntry, Input, StreamFacts};
 use super::processor::{AudioReading, JoinShape};
 use super::{AacDecoder, AudioFile, AudioStatus, FileListInfo, ProbedAudio};
 use crate::errors::{MediaError, Result};
-use crate::metadata::{AudiobookMetadata, CoverThumbnails, CueListings};
+use crate::metadata::{AudiobookMetadata, ChapterSpec, CoverThumbnails, CueListings};
 
 pub struct InspectedFile {
     pub file: AudioFile,
@@ -75,6 +75,9 @@ pub(crate) fn files_for_export(
         read_again.insert(inspected.file.path.clone(), inspected.file);
         ControlFlow::Continue(())
     });
+    if let Some(error) = read_again.values().find_map(unreadable) {
+        return Err(error);
+    }
     sources
         .iter()
         .map(
@@ -90,6 +93,7 @@ pub(crate) fn files_for_export(
                     Ok(file)
                 }
                 (None, Some(imported)) => {
+                    chapters_fit(&imported.chapter_plan.chapters, imported)?;
                     let kept = AudioStatus::Ready(Box::new((*imported).clone()));
                     Ok(AudioFile::new(path.clone(), kept))
                 }
@@ -99,6 +103,21 @@ pub(crate) fn files_for_export(
             },
         )
         .collect()
+}
+
+fn unreadable(file: &AudioFile) -> Option<MediaError> {
+    let AudioStatus::Failed { error } = &file.status else {
+        return None;
+    };
+    Some(MediaError::InvalidInput(format!(
+        "'{}' could not be read again: {error}",
+        crate::errors::sanitize_path_for_display(&file.path)
+    )))
+}
+
+fn chapters_fit(chapters: &[ChapterSpec], read: &ProbedAudio) -> Result<()> {
+    let end_ms = (read.duration * 1000.0).round() as i64;
+    Ok(crate::metadata::validate_chapters(chapters, end_ms)?)
 }
 
 fn still_holds(path: &Path, read: &ProbedAudio) -> bool {
@@ -114,7 +133,7 @@ fn keep_chapter_choice(imported: &ProbedAudio, fresh: &mut ProbedAudio) -> Resul
     } else {
         fresh.chapters.clone()
     };
-    crate::metadata::validate_chapters(&chapters, (fresh.duration * 1000.0).round() as i64)?;
+    chapters_fit(&chapters, fresh)?;
     fresh.chapter_plan.chapters = chapters;
     fresh.chapter_plan.from_cue = imported.chapter_plan.from_cue;
     fresh.cue_source.clone_from(&imported.cue_source);
@@ -201,7 +220,7 @@ fn read_once(found: &mut Found, aac_decoder: AacDecoder, shared: &Shared) -> Res
     found.stat = Some(stat);
     found.title = title;
     found.artist = artist;
-    let has_cover = has_picture || keep_tags(found, tags, shared);
+    let has_cover = keep_tags(found, tags, shared) || has_picture;
     Ok(ProbedAudio {
         size,
         duration,

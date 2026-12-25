@@ -26,7 +26,7 @@ fn performance_cores() -> Option<usize> {
     // SAFETY: the name is NUL-terminated, and `size` states the room in `count`.
     let code = unsafe {
         libc::sysctlbyname(
-            c"hw.perflevel0.logicalcpu".as_ptr(),
+            c"hw.perflevel0.physicalcpu".as_ptr(),
             (&raw mut count).cast(),
             &raw mut size,
             std::ptr::null_mut(),

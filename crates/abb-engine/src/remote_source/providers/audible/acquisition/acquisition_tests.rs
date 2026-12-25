@@ -246,9 +246,9 @@ fn an_unlocking_title_is_shown_only_once_nothing_downloads() {
         shown.lock().expect("shown").push(progress.stage);
     });
     let at = |stage| acquisition_progress(stage, None, None, None);
-    screen.show_when_nothing_downloads(at(AcquisitionStage::Decryption));
-    screen.show(at(AcquisitionStage::Download));
-    screen.downloads_finished();
+    screen.show_download(at(AcquisitionStage::Download));
+    screen.show_when_nothing_downloads(at(AcquisitionStage::Validation));
+    screen.nothing_downloads();
     screen.show_when_nothing_downloads(at(AcquisitionStage::Decryption));
     assert_eq!(
         *shown.lock().expect("shown"),
@@ -316,4 +316,94 @@ async fn a_downloaded_title_waiting_for_its_turn_is_removed_when_the_job_is_canc
     let outcome = unlock_as_they_arrive(&job, waiting, &screen, &|| true).await;
     assert!(matches!(outcome, Err(crate::AppError::Cancellation(_))));
     assert!(staged.iter().all(|audio| !audio.exists()));
+}
+
+#[tokio::test]
+async fn the_next_download_waits_until_the_finished_one_is_taken_to_be_unlocked() {
+    use crate::remote_source::providers::audible::http::stub::{signing_auth, stub_api};
+    let book = (200, r#"{"item":{"title":"Book"}}"#.to_string());
+    let refused = (403, r#"{"message":"Refused"}"#.to_string());
+    let (api, server) = stub_api(vec![book.clone(), refused.clone(), book, refused]).await;
+    let root = tempfile::TempDir::new().expect("temp root");
+    let auth = signing_auth();
+    let plan = two_titles();
+    let tasks = crate::engine_tasks::EngineTasks::default();
+    let job = TitlesJob {
+        auth: &auth,
+        plan: &plan,
+        job_id: "job-1",
+        job_dir: root.path(),
+        tasks: &tasks,
+    };
+    let started = std::sync::Mutex::new(Vec::new());
+    let screen = Screen::new(|progress: AcquisitionProgress| {
+        let mut started = started.lock().expect("started");
+        if started.last() != Some(&progress.current_title_id) {
+            started.push(progress.current_title_id);
+        }
+    });
+    let (downloaded, mut waiting) = mpsc::channel(1);
+    let unlocks = async {
+        while waiting.is_empty() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            *started.lock().expect("started"),
+            [Some("B000000001".to_string())]
+        );
+        let mut taken = Vec::new();
+        while let Some((index, _)) = waiting.recv().await {
+            taken.push(index);
+        }
+        taken
+    };
+    let (downloads, taken) = tokio::join!(
+        download_in_turn(&api, &job, downloaded, &screen, &|| false),
+        unlocks
+    );
+    downloads.expect("both downloads settle");
+    server.finished().await;
+    assert_eq!(taken, [0, 1]);
+}
+
+#[tokio::test]
+async fn a_required_pdf_failure_removes_the_downloaded_audio() {
+    let root = tempfile::TempDir::new().expect("temp root");
+    let audio = root.path().join("Book.m4b");
+    std::fs::write(&audio, b"downloaded audio").expect("downloaded audio");
+    let request = SupplementalPdfAcquisitionRequest {
+        auth: &crate::remote_source::providers::audible::http::stub::signing_auth(),
+        include_pdf: true,
+        api_pdf_hint_present: true,
+        ctx: TitleAcquisitionCtx {
+            job_id: "job-1",
+            title_id: "B000000001",
+            item_dir: root.path(),
+            progress_context: TitleProgressContext {
+                title_id: "B000000001",
+                item_index: 1,
+                total_items: 1,
+            },
+        },
+    };
+    let staged = stage_with_companion(
+        ProvisionalCommittedFile::new(audio),
+        Some("Book".to_string()),
+        LicensePlan::ImportReady {
+            url: "https://cdn.example.test/book.m4b".to_string(),
+        },
+        request,
+        &|| false,
+    )
+    .await;
+    let Err(error) = staged else {
+        panic!("a requested advertised PDF that cannot download must fail the title");
+    };
+    let diagnostic = error.into_diagnostic(Some("B000000001".to_string()));
+    assert_eq!(
+        diagnostic.kind,
+        RemoteAcquisitionFailureKind::SupplementalPdfFailed
+    );
+    assert!(diagnostic.message.contains("required"));
+    assert!(files_under(root.path()).is_empty());
 }

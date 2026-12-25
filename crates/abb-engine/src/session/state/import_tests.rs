@@ -17,7 +17,12 @@ fn import(
     files: Vec<AudioFile>,
     companions: HashMap<PathBuf, Vec<SupplementalProcessingAsset>>,
 ) {
-    let mut run = ImportRun::new(files.len(), companions, Vec::new());
+    let mut run = ImportRun::new(
+        desk.state.working_set.clears(),
+        files.len(),
+        companions,
+        Vec::new(),
+    );
     assert_eq!(desk.state.land_import(&mut run, files), Landing::Finished);
 }
 
@@ -58,7 +63,7 @@ fn local_import_attaches_companions_only_to_valid_files_and_backfills_when_folde
 #[test]
 fn a_long_import_fills_the_list_as_files_arrive_and_keeps_what_the_user_does_meanwhile() {
     let mut desk = Desk::open(&[], &[]);
-    let mut run = ImportRun::new(3, HashMap::new(), Vec::new());
+    let mut run = ImportRun::new(0, 3, HashMap::new(), Vec::new());
     let mut land = |desk: &mut Desk, name| {
         desk.state
             .land_import(&mut run, vec![audio_file(name, true)])
@@ -97,7 +102,7 @@ fn a_long_import_fills_the_list_as_files_arrive_and_keeps_what_the_user_does_mea
 #[test]
 fn clearing_the_list_stops_the_import_that_was_filling_it() {
     let mut desk = Desk::open(&[], &[]);
-    let mut run = ImportRun::new(2, HashMap::new(), Vec::new());
+    let mut run = ImportRun::new(0, 2, HashMap::new(), Vec::new());
     let first = vec![audio_file("alpha", true)];
     assert_eq!(desk.state.land_import(&mut run, first), Landing::More);
     desk.state.working_set.clear_all();

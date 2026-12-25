@@ -155,6 +155,9 @@ async fn download_in_turn(
 ) -> Result<()> {
     let license_decrypt_context = license_decrypt_context_from_auth(job.auth);
     for (index, selection) in job.plan.selections.iter().enumerate() {
+        let Some(room) = room_for_a_download(&downloaded, screen).await else {
+            break;
+        };
         ensure_not_cancelled(is_cancelled)?;
         let request = TitleAcquisitionRequest {
             title_id: &selection.title_id,
@@ -164,14 +167,20 @@ async fn download_in_turn(
             license_decrypt_context: license_decrypt_context.as_ref(),
             progress_context: job.progress_context(index),
         };
-        let mut show = |progress| screen.show(progress);
+        let mut show = |progress| screen.show_download(progress);
         let title = download_title(api, job.auth, request, &mut show, is_cancelled).await;
-        if downloaded.send((index, title)).await.is_err() {
-            break;
-        }
+        room.send((index, title));
     }
-    screen.downloads_finished();
+    screen.nothing_downloads();
     Ok(())
+}
+
+async fn room_for_a_download<'a>(
+    downloaded: &'a mpsc::Sender<DownloadedTitle>,
+    screen: &Screen<impl FnMut(AcquisitionProgress)>,
+) -> Option<mpsc::Permit<'a, DownloadedTitle>> {
+    screen.nothing_downloads();
+    downloaded.reserve().await.ok()
 }
 
 async fn unlock_as_they_arrive(
@@ -309,14 +318,27 @@ async fn download_title(
         ),
         ctx,
     };
+    let title_name = title_details.title;
+    let staged = stage_with_companion(audio, title_name, license.plan, request, is_cancelled);
+    Ok(TitleDownload::Staged(Box::new(staged.await?)))
+}
+
+async fn stage_with_companion(
+    audio: ProvisionalCommittedFile,
+    title_name: Option<String>,
+    plan: LicensePlan,
+    request: SupplementalPdfAcquisitionRequest<'_>,
+    is_cancelled: &impl Fn() -> bool,
+) -> AudibleAcquisitionResult<StagedTitle> {
+    let item_dir = request.ctx.item_dir.to_path_buf();
     let companion = supplemental::download_if_requested(request, is_cancelled).await?;
-    Ok(TitleDownload::Staged(Box::new(StagedTitle {
-        title_name: title_details.title,
-        audio,
-        plan: license.plan,
-        companion,
+    Ok(StagedTitle {
         item_dir,
-    })))
+        title_name,
+        audio,
+        plan,
+        companion,
+    })
 }
 
 struct UnlockRequest<'a> {

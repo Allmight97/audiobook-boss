@@ -13,11 +13,13 @@ pub(crate) struct ImportRun {
     expected: usize,
     landed: usize,
     added: usize,
-    began: Option<(bool, u64)>,
+    accepted_after: u64,
+    started_empty: Option<bool>,
 }
 
 impl ImportRun {
     pub(crate) fn new(
+        accepted_after: u64,
         expected: usize,
         companions: HashMap<PathBuf, Vec<SupplementalProcessingAsset>>,
         skipped: Vec<SkippedImportPath>,
@@ -28,7 +30,8 @@ impl ImportRun {
             expected,
             landed: 0,
             added: 0,
-            began: None,
+            accepted_after,
+            started_empty: None,
         }
     }
 }
@@ -41,13 +44,12 @@ pub(crate) enum Landing {
 
 impl SessionState {
     pub(crate) fn land_import(&mut self, run: &mut ImportRun, files: Vec<AudioFile>) -> Landing {
-        let clears = self.working_set.clears();
-        let (started_empty, cleared_before) = *run
-            .began
-            .get_or_insert((self.working_set.titles().is_empty(), clears));
-        if clears != cleared_before {
+        if self.working_set.clears() != run.accepted_after {
             return Landing::Finished;
         }
+        let started_empty = *run
+            .started_empty
+            .get_or_insert(self.working_set.titles().is_empty());
         run.landed += files.len();
         let default_audio = self.audio.request();
         run.added += self.working_set.append(files, &default_audio);

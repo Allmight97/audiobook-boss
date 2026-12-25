@@ -25,8 +25,13 @@ impl Session {
         if self.lock().list_locked() {
             return Rest::Done(self.import_failed(InputNotice::OrderLocked));
         }
+        self.accept_import(paths)
+    }
+
+    fn accept_import(&self, paths: Vec<String>) -> Rest {
         Rest::Import {
             paths,
+            accepted_after: self.lock().working_set.clears(),
             turn: self.inner.imports.take(),
         }
     }
@@ -37,10 +42,7 @@ impl Session {
             .map(|path| path.into_os_string().into_string().map_err(|_| crate::AppError::InvalidInput("An opened path is not valid UTF-8. Rename the file or folder and try again.".into())))
             .collect::<Result<Vec<_>>>()?;
         self.inner.deps.tasks.admit(|| {
-            let rest = Rest::Import {
-                paths,
-                turn: self.inner.imports.take(),
-            };
+            let rest = self.accept_import(paths);
             let session = self.clone();
             self.inner.deps.tasks.spawn(async move {
                 session.complete(rest).await;
@@ -51,6 +53,7 @@ impl Session {
     pub(super) async fn import(
         &self,
         paths: Vec<String>,
+        accepted_after: u64,
         turn: crate::session::import_order::Turn,
     ) -> SessionOutcome {
         let _in_order = self.inner.imports.wait(turn).await;
@@ -81,7 +84,7 @@ impl Session {
                 InputNotice::SkippedPaths { skipped }
             });
         }
-        let run = ImportRun::new(discovered.len(), companions, skipped);
+        let run = ImportRun::new(accepted_after, discovered.len(), companions, skipped);
         let aac_decoder = self.inner.deps.settings.aac_decoder();
         let (sender, arrivals) = tokio::sync::mpsc::unbounded_channel();
         let (bound_sender, bound) = tokio::sync::mpsc::unbounded_channel();

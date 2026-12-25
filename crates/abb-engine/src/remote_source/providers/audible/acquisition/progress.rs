@@ -51,7 +51,12 @@ impl<Show: FnMut(AcquisitionProgress)> Screen<Show> {
         }
     }
 
-    pub(super) fn show(&self, progress: AcquisitionProgress) {
+    pub(super) fn show_download(&self, progress: AcquisitionProgress) {
+        self.downloading.store(true, Ordering::Relaxed);
+        self.show(progress);
+    }
+
+    fn show(&self, progress: AcquisitionProgress) {
         let mut show = self.show.lock().unwrap_or_else(PoisonError::into_inner);
         show(progress);
     }
@@ -62,7 +67,7 @@ impl<Show: FnMut(AcquisitionProgress)> Screen<Show> {
         }
     }
 
-    pub(super) fn downloads_finished(&self) {
+    pub(super) fn nothing_downloads(&self) {
         self.downloading.store(false, Ordering::Relaxed);
     }
 }

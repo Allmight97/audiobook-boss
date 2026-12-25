@@ -109,6 +109,7 @@ enum Rest {
     Reads(Bound),
     Import {
         paths: Vec<String>,
+        accepted_after: u64,
         turn: super::import_order::Turn,
     },
     Remember(SettingsRun),
@@ -221,7 +222,11 @@ impl Session {
                 session.complete_reads(bound).await;
                 SessionOutcome::Applied
             }
-            Rest::Import { paths, turn } => session.import(paths, turn).await,
+            Rest::Import {
+                paths,
+                accepted_after,
+                turn,
+            } => session.import(paths, accepted_after, turn).await,
             Rest::Remember(run) => session.finish_remember(run).await,
             Rest::Submit { draft } => session.submit(*draft).await,
             Rest::Reviewed { draft, policy } => session.submit_reviewed(*draft, policy).await,

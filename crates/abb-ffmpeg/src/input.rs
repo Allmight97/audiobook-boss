@@ -130,6 +130,14 @@ impl Input {
     }
 
     pub fn attached_picture(&self, index: usize) -> Option<Vec<u8>> {
+        self.picture_bytes(index).map(<[u8]>::to_vec)
+    }
+
+    pub fn has_attached_picture(&self, index: usize) -> bool {
+        self.picture_bytes(index).is_some()
+    }
+
+    fn picture_bytes(&self, index: usize) -> Option<&[u8]> {
         let stream = self.0.stream(index, Step::ReadStreamInfo).ok()?;
         if stream.disposition & sys::AV_DISPOSITION_ATTACHED_PIC == 0 {
             return None;
@@ -142,7 +150,7 @@ impl Input {
             return None;
         }
         // SAFETY: an attached picture's packet holds `size` readable bytes at `data`.
-        Some(unsafe { std::slice::from_raw_parts(picture.data, size) }.to_vec())
+        Some(unsafe { std::slice::from_raw_parts(picture.data, size) })
     }
 
     pub fn index_entries(&self, index: usize) -> Option<Vec<IndexEntry>> {

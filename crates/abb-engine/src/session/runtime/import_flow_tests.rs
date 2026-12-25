@@ -107,3 +107,17 @@ async fn closing_refuses_opened_files() {
 
     assert!(rig.session.import_opened(vec![opened]).is_err());
 }
+
+#[tokio::test]
+async fn clearing_the_list_before_an_import_has_listed_anything_stops_that_import() {
+    let rig = rig();
+    rig.load(&["held"]);
+    let folder = tempfile::TempDir::new().expect("temp dir");
+    let book = staged_wav(folder.path(), "book");
+    let importing = rig.session.begin(SessionIntent::Import {
+        paths: vec![book.to_string_lossy().into_owned()],
+    });
+    rig.send(SessionIntent::ClearAll).await;
+    importing.finish().await;
+    assert!(rig.listed_paths().is_empty());
+}
