@@ -1,4 +1,5 @@
 use super::*;
+use crate::session::export_cover;
 use crate::session::CoverEdit;
 use crate::test_cases::support::blocked_export::BlockedExport;
 use crate::test_cases::support::work_status::{active, finished};
@@ -204,4 +205,43 @@ async fn one_title_of_a_running_preview_stops_on_its_own_cancel() {
     let preview = wait_cancelled(&rig).await;
     assert!(!preview.open_ready);
     export.finish().await;
+}
+
+#[tokio::test]
+async fn an_export_keeps_showing_its_own_cover_after_the_list_moves_on_to_other_books() {
+    let (rig, _lane) = imported_preview_rig(&[0.2]).await;
+    let custom = rig._config.path().join("custom.png");
+    image::RgbImage::from_pixel(1, 1, image::Rgb([180, 20, 90]))
+        .save(&custom)
+        .expect("custom cover");
+    rig.send(SessionIntent::EditCover {
+        binding: rig.metadata().binding,
+        edit: CoverEdit::File(custom.to_string_lossy().into_owned()),
+    })
+    .await;
+    let cover = rig.cover_shown().await.expect("accepted normalized cover");
+    let deps = &rig.session.inner.deps;
+    let blocking = BlockedExport::start(&deps.jobs, deps.jobs.max_concurrent()).await;
+    rig.send(SessionIntent::Submit).await;
+    let exporting = deps.work.list_operations().operations.remove(0);
+    let address = export_cover(&exporting).expect("a waiting export offers its cover");
+
+    rig.send(SessionIntent::ClearAll).await;
+    rig.load(&["another"]);
+    rig.select(&[0]).await;
+
+    let shown = rig.session.cover(&address).await.expect("still served");
+    assert_eq!(
+        shown.expect("a custom cover").to_vec(),
+        abb_media_pipeline::metadata::render_display_thumbnail(&cover).expect("thumbnail")
+    );
+    blocking.finish().await;
+    abb_test_fixtures::poll::until_true("a finished export lets its cover go", || {
+        rig.session
+            .lock()
+            .export_artwork
+            .title(&exporting.operation_id, 0)
+            .is_none()
+    })
+    .await;
 }

@@ -270,7 +270,10 @@ impl Session {
     }
 
     pub(super) fn export_finished(&self, snapshot: &OperationSnapshot) {
-        self.transition(|state| state.staged.finish_export(&snapshot.children));
+        self.transition(|state| {
+            state.export_artwork.forget(&snapshot.operation_id);
+            state.staged.finish_export(&snapshot.children);
+        });
     }
 }
 

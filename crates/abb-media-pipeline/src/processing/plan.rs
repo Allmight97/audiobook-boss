@@ -41,7 +41,7 @@ struct ProcessingInputs {
 
 #[derive(Debug, Clone)]
 pub struct PlannedProcessingJob {
-    pub(crate) input_index: usize,
+    pub input_index: usize,
     pub input_path: PathBuf,
     pub(crate) source_paths: Vec<PathBuf>,
     pub(crate) output: ResolvedOutputPlan,

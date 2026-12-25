@@ -107,6 +107,10 @@ impl Session {
             InspectedRun::Preview(plan) => return self.run_preview(draft, plan).await,
             InspectedRun::Export(plan) => plan,
         };
+        self.transition(|state| {
+            let id = draft.operation_id.clone();
+            state.export_artwork.keep(id, inspected.inspected());
+        });
         let submitted = deps
             .work
             .submit_processing_operation(
@@ -126,6 +130,9 @@ impl Session {
                 inspected,
             )
             .await;
+        if submitted.is_err() {
+            self.transition(|state| state.export_artwork.forget(&draft.operation_id));
+        }
         let status = match submitted {
             Ok(accepted) => {
                 self.transition(|state| {

@@ -14,7 +14,7 @@ impl Session {
         let deps = &self.inner.deps;
         let _active_run = deps.jobs.hold_run();
         let id = draft.operation_id.clone();
-        let artwork = crate::session::preview::PreviewArtwork::from_plan(inspected.inspected());
+        let artwork = crate::session::artwork::TitleArtwork::of_first(inspected.inspected());
         let Ok(cancels) = self.inner.deps.tasks.admit(|| {
             self.transition(|state| {
                 state.preview.artwork = artwork;

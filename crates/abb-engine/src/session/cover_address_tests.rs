@@ -25,6 +25,13 @@ fn every_offered_cover_path_parses_back_to_its_request() {
                 run_id: "run/1 %".to_string(),
             },
         ),
+        (
+            export(&OperationId("op/1 %".to_string()), 3),
+            CoverRequest::Export {
+                id: OperationId("op/1 %".to_string()),
+                index: 3,
+            },
+        ),
     ] {
         assert_eq!(
             CoverRequest::parse(&address).expect("parses"),
@@ -36,7 +43,13 @@ fn every_offered_cover_path_parses_back_to_its_request() {
 
 #[test]
 fn only_known_kinds_parse() {
-    for request in ["elsewhere/0/x", "remote/0", "session/x/", "remote"] {
+    for request in [
+        "elsewhere/0/x",
+        "remote/0",
+        "session/x/",
+        "export/x/1",
+        "remote",
+    ] {
         assert!(CoverRequest::parse(request).is_err(), "{request}");
     }
 }

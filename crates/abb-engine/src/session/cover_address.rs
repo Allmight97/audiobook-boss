@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 
+use crate::work_runtime::OperationId;
 use crate::{AppError, Result};
 
 const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
@@ -21,6 +22,7 @@ pub(super) enum CoverRequest {
     Audio { path: PathBuf },
     Session { revision: u64 },
     Preview { run_id: String },
+    Export { id: OperationId, index: usize },
 }
 
 impl CoverRequest {
@@ -40,6 +42,10 @@ impl CoverRequest {
                 revision: revision.parse().map_err(|_| unknown())?,
             }),
             "preview" => Ok(Self::Preview { run_id: value }),
+            "export" => Ok(Self::Export {
+                id: OperationId(value),
+                index: revision.parse().map_err(|_| unknown())?,
+            }),
             _ => Err(unknown()),
         }
     }
@@ -55,6 +61,7 @@ impl CoverRequest {
             Self::Audio { .. } => "audio_small".into(),
             Self::Session { .. } => "session_full".into(),
             Self::Preview { .. } => "preview_small".into(),
+            Self::Export { .. } => "export_small".into(),
         }
     }
 }
@@ -73,6 +80,10 @@ pub(crate) fn session(revision: u64) -> String {
 
 pub(crate) fn preview(run_id: &str) -> String {
     address("preview", 0, run_id)
+}
+
+pub(crate) fn export(id: &OperationId, index: usize) -> String {
+    address("export", index as u64, id.as_str())
 }
 
 fn address(kind: &str, revision: u64, value: &str) -> String {
