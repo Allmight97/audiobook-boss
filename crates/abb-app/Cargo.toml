@@ -1,6 +1,6 @@
 [package]
 name = "abb-app"
-version = "1.23.0"
+version = "1.24.0"
 description = "AudioBook Boss — GPUI desktop application"
 authors = ["JStar"]
 edition = "2021"

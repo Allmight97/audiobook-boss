@@ -4,6 +4,27 @@ All notable changes to AudioBook Boss™ will be documented in this file.
 
 ## [Unreleased]
 
+## [1.24.0] - 2026-12-25
+
+### Added
+
+- One long book now encodes on several fast processor cores at once with the FFmpeg and Apple AAC encoders. On an M4 Max, a one-hour book went from about 17 seconds to under 3. Splitting uses more memory: a ten-hour stereo book peaked at 526 MB. FAAC, HE-AAC and Opus still encode each book on one core.
+- Number of Jobs goes up to 16. Auto now uses every performance core on Apple Silicon Macs, and half the processor threads elsewhere. A number you chose keeps its meaning.
+- VoiceOver and automation tools can now read warnings, tips, cover art, open panels and list positions, and buttons repeated for each book say which book they act on.
+
+### Changed
+
+- Importing reads each file once, eight files at a time, and titles appear as their files finish.
+- A file that changed after import is read again when you export, instead of having to be removed and imported again.
+- In an Audible batch, one title is unlocked while the next one downloads.
+- While an accessibility tool is connected, moving to a text field with the keyboard selects its text. Clicking still places the cursor.
+
+### Fixed
+
+- The progress panel keeps the cover of the book being exported when you clear the list or select another book.
+- Pressing a control through VoiceOver or an automation tool while it is scrolled out of view scrolls to it and presses it, instead of pressing whatever was drawn in its place. A control behind an open dialog can't be pressed.
+- VoiceOver and automation tools can tell which text field has keyboard focus, so automation tools can fill it in directly.
+
 ## [1.23.0] - 2026-12-24
 
 ### Added
