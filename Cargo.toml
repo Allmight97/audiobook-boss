@@ -22,7 +22,7 @@ license = "Apache-2.0"
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
 gpui_platform_apple = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders", "test-support"] }
-gpui-base = "1.0.0"
+gpui-base = "1.1.0"
 
 [workspace.lints.rust]
 unused_imports = "warn"
