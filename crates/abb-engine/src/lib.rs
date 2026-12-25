@@ -42,6 +42,8 @@ mod host;
 pub mod metadata_lookup;
 mod metadata_save;
 pub mod output_artifact {
+    #[cfg(any(test, feature = "test-support"))]
+    pub use abb_media_pipeline::output_artifact::lock_output_file;
     pub use abb_media_pipeline::output_artifact::{CollisionPolicy, NamingPreset};
     pub use abb_output_artifact_core::{
         ChoiceAvailability, OutputCollisionKind, PlannedOutput, RenameRefusal,

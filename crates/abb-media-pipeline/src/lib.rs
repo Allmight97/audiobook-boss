@@ -6,6 +6,7 @@ pub mod errors;
 pub mod execution;
 pub mod file_copy;
 pub mod file_replace;
+mod in_order;
 pub mod metadata;
 pub mod natural_order;
 pub mod output_artifact;

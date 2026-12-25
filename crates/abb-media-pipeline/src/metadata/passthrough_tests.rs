@@ -7,6 +7,7 @@ use crate::metadata::{AudiobookMetadata, CoverArtPassthroughPolicy};
 #[test]
 fn a_source_with_no_length_is_named_because_it_shifts_later_chapters() {
     let source = |path: &str, duration: Option<f64>| PassthroughSource {
+        has_cover: true,
         chapters: None,
         path: std::path::PathBuf::from(path),
         duration,
@@ -32,6 +33,7 @@ fn a_source_with_no_length_is_named_only_when_a_later_source_has_chapters() {
     };
     let source =
         |path: &str, duration: Option<f64>, chapters: Vec<ChapterSpec>| PassthroughSource {
+            has_cover: true,
             chapters: Some(chapters),
             path: std::path::PathBuf::from(path),
             duration,

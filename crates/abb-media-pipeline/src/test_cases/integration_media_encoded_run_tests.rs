@@ -521,7 +521,7 @@ async fn encoding_rejects_a_non_anchor_source_replaced_after_planning() {
         .await
         .expect_err("reject stale source identity");
     assert!(
-        error.to_string().contains("changed since inspection"),
+        error.to_string().contains("changed while ABB was using it"),
         "{error}"
     );
     assert!(!lane.output_path().exists());
@@ -530,4 +530,56 @@ async fn encoding_rejects_a_non_anchor_source_replaced_after_planning() {
         fs::read(&lane.inputs[1]).expect("source retained"),
         replacement
     );
+}
+
+async fn assert_split_title_sounds_like_a_whole_one(settings: EncoderSettings) {
+    let lane = MediaLane::with_fixtures(&[125.0]).with_encoder(settings);
+    let whole = lane.process(None).await;
+    let whole_length = audio_duration_ts(&whole);
+    let whole_samples = decode_pcm_f32(&whole);
+    let whole_bytes = fs::read(&whole).expect("read the whole encode");
+    fs::remove_file(&whole).expect("clear the output");
+
+    let lane = lane.with_spare_cores(3);
+    let split = lane.process(None).await;
+    assert_ne!(
+        fs::read(&split).expect("read the split encode"),
+        whole_bytes,
+        "the title was encoded in parts"
+    );
+    assert_eq!(audio_duration_ts(&split), whole_length);
+    let split_samples = decode_pcm_f32(&split);
+    assert_eq!(split_samples.len(), whole_samples.len());
+    let energy = |samples: &mut dyn Iterator<Item = f32>| {
+        samples.map(|value| f64::from(value).powi(2)).sum::<f64>()
+    };
+    let loudest_difference = whole_samples
+        .as_chunks::<1_024>()
+        .0
+        .iter()
+        .zip(split_samples.as_chunks::<1_024>().0)
+        .skip(4)
+        .take(whole_samples.len() / 1_024 - 8)
+        .map(|(whole, split)| {
+            let difference = energy(&mut whole.iter().zip(split).map(|(a, b)| a - b));
+            difference / energy(&mut whole.iter().copied())
+        })
+        .fold(0.0, f64::max);
+    assert!(loudest_difference < 0.01, "{loudest_difference}");
+}
+
+#[tokio::test]
+async fn a_long_title_encoded_in_parts_sounds_like_one_encoded_whole() {
+    assert_split_title_sounds_like_a_whole_one(native_encoder_settings()).await;
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_long_title_apple_encodes_in_parts_sounds_like_one_encoded_whole() {
+    let apple = EncoderSettings {
+        encoder_type: EncoderType::AacAt,
+        bitrate_mode: BitrateMode::Cvbr,
+        ..native_encoder_settings()
+    };
+    assert_split_title_sounds_like_a_whole_one(apple).await;
 }

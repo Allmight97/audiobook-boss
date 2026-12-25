@@ -1,9 +1,9 @@
+use super::artwork::TitleArtwork;
 use super::submission::{Draft, SubmissionStatus};
 use crate::work_runtime::{
     new_processing_snapshot, now_ms, OperationId, OperationSnapshot, WorkRuntimeState,
 };
 use abb_media_pipeline::processing::{ProcessResultStatus, ProgressEvent};
-use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -11,37 +11,6 @@ pub struct PreviewSnapshot {
     pub operation: OperationSnapshot,
     pub open_ready: bool,
     pub cover: Option<String>,
-}
-
-#[derive(Clone, Default)]
-pub(crate) enum PreviewArtwork {
-    #[default]
-    None,
-    Bytes(Vec<u8>),
-    Source(PathBuf),
-}
-
-impl PreviewArtwork {
-    pub(crate) fn from_plan(
-        inspected: &abb_media_pipeline::processing::plan::InspectedProcessingPlan,
-    ) -> Self {
-        let Some(job) = inspected.plan.jobs.first() else {
-            return Self::None;
-        };
-        if let Some(bytes) = job
-            .metadata
-            .as_ref()
-            .and_then(|metadata| metadata.cover_art.clone())
-        {
-            Self::Bytes(bytes)
-        } else if job.cover_art_passthrough
-            == abb_media_pipeline::metadata::CoverArtPassthroughPolicy::Preserve
-        {
-            Self::Source(job.input_path.clone())
-        } else {
-            Self::None
-        }
-    }
 }
 
 #[derive(Default)]
@@ -80,7 +49,7 @@ pub(crate) struct Preview {
     state: WorkRuntimeState,
     id: Option<OperationId>,
     run: Run,
-    pub(crate) artwork: PreviewArtwork,
+    pub(crate) artwork: TitleArtwork,
 }
 
 impl Preview {
@@ -89,7 +58,7 @@ impl Preview {
         self.state = WorkRuntimeState::default();
         self.id = Some(id.clone());
         self.run = Run::Accepted;
-        self.artwork = PreviewArtwork::default();
+        self.artwork = TitleArtwork::default();
         self.state.insert_operation(new_processing_snapshot(
             id.clone(),
             0,

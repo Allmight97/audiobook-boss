@@ -57,10 +57,3 @@ fn a_cue_waiting_for_review_names_its_file_in_every_unreviewed_state() {
         );
     }
 }
-
-#[test]
-fn a_payload_with_a_cue_but_no_accepted_plan_is_refused() {
-    let mut info = FileListInfo::from_files(vec![with_cue_status(source("one"), CueStatus::Ready)]);
-    let error = apply_chapter_plans(&mut info, None).expect_err("an unreviewed sidecar");
-    assert!(matches!(error, MediaError::InvalidInput(_)), "{error:?}");
-}

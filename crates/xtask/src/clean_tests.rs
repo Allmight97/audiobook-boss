@@ -172,6 +172,13 @@ fn the_running_xtask_never_counts_its_own_executable_as_busy() {
     assert!(seen
         .iter()
         .any(|held| held.pid == process::id() && held.path == exe_text));
-    let busy = busy_path(exe.parent().expect("dir"), &system_open).expect("scan");
-    assert_ne!(busy.as_deref(), Some(exe_text.as_ref()));
+    let own_files = || {
+        let me = process::id();
+        Ok(system_open()?
+            .into_iter()
+            .filter(|held| held.pid == me)
+            .collect())
+    };
+    let busy = busy_path(exe.parent().expect("dir"), &own_files).expect("scan");
+    assert_eq!(busy, None);
 }

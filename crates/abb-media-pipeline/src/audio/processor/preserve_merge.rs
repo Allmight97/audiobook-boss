@@ -3,26 +3,24 @@ use crate::audio::AudioFile;
 use crate::errors::{MediaError, Result};
 use crate::execution::ProcessingContext;
 use crate::metadata::{AudiobookMetadata, CoverArtPassthroughPolicy};
-use abb_ffmpeg::{CodecId, Input, Medium, Packet, Rational, StreamFacts};
+use abb_ffmpeg::{CodecId, IndexEntry, Input, Medium, Packet, Rational, StreamFacts};
 use std::path::{Path, PathBuf};
 
 fn incompatible(detail: &str) -> MediaError {
     MediaError::InvalidInput(format!("Pass-through is unavailable: {detail}."))
 }
 
-#[derive(PartialEq, Eq)]
-struct Configuration {
-    codec: CodecId,
+pub(in crate::audio) fn trimmed_join() -> MediaError {
+    incompatible("a source has trimmed or padded audio frames")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinShape {
     extradata: Vec<u8>,
-    sample_rate: Option<u32>,
-    channels: Option<u32>,
     time_base: Rational,
 }
 
-fn open_source(file: &AudioFile) -> Result<(Input, StreamFacts, Configuration)> {
-    let probed = crate::audio::validate_preservation_source(file)?;
-    let path = crate::audio::validate_input_audio_path(&file.path)?;
-    let input = crate::metadata::open_input(&path)?;
+fn join_stream(input: &Input, path: &Path) -> Result<(StreamFacts, JoinShape)> {
     let streams = input.streams();
     if streams
         .iter()
@@ -47,47 +45,107 @@ fn open_source(file: &AudioFile) -> Result<(Input, StreamFacts, Configuration)> 
     if stream.codec != CodecId::AAC {
         return Err(incompatible(&format!(
             "merging without re-encoding currently supports AAC; '{}' contains {}",
-            crate::errors::sanitize_path_for_display(&path),
+            crate::errors::sanitize_path_for_display(path),
             stream.codec.name().to_uppercase(),
         )));
     }
-    let configuration = Configuration {
-        codec: stream.codec,
+    let shape = JoinShape {
         extradata: input
             .stream_extradata(stream.index)
             .ok_or_else(|| incompatible("AAC configuration is missing"))?,
-        sample_rate: probed.sample_rate,
-        channels: probed.channels,
         time_base: stream.time_base,
     };
-    Ok((input, stream, configuration))
+    Ok((stream, shape))
 }
 
-fn advance_packet_timeline(
-    packet: &Packet,
+pub(in crate::audio) fn read_join(
+    input: &Input,
+    path: &Path,
+    index: &[IndexEntry],
+) -> Result<JoinShape> {
+    let (stream, shape) = join_stream(input, path)?;
+    let duration = playable_duration(&stream)?;
+    let mut timeline = Timeline::default();
+    for pair in index.windows(2) {
+        let step = pair[1].timestamp - pair[0].timestamp;
+        timeline.advance(pair[0].timestamp, step, pair[0].discarded)?;
+    }
+    if let Some(last) = index.last() {
+        let step = timeline.step.unwrap_or(duration);
+        timeline.advance(last.timestamp, step, last.discarded)?;
+    }
+    if timeline.end < duration {
+        let mut reopened = crate::metadata::open_input(path)?;
+        visit_packets(&mut reopened, &stream, |_| Ok(()))?;
+        return Ok(shape);
+    }
+    timeline.finish(duration)?;
+    Ok(shape)
+}
+
+fn open_source(file: &AudioFile) -> Result<(Input, StreamFacts, JoinShape)> {
+    let path = crate::audio::validate_input_audio_path(&file.path)?;
+    let input = crate::metadata::open_input(&path)?;
+    let (stream, shape) = join_stream(&input, &path)?;
+    Ok((input, stream, shape))
+}
+
+fn playable_duration(stream: &StreamFacts) -> Result<i64> {
+    stream
+        .duration
+        .filter(|duration| stream.start_time == Some(0) && *duration > 0)
+        .ok_or_else(|| incompatible("a source has a shifted or unknown playable interval"))
+}
+
+#[derive(Default)]
+struct Timeline {
     end: i64,
-    frame_duration: &mut Option<i64>,
-) -> Result<i64> {
-    if packet.dts() != Some(end) || packet.pts() != Some(end) || packet.duration() <= 0 {
-        return Err(incompatible(
-            "a source has priming, gaps, or overlapping timestamps",
-        ));
+    step: Option<i64>,
+}
+
+impl Timeline {
+    fn advance(&mut self, start: i64, duration: i64, trimmed: bool) -> Result<()> {
+        if start != self.end || duration <= 0 {
+            return Err(incompatible(
+                "a source has priming, gaps, or overlapping timestamps",
+            ));
+        }
+        let step = *self.step.get_or_insert(duration);
+        if step != duration || trimmed {
+            return Err(trimmed_join());
+        }
+        self.end = self
+            .end
+            .checked_add(step)
+            .ok_or_else(|| incompatible("the audio timeline is too long"))?;
+        Ok(())
     }
-    let step = *frame_duration.get_or_insert(packet.duration());
-    let trimmed = !matches!(
-        packet.skip_samples(),
-        Ok(None
-            | Some(abb_ffmpeg::SkipSamples {
-                start: 0,
-                end: 0,
-                ..
-            }))
-    );
-    if step != packet.duration() || trimmed {
-        return Err(incompatible("a source has trimmed or padded audio frames"));
+
+    fn advance_packet(&mut self, packet: &Packet) -> Result<()> {
+        let trimmed = !matches!(
+            packet.skip_samples(),
+            Ok(None
+                | Some(abb_ffmpeg::SkipSamples {
+                    start: 0,
+                    end: 0,
+                    ..
+                }))
+        );
+        let start = packet
+            .pts()
+            .filter(|pts| packet.dts() == Some(*pts))
+            .ok_or_else(|| incompatible("a source has priming, gaps, or overlapping timestamps"))?;
+        self.advance(start, packet.duration(), trimmed)
     }
-    end.checked_add(step)
-        .ok_or_else(|| incompatible("the audio timeline is too long"))
+
+    fn finish(self, duration: i64) -> Result<i64> {
+        if self.end != duration {
+            return Err(incompatible(
+                "a source's packet duration differs from its playable duration",
+            ));
+        }
+        Ok(self.end)
+    }
 }
 
 fn visit_packets(
@@ -95,44 +153,39 @@ fn visit_packets(
     stream: &StreamFacts,
     mut visit: impl FnMut(&mut Packet) -> Result<()>,
 ) -> Result<i64> {
-    let duration = stream.duration.unwrap_or(i64::MIN);
-    if stream.start_time != Some(0) || duration <= 0 {
-        return Err(incompatible(
-            "a source has a shifted or unknown playable interval",
-        ));
-    }
-    let mut end = 0_i64;
-    let mut frame_duration = None;
+    let duration = playable_duration(stream)?;
+    let mut timeline = Timeline::default();
     let mut packet = Packet::new()?;
     while input.read_packet(&mut packet)? {
         if packet.stream_index() != stream.index {
             continue;
         }
-        end = advance_packet_timeline(&packet, end, &mut frame_duration)?;
+        timeline.advance_packet(&packet)?;
         visit(&mut packet)?;
     }
-    if end != duration {
-        return Err(incompatible(
-            "a source's packet duration differs from its playable duration",
-        ));
-    }
-    Ok(end)
+    timeline.finish(duration)
+}
+
+type Joinable<'a> = (&'a JoinShape, Option<u32>, Option<u32>);
+
+fn joinable(file: &AudioFile) -> Result<Joinable<'_>> {
+    let probed = crate::audio::validate_preservation_source(file)?;
+    let shape = probed
+        .join
+        .as_ref()
+        .map_err(|reason| MediaError::InvalidInput(reason.clone()))?;
+    Ok((shape, probed.sample_rate, probed.channels))
 }
 
 pub(super) fn validate(files: &[AudioFile]) -> Result<()> {
     let mut expected = None;
     for file in files {
-        let (mut input, stream, configuration) = open_source(file)?;
-        if expected
-            .as_ref()
-            .is_some_and(|value| value != &configuration)
-        {
+        let shape = joinable(file)?;
+        if *expected.get_or_insert(shape) != shape {
             return Err(incompatible(
                 "Audio configurations, sample rates, or channel layouts differ",
             ));
         }
-        expected = Some(configuration);
-        visit_packets(&mut input, &stream, |_| Ok(()))?;
     }
     Ok(())
 }
@@ -146,6 +199,7 @@ fn create_output(destination: &Path) -> Result<abb_ffmpeg::Output> {
 }
 
 fn remux(files: &[AudioFile], destination: &Path, context: &ProcessingContext) -> Result<Vec<f64>> {
+    validate(files)?;
     let first = files
         .first()
         .ok_or_else(|| incompatible("there are no sources"))?;

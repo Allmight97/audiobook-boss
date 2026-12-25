@@ -1,3 +1,6 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
+
 use abb_remote_source_core::{
     acquisition_progress, acquisition_progress_for_current_title, AcquisitionProgress,
     AcquisitionStage,
@@ -33,4 +36,38 @@ pub(in crate::remote_source::providers::audible) fn with_title_progress(
         context.item_index,
         context.total_items,
     )
+}
+
+pub(super) struct Screen<Show> {
+    show: Mutex<Show>,
+    downloading: AtomicBool,
+}
+
+impl<Show: FnMut(AcquisitionProgress)> Screen<Show> {
+    pub(super) fn new(show: Show) -> Self {
+        Self {
+            show: Mutex::new(show),
+            downloading: AtomicBool::new(true),
+        }
+    }
+
+    pub(super) fn show_download(&self, progress: AcquisitionProgress) {
+        self.downloading.store(true, Ordering::Relaxed);
+        self.show(progress);
+    }
+
+    fn show(&self, progress: AcquisitionProgress) {
+        let mut show = self.show.lock().unwrap_or_else(PoisonError::into_inner);
+        show(progress);
+    }
+
+    pub(super) fn show_when_nothing_downloads(&self, progress: AcquisitionProgress) {
+        if !self.downloading.load(Ordering::Relaxed) {
+            self.show(progress);
+        }
+    }
+
+    pub(super) fn nothing_downloads(&self) {
+        self.downloading.store(false, Ordering::Relaxed);
+    }
 }

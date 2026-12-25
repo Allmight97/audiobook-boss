@@ -6,8 +6,7 @@ pub(crate) mod metadata;
 pub(crate) mod writer;
 
 pub(crate) use metadata::{
-    looks_like_mp4_family_file, read_bounded_cover_art, read_metadata, restore_source_tag,
-    write_metadata,
+    looks_like_mp4_family_file, read_metadata, restore_source_tag, write_metadata,
 };
 
 pub(crate) use ilst::Mp4Tag;

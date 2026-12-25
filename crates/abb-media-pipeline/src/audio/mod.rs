@@ -1,5 +1,4 @@
 use crate::errors::{MediaError, Result};
-use std::fmt;
 use std::path::{Path, PathBuf};
 
 mod buffer;
@@ -11,6 +10,7 @@ mod ffmpeg_log;
 mod file_list;
 mod format;
 mod imports;
+mod inspection;
 mod output_header;
 mod path_validation;
 mod processor;
@@ -46,10 +46,13 @@ pub struct ProbedAudio {
     pub channels: Option<u32>,
     pub codec_label: Option<String>,
     pub preservation: AudioPreservation,
-    pub selected_decoder: String,
+    pub join: std::result::Result<JoinShape, String>,
+    pub selected_decoder: SourceDecoder,
+    pub aac_decoder: AacDecoder,
     pub chapters: Vec<AudioChapter>,
     pub chapter_plan: crate::metadata::ChapterPlan,
     pub cue_source: Option<crate::metadata::CueSource>,
+    pub has_cover: bool,
     pub cover: Option<String>,
 }
 
@@ -73,18 +76,6 @@ impl AudioPreservation {
 }
 
 pub type AudioChapter = crate::metadata::ChapterSpec;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DecoderSelection {
-    pub decoder_id: String,
-    pub decoder_label: String,
-}
-
-impl fmt::Display for DecoderSelection {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.decoder_label)
-    }
-}
 
 impl AudioFile {
     pub fn new(path: PathBuf, status: AudioStatus) -> Self {
@@ -163,7 +154,7 @@ pub enum SampleRateConfig {
 }
 
 pub use ffmpeg_log::limit_ffmpeg_logging;
-pub use file_list::{apply_chapter_plans, get_file_list_info, FileListInfo};
+pub use file_list::{get_file_list_info, FileListInfo};
 pub use format::CodecFamily;
 pub(crate) use format::{
     format_for_extension, is_matroska_format, is_mp4_family_format, muxer_for_path,
@@ -174,13 +165,15 @@ pub use imports::{
     supported_audio_import_extensions, supported_audio_import_formats_text,
     supported_audio_import_support_text, SkippedImportPath,
 };
+pub(crate) use inspection::files_for_export;
+pub use inspection::{inspect_files, CoverThumbnail, InspectedFile};
 pub use output_header::write_output_header;
 pub use path_validation::{validate_input_audio_path, validate_input_image_path};
-pub use processor::probe_builtin_audio_decoder;
 pub(crate) use processor::{
     codec_library_versions, execute_audio_engine, AudioExecutionRequest, AudioRunOutcome,
 };
 pub(crate) use processor::{passthrough_sources_from_audio_files, validate_preserved_title};
+pub use processor::{probe_builtin_audio_decoder, JoinShape, SourceDecoder};
 #[cfg(test)]
 pub(crate) use settings::automatic_sample_rate;
 pub use settings::check_output_directory;

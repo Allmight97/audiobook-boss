@@ -1,10 +1,9 @@
 use std::collections::HashMap;
 
 use abb_media_pipeline::audio::{
-    apply_chapter_plans, resolve_title_audio, AudioFile, AudioIntent, AudioPlanField, FileListInfo,
-    TitleAudioPlan, TitleAudioRequest,
+    resolve_title_audio, AudioFile, AudioIntent, AudioPlanField, FileListInfo, TitleAudioPlan,
+    TitleAudioRequest,
 };
-use abb_media_pipeline::metadata::ChapterPlan;
 use abb_media_pipeline::processing::AudioHandling;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -40,23 +39,6 @@ pub(crate) fn review_cues(sources: &[AudioFile]) -> Result<(), String> {
     })
 }
 
-pub(crate) fn chapter_plans_for(
-    sources: &[AudioFile],
-) -> Result<HashMap<String, ChapterPlan>, String> {
-    review_cues(sources)?;
-    Ok(sources
-        .iter()
-        .filter_map(|file| {
-            file.probed().map(|probed| {
-                (
-                    file.path.to_string_lossy().into_owned(),
-                    probed.chapter_plan.clone(),
-                )
-            })
-        })
-        .collect())
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct PlanTicket {
     pub(crate) title_id: String,
@@ -67,9 +49,8 @@ pub(crate) struct PlanTicket {
 
 impl PlanTicket {
     pub(crate) fn resolve(&self) -> Result<TitleAudioPlan, PlanFailure> {
-        let chapter_plans = chapter_plans_for(&self.sources)?;
-        let mut info = FileListInfo::from_files(self.sources.clone());
-        apply_chapter_plans(&mut info, Some(&chapter_plans)).map_err(|error| error.to_string())?;
+        review_cues(&self.sources)?;
+        let info = FileListInfo::from_files(self.sources.clone());
         resolve_title_audio(&self.request, &info, false).map_err(|error| PlanFailure {
             message: error.message(),
             field: error.field,
@@ -104,31 +85,10 @@ pub(crate) struct Plans {
     entries: HashMap<String, (PlanStamp, TitlePlan)>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
-struct PlanStamp {
-    inputs: Option<(TitleAudioRequest, Vec<AudioFile>)>,
-    fingerprints: Vec<Option<String>>,
-}
+type PlanStamp = Option<(TitleAudioRequest, Vec<AudioFile>)>;
 
-impl PlanStamp {
-    fn of(request: &TitleAudioRequest, sources: &[AudioFile]) -> Self {
-        let read: Vec<AudioFile> = sources.iter().map(plan_read).collect();
-        Self {
-            inputs: Some((request.clone(), read)),
-            fingerprints: sources
-                .iter()
-                .map(|source| {
-                    source
-                        .probed()
-                        .map(|probed| probed.chapter_plan.source_fingerprint.clone())
-                })
-                .collect(),
-        }
-    }
-
-    fn keeps(&self, plan: &TitlePlan, next: &Self) -> bool {
-        self == next || (self.inputs == next.inputs && matches!(plan, TitlePlan::Resolved { .. }))
-    }
+fn stamp_of(request: &TitleAudioRequest, sources: &[AudioFile]) -> PlanStamp {
+    Some((request.clone(), sources.iter().map(plan_read).collect()))
 }
 
 fn plan_read(source: &AudioFile) -> AudioFile {
@@ -138,6 +98,7 @@ fn plan_read(source: &AudioFile) -> AudioFile {
     read.tag_title = None;
     if let Some(probed) = read.probed_mut() {
         probed.size = 0.0;
+        probed.has_cover = false;
         probed.chapter_plan.source_fingerprint.clear();
     }
     read
@@ -154,13 +115,13 @@ impl Plans {
             if title.choice_required {
                 next.insert(
                     title.title_id.to_string(),
-                    (PlanStamp::default(), TitlePlan::ChoiceRequired),
+                    (None, TitlePlan::ChoiceRequired),
                 );
                 continue;
             }
-            let stamp = PlanStamp::of(title.request, &title.sources);
+            let stamp = stamp_of(title.request, &title.sources);
             match self.entries.remove(title.title_id) {
-                Some((known, plan)) if known.keeps(&plan, &stamp) => {
+                Some((known, plan)) if known == stamp => {
                     next.insert(title.title_id.to_string(), (stamp, plan));
                 }
                 _ => {

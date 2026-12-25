@@ -10,6 +10,13 @@ pub struct PassthroughSource {
     pub path: PathBuf,
     pub duration: Option<f64>,
     pub chapters: Option<Vec<ChapterSpec>>,
+    pub has_cover: bool,
+}
+
+impl PassthroughSource {
+    fn needs_reading(&self, cover_found: bool) -> bool {
+        self.chapters.is_none() || (self.has_cover && !cover_found)
+    }
 }
 
 pub use super::ChapterSpec;
@@ -102,8 +109,12 @@ pub fn extract_passthrough_metadata(files: &[PassthroughSource]) -> PassthroughM
     let mut unmeasured = Vec::new();
     for (position, file) in files.iter().enumerate() {
         let chapters_before = passthrough.chapters.len();
-        match crate::metadata::open_input(&file.path) {
-            Ok(ictx) => {
+        let opened = file
+            .needs_reading(passthrough.cover_art.is_some())
+            .then(|| crate::metadata::open_input(&file.path));
+        match opened {
+            None => {}
+            Some(Ok(ictx)) => {
                 if file.chapters.is_none() {
                     passthrough
                         .chapters
@@ -118,7 +129,7 @@ pub fn extract_passthrough_metadata(files: &[PassthroughSource]) -> PassthroughM
                     passthrough.cover_art = super::reader::extract_attached_pic(&ictx);
                 }
             }
-            Err(e) => {
+            Some(Err(e)) => {
                 log::warn!(
                     "Failed to open input for metadata passthrough ({}): {}",
                     file.path.display(),

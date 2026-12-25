@@ -1,9 +1,7 @@
 use super::plan_signature;
 use crate::audio::FileListInfo;
 use crate::errors::{MediaError, Result};
-use crate::metadata::{
-    plan_metadata_outcome, CoverArtPassthroughPolicy, MetadataOutcomePlan, NamingMetadata,
-};
+use crate::metadata::{CoverArtPassthroughPolicy, MetadataOutcomePlan, NamingMetadata};
 use crate::output_artifact::OutputNamingConfig;
 use crate::output_artifact::{
     enforce_output_plan_review, ensure_output_parent_dirs, CollisionPolicy, OutputFolderRecords,
@@ -43,7 +41,7 @@ struct ProcessingInputs {
 
 #[derive(Debug, Clone)]
 pub struct PlannedProcessingJob {
-    pub(crate) input_index: usize,
+    pub input_index: usize,
     pub input_path: PathBuf,
     pub(crate) source_paths: Vec<PathBuf>,
     pub(crate) output: ResolvedOutputPlan,
@@ -250,17 +248,22 @@ fn build_title_processing_jobs(
         .map(|file| file.path.clone())
         .collect();
 
-    let mut jobs = Vec::new();
-    for (index, title) in payload.titles.iter().enumerate() {
+    let anchors = crate::in_order::map_in_order(&payload.titles, |title| {
         let path = crate::audio::validate_input_audio_path(Path::new(&title.anchor))?;
+        let source = crate::metadata::read_metadata(&path)?;
+        Ok::<_, MediaError>((path, source))
+    });
+    let mut jobs = Vec::new();
+    for (index, (title, anchor)) in payload.titles.iter().zip(anchors).enumerate() {
+        let (path, source) = anchor?;
         let source_paths = title
             .sources
             .iter()
             .map(|source| crate::audio::validate_input_audio_path(Path::new(&source.path)))
             .collect::<Result<Vec<_>>>()?;
         let file_patch = metadata.and_then(|map| map.get(&title.anchor)).cloned();
-        let metadata_outcome = plan_metadata_outcome(&path, file_patch.as_ref())?;
-        let metadata_outcome: MetadataOutcomePlan = metadata_outcome;
+        let metadata_outcome: MetadataOutcomePlan =
+            crate::metadata::plan_metadata_outcome_from(source, file_patch.as_ref())?;
         let requested_output = output_path_for(
             NamingInputs {
                 base_dir: &inputs.base_output_dir,

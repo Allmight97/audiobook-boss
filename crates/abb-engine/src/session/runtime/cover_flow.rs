@@ -1,8 +1,8 @@
 use super::{Rest, Session};
 use crate::cover_service::Cover;
+use crate::session::artwork::TitleArtwork;
 use crate::session::cover_address::{self, unknown, CoverRequest};
 use crate::session::intent::{CoverEdit, SessionOutcome};
-use crate::session::preview::PreviewArtwork;
 use crate::{AppError, Result};
 
 impl Session {
@@ -107,7 +107,18 @@ impl Session {
             CoverRequest::Session { revision } => {
                 Ok(self.lock().displayed_cover_at(*revision).map(Cover::from))
             }
-            CoverRequest::Preview { run_id } => self.preview_cover(run_id).await,
+            CoverRequest::Preview { run_id } => {
+                let artwork = {
+                    let state = self.lock();
+                    let current = state.preview.matches(run_id);
+                    current.then(|| state.preview.artwork.clone())
+                };
+                self.title_cover(artwork.ok_or_else(unknown)?).await
+            }
+            CoverRequest::Export { id, index } => {
+                let artwork = self.lock().export_artwork.title(id, *index);
+                self.title_cover(artwork.ok_or_else(unknown)?).await
+            }
         }
     }
 
@@ -117,20 +128,12 @@ impl Session {
             || self.inner.deps.remote.library_offers_cover(&address)
     }
 
-    async fn preview_cover(&self, run_id: &str) -> Result<Option<Cover>> {
-        let artwork = {
-            let state = self.lock();
-            state
-                .preview
-                .matches(run_id)
-                .then(|| state.preview.artwork.clone())
-                .ok_or_else(unknown)?
-        };
+    async fn title_cover(&self, artwork: TitleArtwork) -> Result<Option<Cover>> {
         match artwork {
-            PreviewArtwork::None => Ok(None),
-            PreviewArtwork::Source(path) => self.inner.network.covers.embedded_small(&path).await,
-            PreviewArtwork::Bytes(bytes) => {
-                #[expect(clippy::disallowed_methods, reason = "joined by preview_cover")]
+            TitleArtwork::None => Ok(None),
+            TitleArtwork::Source(path) => self.inner.network.covers.embedded_small(&path).await,
+            TitleArtwork::Bytes(bytes) => {
+                #[expect(clippy::disallowed_methods, reason = "joined by title_cover")]
                 let rendered = tokio::task::spawn_blocking(move || {
                     abb_media_pipeline::metadata::render_display_thumbnail(&bytes)
                 })

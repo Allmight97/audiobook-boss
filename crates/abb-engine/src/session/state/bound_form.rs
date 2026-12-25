@@ -160,7 +160,10 @@ impl SessionState {
                 Ok(metadata) => {
                     self.tags.complete_read(&ticket, metadata);
                 }
-                Err(error) => failed.push((ticket, error)),
+                Err(error) => {
+                    self.tags.read_failed(&ticket);
+                    failed.push((ticket, error));
+                }
             }
         }
         let mut unreadable: Vec<String> = Vec::new();

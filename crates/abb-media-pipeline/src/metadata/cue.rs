@@ -1,8 +1,10 @@
-use super::{parse_cue, validate_chapters, ChapterSpec, CueInterpretation};
+use super::{parse_cue, ChapterSpec, CueInterpretation};
 use crate::errors::{MediaError, Result};
 use abb_metadata_core::normalize_embedded_chapters;
+use std::collections::HashMap;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChapterPlan {
@@ -76,23 +78,59 @@ pub fn source_fingerprint(path: &Path) -> Result<String> {
 pub fn validate_source_fingerprint(stat: &std::fs::Metadata, expected: &str) -> Result<()> {
     if source_fingerprint_from_metadata(stat)? != expected {
         return Err(MediaError::InvalidInput(
-            "Audio changed since inspection. Remove and import it again.".into(),
+            "The audio file changed while ABB was using it. Try again.".into(),
         ));
     }
     Ok(())
 }
 
-pub fn inspect_chapter_source(
+#[derive(Default)]
+pub(crate) struct CueListings(Mutex<HashMap<PathBuf, Arc<[PathBuf]>>>);
+
+impl CueListings {
+    fn in_folder(&self, folder: &Path) -> Result<Arc<[PathBuf]>> {
+        let mut listings = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cues) = listings.get(folder) {
+            return Ok(Arc::clone(cues));
+        }
+        let mut cues = Vec::new();
+        for entry in std::fs::read_dir(folder)? {
+            let candidate = entry?.path();
+            if candidate
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("cue"))
+            {
+                cues.push(candidate);
+            }
+        }
+        let cues: Arc<[PathBuf]> = cues.into();
+        listings.insert(folder.to_path_buf(), Arc::clone(&cues));
+        Ok(cues)
+    }
+}
+
+pub(crate) struct ChapterReading {
+    pub(crate) duration_ms: i64,
+    pub(crate) length_estimated: bool,
+    pub(crate) source_fingerprint: String,
+}
+
+pub(crate) fn inspect_chapter_source(
     path: &Path,
-    duration_ms: i64,
-    length_estimated: bool,
+    reading: ChapterReading,
     embedded: &mut Vec<ChapterSpec>,
+    listings: &CueListings,
 ) -> Result<(ChapterPlan, Option<CueSource>)> {
+    let ChapterReading {
+        duration_ms,
+        length_estimated,
+        source_fingerprint,
+    } = reading;
     *embedded = normalize_embedded_chapters(embedded, (!length_estimated).then_some(duration_ms))?;
     let mut plan = ChapterPlan {
         chapters: embedded.clone(),
         from_cue: false,
-        source_fingerprint: source_fingerprint(path)?,
+        source_fingerprint,
     };
     if !path
         .extension()
@@ -103,17 +141,11 @@ pub fn inspect_chapter_source(
     let parent = path
         .parent()
         .ok_or_else(|| MediaError::InvalidInput("Audio has no parent directory".into()))?;
-    let mut matches = Vec::new();
-    for entry in std::fs::read_dir(parent)? {
-        let candidate = entry?.path();
-        if candidate
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("cue"))
-            && candidate.file_stem() == path.file_stem()
-        {
-            matches.push(candidate);
-        }
-    }
+    let cues = listings.in_folder(parent)?;
+    let matches: Vec<&PathBuf> = cues
+        .iter()
+        .filter(|cue| cue.file_stem() == path.file_stem())
+        .collect();
     if matches.is_empty() {
         return Ok((plan, None));
     }
@@ -131,7 +163,7 @@ pub fn inspect_chapter_source(
         message =
             "Multiple same-stem CUE files found. Keep one sidecar or explicitly ignore CUE.".into();
     } else {
-        match read_cue(&matches[0], parent, duration_ms) {
+        match read_cue(matches[0], parent, duration_ms) {
             Ok(sheet) => {
                 status = match sheet.interpretation {
                     CueInterpretation::Frames75 => CueStatus::Ready,
@@ -184,16 +216,6 @@ fn read_cue(path: &Path, parent: &Path, duration_ms: i64) -> Result<super::CueSh
         ));
     }
     Ok(parse_cue(&text, duration_ms)?)
-}
-
-pub fn validate_chapter_plan(path: &Path, duration_ms: i64, plan: &ChapterPlan) -> Result<()> {
-    if source_fingerprint(path)? != plan.source_fingerprint {
-        return Err(MediaError::InvalidInput(
-            "Audio changed since chapter inspection. Remove and import it again.".into(),
-        ));
-    }
-    validate_chapters(&plan.chapters, duration_ms)?;
-    Ok(())
 }
 
 #[cfg(test)]

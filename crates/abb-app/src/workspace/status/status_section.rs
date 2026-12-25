@@ -1,5 +1,5 @@
 use abb_engine::app_settings::SettingsSnapshot;
-use abb_engine::session::{OutputSnapshot, SessionIntent, SubmissionStatus};
+use abb_engine::session::{export_cover, OutputSnapshot, SessionIntent, SubmissionStatus};
 use abb_engine::work_runtime::{
     ChildJobSnapshot, ChildJobStatus, OperationId, OperationSnapshot, TitleCancel,
     WorkOperationsSnapshot, WorkProgressStage,
@@ -318,11 +318,15 @@ pub(super) fn render(
     let cancel_target = focused_op
         .filter(|op| op.cancellable && !op.state.is_finished())
         .map(|op| (op.operation_id.clone(), is_preview));
-    let thumb_address = output
-        .preview_run
-        .as_ref()
-        .and_then(|run| run.cover.as_deref())
-        .or(cover_address);
+    let working_cover = match focused_op {
+        Some(_) if is_preview => output
+            .preview_run
+            .as_ref()
+            .and_then(|run| run.cover.clone()),
+        Some(op) => export_cover(op),
+        None => None,
+    };
+    let thumb_address = working_cover.as_deref().or(cover_address);
     let has_children = focused_op.is_some_and(|op| !op.children.is_empty());
     let mut card = panel(theme).debug_selector(|| "status-panel".into()).child(
         div()

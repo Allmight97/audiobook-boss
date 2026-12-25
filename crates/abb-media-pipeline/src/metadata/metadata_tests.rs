@@ -47,7 +47,7 @@ fn save_refuses_swap_when_source_changes_between_copy_and_commit() {
     .expect_err("changed source must refuse swap");
 
     assert!(
-        error.to_string().contains("changed since inspection"),
+        error.to_string().contains("changed while ABB was using it"),
         "expected fingerprint mismatch error, got: {error}"
     );
     let entries: Vec<_> = std::fs::read_dir(dir.path())

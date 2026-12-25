@@ -303,3 +303,24 @@ fn completed_export_surfaces_child_diagnostics(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds(selector).is_some(), "{selector}");
     }
 }
+
+#[gpui::test]
+fn the_progress_panel_shows_the_exporting_books_cover_not_the_selected_one(
+    cx: &mut TestAppContext,
+) {
+    let rig = rig(cx);
+    let (panel, mut cx) = open_panel(&rig, cx);
+    let requested = |cx: &mut VisualTestContext, address: &str| {
+        let covers = panel.read_with(cx, |panel, _| panel.covers().clone());
+        covers.read_with(cx, |covers, _| covers.entry(address).is_some())
+    };
+    let exporting = active_operation();
+    let address = abb_engine::session::export_cover(&exporting).expect("running title");
+    assert!(!requested(&mut cx, &address));
+    offer_operation(&rig, &mut cx, exporting, 10);
+    assert!(requested(&mut cx, &address));
+    assert_eq!(
+        abb_engine::session::export_cover(&finished(active_operation())),
+        None
+    );
+}

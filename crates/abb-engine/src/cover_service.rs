@@ -5,11 +5,12 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
+use abb_media_pipeline::audio::CoverThumbnail;
 use tokio::sync::{OnceCell, Semaphore};
 
 use crate::{AppError, Result};
 
-const CACHED_COVERS: usize = 512;
+const CACHED_COVERS: usize = 4096;
 const MAX_CACHED_BYTES: usize = 64 * 1024 * 1024;
 const REMOTE_FETCHES: usize = 12;
 const LOCAL_READS: usize = 2;
@@ -27,6 +28,16 @@ enum Key {
         modified: Option<SystemTime>,
         len: u64,
     },
+}
+
+impl Key {
+    fn embedded_small(path: &Path, stat: &std::fs::Metadata) -> Self {
+        Self::EmbeddedSmall {
+            path: path.to_path_buf(),
+            modified: stat.modified().ok(),
+            len: stat.len(),
+        }
+    }
 }
 
 type Slot = Arc<OnceCell<Option<Cover>>>;
@@ -158,14 +169,31 @@ impl CoverService {
         (self.inner.fetch)(url.to_string()).await
     }
 
-    pub(crate) async fn embedded_small(&self, path: &Path) -> Result<Option<Cover>> {
-        let stamp = std::fs::metadata(path).map_err(AppError::Io)?;
-        let key = Key::EmbeddedSmall {
-            path: path.to_path_buf(),
-            modified: stamp.modified().ok(),
-            len: stamp.len(),
+    pub(crate) fn remember_embedded(
+        &self,
+        path: &Path,
+        stat: &std::fs::Metadata,
+        thumbnail: CoverThumbnail,
+    ) {
+        let cover = match thumbnail {
+            CoverThumbnail::Shown(cover) => Some(cover),
+            CoverThumbnail::NoCover => None,
         };
-        self.load(key, async {
+        let bytes = cover.as_ref().map_or(0, |cover| cover.len());
+        let key = Key::embedded_small(path, stat);
+        let mut entries = self
+            .inner
+            .entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if entries.slot(key.clone()).set(cover).is_ok() {
+            entries.record_size(&key, bytes);
+        }
+    }
+
+    pub(crate) async fn embedded_small(&self, path: &Path) -> Result<Option<Cover>> {
+        let stat = std::fs::metadata(path).map_err(AppError::Io)?;
+        self.load(Key::embedded_small(path, &stat), async {
             let _turn = self.inner.local.acquire().await;
             let path = path.to_path_buf();
             blocking(move || {

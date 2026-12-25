@@ -1,18 +1,8 @@
-use super::{plan_metadata_outcome, plan_metadata_outcome_from, plan_metadata_write_for_path};
+use super::{plan_metadata_outcome_from, plan_metadata_write_for_path};
 use crate::metadata::{AudiobookMetadata, CoverArtPassthroughPolicy, MetadataIntentPatch, PatchOp};
 use crate::output_artifact::OutputNamingConfig;
 use abb_output_artifact_core::build_output_path_preview;
 use std::path::Path;
-
-#[test]
-fn effective_processing_metadata_no_patch_reads_source_or_errors() {
-    let missing_source = Path::new("/path/that/does/not/exist/input.m4b");
-    let outcome = plan_metadata_outcome(missing_source, None);
-    assert!(
-        outcome.is_err(),
-        "missing input should fail read, not return empty metadata"
-    );
-}
 
 #[test]
 fn processing_outputs_carry_series_album_sort_unless_intent_states_one() {

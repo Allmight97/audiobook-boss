@@ -118,7 +118,7 @@ fn before_commit_external_edit_aborts_without_modifying_target() {
         || Ok(()),
     )
     .expect_err("fingerprint change must abort");
-    assert!(err.to_string().contains("changed since inspection"));
+    assert!(err.to_string().contains("changed while ABB was using it"));
     assert!(!jpath.exists());
 }
 

@@ -153,10 +153,7 @@ impl Title {
                 .map(|source| TitleSource {
                     path: path(&source.file),
                     input_id: source.file.input_id.clone(),
-                    chapter_plan: source
-                        .file
-                        .probed()
-                        .map(|probed| probed.chapter_plan.clone()),
+                    imported: source.file.probed().cloned().map(Box::new),
                     companions: source.companions.clone(),
                 })
                 .collect(),
@@ -169,7 +166,7 @@ impl Title {
     }
 }
 
-pub(super) fn moved_index(index: usize, from: usize, to: usize) -> usize {
+fn moved_index(index: usize, from: usize, to: usize) -> usize {
     if index == from {
         to
     } else if from < to && index > from && index <= to {

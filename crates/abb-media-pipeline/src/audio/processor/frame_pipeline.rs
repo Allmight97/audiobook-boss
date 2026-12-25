@@ -93,7 +93,7 @@ fn process_and_encode_frame(
     for mut full in accumulator.push_frame(frame, samples)? {
         full.set_pts(Some(*ctx.running_pts));
         *ctx.running_pts += full.samples() as i64;
-        encoder.submit(&full)?;
+        encoder.submit(full)?;
     }
 
     emit_progress_update(ctx);
@@ -161,7 +161,7 @@ pub(crate) fn flush_accumulator_tail(
     if let Some(mut tail) = accumulator.flush_tail()? {
         tail.set_pts(Some(*ctx.running_pts));
         *ctx.running_pts += tail.samples() as i64;
-        encoder.submit(&tail)?;
+        encoder.submit(tail)?;
     }
     Ok(())
 }

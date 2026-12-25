@@ -19,6 +19,7 @@ mod default_edits;
 mod import;
 mod lookup;
 mod removal;
+pub(crate) use import::{ImportRun, Landing};
 pub(crate) use removal::Removal;
 pub use removal::RemovalReview;
 mod save;
@@ -150,6 +151,7 @@ pub(crate) struct SessionState {
     keeping_locations: usize,
     pub(crate) staged: StagedSources,
     pub(crate) exports: Exports,
+    pub(crate) export_artwork: super::artwork::ExportArtwork,
     form: MetadataForm,
     bound: Vec<BoundTitle>,
     cover: Cover,
@@ -186,6 +188,7 @@ impl Default for SessionState {
             keeping_locations: 0,
             staged: StagedSources::default(),
             exports: Exports::default(),
+            export_artwork: Default::default(),
             form,
             bound: Vec::new(),
             cover: Cover::default(),

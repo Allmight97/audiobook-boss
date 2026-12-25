@@ -18,13 +18,10 @@ async fn a_requested_pdf_audible_does_not_offer_is_reported_without_failing_the_
     let root = tempfile::TempDir::new().expect("temp root");
     let mut auth = fixture_auth();
     auth.device_registration.store_authentication_cookie.clear();
-    let file = materialized_source_file(root.path().join("Book.m4b"));
 
-    let (assets, diagnostics) = download_if_requested(
+    let companion = download_if_requested(
         SupplementalPdfAcquisitionRequest {
             auth: &auth,
-            file: &file,
-            title_name: Some("Book"),
             include_pdf: true,
             api_pdf_hint_present: false,
             ctx: TitleAcquisitionCtx {
@@ -43,9 +40,10 @@ async fn a_requested_pdf_audible_does_not_offer_is_reported_without_failing_the_
     .await
     .expect("requested but absent Supplemental PDF should not fail");
 
-    assert!(assets.is_empty());
+    assert!(companion.pdf.is_none());
     assert_eq!(
-        diagnostics
+        companion
+            .diagnostics
             .iter()
             .map(|diagnostic| (&diagnostic.kind, diagnostic.title_id.as_deref()))
             .collect::<Vec<_>>(),

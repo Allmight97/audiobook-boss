@@ -8,13 +8,13 @@ pub use abb_metadata_core::{
     parse_cue, validate_chapters, ChapterSpec, CueInterpretation, CueSheet,
 };
 use container::Container;
-pub(crate) use cue::{inspect_chapter_source, validate_chapter_plan, validate_source_fingerprint};
+pub(crate) use cue::validate_source_fingerprint;
+pub(crate) use cue::{inspect_chapter_source, ChapterReading, CueListings};
 pub use cue::{source_fingerprint, source_fingerprint_from_metadata};
 pub use cue::{ChapterPlan, CueChoice, CueSource, CueStatus};
 mod chapter_count;
 mod cover_art;
 mod cover_choice;
-mod embedded_cover;
 mod ffmpeg_dict;
 mod field_schema;
 mod intent_plan;
@@ -41,8 +41,7 @@ pub use abb_metadata_core::{
 pub use chapter_count::{join_chapters, JoinedSource};
 pub use intent_plan::CoverArtPassthroughPolicy;
 pub(crate) use intent_plan::{
-    plan_metadata_outcome, plan_metadata_outcome_from, plan_metadata_write_for_path,
-    MetadataOutcomePlan,
+    plan_metadata_outcome_from, plan_metadata_write_for_path, MetadataOutcomePlan,
 };
 
 impl From<MetadataCoreError> for MediaError {
@@ -53,12 +52,12 @@ impl From<MetadataCoreError> for MediaError {
     }
 }
 
-pub(crate) use reader::display_tags;
 pub use reader::read_metadata;
+pub(crate) use reader::{display_tags, has_attached_picture, metadata_of_input};
 pub use thumbnail::optimize_cover_art;
-pub(crate) use thumbnail::prepare_cover_art_for_write;
 pub use thumbnail::read_audio_cover_thumbnail;
 pub use thumbnail::render_display_thumbnail;
+pub(crate) use thumbnail::{prepare_cover_art_for_write, CoverThumbnails};
 
 pub(crate) use cover_art::{add_cover_stream, write_cover_packet, ResolvedCover};
 pub(crate) use ffmpeg_dict::set_container_metadata;
@@ -157,6 +156,7 @@ pub(crate) fn remux_preserved_audio_container(
         crate::errors::MediaError::InvalidInput("Unsupported audiobook container.".into())
     })?;
     let source = extract_passthrough_metadata(&[PassthroughSource {
+        has_cover: true,
         path: path.into(),
         duration: None,
         chapters: None,

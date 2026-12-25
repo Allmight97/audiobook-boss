@@ -75,7 +75,7 @@ impl InspectedRun {
 }
 
 impl ExportPlan {
-    pub(crate) fn inspected(&self) -> &InspectedProcessingPlan {
+    pub fn inspected(&self) -> &InspectedProcessingPlan {
         &self.0
     }
 }

@@ -11,9 +11,9 @@ fn unscoped<Fut>(futures: Vec<Fut>) -> Vec<(Fut, Option<CancellationToken>)> {
 }
 
 #[test]
-fn the_requested_concurrency_is_clamped_to_one_through_eight() {
+fn the_requested_concurrency_is_clamped_to_one_through_sixteen() {
     assert_eq!(JobRegistry::new(0).max_concurrent(), 1);
-    assert_eq!(JobRegistry::new(usize::MAX).max_concurrent(), 8);
+    assert_eq!(JobRegistry::new(usize::MAX).max_concurrent(), 16);
 }
 
 #[tokio::test]

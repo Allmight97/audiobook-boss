@@ -1,4 +1,4 @@
-use super::{prepare_cover_art_for_write, render_cover_thumbnail, THUMBNAIL_MAX_ENCODED_BYTES};
+use super::{prepare_cover_art_for_write, render_display_thumbnail, THUMBNAIL_MAX_ENCODED_BYTES};
 use image::{DynamicImage, GenericImageView, ImageBuffer, ImageFormat, Rgba};
 use std::io::Cursor;
 
@@ -22,9 +22,8 @@ fn renders_embedded_cover_as_a_bounded_opaque_jpeg() {
     image
         .write_to(&mut source, ImageFormat::Png)
         .expect("fixture PNG should encode");
-    let thumbnail = render_cover_thumbnail(Some(source.into_inner()))
-        .expect("thumbnail should render")
-        .expect("embedded cover should produce a thumbnail");
+    let thumbnail =
+        render_display_thumbnail(&source.into_inner()).expect("thumbnail should render");
     let decoded = image::load_from_memory(&thumbnail).expect("thumbnail should decode");
     assert_eq!(decoded.dimensions(), (128, 64));
     assert_eq!(
@@ -36,7 +35,7 @@ fn renders_embedded_cover_as_a_bounded_opaque_jpeg() {
 
 #[test]
 fn rejects_embedded_cover_larger_than_thumbnail_input_budget() {
-    let error = render_cover_thumbnail(Some(vec![0; THUMBNAIL_MAX_ENCODED_BYTES + 1]))
+    let error = render_display_thumbnail(&vec![0; THUMBNAIL_MAX_ENCODED_BYTES + 1])
         .expect_err("oversized embedded cover should be rejected");
     assert!(error.to_string().contains("thumbnail input limit"));
 }
@@ -49,9 +48,8 @@ fn renders_a_3000_pixel_square_embedded_cover() {
     image
         .write_to(&mut source, ImageFormat::Png)
         .expect("fixture PNG should encode");
-    let thumbnail = render_cover_thumbnail(Some(source.into_inner()))
-        .expect("3000px cover should render")
-        .expect("embedded cover should produce a thumbnail");
+    let thumbnail =
+        render_display_thumbnail(&source.into_inner()).expect("3000px cover should render");
     assert_eq!(
         image::load_from_memory(&thumbnail)
             .expect("thumbnail should decode")
@@ -67,8 +65,7 @@ fn rejects_embedded_cover_wider_than_4096_pixels() {
     image
         .write_to(&mut source, ImageFormat::Png)
         .expect("fixture PNG should encode");
-    let error =
-        render_cover_thumbnail(Some(source.into_inner())).expect_err("oversized dimensions");
+    let error = render_display_thumbnail(&source.into_inner()).expect_err("oversized dimensions");
     assert!(error.to_string().contains("Failed to decode image"));
 }
 
@@ -103,23 +100,22 @@ fn an_export_keeps_the_cover_the_app_shows() {
         ("m4b", seed_m4b(&dir.path().join("m4b"))),
     ];
     for (label, path) in sources {
-        let shown = super::read_embedded_cover_bytes(&path)
-            .expect("thumbnail source")
+        let shown = read_metadata(&path)
+            .expect("read")
+            .cover_art
             .unwrap_or_else(|| panic!("{label}: the app shows a cover"));
         let exported = extract_passthrough_metadata(&[PassthroughSource {
+            has_cover: true,
             path: path.clone(),
             duration: Some(0.5),
             chapters: None,
         }])
         .cover_art;
-        let read = read_metadata(&path).expect("read").cover_art;
-        for (route, cover) in [("export", exported), ("read", read)] {
-            assert!(
-                cover.as_ref() == Some(&shown),
-                "{label}: {route} cover is {:?} bytes, the app shows {} bytes",
-                cover.map(|bytes| bytes.len()),
-                shown.len()
-            );
-        }
+        assert!(
+            exported.as_ref() == Some(&shown),
+            "{label}: exported cover is {:?} bytes, the app shows {} bytes",
+            exported.map(|bytes| bytes.len()),
+            shown.len()
+        );
     }
 }

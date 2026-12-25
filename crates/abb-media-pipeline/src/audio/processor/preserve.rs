@@ -182,7 +182,7 @@ pub(super) fn copy_with_cancellation(
     }
     if copied_bytes != total_bytes {
         return Err(MediaError::InvalidInput(
-            "Audio changed since inspection. Remove and import it again.".to_string(),
+            "The audio file changed while ABB was using it. Try again.".to_string(),
         ));
     }
     let source_metadata = input.metadata()?;

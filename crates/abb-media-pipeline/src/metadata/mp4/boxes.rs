@@ -4,7 +4,6 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-pub(crate) const MAX_CONTAINER_DEPTH: usize = 16;
 pub(crate) const MAX_SCANNED_ATOMS: usize = 4096;
 pub(crate) const MAX_TOP_LEVEL_BOXES: usize = 65_536;
 
@@ -403,21 +402,18 @@ fn looks_like_child_at(slice: &[u8], available_len: u64) -> bool {
     }
 }
 
-pub(crate) fn meta_header_len_with_total(probe: &[u8], total_len: u64) -> usize {
-    if probe.len() >= 4
-        && probe[0..4] == [0, 0, 0, 0]
-        && (total_len == 4 || looks_like_child_at(&probe[4..], total_len.saturating_sub(4)))
+pub(crate) fn meta_header_len(content: &[u8]) -> usize {
+    let len = content.len() as u64;
+    if len >= 4
+        && content[..4] == [0, 0, 0, 0]
+        && (len == 4 || looks_like_child_at(&content[4..], len - 4))
     {
         return 4;
     }
-    if looks_like_child_at(probe, total_len) {
+    if looks_like_child_at(content, len) {
         return 0;
     }
-    usize::from(total_len >= 4) * 4
-}
-
-pub(crate) fn meta_header_len(content: &[u8]) -> usize {
-    meta_header_len_with_total(content, content.len() as u64)
+    usize::from(len >= 4) * 4
 }
 
 pub(crate) fn encode_box(fourcc: [u8; 4], content: &[u8]) -> Vec<u8> {

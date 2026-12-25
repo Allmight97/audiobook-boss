@@ -2,13 +2,18 @@ use std::path::Path;
 
 use abb_engine::audio::AudioIntent;
 use abb_engine::metadata_lookup::{MetadataSource, OnlineMetadataResult};
-use abb_engine::session::{AudioEdit, LookupStatus, RestartOffer, SessionIntent};
+use abb_engine::output_artifact::lock_output_file;
+use abb_engine::session::{
+    AudioEdit, CoverEdit, LookupStatus, OutputPreview, RestartOffer, SessionIntent, SessionOutcome,
+};
 use abb_engine::work_runtime::OperationId;
 use gpui::{px, size, Bounds, Point};
+use image::{Rgba, RgbaImage};
 
 use super::{
-    capture_loaded_cover, dump_dir, for_each_theme, load_title_with_cover, measure_bounds,
-    measure_bounds_after, measure_bounds_with, save_crop, scroll_down, VisualHarness,
+    capture_loaded_cover, dump_dir, for_each_theme, load_title_with_cover, max_channel_diff,
+    measure_bounds, measure_bounds_after, measure_bounds_with, pixel_at, save_crop, scroll_down,
+    VisualHarness,
 };
 use crate::store::offer;
 use crate::test_support::{click, settle_view, Rig};
@@ -635,5 +640,82 @@ fn capture_all_scenes() {
             .capture(theme)
             .save(dir.join(format!("{theme_name}_work_warning.png")))
             .expect("save expanded warning");
+    });
+}
+
+const EXPORTING: [u8; 3] = [220, 40, 180];
+const SELECTED: [u8; 3] = [30, 90, 220];
+
+fn open_book_with_cover(rig: &Rig, name: &str, [red, green, blue]: [u8; 3]) {
+    let paths = vec![rig.wav(name).to_string_lossy().into_owned()];
+    let _ = rig.reply(SessionIntent::Import { paths });
+    let cover = rig.folder.path().join(format!("{name}.png"));
+    RgbaImage::from_pixel(64, 64, Rgba([red, green, blue, 255]))
+        .save(&cover)
+        .expect("cover file");
+    let _ = rig.reply(SessionIntent::EditCover {
+        binding: rig.binding(),
+        edit: CoverEdit::File(cover.to_string_lossy().into_owned()),
+    });
+}
+
+fn hold_a_running_export(rig: &Rig) -> impl Sized {
+    let folder = rig.folder.path().join("out");
+    std::fs::create_dir_all(&folder).expect("output folder");
+    let directory = folder.to_string_lossy().into_owned();
+    let _ = rig.reply(SessionIntent::SetOutputDirectory { directory });
+    rig.settle();
+    let output = rig.link.bridge.session_snapshot().output.expect("output");
+    let OutputPreview::Path { path } = output.preview else {
+        panic!("the export has no output path");
+    };
+    let output = Path::new(&path);
+    std::fs::create_dir_all(output.parent().expect("book folder")).expect("book folder");
+    let hold = lock_output_file(output);
+    let _ = rig.reply(SessionIntent::Submit);
+    hold
+}
+
+#[test]
+fn a_running_export_keeps_its_cover_beside_the_bar_when_another_book_is_open() {
+    for_each_theme(|theme_name, theme| {
+        let form = measure_bounds_with(theme, load_title_with_cover, &["cover-art-area"])[0];
+        let mut harness = VisualHarness::open(theme);
+        open_book_with_cover(&harness.rig, "Exporting Book", EXPORTING);
+        let hold = hold_a_running_export(&harness.rig);
+        let cleared = harness.rig.reply(SessionIntent::ClearAll);
+        let SessionOutcome::ReviewRemoval(review) = cleared.outcome else {
+            panic!("clearing an unsaved cover asks first");
+        };
+        let _ = harness.rig.reply(SessionIntent::ConfirmRemoval(review));
+        open_book_with_cover(&harness.rig, "Selected Book", SELECTED);
+
+        let mut shown = None;
+        for _ in 0..100 {
+            Theme::with_override(theme, || {
+                harness.cx.update(|cx| harness.rig.link.drain_events(cx));
+                harness.cx.run_until_parked();
+            });
+            let shot = harness.capture(theme);
+            let painted = |x: gpui::Pixels, y: f32, color| {
+                max_channel_diff(pixel_at(&shot, f32::from(x), y), color) <= 20
+            };
+            let bar = form.left() + px(20.0);
+            let below = f32::from(form.bottom()) as u32..860;
+            if painted(form.center().x, f32::from(form.center().y), SELECTED)
+                && below.into_iter().any(|y| painted(bar, y as f32, EXPORTING))
+            {
+                shown = Some(shot);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        drop(hold);
+        let shot = shown.expect("the form shows the open book and the bar the exporting one");
+        if let Some(dir) = dump_dir() {
+            std::fs::create_dir_all(&dir).expect("create dump dir");
+            shot.save(dir.join(format!("{theme_name}_work_running.png")))
+                .expect("save running export");
+        }
     });
 }

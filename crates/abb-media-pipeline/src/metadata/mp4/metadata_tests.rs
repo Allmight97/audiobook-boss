@@ -1,8 +1,11 @@
 use super::super::boxes::encode_box;
+use super::super::ilst::JPEG_TYPE;
 use super::*;
 use std::io::Write;
 use tempfile::NamedTempFile;
 
+const MOOV_ATOM: [u8; 4] = *b"moov";
+const DATA_ATOM: [u8; 4] = *b"data";
 const JPEG_HEADER: [u8; 4] = [0xFF, 0xD8, 0xFF, 0xD9];
 
 fn apply_real_plan(metadata: &AudiobookMetadata) -> Mp4Tag {
@@ -51,20 +54,6 @@ fn write_bytes(bytes: &[u8]) -> NamedTempFile {
     let mut file = NamedTempFile::new().expect("temp mp4");
     file.write_all(bytes).expect("write temp mp4");
     file
-}
-
-fn write_fixture(image: &[u8]) -> NamedTempFile {
-    write_bytes(&build_mp4_with_covr_data_atoms(
-        &[build_data_atom(image, JPEG_TYPE)],
-        false,
-    ))
-}
-
-fn nest_in_udta(mut content: Vec<u8>, levels: usize) -> Vec<u8> {
-    for _ in 0..levels {
-        content = encode_box(*b"udta", &content);
-    }
-    content
 }
 
 #[test]
@@ -116,56 +105,15 @@ fn mp4_probe_accepts_padding_before_ftyp_and_legacy_moov_without_ftyp() {
 }
 
 #[test]
-fn rejects_oversized_covr_before_allocating_payload() {
-    let file = write_fixture(&vec![0xFF; (10 * 1024 * 1024) + 1]);
-    let error = read_bounded_cover_art(file.path(), 10 * 1024 * 1024).expect_err("oversized");
-    assert!(error.to_string().contains("thumbnail input limit"));
-}
-
-#[test]
 fn skips_non_image_data_sibling_and_returns_later_jpeg() {
     let reserved = build_data_atom(b"not-an-image", 0);
     let jpeg = build_data_atom(&JPEG_HEADER, JPEG_TYPE);
     let file = write_bytes(&build_mp4_with_covr_data_atoms(&[reserved, jpeg], false));
-    let cover = read_bounded_cover_art(file.path(), 10 * 1024 * 1024)
-        .expect("bounded read")
+    let cover = read_metadata(file.path())
+        .expect("read tags")
+        .cover_art
         .expect("later jpeg");
     assert_eq!(cover, JPEG_HEADER.to_vec());
-}
-
-#[test]
-fn rejects_excessive_container_depth_before_stack_exhaustion() {
-    let nested = nest_in_udta(encode_box(*b"free", b"payload"), MAX_CONTAINER_DEPTH + 1);
-    let moov = encode_box(MOOV_ATOM, &nested);
-    let ftyp = encode_box(*b"ftyp", b"isom\0\0\0\0isommp41");
-    let file = write_bytes(&[ftyp, moov].concat());
-    let error =
-        read_bounded_cover_art(file.path(), 10 * 1024 * 1024).expect_err("deep container tree");
-    assert!(error.to_string().contains("container depth limit"));
-}
-
-#[test]
-fn rejects_excessive_atom_traversal() {
-    let mut moov_content = Vec::new();
-    for _ in 0..MAX_SCANNED_ATOMS {
-        moov_content.extend_from_slice(&encode_box(*b"free", b""));
-    }
-    let moov = encode_box(MOOV_ATOM, &moov_content);
-    let ftyp = encode_box(*b"ftyp", b"isom\0\0\0\0isommp41");
-    let file = write_bytes(&[ftyp, moov].concat());
-    let error = read_bounded_cover_art(file.path(), 10 * 1024 * 1024).expect_err("too many atoms");
-    assert!(error.to_string().contains("atom traversal limit"));
-}
-
-#[test]
-fn covr_children_share_the_atom_traversal_budget() {
-    let data_atoms = (0..MAX_SCANNED_ATOMS)
-        .map(|_| build_data_atom(b"not-an-image", 0))
-        .collect::<Vec<_>>();
-    let file = write_bytes(&build_mp4_with_covr_data_atoms(&data_atoms, false));
-    let error =
-        read_bounded_cover_art(file.path(), 10 * 1024 * 1024).expect_err("too many covr children");
-    assert!(error.to_string().contains("atom traversal limit"));
 }
 
 #[test]
@@ -177,8 +125,9 @@ fn reads_quicktime_meta_cover_when_first_child_exceeds_64_byte_probe() {
         &[build_data_atom(&image, JPEG_TYPE)],
         true,
     ));
-    let cover = read_bounded_cover_art(qt.path(), 10 * 1024 * 1024)
-        .expect("qt bounded read")
+    let cover = read_metadata(qt.path())
+        .expect("read tags")
+        .cover_art
         .expect("qt cover over 64 bytes");
     assert_eq!(cover, image);
 }

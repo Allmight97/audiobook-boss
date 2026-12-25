@@ -1,4 +1,5 @@
 use super::*;
+use crate::remote_source::types::AcquisitionSelection;
 use abb_audible_core::DecryptKind;
 use abb_test_fixtures::fs_listing::files_under;
 
@@ -23,7 +24,7 @@ async fn job_and_staging_after_license_body(
     let root = tempfile::TempDir::new().expect("temp root");
     let mut job = TitlesOutcome::default();
 
-    let outcome = acquire_one(
+    let download = download_title(
         &api,
         &signing_auth(),
         TitleAcquisitionRequest {
@@ -31,7 +32,6 @@ async fn job_and_staging_after_license_body(
             include_pdf: false,
             job_id: "job-1",
             job_dir: root.path(),
-            tasks: &crate::engine_tasks::EngineTasks::default(),
             license_decrypt_context: None,
             progress_context: TitleProgressContext {
                 title_id: "B000000001",
@@ -43,6 +43,10 @@ async fn job_and_staging_after_license_body(
         &|| false,
     )
     .await;
+    let outcome = match download {
+        Ok(download) => unlock(download).await,
+        Err(error) => Err(error),
+    };
     record_title_outcome(&mut job, "job-1", "B000000001", outcome).expect("not cancelled");
     let requests = server.finished().await;
     assert!(
@@ -179,86 +183,49 @@ fn item_staged_paths_do_not_use_provider_title_id() {
     assert_eq!(materialized_path, item_dir.join("account - title.m4b"));
 }
 
-struct FinalizeFixture {
-    root: tempfile::TempDir,
-    audio: std::path::PathBuf,
-    auth: Auth,
-    title_details: AudibleTitleDetails,
-    license: LicenseReply,
+async fn unlock(download: TitleDownload) -> AudibleAcquisitionResult<AcquiredTitle> {
+    let request = UnlockRequest {
+        job_id: "job-1",
+        progress_context: TitleProgressContext {
+            title_id: "B000000001",
+            item_index: 1,
+            total_items: 1,
+        },
+        tasks: &crate::engine_tasks::EngineTasks::default(),
+    };
+    unlock_title(request, download, &mut |_| {}, &|| false).await
 }
 
-impl FinalizeFixture {
-    fn new() -> Self {
-        let root = tempfile::TempDir::new().expect("temp root");
-        let audio = root.path().join("Book.m4b");
-        abb_test_fixtures::media::write_complete_frame_aac(&audio, 440);
-        Self {
-            root,
-            audio,
-            auth: crate::remote_source::providers::audible::http::stub::signing_auth(),
-            title_details: AudibleTitleDetails {
-                title: Some("Book".to_string()),
-                supplemental_pdf_url: Some("https://example.test/book.pdf".to_string()),
-            },
-            license: LicenseReply {
-                plan: LicensePlan::ImportReady {
-                    url: "https://cdn.example.test/book.m4b".to_string(),
-                },
-                supplemental_pdf_url: None,
-            },
-        }
-    }
-
-    async fn finalize(&self, include_pdf: bool) -> AudibleAcquisitionResult<AcquiredTitle> {
-        finalize_acquired_title(
-            FinalizeAcquisitionRequest {
-                auth: &self.auth,
-                materialized_path: self.audio.clone(),
-                purge_diagnostic: None,
-                include_pdf,
-                title_details: &self.title_details,
-                license: &self.license,
-                ctx: TitleAcquisitionCtx {
-                    job_id: "job-1",
-                    title_id: "B000000001",
-                    item_dir: self.root.path(),
-                    progress_context: TitleProgressContext {
-                        title_id: "B000000001",
-                        item_index: 1,
-                        total_items: 1,
-                    },
-                },
-            },
-            &mut |_| {},
-            &|| false,
-        )
-        .await
-    }
+fn staged_title(folder: &Path, companion: Companion) -> (PathBuf, TitleDownload) {
+    let audio = folder.join("Book.m4b");
+    abb_test_fixtures::media::write_complete_frame_aac(&audio, 440);
+    let staged = StagedTitle {
+        item_dir: folder.to_path_buf(),
+        title_name: Some("Book".to_string()),
+        audio: ProvisionalCommittedFile::new(audio.clone()),
+        plan: LicensePlan::ImportReady {
+            url: "https://cdn.example.test/book.m4b".to_string(),
+        },
+        companion,
+    };
+    (audio, TitleDownload::Staged(Box::new(staged)))
 }
 
 #[tokio::test]
-async fn a_required_pdf_failure_removes_the_validated_audio() {
-    let fixture = FinalizeFixture::new();
-
-    let error = match fixture.finalize(true).await {
-        Ok(_) => panic!("a requested advertised PDF that cannot download must fail the title"),
-        Err(error) => error,
-    };
-
-    let diagnostic = error.into_diagnostic(Some("B000000001".to_string()));
-    assert_eq!(
-        diagnostic.kind,
-        RemoteAcquisitionFailureKind::SupplementalPdfFailed
-    );
-    assert!(diagnostic.message.contains("required"));
-    assert!(!fixture.audio.exists());
+async fn a_title_that_is_never_unlocked_leaves_no_audio_behind() {
+    let root = tempfile::TempDir::new().expect("temp root");
+    let (audio, download) = staged_title(root.path(), Companion::default());
+    assert!(audio.exists());
+    drop(download);
+    assert!(!audio.exists());
 }
 
 #[tokio::test]
 async fn a_title_without_a_requested_pdf_keeps_its_validated_audio() {
-    let fixture = FinalizeFixture::new();
+    let root = tempfile::TempDir::new().expect("temp root");
+    let (audio, download) = staged_title(root.path(), Companion::default());
 
-    let acquired = match fixture.finalize(false).await {
+    let acquired = match unlock(download).await {
         Ok(acquired) => acquired,
         Err(error) => panic!("{:?}", error.into_app_error()),
     };
@@ -268,5 +235,175 @@ async fn a_title_without_a_requested_pdf_keeps_its_validated_audio() {
         AcquiredTitle::Ready { assets, diagnostics, .. }
             if assets.is_empty() && diagnostics.is_empty()
     ));
-    assert!(fixture.audio.exists());
+    assert!(audio.exists());
+}
+
+#[test]
+fn an_unlocking_title_is_shown_only_once_nothing_downloads() {
+    use abb_remote_source_core::acquisition_progress;
+    let shown = std::sync::Mutex::new(Vec::new());
+    let screen = Screen::new(|progress: AcquisitionProgress| {
+        shown.lock().expect("shown").push(progress.stage);
+    });
+    let at = |stage| acquisition_progress(stage, None, None, None);
+    screen.show_download(at(AcquisitionStage::Download));
+    screen.show_when_nothing_downloads(at(AcquisitionStage::Validation));
+    screen.nothing_downloads();
+    screen.show_when_nothing_downloads(at(AcquisitionStage::Decryption));
+    assert_eq!(
+        *shown.lock().expect("shown"),
+        [AcquisitionStage::Download, AcquisitionStage::Decryption]
+    );
+}
+
+fn two_titles() -> AcquisitionPlan {
+    let selections = ["B000000001", "B000000002"].map(|title_id| AcquisitionSelection {
+        title_id: title_id.to_string(),
+        include_supplemental_pdf: false,
+    });
+    AcquisitionPlan {
+        selections: selections.to_vec(),
+    }
+}
+
+#[tokio::test]
+async fn every_title_reports_in_the_order_chosen_and_a_refused_one_stops_no_other() {
+    use crate::remote_source::providers::audible::http::stub::{signing_auth, stub_api};
+    let book = (200, r#"{"item":{"title":"Book"}}"#.to_string());
+    let refused = (403, r#"{"message":"Refused"}"#.to_string());
+    let (api, server) = stub_api(vec![book.clone(), refused.clone(), book, refused]).await;
+    let root = tempfile::TempDir::new().expect("temp root");
+    let job = TitlesJob {
+        auth: &signing_auth(),
+        plan: &two_titles(),
+        job_id: "job-1",
+        job_dir: root.path(),
+        tasks: &crate::engine_tasks::EngineTasks::default(),
+    };
+    let outcome = acquire_titles(&api, job, |_| {}, || false)
+        .await
+        .expect("both titles settle");
+    server.finished().await;
+    let reported: Vec<_> = outcome
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.title_id.as_deref())
+        .collect();
+    assert_eq!(reported, [Some("B000000001"), Some("B000000002")]);
+}
+
+#[tokio::test]
+async fn a_downloaded_title_waiting_for_its_turn_is_removed_when_the_job_is_cancelled() {
+    let folders = [(), ()].map(|()| tempfile::TempDir::new().expect("temp root"));
+    let (downloaded, waiting) = mpsc::channel(2);
+    let mut staged = Vec::new();
+    for (index, folder) in folders.iter().enumerate() {
+        let (audio, download) = staged_title(folder.path(), Companion::default());
+        downloaded
+            .try_send((index, Ok(download)))
+            .unwrap_or_else(|_| panic!("room for both titles"));
+        staged.push(audio);
+    }
+    drop(downloaded);
+    let job = TitlesJob {
+        auth: &crate::remote_source::providers::audible::http::stub::signing_auth(),
+        plan: &two_titles(),
+        job_id: "job-1",
+        job_dir: folders[0].path(),
+        tasks: &crate::engine_tasks::EngineTasks::default(),
+    };
+    let screen = Screen::new(|_| {});
+    let outcome = unlock_as_they_arrive(&job, waiting, &screen, &|| true).await;
+    assert!(matches!(outcome, Err(crate::AppError::Cancellation(_))));
+    assert!(staged.iter().all(|audio| !audio.exists()));
+}
+
+#[tokio::test]
+async fn the_next_download_waits_until_the_finished_one_is_taken_to_be_unlocked() {
+    use crate::remote_source::providers::audible::http::stub::{signing_auth, stub_api};
+    let book = (200, r#"{"item":{"title":"Book"}}"#.to_string());
+    let refused = (403, r#"{"message":"Refused"}"#.to_string());
+    let (api, server) = stub_api(vec![book.clone(), refused.clone(), book, refused]).await;
+    let root = tempfile::TempDir::new().expect("temp root");
+    let auth = signing_auth();
+    let plan = two_titles();
+    let tasks = crate::engine_tasks::EngineTasks::default();
+    let job = TitlesJob {
+        auth: &auth,
+        plan: &plan,
+        job_id: "job-1",
+        job_dir: root.path(),
+        tasks: &tasks,
+    };
+    let started = std::sync::Mutex::new(Vec::new());
+    let screen = Screen::new(|progress: AcquisitionProgress| {
+        let mut started = started.lock().expect("started");
+        if started.last() != Some(&progress.current_title_id) {
+            started.push(progress.current_title_id);
+        }
+    });
+    let (downloaded, mut waiting) = mpsc::channel(1);
+    let unlocks = async {
+        while waiting.is_empty() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            *started.lock().expect("started"),
+            [Some("B000000001".to_string())]
+        );
+        let mut taken = Vec::new();
+        while let Some((index, _)) = waiting.recv().await {
+            taken.push(index);
+        }
+        taken
+    };
+    let (downloads, taken) = tokio::join!(
+        download_in_turn(&api, &job, downloaded, &screen, &|| false),
+        unlocks
+    );
+    downloads.expect("both downloads settle");
+    server.finished().await;
+    assert_eq!(taken, [0, 1]);
+}
+
+#[tokio::test]
+async fn a_required_pdf_failure_removes_the_downloaded_audio() {
+    let root = tempfile::TempDir::new().expect("temp root");
+    let audio = root.path().join("Book.m4b");
+    std::fs::write(&audio, b"downloaded audio").expect("downloaded audio");
+    let request = SupplementalPdfAcquisitionRequest {
+        auth: &crate::remote_source::providers::audible::http::stub::signing_auth(),
+        include_pdf: true,
+        api_pdf_hint_present: true,
+        ctx: TitleAcquisitionCtx {
+            job_id: "job-1",
+            title_id: "B000000001",
+            item_dir: root.path(),
+            progress_context: TitleProgressContext {
+                title_id: "B000000001",
+                item_index: 1,
+                total_items: 1,
+            },
+        },
+    };
+    let staged = stage_with_companion(
+        ProvisionalCommittedFile::new(audio),
+        Some("Book".to_string()),
+        LicensePlan::ImportReady {
+            url: "https://cdn.example.test/book.m4b".to_string(),
+        },
+        request,
+        &|| false,
+    )
+    .await;
+    let Err(error) = staged else {
+        panic!("a requested advertised PDF that cannot download must fail the title");
+    };
+    let diagnostic = error.into_diagnostic(Some("B000000001".to_string()));
+    assert_eq!(
+        diagnostic.kind,
+        RemoteAcquisitionFailureKind::SupplementalPdfFailed
+    );
+    assert!(diagnostic.message.contains("required"));
+    assert!(files_under(root.path()).is_empty());
 }

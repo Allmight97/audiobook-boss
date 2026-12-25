@@ -148,6 +148,18 @@ pub fn ensure_output_parent_dirs<'a>(
     output_root: &Path,
     outputs: impl IntoIterator<Item = &'a ResolvedOutputPlan>,
 ) -> Result<OutputParentDirCleanup> {
+    let written = outputs.into_iter().map(|output| {
+        abb_output_artifact_core::action_requires_output_write(output.action)
+            .then_some(output.resolved_path.as_path())
+    });
+    ensure_parent_dirs_of(records, output_root, written)
+}
+
+pub(super) fn ensure_parent_dirs_of<'a>(
+    records: &OutputFolderRecords,
+    output_root: &Path,
+    written: impl IntoIterator<Item = Option<&'a Path>>,
+) -> Result<OutputParentDirCleanup> {
     let existing_anchor = nearest_existing_ancestor(output_root)?
         .and_then(|path| path.canonicalize().ok())
         .ok_or_else(|| {
@@ -167,11 +179,8 @@ pub fn ensure_output_parent_dirs<'a>(
         ))
     })?;
 
-    for output in outputs {
-        let parent = output
-            .resolved_path
-            .parent()
-            .filter(|_| abb_output_artifact_core::action_requires_output_write(output.action));
+    for output in written {
+        let parent = output.and_then(Path::parent);
         cleanup.title_parents.push(parent.map(Path::to_path_buf));
         if let Some(parent) = parent {
             owned.claims.push(parent.to_path_buf());

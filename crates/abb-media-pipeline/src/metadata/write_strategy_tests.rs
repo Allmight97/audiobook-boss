@@ -7,8 +7,7 @@ use super::super::mp4::read_tag;
 use super::*;
 use crate::audio::{get_file_list_info, AacDecoder};
 use crate::metadata::{
-    plan_metadata_write_for_path, read_metadata, save_metadata_intent, validate_chapter_plan,
-    MetadataIntentPatch, PatchOp,
+    plan_metadata_write_for_path, read_metadata, save_metadata_intent, MetadataIntentPatch, PatchOp,
 };
 use abb_test_fixtures::media::{assert_ffprobe_tag, ffmpeg, ffprobe_format_tags};
 use std::fs::{self, OpenOptions};
@@ -274,12 +273,11 @@ fn import_file_list_recovers_journal_before_capturing_fingerprint() {
     let ready = crate::test_cases::support::audio::probed(file);
     assert_eq!(file.tag_title.as_deref(), Some("Clean Title Before Crash"));
 
-    validate_chapter_plan(
-        &book,
-        (ready.duration * 1000.0).round() as i64,
-        &ready.chapter_plan,
-    )
-    .expect("captured fingerprint must stay valid after import recovery");
+    assert_eq!(
+        crate::metadata::source_fingerprint(&book).expect("stamp"),
+        ready.chapter_plan.source_fingerprint,
+        "captured fingerprint must stay valid after import recovery"
+    );
 
     save_metadata_intent(
         &book,
