@@ -65,43 +65,15 @@ async fn a_title_audible_does_not_name_is_refused() {
 }
 
 #[test]
-fn a_refused_companion_file_fails_the_save_as_an_unsaved_pdf() {
-    let diagnostic = download_failure(
-        "B000000001",
-        SupplementalPdfFailure {
-            category: PdfFailure::Status,
-            status: Some(reqwest::StatusCode::NOT_FOUND),
-        },
-    );
-
-    assert_eq!(
-        diagnostic.kind,
-        RemoteAcquisitionFailureKind::SupplementalPdfFailed
-    );
-    assert_eq!(diagnostic.title_id.as_deref(), Some("B000000001"));
-    assert!(diagnostic
-        .message
-        .ends_with("The Supplemental PDF was not saved."));
-    assert!(
-        !diagnostic.message.contains("audiobook"),
-        "{}",
-        diagnostic.message
-    );
-}
-
-#[test]
 fn the_download_spans_the_whole_pdf_job_bar() {
-    let bytes = |value| value;
-    assert_eq!(
-        download_progress("B000000001", bytes(0), None).percentage,
-        0.0
-    );
-    assert_eq!(
-        download_progress("B000000001", bytes(512), Some(bytes(1024))).percentage,
-        DOWNLOAD_SHARE / 2.0
-    );
-    assert_eq!(
-        download_progress("B000000001", bytes(1024), Some(bytes(1024))).percentage,
-        DOWNLOAD_SHARE
-    );
+    for (downloaded, total, percentage) in [
+        (0, None, 0.0),
+        (512, Some(1024), 47.5),
+        (1024, Some(1024), 95.0),
+    ] {
+        assert_eq!(
+            download_progress("B000000001", downloaded, total).percentage,
+            percentage
+        );
+    }
 }

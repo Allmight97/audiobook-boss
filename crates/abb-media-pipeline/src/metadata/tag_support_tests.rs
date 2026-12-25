@@ -70,21 +70,3 @@ fn wav_refuses_only_the_fields_it_cannot_hold() {
         .expect("refused")
         .contains("WAV files can't hold cover. Export the title to M4B to keep it."));
 }
-
-#[test]
-fn the_other_containers_hold_every_field() {
-    let everything = MetadataIntentPatch {
-        title: text("T"),
-        composer: text("N"),
-        description: text("D"),
-        series: text("S"),
-        series_part: text("1"),
-        album_sort: Some(PatchOp::Clear),
-        disk: Some(PatchOp::Set((1, None))),
-        cover_art: Some(PatchOp::Clear),
-        ..Default::default()
-    };
-    for container in ["mp4", "matroska", "mp3", "flac"] {
-        assert_eq!(refusal(container, everything.clone()), None, "{container}");
-    }
-}

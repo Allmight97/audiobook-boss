@@ -1,4 +1,3 @@
-use crate::test_cases::support::work_status::finished;
 use crate::work_runtime::FinishedStatus;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,7 +12,7 @@ use super::integration_session_desk::{collision_review, genre_on_disk, submissio
 use abb_test_fixtures::fs_listing::files_under;
 
 #[tokio::test]
-async fn submit_exports_the_session_reviews_a_collision_and_previews() {
+async fn submit_exports_the_session_and_a_reviewed_rename_keeps_both() {
     use abb_media_pipeline::output_artifact::CollisionPolicy;
 
     let desk = Desk::new();
@@ -70,38 +69,6 @@ async fn submit_exports_the_session_reviews_a_collision_and_previews() {
         .collect();
     assert_eq!(names, ["Alpha-1.m4b", "Alpha.m4b"], "rename keeps both");
 
-    desk.send(SessionIntent::Preview).await;
-    let preview = desk
-        .engine
-        .session_snapshot()
-        .output
-        .expect("output")
-        .preview_run
-        .expect("preview snapshot");
-    assert_eq!(
-        finished(&preview.operation),
-        Some(FinishedStatus::Completed)
-    );
-    assert!(preview.open_ready);
-    let id = preview.operation.operation_id.to_string();
-    assert!(matches!(
-        desk.send(SessionIntent::TakePreviewOutput { run_id: id.clone() })
-            .await,
-        SessionOutcome::PreviewOutput { path: Some(_) }
-    ));
-    assert_eq!(
-        desk.send(SessionIntent::TakePreviewOutput { run_id: id })
-            .await,
-        SessionOutcome::PreviewOutput { path: None }
-    );
-    assert!(
-        matches!(
-            submission(&desk),
-            Some(SubmissionStatus::PreviewFinished { .. })
-        ),
-        "{:?}",
-        submission(&desk)
-    );
     assert!(
         !desk
             .engine

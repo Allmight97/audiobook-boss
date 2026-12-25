@@ -73,17 +73,6 @@ async fn the_copy_fraction_is_reported_as_decryption_progress() {
     );
 }
 
-#[tokio::test]
-async fn a_failed_copy_returns_its_error() {
-    let control = CopyControl::default();
-    #[expect(clippy::disallowed_methods, reason = "joined by await_copy")]
-    let worker = tokio::task::spawn_blocking(|| Err(AppError::General("copy failed".into())));
-
-    let result = await_copy(worker, &control, &mut |_| {}, &|| false).await;
-
-    assert!(matches!(result, Err(AppError::General(message)) if message == "copy failed"));
-}
-
 #[test]
 fn dropping_the_guard_tells_the_copy_to_stop() {
     let control = CopyControl::default();

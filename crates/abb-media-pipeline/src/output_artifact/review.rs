@@ -60,7 +60,3 @@ pub fn enforce_output_plan_review<'a>(
 
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "review_tests.rs"]
-mod tests;

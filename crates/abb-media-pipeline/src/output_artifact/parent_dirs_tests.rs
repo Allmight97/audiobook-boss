@@ -43,30 +43,6 @@ fn creates_parent_dirs_for_writable_outputs_only() {
 }
 
 #[test]
-fn cleanup_removes_newly_created_empty_output_parents() {
-    let temp_dir = TempDir::new().expect("temp dir");
-    let output = output_plan(
-        PlannedOutputAction::Write,
-        temp_dir
-            .path()
-            .join("author")
-            .join("title")
-            .join("book.m4b"),
-    );
-
-    let mut cleanup = ensure_output_parent_dirs(&records(&temp_dir), temp_dir.path(), [&output])
-        .expect("parent dirs");
-
-    assert!(temp_dir.path().join("author").join("title").exists());
-
-    cleanup.cleanup_now().expect("cleanup output parents");
-
-    assert!(!temp_dir.path().join("author").join("title").exists());
-    assert!(!temp_dir.path().join("author").exists());
-    assert!(temp_dir.path().exists());
-}
-
-#[test]
 fn cleanup_preserves_preexisting_empty_output_parents() {
     let temp_dir = TempDir::new().expect("temp dir");
     let parent = temp_dir.path().join("author").join("title");

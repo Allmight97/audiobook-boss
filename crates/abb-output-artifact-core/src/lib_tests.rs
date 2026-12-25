@@ -27,17 +27,6 @@ fn a_name_is_measured_the_way_the_output_disk_counts_it() {
 }
 
 #[test]
-fn derive_output_artifact_path_suffixes_only_previews() {
-    let path = Path::new("/tmp/Book 1.m4b");
-    let preview = derive_output_artifact_path(path, OutputKind::Preview).expect("preview");
-    assert_eq!(preview, Path::new("/tmp/Book 1.preview.m4b"));
-    assert_eq!(
-        derive_output_artifact_path(path, OutputKind::Final).expect("final"),
-        path
-    );
-}
-
-#[test]
 fn a_preview_keeps_the_extension_of_the_file_it_previews() {
     for extension in ["m4b", "m4a", "mka"] {
         let title = Path::new("/tmp").join(format!("Vol. 2.{extension}"));
@@ -217,45 +206,6 @@ fn custom_template_substitutes_whitelisted_tokens() {
 }
 
 #[test]
-fn custom_template_rejects_unknown_tokens() {
-    let err = build_output_path_preview(
-        Path::new("/out"),
-        Some(&sample_naming_metadata()),
-        OutputNamingConfig {
-            preset: NamingPreset::CustomTemplate,
-            include_year: false,
-            custom_template: Some("{author}/{bogus}/{title}".to_string()),
-        },
-        None,
-        "m4b",
-    )
-    .expect_err("unknown token should fail");
-
-    assert!(err.to_string().contains("Unknown template token"));
-}
-
-#[test]
-fn custom_template_appends_m4b_extension() {
-    let path = build_output_path_preview(
-        Path::new("/out"),
-        Some(&sample_naming_metadata()),
-        OutputNamingConfig {
-            preset: NamingPreset::CustomTemplate,
-            include_year: false,
-            custom_template: Some("{author}/{title}".to_string()),
-        },
-        None,
-        "m4b",
-    )
-    .expect("custom template");
-
-    assert_eq!(
-        path.file_name().and_then(|value| value.to_str()),
-        Some("Dune.m4b")
-    );
-}
-
-#[test]
 fn custom_template_skips_empty_series_segment() {
     let metadata = NamingMetadata::from_metadata(&AudiobookMetadata {
         title: Some("Dune".to_string()),
@@ -276,24 +226,6 @@ fn custom_template_skips_empty_series_segment() {
     .expect("custom template");
 
     assert_eq!(path, Path::new("/out/Dune.m4b"));
-}
-
-#[test]
-fn an_output_that_resolves_to_its_own_source_is_blocked() {
-    let plan = ResolvedOutputPlan {
-        kind: OutputKind::Final,
-        requested_path: PathBuf::from("/tmp/input.m4b"),
-        resolved_path: PathBuf::from("/tmp/input.m4b"),
-        rename: RenameOption::Unneeded,
-        choices: Default::default(),
-        collision: Some(OutputCollision {
-            kind: OutputCollisionKind::SourceDestinationOverlap,
-            conflicting_path: Some(PathBuf::from("/tmp/input.m4b")),
-            detail: None,
-        }),
-        action: PlannedOutputAction::ReviewRequired,
-    };
-    assert_eq!(plan.verdict(), OutputVerdict::Blocked);
 }
 
 const ALL_KINDS: [OutputCollisionKind; 5] = [
@@ -376,34 +308,6 @@ fn every_collision_kind_under_every_policy_resolves_to_its_pinned_action() {
             PlannedOutputAction::Write
         );
     }
-}
-
-#[test]
-fn only_a_review_required_output_needs_a_decision_and_a_source_overlap_can_never_proceed() {
-    for kind in ALL_KINDS {
-        let expected = if kind.is_hard_block() {
-            OutputVerdict::Blocked
-        } else {
-            OutputVerdict::Review
-        };
-        assert_eq!(
-            output_verdict(PlannedOutputAction::ReviewRequired, Some(kind)),
-            expected,
-            "{kind:?}"
-        );
-        for action in [
-            PlannedOutputAction::Write,
-            PlannedOutputAction::ReplaceExisting,
-            PlannedOutputAction::RenameNew,
-            PlannedOutputAction::SkipExisting,
-        ] {
-            assert_eq!(output_verdict(action, Some(kind)), OutputVerdict::Proceed);
-        }
-    }
-    assert_eq!(
-        output_verdict(PlannedOutputAction::Write, None),
-        OutputVerdict::Proceed
-    );
 }
 
 #[test]

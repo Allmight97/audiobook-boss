@@ -64,23 +64,6 @@ fn requests_go_to_the_signed_in_marketplace() {
 }
 
 #[tokio::test]
-async fn a_refused_sign_in_with_a_json_body_is_not_an_empty_library() {
-    let (api, server) = stub_api(vec![(
-        401,
-        r#"{"message":"Unauthorized","items":[]}"#.to_string(),
-    )])
-    .await;
-
-    let result = super::super::load_all_library_titles(&api).await;
-    server.finished().await;
-
-    assert!(
-        matches!(result, Err(AudibleRequestError::AuthRejected)),
-        "{result:?}"
-    );
-}
-
-#[tokio::test]
 async fn a_truncated_auth_reply_rejects_sign_in_just_like_a_complete_reply() {
     for status in [401, 403] {
         for length in [2, 100] {

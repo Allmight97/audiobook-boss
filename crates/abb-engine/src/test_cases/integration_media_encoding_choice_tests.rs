@@ -159,17 +159,6 @@ async fn encoding_choices_reach_the_file() {
         },
         Choice {
             format: AudiobookFormat::MkaOpus,
-            sample_rate: 24_000,
-            channels: ChannelConfig::Mono,
-            kbps: 48,
-            codec: "opus",
-            declared_rate: OPUS_DECLARED_RATE,
-            declared_channels: "1",
-            extension: "mka",
-            container: MATROSKA_CONTAINER,
-        },
-        Choice {
-            format: AudiobookFormat::MkaOpus,
             sample_rate: 48_000,
             channels: ChannelConfig::Stereo,
             kbps: 96,

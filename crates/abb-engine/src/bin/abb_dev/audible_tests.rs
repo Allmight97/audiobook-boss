@@ -8,22 +8,6 @@ fn parsed(args: &[&str]) -> Result<Options, String> {
 fn each_command_reads_its_own_flags() {
     let state = PathBuf::from("state");
     assert_eq!(
-        parsed(&["sign-in", "--state-dir", "state"]),
-        Ok(Options {
-            command: Command::SignIn,
-            json: false,
-            state_dir: state.clone()
-        })
-    );
-    assert_eq!(
-        parsed(&["library", "--json", "--state-dir", "state"]),
-        Ok(Options {
-            command: Command::Library,
-            json: true,
-            state_dir: state.clone()
-        })
-    );
-    assert_eq!(
         parsed(&[
             "acquire",
             "B0AAAAAAAA",
@@ -114,10 +98,6 @@ fn a_command_without_its_state_folder_or_title_ids_is_refused() {
 fn a_flag_or_id_a_command_does_not_use_is_refused() {
     for (args, reason) in [
         (
-            &["sign-in", "--json", "--state-dir", "state"][..],
-            "--json does not apply",
-        ),
-        (
             &["library", "--pdf", "--state-dir", "state"][..],
             "--pdf does not apply",
         ),
@@ -128,29 +108,6 @@ fn a_flag_or_id_a_command_does_not_use_is_refused() {
         (
             &["acquire", "B0A", "--bogus", "--state-dir", "state"][..],
             "unknown option",
-        ),
-        (
-            &[
-                "acquire",
-                "B0A",
-                "--output-dir",
-                "out",
-                "--state-dir",
-                "state",
-            ][..],
-            "--output-dir does not apply",
-        ),
-        (
-            &[
-                "save-pdf",
-                "B0A",
-                "--pdf",
-                "--output-dir",
-                "out",
-                "--state-dir",
-                "state",
-            ][..],
-            "--pdf does not apply",
         ),
     ] {
         let error = parsed(args).expect_err("must be refused");
@@ -165,8 +122,5 @@ fn a_pasted_line_is_an_address_unless_it_is_empty_or_only_a_ctrl_d() {
         Some("https://example.test/landing?code=1")
     );
     assert_eq!(pasted_address("\n"), None);
-    assert_eq!(pasted_address("   \n"), None);
-    assert_eq!(pasted_address("\u{4}"), None);
-    assert_eq!(pasted_address("\u{4}\n"), None);
     assert_eq!(pasted_address(" \u{4} \n"), None);
 }

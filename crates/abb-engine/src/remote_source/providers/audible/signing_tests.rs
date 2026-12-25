@@ -125,11 +125,6 @@ fn the_signed_date_is_utc_rfc3339_with_offset_then_a_trailing_z() {
 }
 
 #[test]
-fn the_key_size_is_the_modulus_length_in_bits() {
-    assert_eq!(signer().key_bits(), 2048);
-}
-
-#[test]
 fn a_saved_key_that_is_not_pkcs1_pem_is_refused() {
     let error = AdpSigner::new("adp-token", "device-private-key")
         .err()

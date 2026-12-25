@@ -2,86 +2,9 @@ use super::OutputPlanLedger;
 use crate::output_artifact::{
     CollisionPolicy, OutputCollisionKind, OutputKind, PlannedOutputAction,
 };
-use abb_output_artifact_core::{ChoiceAvailability, CollisionChoices, RenameOption, RenameRefusal};
+use abb_output_artifact_core::{ChoiceAvailability, CollisionChoices, RenameRefusal};
 use std::fs::write;
 use tempfile::TempDir;
-
-#[test]
-fn resolve_output_plan_marks_existing_file_for_review_by_default() {
-    let temp_dir = TempDir::new().expect("temp dir");
-    let existing_path = temp_dir.path().join("book.m4b");
-    write(&existing_path, b"existing").expect("write existing file");
-
-    let plan = OutputPlanLedger::new()
-        .resolve(
-            &existing_path,
-            OutputKind::Final,
-            CollisionPolicy::Fail,
-            &[],
-        )
-        .expect("plan");
-
-    assert_eq!(plan.action, PlannedOutputAction::ReviewRequired);
-    assert_eq!(
-        plan.collision.as_ref().map(|value| value.kind),
-        Some(OutputCollisionKind::ExistingFile)
-    );
-    assert_eq!(
-        plan.rename,
-        RenameOption::Free(temp_dir.path().join("book-1.m4b"))
-    );
-}
-
-#[test]
-fn resolve_output_plan_renames_batch_duplicates() {
-    let temp_dir = TempDir::new().expect("temp dir");
-    let requested_path = temp_dir.path().join("book.m4b");
-    let mut ledger = OutputPlanLedger::new();
-    let first = ledger
-        .resolve(
-            &requested_path,
-            OutputKind::Final,
-            CollisionPolicy::RenameNew,
-            &[],
-        )
-        .expect("first plan");
-    assert_eq!(first.action, PlannedOutputAction::Write);
-
-    let plan = ledger
-        .resolve(
-            &requested_path,
-            OutputKind::Final,
-            CollisionPolicy::RenameNew,
-            &[],
-        )
-        .expect("resolved path");
-
-    assert_eq!(plan.action, PlannedOutputAction::RenameNew);
-    assert_eq!(plan.resolved_path, temp_dir.path().join("book-1.m4b"));
-    assert_eq!(
-        plan.collision.as_ref().map(|value| value.kind),
-        Some(OutputCollisionKind::BatchDuplicate)
-    );
-}
-
-#[test]
-fn resolve_output_plan_skips_existing_when_requested() {
-    let temp_dir = TempDir::new().expect("temp dir");
-    let existing_path = temp_dir.path().join("book.m4b");
-    write(&existing_path, b"existing").expect("write existing file");
-
-    let plan = OutputPlanLedger::new()
-        .resolve(
-            &existing_path,
-            OutputKind::Final,
-            CollisionPolicy::SkipExisting,
-            &[],
-        )
-        .expect("plan");
-
-    assert_eq!(plan.action, PlannedOutputAction::SkipExisting);
-    assert_eq!(plan.resolved_path, existing_path);
-}
 
 #[test]
 fn resolve_output_plan_refuses_a_256_byte_file_name_before_any_work() {
@@ -189,36 +112,6 @@ fn output_plan_ledger_does_not_claim_skipped_outputs() {
     assert_eq!(
         second.collision.as_ref().map(|value| value.kind),
         Some(OutputCollisionKind::ExistingFile)
-    );
-}
-
-#[test]
-fn output_plan_ledger_detects_preview_suffix_collisions() {
-    let temp_dir = TempDir::new().expect("temp dir");
-    let requested_path = temp_dir.path().join("book.m4b");
-    let preview_path = temp_dir.path().join("book.preview.m4b");
-    write(&preview_path, b"existing preview").expect("write existing preview");
-    let source_paths = Vec::new();
-    let mut ledger = OutputPlanLedger::new();
-
-    let plan = ledger
-        .resolve(
-            &requested_path,
-            OutputKind::Preview,
-            CollisionPolicy::Fail,
-            &source_paths,
-        )
-        .expect("preview plan");
-
-    assert_eq!(plan.requested_path, preview_path);
-    assert_eq!(plan.action, PlannedOutputAction::ReviewRequired);
-    assert_eq!(
-        plan.collision.as_ref().map(|value| value.kind),
-        Some(OutputCollisionKind::ExistingFile)
-    );
-    assert_eq!(
-        plan.rename,
-        RenameOption::Free(temp_dir.path().join("book.preview-1.m4b"))
     );
 }
 

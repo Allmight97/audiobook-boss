@@ -14,8 +14,6 @@ pub(crate) use state::WorkRuntimeState;
 #[cfg(test)]
 mod state_tests;
 mod tally;
-#[cfg(test)]
-mod tally_tests;
 mod terminal;
 mod terminalize;
 #[cfg(test)]

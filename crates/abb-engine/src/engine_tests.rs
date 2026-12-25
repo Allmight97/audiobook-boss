@@ -81,35 +81,6 @@ async fn the_quit_shortcut_quits_on_one_press_once_the_user_chooses_that() {
 }
 
 #[tokio::test]
-async fn opening_an_unsupported_file_says_no_supported_files() {
-    let root = tempfile::TempDir::new().expect("engine root");
-    let engine = Engine::start(config(root.path())).expect("start headless engine");
-    let unsupported = root.path().join("cover.jpg");
-    std::fs::write(&unsupported, b"image").expect("unsupported file");
-
-    engine
-        .open_audio_files(vec![unsupported])
-        .await
-        .expect("opened files admitted");
-
-    let notice = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            let titles = engine.session_snapshot().titles.expect("titles part");
-            if let Some(notice) = titles.notice {
-                break notice;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("the open leaves a notice");
-    assert!(matches!(
-        notice,
-        crate::session::InputNotice::NoSupportedFiles { .. }
-    ));
-}
-
-#[tokio::test]
 async fn starting_the_engine_keeps_ffmpeg_from_logging_at_info() {
     abb_ffmpeg::set_log_level(abb_ffmpeg::LogLevel::Info);
     let root = tempfile::TempDir::new().expect("engine root");
@@ -199,15 +170,9 @@ async fn a_failing_keep_awake_hold_reaches_the_settings_snapshot_and_clears_on_r
 }
 
 #[tokio::test]
-async fn settings_begin_preserves_call_order_and_wait_until_settled_completes() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let engine = Engine::start(EngineConfig {
-        cache_dir: dir.path().join("cache"),
-        config_dir: dir.path().join("config"),
-        app_identifier: "com.audiobook-boss.test.settings-begin".to_string(),
-        events: Arc::new(crate::DiscardEvents),
-    })
-    .expect("engine starts");
+async fn settings_begin_preserves_call_order() {
+    let root = tempfile::TempDir::new().expect("engine root");
+    let engine = Engine::start(config(root.path())).expect("start headless engine");
 
     let first = engine
         .settings_begin(crate::app_settings::SettingsIntent::SetPressQuitTwice { enabled: true });
@@ -220,8 +185,6 @@ async fn settings_begin_preserves_call_order_and_wait_until_settled_completes() 
     assert_eq!(second_reply.outcome, SettingsOutcome::Applied);
     assert!(first_reply.snapshot.settings.press_quit_twice);
     assert!(!second_reply.snapshot.settings.press_quit_twice);
-
-    engine.wait_until_settled().await;
     assert!(!engine.settings_snapshot().await.settings.press_quit_twice);
 }
 

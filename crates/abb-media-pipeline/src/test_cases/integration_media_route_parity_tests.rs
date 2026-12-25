@@ -518,90 +518,85 @@ async fn every_preserve_merge_route_writes_the_planned_tags_and_joined_audio() {
 #[tokio::test]
 async fn a_preserved_merge_follows_the_users_order_and_takes_the_chosen_cover() {
     let tmp = TempDir::new().expect("ordered merge workspace");
-    {
-        let name = "aac";
-        let sources = aac_stack(&tmp.path().join("aac-stack"));
-        let output = OutputAudio::M4b {
+    let sources = aac_stack(&tmp.path().join("aac-stack"));
+    let anchor = &sources[0];
+    let output_dir = tmp.path().join("out");
+    fs::create_dir_all(&output_dir).expect("output folder");
+    let request = TitleAudioRequest {
+        output: OutputAudio::M4b {
             settings: native_encoder_settings(),
-        };
-        let intent = AudioIntent::Preserve;
-        let extension = "m4b";
-        let anchor = sources[0].clone();
-        let title_sources = |order: &[&PathBuf]| -> crate::processing::ProcessPayload {
-            let output_dir = tmp.path().join(format!("out-{name}"));
-            fs::create_dir_all(&output_dir).expect("output folder");
-            let request = TitleAudioRequest {
-                output: output.clone(),
-                intent,
-                sample_rate: SampleRateConfig::Auto,
-            };
-            payload_of(vec![payload_title(&anchor, order, request)], &output_dir)
-        };
-        let payload = title_sources(&[&sources[1], &sources[0]]);
-        let natural = title_sources(&[&sources[0], &sources[1]]);
-        let chosen = HashMap::from([(
-            anchor.to_string_lossy().into_owned(),
-            MetadataIntentPatch {
-                title: Some(PatchOp::Set("Joined".into())),
-                cover_art: Some(PatchOp::Set(minimal_jpg_bytes())),
-                ..Default::default()
-            },
-        )]);
-        let plan = preflight_payload(payload.clone(), Some(chosen.clone()), false)
-            .unwrap_or_else(|error| panic!("{name}: preflight: {error:?}"));
-        assert!(plan.audio_plans[0].handling.preserves(), "{name}");
-        let natural_plan = preflight_payload(natural, Some(chosen.clone()), false)
-            .unwrap_or_else(|error| panic!("{name}: natural preflight: {error:?}"));
-        assert_ne!(
-            plan.plan_signature, natural_plan.plan_signature,
-            "{name}: review pins source order"
-        );
-        let originals: Vec<_> = sources
-            .iter()
-            .map(|source| fs::read(source).expect("read source"))
-            .collect();
-        let work = tmp.path().join(format!("work-{name}"));
-        let (joined, _) = run_planned_title(payload, Some(chosen), &work)
-            .await
-            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        },
+        intent: AudioIntent::Preserve,
+        sample_rate: SampleRateConfig::Auto,
+    };
+    let payload = payload_of(
+        vec![payload_title(
+            anchor,
+            &[&sources[1], &sources[0]],
+            request.clone(),
+        )],
+        &output_dir,
+    );
+    let natural = payload_of(vec![payload_title(anchor, &sources, request)], &output_dir);
+    let chosen = HashMap::from([(
+        anchor.to_string_lossy().into_owned(),
+        MetadataIntentPatch {
+            title: Some(PatchOp::Set("Joined".into())),
+            cover_art: Some(PatchOp::Set(minimal_jpg_bytes())),
+            ..Default::default()
+        },
+    )]);
+    let plan = preflight_payload(payload.clone(), Some(chosen.clone()), false).expect("preflight");
+    assert!(plan.audio_plans[0].handling.preserves());
+    let natural_plan =
+        preflight_payload(natural, Some(chosen.clone()), false).expect("natural preflight");
+    assert_ne!(
+        plan.plan_signature, natural_plan.plan_signature,
+        "review pins source order"
+    );
+    let originals: Vec<_> = sources
+        .iter()
+        .map(|source| fs::read(source).expect("read source"))
+        .collect();
+    let work = tmp.path().join("work");
+    let (joined, _) = run_planned_title(payload, Some(chosen), &work)
+        .await
+        .expect("preserved merge");
 
-        assert_eq!(joined.extension().and_then(|e| e.to_str()), Some(extension));
-        let packets: Vec<_> = [&sources[1], &sources[0]]
-            .into_iter()
-            .flat_map(|source| audio_packet_bytes(source))
-            .collect();
-        assert_eq!(audio_packet_bytes(&joined), packets, "{name}: packets");
-        let samples: usize = sources
-            .iter()
-            .map(|source| decode_pcm_f32(source).len())
-            .sum();
-        assert_eq!(decode_pcm_f32(&joined).len(), samples, "{name}: samples");
-        let tags = read_metadata(&joined).expect("read joined tags");
-        assert_eq!(tags.title.as_deref(), Some("Joined"), "{name}");
-        assert_eq!(tags.cover_art, Some(minimal_jpg_bytes()), "{name}");
+    assert_eq!(joined.extension().and_then(|e| e.to_str()), Some("m4b"));
+    let packets: Vec<_> = [&sources[1], &sources[0]]
+        .into_iter()
+        .flat_map(|source| audio_packet_bytes(source))
+        .collect();
+    assert_eq!(audio_packet_bytes(&joined), packets);
+    let samples: usize = sources
+        .iter()
+        .map(|source| decode_pcm_f32(source).len())
+        .sum();
+    assert_eq!(decode_pcm_f32(&joined).len(), samples);
+    let tags = read_metadata(&joined).expect("read joined tags");
+    assert_eq!(tags.title.as_deref(), Some("Joined"));
+    assert_eq!(tags.cover_art, Some(minimal_jpg_bytes()));
+    assert_eq!(picture_codecs(&joined), [CodecId::MJPEG]);
+    let chapters = chapters_of(&joined);
+    let titles: Vec<_> = chapters.iter().map(|c| c.0.as_deref()).collect();
+    assert_eq!(titles, [Some("second"), Some("first")]);
+    assert_eq!(chapters[0].1, 0);
+    assert_eq!(chapters[1].1, chapters[0].2);
+    assert!(
+        (chapters[1].2 as f64 - samples as f64 / 44.1).abs() <= 2.0,
+        "last chapter end {}",
+        chapters[1].2
+    );
+    for (source, original) in sources.iter().zip(originals) {
         assert_eq!(
-            picture_codecs(&joined),
-            [CodecId::MJPEG],
-            "{name}: pictures"
-        );
-        let chapters = chapters_of(&joined);
-        let titles: Vec<_> = chapters.iter().map(|c| c.0.as_deref()).collect();
-        assert_eq!(titles, [Some("second"), Some("first")], "{name}");
-        assert!(
-            (chapters[1].2 as f64 - samples as f64 / 44.1).abs() <= 2.0,
-            "{name}: last chapter end {}",
-            chapters[1].2
-        );
-        for (source, original) in sources.iter().zip(originals) {
-            assert_eq!(
-                fs::read(source).expect("reread source"),
-                original,
-                "{name}: source untouched"
-            );
-        }
-        assert!(
-            !work.exists() || fs::read_dir(&work).expect("workspace").next().is_none(),
-            "{name}: no staging residue"
+            fs::read(source).expect("reread source"),
+            original,
+            "source untouched"
         );
     }
+    assert!(
+        !work.exists() || fs::read_dir(&work).expect("workspace").next().is_none(),
+        "no staging residue"
+    );
 }

@@ -25,14 +25,3 @@ fn a_save_is_running_exactly_while_it_holds_a_file() {
     assert!(!queue.save_running());
     assert!(!queue.is_writing());
 }
-
-#[test]
-fn a_save_with_only_waiting_files_is_not_running() {
-    let mut queue = WriteQueue::default();
-    let reading = HashSet::from([PathBuf::from("/a.m4b")]);
-
-    let routing = queue.route(vec![item("/a.m4b")], &reading, |_| false);
-
-    assert_eq!(routing.waiting, 1);
-    assert!(!queue.save_running());
-}

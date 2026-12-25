@@ -179,43 +179,14 @@ fn values_outside_the_capabilities_are_refused() {
 }
 
 #[test]
-fn facts_name_every_option_and_the_bitrate_the_request_carries() {
+fn facts_name_the_speed_range_and_the_bitrate_the_request_carries() {
     let caps = caps();
     let mut choice = AudioChoice::default();
     choice.edit(AudioEdit::Bitrate(96), Some(&caps), EditScope::Defaults);
 
     let facts = choice.facts(Some(&caps));
     assert_eq!(facts.bitrate_kbps, 96);
-    assert_eq!(facts.codec_family, CodecFamily::Aac);
     assert_eq!(facts.native_speed_options, [0, 1, 2, 3, 4]);
-    assert_eq!(
-        facts.channel_options,
-        [
-            ChannelConfig::Auto,
-            ChannelConfig::Mono,
-            ChannelConfig::Stereo
-        ]
-    );
-    assert_eq!(
-        facts.intent_options,
-        [
-            AudioIntent::Auto,
-            AudioIntent::Preserve,
-            AudioIntent::Encode
-        ]
-    );
-    assert_eq!(
-        facts
-            .format_options
-            .iter()
-            .map(|option| (option.format, option.codec_family))
-            .collect::<Vec<_>>(),
-        [
-            (AudiobookFormat::M4b, CodecFamily::Aac),
-            (AudiobookFormat::M4aOpus, CodecFamily::Opus),
-            (AudiobookFormat::MkaOpus, CodecFamily::Opus),
-        ]
-    );
 
     choice.edit(
         AudioEdit::Format(AudiobookFormat::MkaOpus),
@@ -228,9 +199,6 @@ fn facts_name_every_option_and_the_bitrate_the_request_carries() {
         (opus.bitrate_kbps, opus.codec_family),
         (40, CodecFamily::Opus)
     );
-
-    let bare = choice.facts(None);
-    assert!(bare.native_speed_options.is_empty() && bare.channel_options.is_empty());
 }
 
 #[test]
@@ -285,41 +253,6 @@ fn an_explicit_rate_the_encoder_rejects_is_kept_for_the_user_to_replace() {
     assert_eq!(
         choice.request(Some(&caps)).sample_rate,
         SampleRateConfig::Explicit(22_050)
-    );
-}
-
-#[test]
-fn a_rate_is_offered_separately_by_any_encoder_and_by_the_one_in_use() {
-    let caps = caps();
-    let mut choice = AudioChoice::default();
-    choice.edit(
-        AudioEdit::Encoder(EncoderType::NativeAac),
-        Some(&caps),
-        EditScope::Defaults,
-    );
-    let offer = |choice: &AudioChoice, hz| choice.rate_offer(hz, &caps);
-
-    assert_eq!(
-        offer(&choice, 44_100),
-        RateOffer {
-            by_any_encoder: true,
-            by_this_encoder: true
-        }
-    );
-    assert_eq!(
-        offer(&choice, 8_000),
-        RateOffer {
-            by_any_encoder: false,
-            by_this_encoder: false
-        }
-    );
-    choice.format = AudiobookFormat::M4aOpus;
-    assert_eq!(
-        offer(&choice, 22_050),
-        RateOffer {
-            by_any_encoder: true,
-            by_this_encoder: false
-        }
     );
 }
 

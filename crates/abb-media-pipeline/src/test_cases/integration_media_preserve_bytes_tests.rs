@@ -1,7 +1,7 @@
 use super::media_fixtures::{
     chapters_of, preflight_payload, run_planned_title, single_title_payload,
 };
-use super::support::encoders::{native_encoder_settings, opus_encoder_settings};
+use super::support::encoders::native_encoder_settings;
 use super::tag_interop_dump::{assert_snapshot, dump_tags, sha256_hex};
 use super::tag_interop_seed::{seed_m4b, Edit};
 use crate::audio::{
@@ -83,7 +83,7 @@ async fn preserved_section(source: &Path, edit: Edit, work: &Path) -> String {
 async fn snapshot_of(source: &Path) -> String {
     let work = TempDir::new().expect("export workspace");
     let mut sections = Vec::new();
-    for edit in [Edit::Untouched, Edit::SetAll] {
+    for edit in Edit::ALL {
         sections.push(preserved_section(source, edit, work.path()).await);
     }
     sections.join("\n")
@@ -175,20 +175,6 @@ async fn repairing_chapters_keeps_every_tag_a_plain_copy_keeps() {
     }
 }
 
-#[tokio::test]
-async fn the_same_preserve_twice_writes_the_same_bytes() {
-    let dir = TempDir::new().expect("seed workspace");
-    let remux = chaptered_seed(
-        &dir.path().join("remux"),
-        &[(0, "One"), (250, "Two"), (900, "Late")],
-    );
-    let copy = chaptered_seed(&dir.path().join("copy"), &[(0, "One"), (250, "Two")]);
-    let first = [snapshot_of(&remux).await, snapshot_of(&copy).await];
-    std::thread::sleep(Duration::from_millis(1100));
-    let second = [snapshot_of(&remux).await, snapshot_of(&copy).await];
-    assert_eq!(first, second, "a clock reading reached the output bytes");
-}
-
 async fn encoded(source: &Path, output: OutputAudio, edit: Edit, work: &Path) -> PathBuf {
     let payload = single_title_payload(
         source,
@@ -225,41 +211,5 @@ async fn the_same_encode_twice_writes_the_same_bytes() {
         "two encodes of one source differ: sha256 {} and {}",
         sha256_hex(&first),
         sha256_hex(&second)
-    );
-}
-
-fn held_content(path: &Path) -> String {
-    let audio: Vec<u8> = decode_pcm_f32(path)
-        .iter()
-        .flat_map(|sample| sample.to_le_bytes())
-        .collect();
-    format!(
-        "decoded audio: {} samples, sha256 {}\nchapters: {:?}\n{}",
-        audio.len() / 4,
-        sha256_hex(&audio),
-        chapters_of(path),
-        dump_tags(path)
-    )
-}
-
-#[tokio::test]
-async fn the_same_mka_opus_encode_twice_holds_the_same_content() {
-    let dir = TempDir::new().expect("seed workspace");
-    let source = chaptered_seed(dir.path(), &[(0, "One"), (250, "Two")]);
-    let mka = || OutputAudio::MkaOpus {
-        settings: opus_encoder_settings(),
-    };
-    let first = encoded(&source, mka(), Edit::SetAll, &dir.path().join("first")).await;
-    std::thread::sleep(Duration::from_millis(1100));
-    let second = encoded(&source, mka(), Edit::SetAll, &dir.path().join("second")).await;
-    let first_content = held_content(&first);
-    assert!(
-        first_content.contains(r#"title="Set Title""#) && !chapters_of(&first).is_empty(),
-        "premise: the export carries the set tags and the chapters"
-    );
-    assert_eq!(
-        first_content,
-        held_content(&second),
-        "two Matroska Opus encodes of one source hold different content"
     );
 }

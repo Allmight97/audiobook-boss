@@ -147,3 +147,22 @@ MP4 atoms, in file order:
   ----:com.apple.iTunes:series-part "2; 3"
   ----:com.apple.iTunes:SERIES-PART "2; 3"
   stik [2]
+
+# clear-all
+sha256: a8a869390f5adc093b6a7141c700fd46683a40fb6296f4a04447fd07ee20e29b
+chapters: [(Some("One"), 0, 250), (Some("Two"), 250, 500)]
+container: mov,mp4,m4a,3gp,3g2,mj2
+format tags, in file order:
+  major_brand="M4A "
+  minor_version="512"
+  compatible_brands="M4A isomiso2"
+  ASIN="B000000001"
+  media_type="2"
+streams:
+  0 audio AAC Disposition(DEFAULT)
+    language="und"
+    handler_name="SoundHandler"
+as ABB reads it:
+MP4 atoms, in file order:
+  ----:com.apple.iTunes:ASIN "B000000001"
+  stik [2]

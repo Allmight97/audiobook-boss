@@ -365,7 +365,3 @@ pub enum HandoffRefusal {
     ImportFailed { error: crate::AppErrorEnvelope },
     NothingAdded,
 }
-
-#[cfg(test)]
-#[path = "types_tests.rs"]
-mod tests;

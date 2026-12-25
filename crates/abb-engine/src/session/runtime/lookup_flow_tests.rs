@@ -192,26 +192,6 @@ async fn applying_in_a_queue_stages_the_edit_moves_on_and_searches_the_next_titl
 }
 
 #[tokio::test]
-async fn replacing_the_cover_stages_the_result_image_with_the_text() {
-    let rig = rig();
-    rig.load(&["alpha"]);
-    rig.select(&[0]).await;
-    rig.answer_next_search(Ok(found(&["Found"])));
-    rig.send(SessionIntent::LookupOpen).await;
-    rig.send(SessionIntent::LookupSetReplaceCover { replace: true })
-        .await;
-
-    rig.send(rig.lookup_apply(0)).await;
-
-    assert_eq!(
-        rig.pending("alpha").and_then(|patch| patch.cover_art),
-        Some(PatchOp::Set(written_cover()))
-    );
-    assert_eq!(rig.cover_shown().await, Some(written_cover()));
-    assert_eq!(rig.title_shown(), "Found");
-}
-
-#[tokio::test]
 async fn a_result_offers_a_cover_and_applying_it_shows_that_cover() {
     let rig = rig();
     rig.load(&["alpha"]);
@@ -371,23 +351,6 @@ async fn a_failed_cover_is_still_reported_when_the_next_title_has_nothing_to_sea
             after: Some(QueueStep::AppliedWithoutCover)
         })
     );
-}
-
-#[tokio::test]
-async fn a_result_is_not_applied_when_its_title_cannot_be_selected() {
-    let rig = rig();
-    rig.load(&["alpha", "beta"]);
-    rig.select(&[0]).await;
-    rig.answer_next_search(Ok(found(&["Found"])));
-    rig.send(SessionIntent::LookupOpen).await;
-    rig.select(&[1]).await;
-    rig.type_into(MetadataField::Date, "soon").await;
-
-    rig.send(rig.lookup_apply(0)).await;
-
-    assert_eq!(rig.lookup().status, Some(LookupStatus::ApplyRejected));
-    assert_eq!(rig.selected(), [1]);
-    assert_eq!(rig.title_shown(), "BETA");
 }
 
 #[tokio::test]

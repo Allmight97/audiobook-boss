@@ -33,10 +33,6 @@ const BASE: [(&str, &str); 4] = [
     ("sort_album", "Custom Sort"),
 ];
 
-fn base_tags() -> abb_ffmpeg::Tags {
-    tags_of(&BASE)
-}
-
 fn base_with(extra: (&str, &str)) -> abb_ffmpeg::Tags {
     let mut pairs = BASE.to_vec();
     pairs.push(extra);
@@ -104,6 +100,40 @@ fn clearing_author_and_date_removes_their_alias_keys() {
 }
 
 #[test]
+fn clearing_track_and_disc_removes_every_number_and_total_alias() {
+    let aliases = [
+        "track",
+        "tracknumber",
+        "trkn",
+        "tracktotal",
+        "totaltracks",
+        "totaltrack",
+        "disc",
+        "disk",
+        "discnumber",
+        "disknumber",
+        "disctotal",
+        "disktotal",
+        "totaldiscs",
+        "totaldisks",
+    ];
+    let mut pairs = aliases.map(|key| (key, "1")).to_vec();
+    pairs.push(("title", "Keep"));
+    let plan = plan_of(AudiobookMetadata {
+        track: Some((0, None)),
+        disk: Some((0, None)),
+        ..Default::default()
+    });
+
+    let merged = merged(&tags_of(&pairs), &plan, &Container::Matroska);
+
+    for key in aliases {
+        assert_eq!(value(&merged, key).as_deref(), None, "{key}");
+    }
+    assert_eq!(value(&merged, "title").as_deref(), Some("Keep"));
+}
+
+#[test]
 fn clearing_series_removes_every_series_alias_whatever_its_key_case() {
     for (series_keys, part_keys) in [
         (
@@ -160,36 +190,6 @@ fn replacing_an_album_sort_drops_the_old_one_whatever_its_key_case() {
         Some("Requested Sort")
     );
     assert_eq!(value(&merged, "album-sort").as_deref(), None);
-}
-
-#[test]
-fn merge_metadata_preserves_album_sort_without_explicit_intent() {
-    let plan = plan_of(AudiobookMetadata {
-        genre: Some("Sci-Fi".to_string()),
-        ..Default::default()
-    });
-
-    let merged = merged(&base_tags(), &plan, &Container::Mp4);
-
-    assert_eq!(value(&merged, "genre").as_deref(), Some("Sci-Fi"));
-    assert_eq!(value(&merged, "sort_album").as_deref(), Some("Custom Sort"));
-}
-
-#[test]
-fn merge_metadata_sets_and_clears_album_sort_explicitly() {
-    let set_plan = plan_of(AudiobookMetadata {
-        album_sort: Some("Requested Sort".to_string()),
-        ..Default::default()
-    });
-    let set = merged(&base_tags(), &set_plan, &Container::Mp4);
-    assert_eq!(value(&set, "sort_album").as_deref(), Some("Requested Sort"));
-
-    let clear_plan = plan_of(AudiobookMetadata {
-        album_sort: Some(String::new()),
-        ..Default::default()
-    });
-    let cleared = merged(&base_tags(), &clear_plan, &Container::Mp4);
-    assert_eq!(value(&cleared, "sort_album").as_deref(), None);
 }
 
 #[test]

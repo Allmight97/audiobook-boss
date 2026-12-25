@@ -44,20 +44,13 @@ fn value(view: &Entity<Harness>, cx: &mut VisualTestContext) -> String {
 #[gpui::test]
 fn snapshot_text_reaches_an_idle_field_without_a_change_event(cx: &mut TestAppContext) {
     let (view, changes, mut cx) = open(cx);
-    let synced = cx.update(|window, cx| {
+    cx.update(|window, cx| {
         view.update(cx, |harness, cx| {
             harness.field.sync("The Hobbit", window, cx)
         })
     });
-    assert!(synced);
     assert_eq!(value(&view, &mut cx), "The Hobbit");
     assert!(changes.borrow().is_empty());
-    let again = cx.update(|window, cx| {
-        view.update(cx, |harness, cx| {
-            harness.field.sync("The Hobbit", window, cx)
-        })
-    });
-    assert!(!again);
 }
 
 #[gpui::test]

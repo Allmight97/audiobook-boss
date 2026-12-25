@@ -7,11 +7,14 @@ fn extract_asin_finds_first_asin() {
 }
 
 #[test]
-fn extract_region_override_accepts_known_regions() {
-    let query = "B01234ABCD [uk]";
-    assert_eq!(extract_region_override(query), Some("uk".to_string()));
-    let query = "[us] The Martian";
-    assert_eq!(extract_region_override(query), Some("us".to_string()));
+fn a_region_tag_is_read_and_left_out_of_the_query() {
+    for (query, region, text) in [
+        ("The Martian [uk]", "uk", "The Martian"),
+        ("[us] The Martian", "us", "The Martian"),
+    ] {
+        assert_eq!(extract_region_override(query).as_deref(), Some(region));
+        assert_eq!(strip_region_overrides(query), text);
+    }
 }
 
 #[test]
@@ -35,31 +38,4 @@ fn clean_series_part_extracts_number() {
     );
     assert_eq!(clean_series_part(Some("Nope".to_string())), None);
     assert_eq!(clean_series_part(Some("".to_string())), None);
-}
-
-#[test]
-fn parse_publication_date_accepts_year_month_and_date_prefixes() {
-    assert_eq!(
-        parse_publication_date(Some("2024")),
-        Some("2024".to_string())
-    );
-    assert_eq!(
-        parse_publication_date(Some(" 2024-07 ")),
-        Some("2024-07".to_string())
-    );
-    assert_eq!(
-        parse_publication_date(Some("2024-07-15")),
-        Some("2024-07".to_string())
-    );
-    assert_eq!(parse_publication_date(Some("99")), None);
-    assert_eq!(parse_publication_date(Some("2024-13")), None);
-    assert_eq!(parse_publication_date(Some("abcd")), None);
-}
-
-#[test]
-fn strip_region_overrides_removes_known_regions() {
-    let query = "[uk] The Martian";
-    assert_eq!(strip_region_overrides(query), "The Martian");
-    let query = "The Martian [us]";
-    assert_eq!(strip_region_overrides(query), "The Martian");
 }

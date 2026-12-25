@@ -76,17 +76,6 @@ pub fn visible_title_indices(titles: &[RemoteTitle], filter: TitleFilter<'_>) ->
         .collect()
 }
 
-#[cfg(test)]
-pub fn visible_titles<'a>(
-    titles: &'a [RemoteTitle],
-    filter: TitleFilter<'_>,
-) -> Vec<&'a RemoteTitle> {
-    visible_title_indices(titles, filter)
-        .into_iter()
-        .map(|index| &titles[index])
-        .collect()
-}
-
 fn title_matches_query(title: &RemoteTitle, normalized: &str) -> bool {
     let haystack = format!(
         "{} {} {}",

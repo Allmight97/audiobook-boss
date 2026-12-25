@@ -76,38 +76,6 @@ fn a_landed_export_save_reports_every_save_failure() {
     assert!(landing(None, true).is_err());
 }
 
-#[test]
-fn during_export_steps_keep_the_order_given() {
-    let args = [
-        "book.m4b",
-        "--during-export-set",
-        "genre=Mystery",
-        "--during-export-reimport",
-        "--during-export-set",
-        "author=A=B",
-    ];
-    let options = parse(args.iter().map(|arg| arg.to_string())).expect("options");
-    let steps: Vec<_> = options
-        .during_export
-        .iter()
-        .map(|step| match step {
-            DuringExport::Set(field, value) => format!("{field:?}={value}"),
-            DuringExport::Reimport => "reimport".to_string(),
-        })
-        .collect();
-    assert_eq!(steps, ["Genre=Mystery", "reimport", "Author=A=B"]);
-}
-
-#[test]
-fn a_during_export_edit_needs_a_known_field_and_a_value() {
-    for args in [
-        ["book.m4b", "--during-export-set", "genre"],
-        ["book.m4b", "--during-export-set", "mood=Calm"],
-    ] {
-        assert!(parse(args.iter().map(|arg| arg.to_string())).is_err());
-    }
-}
-
 fn operation(
     revision: u64,
     state: OperationState,

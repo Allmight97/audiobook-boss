@@ -153,3 +153,25 @@ MP4 atoms, in file order:
   ----:com.apple.iTunes:SERIES "Set Series; Set Subseries"
   ----:com.apple.iTunes:series-part "2; 3"
   ----:com.apple.iTunes:SERIES-PART "2; 3"
+
+# clear-all
+sha256: a5bfb043b238da145b904483a4cf539534bc7e362c3fd4016020ecc31b73f7b9
+chapters: [(Some("One"), 0, 250), (Some("Two"), 250, 500)]
+container: mov,mp4,m4a,3gp,3g2,mj2
+format tags, in file order:
+  major_brand="isom"
+  minor_version="512"
+  compatible_brands="isomiso2mp41"
+  ASIN="B000000001"
+  media_type="2"
+streams:
+  0 audio AAC Disposition(DEFAULT)
+    language="und"
+    handler_name="SoundHandler"
+  1 other BIN_DATA Disposition(0x0)
+    language="und"
+    handler_name="SubtitleHandler"
+as ABB reads it:
+MP4 atoms, in file order:
+  ----:com.apple.iTunes:ASIN "B000000001"
+  stik [2]

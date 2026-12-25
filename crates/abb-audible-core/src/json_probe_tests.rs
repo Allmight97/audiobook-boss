@@ -2,15 +2,6 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn finds_nested_string_value() {
-    let value = json!({ "outer": { "inner": { "title": "Book" } } });
-    assert_eq!(
-        find_first_string_for_key(&value, "title"),
-        Some("Book".to_string())
-    );
-}
-
-#[test]
 fn nearest_search_takes_the_first_subtree_with_any_key_and_skips_empty_strings() {
     let value = json!({
         "a": { "url": "", "fallback": { "url": "generic" } },
@@ -27,26 +18,9 @@ fn nearest_search_takes_the_first_subtree_with_any_key_and_skips_empty_strings()
 }
 
 #[test]
-fn the_walk_offers_an_object_before_its_children_and_reports_the_path() {
-    let value = json!({
-        "a": [{ "x": 1 }, { "target": "found" }],
-        "target": "outer"
-    });
-    let mut visited = Vec::new();
-    let found = find_in_tree(&value, &mut |map, path| {
-        visited.push(path.to_vec());
-        map.get("target")
-            .and_then(Value::as_str)
-            .map(|_| path.to_vec())
-    });
-
-    assert_eq!(found, Some(vec![]));
-    assert_eq!(visited.len(), 1);
-
-    let nested =
-        find_nearest_non_empty_string_with_path(&json!({"a": [{"x": 1}, {"url": "u"}]}), &["url"]);
+fn a_nested_match_reports_its_path_through_an_array() {
     assert_eq!(
-        nested,
+        find_nearest_non_empty_string_with_path(&json!({"a": [{"x": 1}, {"url": "u"}]}), &["url"]),
         Some((
             "u".to_string(),
             vec![

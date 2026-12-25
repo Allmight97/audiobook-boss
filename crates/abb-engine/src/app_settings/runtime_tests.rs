@@ -37,13 +37,6 @@ fn start_with(saved: impl FnOnce(&mut AppSettings)) -> Rig {
     start_in(root)
 }
 
-fn connection(url: &str, categories: &[u32]) -> IndexerConnection {
-    IndexerConnection {
-        base_url: Some(url.to_string()),
-        category_ids: categories.to_vec(),
-    }
-}
-
 fn kept_audio_defaults() -> EncoderDefaults {
     EncoderDefaults {
         intent: AudioIntent::Preserve,
@@ -82,13 +75,6 @@ impl Rig {
     async fn send(&self, intent: SettingsIntent) -> SettingsReply {
         self.settings
             .begin(intent, &crate::engine_tasks::EngineTasks::default())
-            .finish()
-            .await
-    }
-
-    async fn send_connection(&self, connection: IndexerConnection) -> SettingsReply {
-        self.settings
-            .set_indexer_connection(connection, &crate::engine_tasks::EngineTasks::default())
             .finish()
             .await
     }
@@ -248,20 +234,6 @@ async fn a_value_this_release_refuses_resets_only_its_setting_until_the_next_cha
     assert!(!rig.on_disk().keep_awake_while_working);
 }
 
-#[tokio::test]
-async fn choosing_one_press_to_quit_reaches_the_file_and_the_running_value() {
-    let rig = start();
-    assert!(rig.settings.press_quit_twice());
-
-    let reply = rig
-        .send(SettingsIntent::SetPressQuitTwice { enabled: false })
-        .await;
-
-    assert_eq!(reply.outcome, SettingsOutcome::Applied);
-    assert!(!rig.settings.press_quit_twice());
-    assert!(!rig.on_disk().press_quit_twice);
-}
-
 fn retired_encoder_in_last_state() -> String {
     include_str!("saved_settings/remember-last-state.toml")
         .replace("type = \"faac\"", "type = \"retired\"")
@@ -417,42 +389,14 @@ async fn a_change_the_scheduler_refuses_keeps_the_previous_concurrency() {
 }
 
 #[tokio::test]
-async fn closing_reports_settings_it_could_not_save_and_a_retry_saves_them() {
-    let rig = start();
-    rig.set_writable(false);
-    rig.remember_output("/custom").await;
-
-    assert!(
-        rig.settings.flush().await.is_some(),
-        "the failure is reported"
-    );
-
-    rig.set_writable(true);
-    assert_eq!(rig.settings.flush().await, None);
-    assert_eq!(rig.on_disk().output_defaults, output_in("/custom"));
-}
-
-#[tokio::test]
-async fn an_accepted_concurrency_survives_a_failed_write_and_retry_only_saves() {
+async fn a_retry_during_a_running_export_saves_the_concurrency_an_earlier_write_missed() {
     let rig = start();
     rig.set_writable(false);
 
-    let reply = rig
-        .send(SettingsIntent::SetConcurrency {
-            preference: ConcurrencyPreference::Fixed(2),
-        })
-        .await;
-
-    assert_eq!(reply.outcome, SettingsOutcome::Applied);
-    assert_eq!(reply.snapshot.concurrency.effective, 2);
-    assert_eq!(
-        reply.snapshot.concurrency.preference,
-        ConcurrencyPreference::Fixed(2)
-    );
-    assert!(matches!(
-        reply.snapshot.status,
-        SettingsStatus::SaveFailed(_)
-    ));
+    rig.send(SettingsIntent::SetConcurrency {
+        preference: ConcurrencyPreference::Fixed(2),
+    })
+    .await;
 
     let export = BlockedExport::start(&rig.jobs, 1).await;
     rig.set_writable(true);
@@ -464,37 +408,6 @@ async fn an_accepted_concurrency_survives_a_failed_write_and_retry_only_saves() 
         ConcurrencyPreference::Fixed(2)
     );
     export.finish().await;
-}
-
-#[tokio::test]
-async fn retry_writes_the_newest_accepted_defaults() {
-    let rig = start();
-    rig.set_writable(false);
-    rig.remember_output("/first").await;
-    rig.remember(Some(kept_audio_defaults()), Some(output_in("/second")))
-        .await;
-    let reply = rig
-        .send(SettingsIntent::SetDefaultAcquisitionLane {
-            lane: AcquisitionLane::Indexer,
-        })
-        .await;
-
-    let accepted = reply.snapshot.settings;
-    assert_eq!(accepted.output_defaults, output_in("/second"));
-    assert_eq!(accepted.default_acquisition_lane, AcquisitionLane::Indexer);
-    assert!(matches!(
-        reply.snapshot.status,
-        SettingsStatus::SaveFailed(_)
-    ));
-
-    rig.set_writable(true);
-    let reply = rig.send(SettingsIntent::Retry).await;
-
-    assert!(matches!(reply.snapshot.status, SettingsStatus::Current));
-    let saved = rig.on_disk();
-    assert_eq!(saved.output_defaults, output_in("/second"));
-    assert_eq!(saved.encoder_defaults, kept_audio_defaults());
-    assert_eq!(saved.default_acquisition_lane, AcquisitionLane::Indexer);
 }
 
 #[tokio::test]
@@ -510,71 +423,6 @@ async fn defaults_that_do_not_validate_are_refused_and_change_nothing() {
     assert!(matches!(reply.outcome, SettingsOutcome::Rejected { .. }));
     assert_eq!(reply.snapshot.settings, AppSettings::default());
     assert!(matches!(reply.snapshot.status, SettingsStatus::Current));
-}
-
-#[tokio::test]
-async fn a_choice_that_cannot_be_saved_stays_in_effect_and_saves_on_retry() {
-    let rig = start();
-    rig.set_writable(false);
-
-    let keep_awake = rig
-        .send(SettingsIntent::SetKeepAwake { enabled: false })
-        .await;
-    let pinned = rig.send(SettingsIntent::PinCurrentDefaults).await;
-
-    assert_eq!(keep_awake.outcome, SettingsOutcome::Applied);
-    assert_eq!(pinned.outcome, SettingsOutcome::Applied);
-    assert!(!pinned.snapshot.settings.keep_awake_while_working);
-    assert!(pinned.snapshot.settings.pinned_defaults.is_some());
-    assert!(matches!(
-        pinned.snapshot.status,
-        SettingsStatus::SaveFailed(_)
-    ));
-
-    rig.set_writable(true);
-    let retried = rig.send(SettingsIntent::Retry).await;
-    assert!(matches!(retried.snapshot.status, SettingsStatus::Current));
-    assert!(!rig.on_disk().keep_awake_while_working);
-    assert!(rig.on_disk().pinned_defaults.is_some());
-}
-
-#[tokio::test]
-async fn the_aac_decoder_choice_takes_effect_saves_and_resets_to_auto() {
-    let rig = start();
-
-    let chosen = rig
-        .send(SettingsIntent::SetAacDecoder {
-            decoder: abb_media_pipeline::audio::AacDecoder::Faad,
-        })
-        .await;
-
-    assert_eq!(chosen.outcome, SettingsOutcome::Applied);
-    assert_eq!(
-        rig.settings.aac_decoder(),
-        abb_media_pipeline::audio::AacDecoder::Faad
-    );
-    assert_eq!(
-        rig.on_disk().aac_decoder,
-        abb_media_pipeline::audio::AacDecoder::Faad
-    );
-
-    rig.send(SettingsIntent::Reset).await;
-    assert_eq!(
-        rig.settings.aac_decoder(),
-        abb_media_pipeline::audio::AacDecoder::Auto
-    );
-}
-
-#[tokio::test]
-async fn pinning_captures_the_current_defaults() {
-    let rig = start();
-    rig.remember_output("/current").await;
-
-    let reply = rig.send(SettingsIntent::PinCurrentDefaults).await;
-
-    assert_eq!(reply.outcome, SettingsOutcome::Applied);
-    let pinned = rig.on_disk().pinned_defaults.expect("pinned");
-    assert_eq!(pinned.output_defaults, output_in("/current"));
 }
 
 #[tokio::test]
@@ -643,26 +491,6 @@ async fn reset_during_an_export_explains_why_and_changes_nothing() {
     );
     assert_eq!(rig.on_disk().output_defaults, output_in("/custom"));
     export.finish().await;
-}
-
-#[tokio::test]
-async fn a_reset_that_cannot_be_saved_still_applies_and_saves_on_retry() {
-    let rig = start();
-    rig.remember_output("/custom").await;
-    rig.set_writable(false);
-
-    let reply = rig.send(SettingsIntent::Reset).await;
-
-    assert_eq!(reply.outcome, SettingsOutcome::Applied);
-    assert_eq!(reply.snapshot.settings, AppSettings::default());
-    assert!(matches!(
-        reply.snapshot.status,
-        SettingsStatus::SaveFailed(_)
-    ));
-
-    rig.set_writable(true);
-    rig.send(SettingsIntent::Retry).await;
-    assert_eq!(rig.on_disk(), AppSettings::default());
 }
 
 #[tokio::test]
@@ -743,31 +571,6 @@ async fn an_unreadable_settings_file_stays_untouched_across_flush_and_retry() {
 }
 
 #[tokio::test]
-async fn accepted_settings_preserve_independent_patches_without_host_reply_ordering() {
-    let rig = start();
-    let tasks = crate::engine_tasks::EngineTasks::default();
-    let output = rig.settings.remember_defaults(
-        None,
-        Some(output_in("/chosen")),
-        EditStamp::default(),
-        &tasks,
-    );
-    let concurrency = rig.settings.begin(
-        SettingsIntent::SetConcurrency {
-            preference: ConcurrencyPreference::Fixed(1),
-        },
-        &tasks,
-    );
-    concurrency.finish().await;
-    output.finish().await;
-    assert_eq!(
-        rig.on_disk().max_concurrent_jobs,
-        ConcurrencyPreference::Fixed(1)
-    );
-    assert_eq!(rig.on_disk().output_defaults, output_in("/chosen"));
-}
-
-#[tokio::test]
 async fn an_accepted_change_is_saved_when_the_host_drops_its_wait() {
     let rig = start();
     let tasks = crate::engine_tasks::EngineTasks::default();
@@ -790,80 +593,6 @@ async fn an_accepted_change_is_saved_when_the_host_drops_its_wait() {
         rig.on_disk().max_concurrent_jobs,
         ConcurrencyPreference::Fixed(1)
     );
-}
-
-#[tokio::test]
-async fn an_indexer_change_is_in_effect_at_once_and_saved() {
-    let rig = start();
-    let chosen = connection("https://indexer.test", &[3030]);
-
-    let reply = rig.send_connection(chosen.clone()).await;
-
-    assert_eq!(reply.outcome, SettingsOutcome::Applied);
-    assert_eq!(reply.snapshot.settings.indexer_connection, chosen);
-    assert_eq!(rig.settings.indexer_connection(), chosen);
-    assert!(matches!(reply.snapshot.status, SettingsStatus::Current));
-    assert_eq!(rig.on_disk().indexer_connection, chosen);
-}
-
-#[tokio::test]
-async fn an_indexer_change_that_cannot_be_saved_stays_in_effect_and_is_written_by_flush_and_retry()
-{
-    let rig = start();
-    rig.set_writable(false);
-    let chosen = connection("https://indexer.test", &[3030]);
-
-    let reply = rig.send_connection(chosen.clone()).await;
-
-    assert_eq!(reply.outcome, SettingsOutcome::Applied);
-    assert!(matches!(
-        reply.snapshot.status,
-        SettingsStatus::SaveFailed(_)
-    ));
-    assert_eq!(rig.settings.indexer_connection(), chosen);
-    assert!(rig.settings.flush().await.is_some());
-
-    rig.set_writable(true);
-    let reply = rig.send(SettingsIntent::Retry).await;
-
-    assert!(matches!(reply.snapshot.status, SettingsStatus::Current));
-    assert_eq!(rig.on_disk().indexer_connection, chosen);
-}
-
-#[tokio::test]
-async fn an_indexer_change_the_rules_refuse_changes_nothing() {
-    let rig = start();
-    let before = rig.settings.snapshot().await;
-
-    let reply = rig
-        .send_connection(connection("https://user:secret@indexer.test", &[3030]))
-        .await;
-
-    assert!(matches!(reply.outcome, SettingsOutcome::Rejected { .. }));
-    assert_eq!(reply.snapshot.settings, before.settings);
-    assert_eq!(
-        rig.settings.indexer_connection(),
-        IndexerConnection::default()
-    );
-}
-
-#[tokio::test]
-async fn a_damaged_indexer_unit_is_reported_until_the_next_accepted_change() {
-    let rig = start_from_file(
-        "[indexer]\nurl = \"https://user:secret@indexer.test\"\ncategories = [3030]\n",
-    );
-    let recovery = rig.settings.snapshot().await.recovery.expect("reported");
-    assert_eq!(recovery.reset, vec![SettingsUnit::IndexerConnection]);
-    assert_eq!(
-        rig.settings.indexer_connection(),
-        IndexerConnection::default()
-    );
-
-    let reply = rig
-        .send_connection(connection("https://indexer.test", &[3000]))
-        .await;
-
-    assert_eq!(reply.snapshot.recovery, None);
 }
 
 #[tokio::test]

@@ -31,7 +31,9 @@ fn assert_job_records(operation: &OperationId, status_and_tail: impl Fn(&str) ->
     let operation = operation.as_str();
     assert_eq!(
         records[0],
-        format!("processing_job event=started operation_id={operation} job_id={job} input_index=0 kind=processing_batch status=running")
+        format!(
+            "processing_job event=started operation_id={operation} job_id={job} input_index=0 kind=processing_batch status=running"
+        )
     );
     let elapsed = value_of(&records[1], "elapsed_ms=");
     elapsed.parse::<u128>().expect("elapsed milliseconds");
@@ -55,15 +57,11 @@ fn title_is_running(desk: &Desk, operation: &OperationId) -> bool {
         })
 }
 
-async fn imported_book(desk: &Desk, seconds: f64) {
+async fn export_held_at_publication(desk: &Desk) -> (OperationId, PathBuf, impl Sized) {
     let book = desk
-        .audiobook(&desk.root.path().join("library/alpha.m4b"), seconds)
+        .audiobook(&desk.root.path().join("library/alpha.m4b"), 1.0)
         .await;
     desk.import(&book).await;
-}
-
-async fn export_held_at_publication(desk: &Desk) -> (OperationId, PathBuf, impl Sized) {
-    imported_book(desk, 1.0).await;
     let folder = desk.root.path().join("exports/Source Author/Alpha");
     fs::create_dir_all(&folder).expect("export folder");
     let hold = lock_output_file(&folder.join("Alpha.m4b"));
@@ -74,22 +72,7 @@ async fn export_held_at_publication(desk: &Desk) -> (OperationId, PathBuf, impl 
 }
 
 #[tokio::test]
-async fn a_published_title_writes_a_started_and_a_success_record() {
-    log_capture::install();
-    let desk = Desk::new();
-    imported_book(&desk, 1.0).await;
-    let operation = desk.export_and_finish().await;
-    assert_eq!(
-        desk.export_status(&operation),
-        Some(FinishedStatus::Completed)
-    );
-    assert_job_records(&operation, |elapsed| {
-        format!("status=success elapsed_ms={elapsed}")
-    });
-}
-
-#[tokio::test]
-async fn a_cancelled_title_writes_a_started_and_a_cancelled_record() {
+async fn a_cancelled_and_a_published_title_each_write_a_started_and_a_final_record() {
     log_capture::install();
     let desk = Desk::new();
     let (operation, _, hold) = export_held_at_publication(&desk).await;
@@ -105,6 +88,15 @@ async fn a_cancelled_title_writes_a_started_and_a_cancelled_record() {
     );
     assert_job_records(&operation, |elapsed| {
         format!("status=cancelled elapsed_ms={elapsed}")
+    });
+
+    let published = desk.export_and_finish().await;
+    assert_eq!(
+        desk.export_status(&published),
+        Some(FinishedStatus::Completed)
+    );
+    assert_job_records(&published, |elapsed| {
+        format!("status=success elapsed_ms={elapsed}")
     });
 }
 

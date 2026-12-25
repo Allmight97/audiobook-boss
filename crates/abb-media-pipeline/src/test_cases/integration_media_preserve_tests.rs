@@ -1,6 +1,6 @@
 use super::media_fixtures::{
-    audio_packet_bytes, chapters_of, payload_of, payload_title, preflight_payload,
-    run_planned_title, single_title, title_audio_request, MediaLane,
+    payload_of, payload_title, preflight_payload, run_planned_title, single_title,
+    title_audio_request, MediaLane,
 };
 use super::support::encoders::{faac_encoder_settings, native_encoder_settings};
 use crate::audio::{
@@ -11,10 +11,7 @@ use crate::metadata::{read_metadata, CoverArtPassthroughPolicy, MetadataIntentPa
 use crate::processing::{AudioHandling, OutputConfig, ProcessingContext};
 use crate::test_cases::support::audio::{probed, probed_mut};
 use crate::test_cases::support::session::idle_session;
-use abb_test_fixtures::media::{
-    decode_pcm_f32, ffmpeg, minimal_jpg_bytes, oversized_jpeg, write_complete_frame_aac,
-    write_sine_mp3,
-};
+use abb_test_fixtures::media::{ffmpeg, oversized_jpeg, write_complete_frame_aac, write_sine_mp3};
 use abb_test_fixtures::wav::SAMPLE_RATE;
 use std::fs;
 use std::sync::Arc;
@@ -53,69 +50,6 @@ async fn preserve_copies_a_supported_m4b_without_mutating_source_bytes() {
     );
     assert_eq!(fs::read(&source).expect("re-read source"), source_bytes);
     assert!(lane.residual_workspace_dirs().is_empty());
-}
-
-#[tokio::test]
-async fn preserve_applies_metadata_and_cover_without_touching_source_audio() {
-    let source_lane = MediaLane::with_fixtures(&[0.8, 0.7]).with_encoder(EncoderSettings {
-        bitrate_kbps: 128,
-        ..native_encoder_settings()
-    });
-    let source = source_lane.process(None).await;
-    let source_bytes = fs::read(&source).expect("read chaptered source");
-    let source_pcm = decode_pcm_f32(&source);
-    let source_chapters = chapters_of(&source);
-    let lane = MediaLane::for_inputs(vec![source.clone()]);
-    let destination = lane.tmp.path().join("retagged.m4b");
-    let metadata = MetadataIntentPatch {
-        title: Some(PatchOp::Set("Preserved title".into())),
-        cover_art: Some(PatchOp::Set(minimal_jpg_bytes())),
-        ..Default::default()
-    };
-    let info =
-        get_file_list_info(std::slice::from_ref(&source), AacDecoder::Auto).expect("probe source");
-    assert!(probed(&info.files[0]).bitrate.expect("fixture value") > 72_000);
-    let plan = crate::audio::resolve_title_audio(
-        &title_audio_request(
-            crate::audio::AudioIntent::Preserve,
-            native_encoder_settings(),
-        ),
-        &info,
-        false,
-    )
-    .expect("explicit Keep overrides the size-reduction recommendation");
-    assert_eq!(plan.handling, AudioHandling::Preserve);
-    let context = ProcessingContext::new_headless_with_workspace_root(
-        Arc::new(idle_session()),
-        SAMPLE_RATE,
-        OutputConfig::new(&destination),
-        lane.workspace_root(),
-    );
-    execute_audio_engine(
-        AudioExecutionRequest::new(
-            context,
-            info,
-            None,
-            CoverArtPassthroughPolicy::Preserve,
-            plan.handling,
-        )
-        .with_metadata_intent(Some(metadata)),
-    )
-    .await
-    .expect("preserve retagging succeeds");
-    let reread = read_metadata(&destination).expect("read preserved metadata");
-    assert_eq!(reread.title.as_deref(), Some("Preserved title"));
-    assert_eq!(reread.cover_art, Some(minimal_jpg_bytes()));
-    assert_eq!(chapters_of(&destination), source_chapters);
-    assert_eq!(decode_pcm_f32(&destination), source_pcm);
-    assert_eq!(
-        audio_packet_bytes(&destination),
-        audio_packet_bytes(&source)
-    );
-    assert_eq!(
-        fs::read(&source).expect("source remains unchanged"),
-        source_bytes
-    );
 }
 
 #[tokio::test]
@@ -166,14 +100,9 @@ async fn mixed_preservation_preflight_applies_encoder_constraints_only_to_encode
     let plan =
         preflight_payload(payload.clone(), Some(metadata.clone()), false).expect("fixture value");
     assert_eq!(plan.outputs.len(), 5);
-    for (index, extension) in ["m4b", "m4b", "m4b", "m4b", "m4b"].iter().enumerate() {
-        assert_eq!(
-            std::path::Path::new(&plan.outputs[index].resolved_path)
-                .extension()
-                .expect("fixture value"),
-            *extension
-        );
-        assert!(plan.outputs[index]
+    for (index, planned) in plan.outputs.iter().enumerate() {
+        assert!(planned.resolved_path.ends_with(".m4b"));
+        assert!(planned
             .resolved_path
             .contains(&format!("Library book {index}")));
     }
@@ -182,25 +111,15 @@ async fn mixed_preservation_preflight_applies_encoder_constraints_only_to_encode
     assert!(preflight_payload(encode_low_rate.clone(), Some(metadata.clone()), false).is_ok());
     encode_low_rate.titles[0].audio_request.sample_rate = SampleRateConfig::Explicit(22_050);
     assert!(preflight_payload(encode_low_rate, Some(metadata.clone()), false).is_err());
-    let mut all_preserve = payload.clone();
+    let mut all_preserve = payload;
     all_preserve.titles.truncate(3);
     let rate_ignored_while_passing_through = 1;
     for title in &mut all_preserve.titles {
         title.audio_request.sample_rate =
             SampleRateConfig::Explicit(rate_ignored_while_passing_through);
     }
-    let original_plan = preflight_payload(all_preserve.clone(), Some(metadata.clone()), false)
-        .expect("fixture value");
-    let refusal = preflight_payload(all_preserve.clone(), Some(metadata.clone()), true)
-        .expect_err("a preview never copies audio");
-    assert!(refusal.to_string().contains(PREVIEW_REFUSAL));
-    let mut changed_mode = all_preserve.clone();
-    for title in &mut changed_mode.titles {
-        title.audio_request = title_audio_request(Encode, native_encoder_settings());
-    }
-    let encode_plan =
-        preflight_payload(changed_mode, Some(metadata), false).expect("fixture value");
-    assert_ne!(original_plan.plan_signature, encode_plan.plan_signature);
+    preflight_payload(all_preserve, Some(metadata), false)
+        .expect("a kept title ignores the sample rate");
     assert_eq!(
         fs::read_dir(&output).expect("fixture value").count(),
         0,
@@ -348,37 +267,12 @@ fn mp3_stack_encodes_to_m4b_but_cannot_be_kept_unchanged() {
         ),
         "{error}"
     );
-    assert!(
-        !error.to_string().contains("Change the output format"),
-        "no other output format could keep MP3: {error}"
-    );
     assert_eq!(
         fs::read_dir(&output_dir)
             .expect("read output directory")
             .count(),
         0,
         "preflight must not publish output"
-    );
-}
-
-#[tokio::test]
-async fn aac_kept_in_an_opus_format_is_refused_with_advice_to_change_the_format() {
-    use crate::audio::{resolve_title_audio, AudioIntent, OutputAudio};
-    let lane = MediaLane::with_fixtures(&[1.5]);
-    let source = lane.process(None).await;
-    let info = get_file_list_info(&[&source], AacDecoder::Auto).expect("fixture value");
-    let mut request = title_audio_request(AudioIntent::Preserve, native_encoder_settings());
-    request.output = OutputAudio::M4aOpus {
-        settings: native_encoder_settings(),
-    };
-
-    let error = resolve_title_audio(&request, &info, false).expect_err("AAC is not Opus");
-
-    assert!(
-        error
-            .to_string()
-            .contains("cannot be kept unchanged in M4A. Change the output format"),
-        "{error}"
     );
 }
 

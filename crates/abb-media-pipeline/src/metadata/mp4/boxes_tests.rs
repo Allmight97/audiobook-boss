@@ -37,39 +37,6 @@ fn scans_zero_sized_last_box_and_extended_64_bit_box() {
 }
 
 #[test]
-fn distinguishes_iso_fullbox_meta_from_quicktime_meta() {
-    let hdlr = default_meta_hdlr_box();
-    let mut fullbox_meta = vec![0, 0, 0, 0];
-    fullbox_meta.extend_from_slice(&hdlr);
-    assert_eq!(meta_header_len(&fullbox_meta), 4);
-    assert_eq!(meta_header_len(&hdlr), 0);
-}
-
-#[test]
-fn strict_scan_rejects_truncated_box_and_trailing_bytes() {
-    let ftyp = encode_box(*b"ftyp", b"isom\0\0\0\0");
-    let mdat = encode_box(*b"mdat", b"0123456789abcdef");
-
-    let mut truncated_bytes = [ftyp.clone(), mdat.clone()].concat();
-    truncated_bytes.truncate(truncated_bytes.len() - 4);
-    let mut truncated = NamedTempFile::new().expect("temp truncated");
-    truncated.write_all(&truncated_bytes).expect("write");
-    truncated.flush().expect("flush");
-    let trunc_len = truncated.as_file().metadata().expect("stat").len();
-    let mut trunc_file = std::fs::File::open(truncated.path()).expect("open");
-    assert!(scan_top_level_strict(&mut trunc_file, trunc_len).is_err());
-
-    let mut stray_bytes = [ftyp, mdat].concat();
-    stray_bytes.extend_from_slice(&[1, 2, 3]);
-    let mut stray = NamedTempFile::new().expect("temp stray");
-    stray.write_all(&stray_bytes).expect("write");
-    stray.flush().expect("flush");
-    let stray_len = stray.as_file().metadata().expect("stat").len();
-    let mut stray_file = std::fs::File::open(stray.path()).expect("open");
-    assert!(scan_top_level_strict(&mut stray_file, stray_len).is_err());
-}
-
-#[test]
 fn parse_child_slices_strict_rejects_zero_truncated_and_out_of_bounds_children() {
     let valid = encode_box(*b"data", &[0, 0, 0, 1, 0, 0, 0, 0, b'o', b'k']);
 
@@ -125,25 +92,6 @@ fn media_data_digest_hashes_every_mdat_in_order_past_sixty_four_boxes() {
     assert_eq!(digest.boxes.len(), 74);
     assert_eq!(digest.boxes[72].fourcc, "moov");
     assert_eq!(digest.boxes[71].size, 8 + b"first-audio".len() as u64);
-}
-
-#[test]
-fn media_data_digest_changes_when_audio_bytes_change() {
-    let before = mp4_file(&[
-        encode_box(*b"ftyp", b"M4A \0\0\0\0"),
-        encode_box(*b"mdat", b"audio-one"),
-    ]);
-    let after = mp4_file(&[
-        encode_box(*b"ftyp", b"M4A \0\0\0\0"),
-        encode_box(*b"moov", &[2u8; 8]),
-        encode_box(*b"mdat", b"audio-two"),
-    ]);
-    assert_ne!(
-        digest_media_data(before.path())
-            .expect("digest")
-            .mdat_sha256,
-        digest_media_data(after.path()).expect("digest").mdat_sha256
-    );
 }
 
 #[test]

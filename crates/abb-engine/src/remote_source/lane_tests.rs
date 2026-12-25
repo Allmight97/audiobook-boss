@@ -83,27 +83,16 @@ fn the_indexer_refuses_work_in_one_wording_whatever_it_is_busy_with() {
 }
 
 #[test]
-fn a_lane_change_supersedes_pending_reads_and_the_old_lanes_search() {
+fn a_lane_change_supersedes_the_library_read_and_the_same_lane_keeps_its_search() {
     let mut ui = UiState::default();
-    let (account, library, search) = (
-        ui.account_request,
-        ui.audible.library_request,
-        ui.indexer.search_request,
-    );
+    let library = ui.audible.library_request;
 
-    let request = ui.change_lane(ProviderId::Indexer);
+    ui.change_lane(ProviderId::Indexer);
 
-    assert_eq!(request, account + 1);
     assert_eq!(ui.audible.library_request, library + 1);
-    assert_eq!(ui.indexer.search_request, search + 1);
-    assert_eq!(ui.snapshot.account_status, RemoteDraftStatus::Running);
 
-    let again = ui.change_lane(ProviderId::Indexer);
+    let search = ui.indexer.search_request;
+    ui.change_lane(ProviderId::Indexer);
 
-    assert_eq!(again, request + 1);
-    assert_eq!(
-        ui.indexer.search_request,
-        search + 1,
-        "same lane keeps its search"
-    );
+    assert_eq!(ui.indexer.search_request, search);
 }

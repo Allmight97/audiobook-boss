@@ -1,13 +1,9 @@
 use super::{InfoTip, TipEvent};
 
 #[test]
-fn hover_peeks_and_click_pins() {
-    use InfoTip::{Closed, Hovered, Pinned};
-    assert_eq!(Closed.apply(TipEvent::Hover(true)), Hovered);
-    assert_eq!(Hovered.apply(TipEvent::Hover(false)), Closed);
-    assert_eq!(Pinned.apply(TipEvent::Hover(false)), Pinned);
-    assert_eq!(Pinned.apply(TipEvent::Hover(true)), Pinned);
-    assert_eq!(Hovered.apply(TipEvent::Click { shown: Hovered }), Pinned);
-    assert_eq!(Closed.apply(TipEvent::Click { shown: Pinned }), Closed);
-    assert_eq!(Pinned.apply(TipEvent::Dismiss), Closed);
+fn a_click_on_a_pinned_tip_closes_it_even_after_mouse_down_dismissed_it() {
+    use InfoTip::{Closed, Pinned};
+    for state in [Pinned, Closed] {
+        assert_eq!(state.apply(TipEvent::Click { shown: Pinned }), Closed);
+    }
 }

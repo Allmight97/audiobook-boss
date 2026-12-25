@@ -1,53 +1,7 @@
 use super::*;
 use std::cell::Cell;
 use std::io;
-use std::path::Path;
 use tempfile::TempDir;
-
-#[test]
-fn finalized_output_success_keeps_success_messages_after_post_commit_cancel() {
-    let output = Path::new("/tmp/final-output.m4b");
-
-    let preview = finalized_output_success(OutputKind::Preview, output, true, None);
-    assert_eq!(preview.ui_message, "Preview created successfully");
-    assert_eq!(
-        preview.result_message,
-        "Successfully created preview: /tmp/final-output.m4b"
-    );
-
-    let full = finalized_output_success(OutputKind::Final, output, true, None);
-    assert_eq!(full.ui_message, "Processing complete");
-    assert_eq!(
-        full.result_message,
-        "Successfully created audiobook: /tmp/final-output.m4b"
-    );
-}
-
-#[test]
-fn commit_temp_output_rejects_existing_destination_for_write_action() {
-    let root = TempDir::new().expect("temp root");
-    let temp_output = root.path().join("temp-output.m4b");
-    let final_output = root.path().join("final-output.m4b");
-    std::fs::write(&temp_output, b"new").expect("write temp output");
-    std::fs::write(&final_output, b"existing").expect("write existing output");
-
-    let err = commit_temp_output_to_artifact(
-        temp_output.clone(),
-        &final_output,
-        PlannedOutputAction::Write,
-    )
-    .expect_err("existing destination should fail");
-
-    assert!(err.to_string().contains("Review collisions and try again"));
-    assert_eq!(
-        std::fs::read(&final_output).expect("read final output"),
-        b"existing"
-    );
-    assert_eq!(
-        std::fs::read(&temp_output).expect("read temp output"),
-        b"new"
-    );
-}
 
 #[test]
 fn commit_temp_output_replaces_existing_destination_for_replace_existing_action() {
@@ -73,14 +27,14 @@ fn commit_temp_output_replaces_existing_destination_for_replace_existing_action(
 }
 
 #[test]
-fn replace_existing_copies_to_destination_temp_on_cross_device_rename() {
+fn replace_existing_commits_a_204_byte_final_name_across_disks() {
     let root = TempDir::new().expect("temp root");
     let worker = root.path().join("local-worker");
     let destination_dir = root.path().join("destination");
     std::fs::create_dir_all(&worker).expect("worker");
     std::fs::create_dir_all(&destination_dir).expect("destination");
     let temp_output = worker.join("temp-output.m4b");
-    let final_output = destination_dir.join("final-output.m4b");
+    let final_output = destination_dir.join(format!("{}.m4b", "a".repeat(200)));
     std::fs::write(&temp_output, b"new").expect("write temp output");
     std::fs::write(&final_output, b"old").expect("write existing output");
     let calls = Cell::new(0);
@@ -180,6 +134,8 @@ fn commit_temp_output_preserves_outputs_when_replace_rename_fails() {
     let final_output = root.path().join("final-output.m4b");
     std::fs::write(&temp_output, b"new").expect("write temp output");
     std::fs::create_dir(&final_output).expect("create occupied destination directory");
+    let stale_temp = replacement_temp_named(&final_output, "0000-crashed");
+    std::fs::write(&stale_temp, b"stranded copy").expect("write stale temp");
 
     let err = commit_temp_output_to_artifact(
         temp_output.clone(),
@@ -196,6 +152,10 @@ fn commit_temp_output_preserves_outputs_when_replace_rename_fails() {
         std::fs::read(&temp_output).expect("read temp output"),
         b"new",
         "staged output should remain for cleanup after commit failure"
+    );
+    assert_eq!(
+        std::fs::read(&stale_temp).expect("stale temp stays when publish fails"),
+        b"stranded copy"
     );
 }
 
@@ -259,6 +219,11 @@ fn commit_preserves_unrelated_and_imitation_entries_in_destination() {
     std::fs::write(&user_dotfile, b"user").expect("write user dotfile");
     let imitation_dir = replacement_temp_named(&final_output, "dir");
     std::fs::create_dir(&imitation_dir).expect("create imitation dir");
+    let link_target = root.path().join("target.m4b");
+    std::fs::write(&link_target, b"target").expect("write link target");
+    let imitation_link = replacement_temp_named(&final_output, "link");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&link_target, &imitation_link).expect("create symlink");
 
     commit_temp_output_to_artifact(temp_output, &final_output, PlannedOutputAction::Write)
         .expect("commit succeeds");
@@ -272,71 +237,12 @@ fn commit_preserves_unrelated_and_imitation_entries_in_destination() {
         imitation_dir.exists(),
         "directories imitating temp naming are preserved"
     );
-}
-
-#[cfg(unix)]
-#[test]
-fn commit_preserves_symlink_imitating_replacement_temp() {
-    let root = TempDir::new().expect("temp root");
-    let temp_output = root.path().join("temp-output.m4b");
-    let final_output = root.path().join("book.m4b");
-    std::fs::write(&temp_output, b"new").expect("write temp output");
-    let target = root.path().join("target.m4b");
-    std::fs::write(&target, b"target").expect("write target");
-    let link = replacement_temp_named(&final_output, "link");
-    std::os::unix::fs::symlink(&target, &link).expect("create symlink");
-
-    commit_temp_output_to_artifact(temp_output, &final_output, PlannedOutputAction::Write)
-        .expect("commit succeeds");
-
-    assert!(link.exists(), "symlink imitating temp naming is preserved");
-    assert!(target.exists(), "symlink target is preserved");
-}
-
-#[test]
-fn commit_keeps_the_active_replacement_temp_of_a_sibling_title() {
-    let root = TempDir::new().expect("temp root");
-    let temp_output = root.path().join("temp-output.m4b");
-    let final_output = root.path().join("book.m4b");
-    std::fs::write(&temp_output, b"new").expect("write temp output");
-    let sibling_temp = replacement_temp_named(&root.path().join("a_book.m4b"), "0000-active");
-    std::fs::write(&sibling_temp, b"sibling copy in progress").expect("write sibling temp");
-
-    commit_temp_output_to_artifact(temp_output, &final_output, PlannedOutputAction::Write)
-        .expect("commit succeeds");
-
+    #[cfg(unix)]
     assert!(
-        sibling_temp.exists(),
-        "another title's active replacement temp is not swept"
+        imitation_link.is_symlink(),
+        "symlinks imitating temp naming are preserved"
     );
-}
-
-#[test]
-fn replace_existing_commits_a_204_byte_final_name_across_disks() {
-    let root = TempDir::new().expect("temp root");
-    let worker = root.path().join("local-worker");
-    let destination_dir = root.path().join("destination");
-    std::fs::create_dir_all(&worker).expect("worker");
-    std::fs::create_dir_all(&destination_dir).expect("destination");
-    let temp_output = worker.join("temp-output.m4b");
-    let final_output = destination_dir.join(format!("{}.m4b", "a".repeat(200)));
-    std::fs::write(&temp_output, b"new").expect("write temp output");
-    std::fs::write(&final_output, b"old").expect("write existing output");
-    let calls = Cell::new(0);
-
-    replace_existing_from_staged_output_with(&temp_output, &final_output, |source, dest| {
-        calls.set(calls.get() + 1);
-        if calls.get() == 1 {
-            return Err(io::Error::new(
-                io::ErrorKind::CrossesDevices,
-                "cross-device",
-            ));
-        }
-        crate::file_replace::replace_file(source, dest)
-    })
-    .expect("a long final name still commits");
-
-    assert_eq!(std::fs::read(&final_output).expect("read final"), b"new");
+    assert!(link_target.exists(), "symlink targets are preserved");
 }
 
 #[cfg(unix)]
@@ -358,22 +264,6 @@ fn write_publish_of_a_dangling_staged_output_leaves_no_final_name() {
     assert!(
         std::fs::symlink_metadata(&final_output).is_err(),
         "no entry appears under the final name"
-    );
-}
-
-#[test]
-fn write_publish_of_a_directory_staged_output_leaves_no_final_name() {
-    let root = TempDir::new().expect("temp root");
-    let temp_output = root.path().join("temp-output.m4b");
-    let final_output = root.path().join("book.m4b");
-    std::fs::create_dir(&temp_output).expect("staged path is a directory");
-
-    commit_temp_output_to_artifact(temp_output, &final_output, PlannedOutputAction::Write)
-        .expect_err("a directory cannot be published");
-
-    assert!(
-        !final_output.exists(),
-        "no file appears under the final name"
     );
 }
 
@@ -435,29 +325,6 @@ fn a_taken_name_is_a_collision_and_any_other_link_failure_copies() {
             "{kind:?}"
         );
     }
-}
-
-#[test]
-fn commit_keeps_stale_replacement_temp_when_publish_fails() {
-    let root = TempDir::new().expect("temp root");
-    let temp_output = root.path().join("temp-output.m4b");
-    let final_output = root.path().join("book.m4b");
-    std::fs::write(&temp_output, b"new").expect("write temp output");
-    std::fs::create_dir(&final_output).expect("block replace with directory");
-    let stale_temp = replacement_temp_named(&final_output, "0000-crashed");
-    std::fs::write(&stale_temp, b"stranded copy").expect("write stale temp");
-
-    commit_temp_output_to_artifact(
-        temp_output,
-        &final_output,
-        PlannedOutputAction::ReplaceExisting,
-    )
-    .expect_err("replace over directory should fail");
-
-    assert_eq!(
-        std::fs::read(&stale_temp).expect("stale temp stays when publish fails"),
-        b"stranded copy"
-    );
 }
 
 #[test]

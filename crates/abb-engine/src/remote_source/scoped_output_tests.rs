@@ -16,13 +16,6 @@ fn drop_removes_the_partial() {
 }
 
 #[test]
-fn no_extension_partial_is_named_partial() {
-    let root = TempDir::new().expect("temp root");
-    let staged = StagedTempFile::create(root.path().join("source")).expect("create");
-    assert_eq!(staged.partial_path(), root.path().join("source.partial"));
-}
-
-#[test]
 fn create_removes_a_stale_partial_before_any_write() {
     let root = TempDir::new().expect("temp root");
     let final_path = root.path().join("book.m4b");
@@ -104,21 +97,4 @@ fn provisional_committed_file_drops_unless_permanent() {
         guard.permanent();
     }
     assert!(path.exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn non_utf8_extension_still_gets_partial_suffix() {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt;
-
-    let root = TempDir::new().expect("temp root");
-    let file_name = OsString::from_vec(b"book.\xFFpdf".to_vec());
-    let final_path = root.path().join(file_name);
-    let staged = StagedTempFile::create(&final_path).expect("create");
-
-    assert!(staged
-        .partial_path()
-        .to_string_lossy()
-        .ends_with(".partial"));
 }

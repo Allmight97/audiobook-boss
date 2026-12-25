@@ -59,19 +59,8 @@ fn a_cue_waiting_for_review_names_its_file_in_every_unreviewed_state() {
 }
 
 #[test]
-fn a_single_source_title_may_carry_cue_chapters_and_a_merge_without_cue_passes() {
-    FileListInfo::check_cue_chapters(&[with_cue_chapters(source("one"))])
-        .expect("one source keeps its CUE chapters");
-    FileListInfo::check_cue_chapters(&[source("one"), source("two")])
-        .expect("sources without a CUE merge");
-}
-
-#[test]
-fn the_payload_check_for_a_cue_without_an_accepted_plan_uses_the_same_wording() {
+fn a_payload_with_a_cue_but_no_accepted_plan_is_refused() {
     let mut info = FileListInfo::from_files(vec![with_cue_status(source("one"), CueStatus::Ready)]);
     let error = apply_chapter_plans(&mut info, None).expect_err("an unreviewed sidecar");
-    assert_eq!(
-        error.to_string(),
-        "Invalid input: Review alpha.cue: confirm its timestamp interpretation or ignore the CUE before converting."
-    );
+    assert!(matches!(error, MediaError::InvalidInput(_)), "{error:?}");
 }

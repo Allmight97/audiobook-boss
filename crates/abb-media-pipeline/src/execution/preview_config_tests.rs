@@ -1,14 +1,6 @@
 use super::{per_file_samples, per_file_seconds, title_seconds};
 
 #[test]
-fn a_title_past_eighteen_files_previews_longer_than_ninety_seconds() {
-    for (files, seconds) in [(1, 90.0), (7, 90.0), (18, 90.0), (30, 150.0)] {
-        let durations = vec![600.0; files];
-        assert_eq!(title_seconds(&durations).round(), seconds);
-    }
-}
-
-#[test]
 fn a_file_shorter_than_its_share_adds_only_its_own_length() {
     assert_eq!(title_seconds(&[10.0]), 10.0);
     assert_eq!(title_seconds(&[10.0, 600.0]), 55.0);

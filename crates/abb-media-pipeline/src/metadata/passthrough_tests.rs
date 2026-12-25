@@ -5,24 +5,6 @@ use super::{
 use crate::metadata::{AudiobookMetadata, CoverArtPassthroughPolicy};
 
 #[test]
-fn chapterless_sources_synthesize_one_chapter_per_file() {
-    let source = |path: &str, duration: f64| PassthroughSource {
-        chapters: None,
-        path: std::path::PathBuf::from(path),
-        duration: Some(duration),
-    };
-
-    let passthrough = extract_passthrough_metadata(&[
-        source("chapter-one.m4b", 60.0),
-        source("chapter-two.m4b", 90.0),
-    ]);
-
-    assert_eq!(passthrough.chapters.len(), 2);
-    assert_eq!(passthrough.chapters[0].start_ms, 0);
-    assert_eq!(passthrough.chapters[1].start_ms, 60_000);
-}
-
-#[test]
 fn a_source_with_no_length_is_named_because_it_shifts_later_chapters() {
     let source = |path: &str, duration: Option<f64>| PassthroughSource {
         chapters: None,
@@ -80,38 +62,6 @@ fn a_source_with_no_length_is_named_only_when_a_later_source_has_chapters() {
         source("/books/one.m4b", None, vec![chapter()]),
     ])
     .is_empty());
-}
-
-#[test]
-fn dropping_the_cover_leaves_nothing_when_only_the_cover_was_passed_through() {
-    let passthrough = PassthroughMetadata {
-        chapters: Vec::new(),
-        cover_art: Some(vec![1, 2, 3]),
-        ..Default::default()
-    };
-
-    assert!(passthrough.without_cover_art().is_none());
-    assert!(PassthroughMetadata::default().into_option().is_none());
-}
-
-#[test]
-fn cover_art_passthrough_policy_drops_only_cover_art_after_explicit_clear() {
-    let passthrough = PassthroughMetadata {
-        chapters: vec![ChapterSpec {
-            title: Some("Chapter 1".to_string()),
-            start_ms: 0,
-            end_ms: 1_000,
-        }],
-        cover_art: Some(vec![1, 2, 3]),
-        ..Default::default()
-    };
-
-    let effective = CoverArtPassthroughPolicy::SuppressAfterExplicitClear
-        .apply_to_passthrough(Some(passthrough))
-        .expect("chapter passthrough remains");
-
-    assert_eq!(effective.chapters.len(), 1);
-    assert_eq!(effective.cover_art, None);
 }
 
 #[test]
@@ -183,4 +133,10 @@ fn prepare_output_cover_art_drops_passthrough_cover_after_adopting_jpeg() {
     let passthrough = passthrough.expect("chapters remain");
     assert_eq!(passthrough.chapters.len(), 1);
     assert_eq!(passthrough.cover_art, None);
+
+    let cover_only = PassthroughMetadata {
+        cover_art: Some(vec![1, 2, 3]),
+        ..Default::default()
+    };
+    assert!(cover_only.without_cover_art().is_none());
 }

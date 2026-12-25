@@ -4,7 +4,7 @@ use super::{ChildJobStatus, OperationId, WorkProgressStage};
 use crate::test_cases::support::work_status::{
     active, finished, finished_at, finished_at_of, kind, title_cancel,
 };
-use crate::work_runtime::{ActiveStatus, FinishedStatus, OperationState, TitleCancel};
+use crate::work_runtime::{ActiveStatus, FinishedStatus, TitleCancel};
 use abb_media_pipeline::audio::{
     AudioIntent, EncoderSettings, OutputAudio, SampleRateConfig, TitleAudioRequest,
 };
@@ -64,98 +64,19 @@ pub(super) fn accepted_state() -> (WorkRuntimeState, OperationId) {
 }
 
 #[test]
-fn snapshots_revision_each_operation_independently() {
+fn every_change_to_an_operation_raises_its_revision() {
     let (mut state, operation_id) = accepted_state();
     let accepted = state
         .operation(operation_id.as_str())
-        .cloned()
-        .expect("accepted snapshot");
-    assert_eq!(accepted.revision, 1);
-
+        .expect("accepted snapshot")
+        .revision;
     let running = state.mark_running(&operation_id, 150).expect("start");
-    let progress = state
-        .apply_progress_event(&operation_id, &converting_event(50.0, "Encoding", 0), 155)
-        .expect("progress");
-    let cancelling = state.request_cancel(&operation_id).expect("request cancel");
     let terminal = state
         .cancel(&operation_id, "Cancelled".to_string(), 170)
         .expect("cancel");
-    assert!(accepted.revision < running.revision);
-    assert!(running.revision < progress.revision);
-    assert!(progress.revision < cancelling.revision);
-    assert!(cancelling.revision < terminal.revision);
-    assert_eq!(terminal.sequence, accepted.sequence);
-    assert_eq!(state.list().operations[0].revision, terminal.revision);
 
-    let next = state.insert_operation(new_metadata_save_snapshot(
-        OperationId("op-2".to_string()),
-        2,
-        "Tags".to_string(),
-        &["/tmp/new.m4b".to_string()],
-    ));
-    assert_eq!(next.revision, 1);
-    assert_eq!(
-        state
-            .operation(operation_id.as_str())
-            .expect("terminal snapshot")
-            .revision,
-        terminal.revision
-    );
-
-    let metadata_id = OperationId("op-2".to_string());
-    let metadata_progress = state
-        .apply_progress_event(
-            &metadata_id,
-            &ProgressEvent {
-                stage: EventStage::Writing,
-                job_id: None,
-                ..converting_event(40.0, "Saving tags", 0)
-            },
-            190,
-        )
-        .expect("metadata progress");
-    let metadata_terminal = state
-        .complete_from_summary(
-            &metadata_id,
-            &OperationResultSummary {
-                total: 1,
-                succeeded: 1,
-                skipped: 0,
-                cancelled: 0,
-                failed: 0,
-            },
-            &[(0, ProcessResultStatus::Success, "Saved".to_string())],
-            200,
-        )
-        .expect("metadata complete");
-    assert!(next.revision < metadata_progress.revision);
-    assert!(metadata_progress.revision < metadata_terminal.revision);
-}
-
-#[test]
-fn accepted_operation_preserves_immutable_child_identity() {
-    let (state, operation_id) = accepted_state();
-    let snapshot = state
-        .operation(operation_id.as_str())
-        .cloned()
-        .expect("snapshot");
-
-    assert_eq!(snapshot.state, OperationState::Accepted);
-    assert_eq!(snapshot.children.len(), 2);
-    assert_eq!(snapshot.children[0].input_id.as_deref(), Some("input-1"));
-    assert_eq!(snapshot.children[0].label, "first.m4b");
-}
-
-#[test]
-fn request_cancel_marks_operation_and_children_without_terminalizing() {
-    let (mut state, operation_id) = accepted_state();
-    let snapshot = state.request_cancel(&operation_id).expect("request cancel");
-
-    assert_eq!(active(&snapshot), Some(ActiveStatus::Cancelling));
-    assert!(snapshot
-        .children
-        .iter()
-        .all(|child| child.status.cancel_requested()));
+    assert!(accepted < running.revision);
+    assert!(running.revision < terminal.revision);
 }
 
 #[test]
@@ -291,15 +212,7 @@ fn apply_batch_progress_updates_matched_child_and_aggregates_operation_progress(
     let first_update = state
         .apply_progress_event(
             &operation_id,
-            &ProgressEvent {
-                stage: EventStage::Converting,
-                percentage: 25.0,
-                message: "Converting file 1".to_string(),
-                current_file: Some("/tmp/first.m4b".to_string()),
-                eta_seconds: None,
-                job_id: Some("job-1".to_string()),
-                input_index: Some(0),
-            },
+            &converting_event(25.0, "Converting file 1", 0),
             1_000,
         )
         .expect("progress");
@@ -318,12 +231,7 @@ fn apply_batch_progress_updates_matched_child_and_aggregates_operation_progress(
             &operation_id,
             &ProgressEvent {
                 stage: EventStage::Completed,
-                percentage: 100.0,
-                message: "first complete".to_string(),
-                current_file: Some("/tmp/first.m4b".to_string()),
-                eta_seconds: None,
-                job_id: Some("job-1".to_string()),
-                input_index: Some(0),
+                ..converting_event(100.0, "first complete", 0)
             },
             1_000,
         )
@@ -336,31 +244,6 @@ fn apply_batch_progress_updates_matched_child_and_aggregates_operation_progress(
         WorkProgressStage::Converting
     );
     assert_eq!(kind(&terminal_update.children[0]), "completed");
-}
-
-#[test]
-fn apply_batch_progress_failure_keeps_operation_running_for_child_event() {
-    let (mut state, operation_id) = accepted_state();
-    state.mark_running(&operation_id, 150).expect("running");
-
-    let snapshot = state
-        .apply_progress_event(
-            &operation_id,
-            &ProgressEvent {
-                stage: EventStage::Failed,
-                percentage: 0.0,
-                message: "first failed".to_string(),
-                current_file: Some("/tmp/first.m4b".to_string()),
-                eta_seconds: None,
-                job_id: Some("job-1".to_string()),
-                input_index: Some(0),
-            },
-            1_000,
-        )
-        .expect("progress");
-
-    assert_eq!(active(&snapshot), Some(ActiveStatus::Running));
-    assert_eq!(kind(&snapshot.children[0]), "failed");
 }
 
 fn single_title_state(id: &str) -> (WorkRuntimeState, OperationId) {
@@ -410,59 +293,39 @@ fn a_single_title_export_mirrors_its_title_and_stays_running() {
 }
 
 #[test]
-fn success_plus_skipped_resolves_to_mixed_matching_canonical_classifier() {
-    let (mut state, operation_id) = accepted_state();
-    state.mark_running(&operation_id, 150).expect("running");
-    let result = ProcessCommandResult::new(vec![
-        entry(0, ProcessResultStatus::Success),
-        entry(1, ProcessResultStatus::Skipped),
-    ]);
+fn skipped_titles_shape_the_final_status_and_message() {
+    use ProcessResultStatus::{Cancelled, Skipped, Success};
+    for (first, second, status, message) in [
+        (
+            Success,
+            Skipped,
+            FinishedStatus::Mixed,
+            "Finished with 1 succeeded and 1 skipped.",
+        ),
+        (
+            Skipped,
+            Cancelled,
+            FinishedStatus::Mixed,
+            "Finished with 1 skipped and 1 cancelled.",
+        ),
+        (
+            Skipped,
+            Skipped,
+            FinishedStatus::Completed,
+            "Skipped 2 item(s).",
+        ),
+    ] {
+        let (mut state, operation_id) = accepted_state();
+        state.mark_running(&operation_id, 150).expect("running");
+        let result = ProcessCommandResult::new(vec![entry(0, first), entry(1, second)]);
 
-    let snapshot = state
-        .complete_from_process_result(&operation_id, &result, 300)
-        .expect("complete");
+        let snapshot = state
+            .complete_from_process_result(&operation_id, &result, 300)
+            .expect("complete");
 
-    assert_eq!(finished(&snapshot), Some(FinishedStatus::Mixed));
-    assert_eq!(
-        snapshot.progress.message,
-        "Finished with 1 succeeded and 1 skipped."
-    );
-}
-
-#[test]
-fn skipped_plus_cancelled_reports_mixed_message_counts() {
-    let (mut state, operation_id) = accepted_state();
-    state.mark_running(&operation_id, 150).expect("running");
-    let result = ProcessCommandResult::new(vec![
-        entry(0, ProcessResultStatus::Skipped),
-        entry(1, ProcessResultStatus::Cancelled),
-    ]);
-
-    let snapshot = state
-        .complete_from_process_result(&operation_id, &result, 300)
-        .expect("complete");
-
-    assert_eq!(finished(&snapshot), Some(FinishedStatus::Mixed));
-    assert_eq!(
-        snapshot.progress.message,
-        "Finished with 1 skipped and 1 cancelled."
-    );
-}
-
-#[test]
-fn skipped_only_resolves_to_completed() {
-    let (mut state, operation_id) = accepted_state();
-    state.mark_running(&operation_id, 150).expect("running");
-    let result = ProcessCommandResult::new(vec![
-        entry(0, ProcessResultStatus::Skipped),
-        entry(1, ProcessResultStatus::Skipped),
-    ]);
-
-    let snapshot = state
-        .complete_from_process_result(&operation_id, &result, 300)
-        .expect("complete");
-
-    assert_eq!(finished(&snapshot), Some(FinishedStatus::Completed));
+        assert_eq!(finished(&snapshot), Some(status), "{message}");
+        assert_eq!(snapshot.progress.message, message);
+    }
 }
 
 fn metadata_save_state() -> (WorkRuntimeState, OperationId) {
@@ -563,24 +426,6 @@ fn complete_from_summary_terminalizes_metadata_save_children_by_index() {
     assert_eq!(finished_at(&snapshot), Some(300));
 }
 
-#[test]
-fn cancel_terminalizes_metadata_save_operation_as_cancelled_not_failed() {
-    let (mut state, operation_id) = metadata_save_state();
-    state.mark_running(&operation_id, 150).expect("running");
-
-    let snapshot = state
-        .cancel(&operation_id, "Metadata save cancelled.".to_string(), 300)
-        .expect("cancel");
-
-    assert_eq!(finished(&snapshot), Some(FinishedStatus::Cancelled));
-    assert!(snapshot
-        .children
-        .iter()
-        .all(|child| kind(child) == "cancelled"));
-    assert!(!snapshot.cancellable);
-    assert_eq!(finished_at(&snapshot), Some(300));
-}
-
 pub(super) fn converting_event(
     percentage: f32,
     message: &str,
@@ -618,51 +463,7 @@ fn multi_child_batch_events_suppress_operation_eta() {
 }
 
 #[test]
-fn prune_terminal_operations_keeps_cap_most_recent_and_never_prunes_active() {
-    let mut state = WorkRuntimeState::default();
-
-    for sequence in 1..=25u64 {
-        let id = OperationId(format!("term-{sequence}"));
-        state.insert_operation(new_processing_snapshot(
-            id.clone(),
-            sequence,
-            format!("Batch {sequence}"),
-            &payload_titles(&["/tmp/f.m4b".to_string()]),
-        ));
-        state
-            .fail(&id, "boom".to_string(), 100 + sequence as i64)
-            .expect("fail terminalizes and prunes");
-    }
-
-    let running_id = OperationId("running-op".to_string());
-    state.insert_operation(new_processing_snapshot(
-        running_id.clone(),
-        1,
-        "Running".to_string(),
-        &payload_titles(&["/tmp/r.m4b".to_string()]),
-    ));
-    state.mark_running(&running_id, 500).expect("running");
-
-    let list = state.list();
-    assert_eq!(list.operations.len(), 21, "20 terminal + 1 running");
-    assert!(state.operation(running_id.as_str()).is_some());
-
-    for sequence in 1..=5u64 {
-        assert!(
-            state.operation(&format!("term-{sequence}")).is_none(),
-            "sequence {sequence} should have been pruned"
-        );
-    }
-    for sequence in 6..=25u64 {
-        assert!(
-            state.operation(&format!("term-{sequence}")).is_some(),
-            "sequence {sequence} should be retained"
-        );
-    }
-}
-
-#[test]
-fn prune_orders_by_terminalization_so_a_just_finished_long_runner_survives() {
+fn prune_keeps_running_work_and_the_most_recently_finished_operations() {
     let mut state = WorkRuntimeState::default();
 
     let long_runner = OperationId("long-runner".to_string());
@@ -687,6 +488,12 @@ fn prune_orders_by_terminalization_so_a_just_finished_long_runner_survives() {
             .expect("fail terminalizes and prunes");
     }
 
+    assert_eq!(state.list().operations.len(), 21, "20 terminal + 1 running");
+    assert!(
+        state.operation(long_runner.as_str()).is_some(),
+        "a running operation is never pruned"
+    );
+
     state
         .fail(&long_runner, "done late".to_string(), 10_000)
         .expect("long runner terminalizes");
@@ -697,7 +504,13 @@ fn prune_orders_by_terminalization_so_a_just_finished_long_runner_survives() {
     );
     let list = state.list();
     assert_eq!(list.operations.len(), 20, "terminal cap holds");
-    assert!(state.operation("term-2").is_none());
+    for sequence in 2..=26u64 {
+        assert_eq!(
+            state.operation(&format!("term-{sequence}")).is_some(),
+            sequence > 7,
+            "only the most recent stay: {sequence}"
+        );
+    }
 }
 
 #[test]

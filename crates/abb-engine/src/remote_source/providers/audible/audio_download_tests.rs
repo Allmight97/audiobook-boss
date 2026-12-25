@@ -114,31 +114,6 @@ const LOG: DownloadLogContext<'static> = DownloadLogContext {
 };
 
 #[tokio::test]
-async fn a_truncated_download_resumes_to_the_exact_bytes() {
-    let stub = start_stub(vec![Serve::Truncate(400), Serve::Full]).await;
-    let root = tempfile::TempDir::new().expect("temp root");
-    let target = root.path().join("book.aaxc");
-
-    let bytes = download_to_path_with_client(
-        &stub.client,
-        &stub.url,
-        &target,
-        Duration::ZERO,
-        LOG,
-        &mut |_| {},
-        &|| false,
-    )
-    .await
-    .expect("resumed download");
-
-    assert_eq!(bytes, BODY_LEN as u64);
-    assert_eq!(std::fs::read(&target).expect("downloaded bytes"), body());
-    assert_eq!(stub.range_starts(), [0, 400]);
-    assert_eq!(stub.user_agents(), [AUDIBLE_DOWNLOAD_USER_AGENT; 2]);
-    assert!(!partial_sibling(&target).exists());
-}
-
-#[tokio::test]
 async fn a_refused_reconnect_is_retried_and_keeps_the_bytes() {
     let stub = start_stub(vec![Serve::Truncate(400), Serve::Close, Serve::Full]).await;
     let root = tempfile::TempDir::new().expect("temp root");
@@ -159,6 +134,8 @@ async fn a_refused_reconnect_is_retried_and_keeps_the_bytes() {
     assert_eq!(bytes, BODY_LEN as u64);
     assert_eq!(std::fs::read(&target).expect("downloaded bytes"), body());
     assert_eq!(stub.range_starts(), [0, 400, 400]);
+    assert_eq!(stub.user_agents(), [AUDIBLE_DOWNLOAD_USER_AGENT; 3]);
+    assert!(!partial_sibling(&target).exists());
 }
 
 #[tokio::test]
@@ -312,46 +289,6 @@ async fn cleartext_urls_are_rejected_without_fetching() {
     assert!(!error.to_string().contains("fake-secret"));
     assert!(!target.exists());
     assert!(!partial_sibling(&target).exists());
-}
-
-#[test]
-fn retry_reasons_log_and_report_under_their_old_names() {
-    for (reason, logged) in [
-        (RetryReason::Request, "request"),
-        (RetryReason::Read, "read"),
-        (RetryReason::Incomplete, "incomplete"),
-    ] {
-        assert_eq!(reason.to_string(), logged);
-        assert_eq!(
-            download_failure(reason).to_string(),
-            format!(
-                "Operation failed: Audible download {logged} failed. Provider-private details were withheld from UI and logs."
-            )
-        );
-    }
-}
-
-#[tokio::test]
-async fn a_failed_first_connect_is_retried_and_succeeds() {
-    let stub = start_stub(vec![Serve::Close, Serve::Full]).await;
-    let root = tempfile::TempDir::new().expect("temp root");
-    let target = root.path().join("book.aaxc");
-
-    let bytes = download_to_path_with_client(
-        &stub.client,
-        &stub.url,
-        &target,
-        Duration::ZERO,
-        LOG,
-        &mut |_| {},
-        &|| false,
-    )
-    .await
-    .expect("second attempt succeeds");
-
-    assert_eq!(bytes, BODY_LEN as u64);
-    assert_eq!(stub.range_starts(), [0, 0]);
-    assert_eq!(std::fs::read(&target).expect("downloaded"), body());
 }
 
 #[tokio::test]

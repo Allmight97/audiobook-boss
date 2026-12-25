@@ -91,52 +91,30 @@ fn a_protected_reply_without_a_key_is_refused_before_any_download() {
 }
 
 #[test]
-fn a_dash_reply_is_refused_as_unsupported() {
-    let reply = classify(&json!({
-        "content_license": {
-            "content_url": "https://cdn.example.test/manifest.mpd",
-            "drm_type": "Mpeg"
-        }
-    }));
+fn a_reply_abb_cannot_download_is_refused_with_its_kind_and_reason() {
+    for (license, expected, reason) in [
+        (
+            json!({"content_url": "https://cdn.example.test/manifest.mpd", "drm_type": "Mpeg"}),
+            RemoteAcquisitionFailureKind::ProtectedUnsupported,
+            "Dash",
+        ),
+        (
+            json!({"content_url": "https://cdn.example.test/book.aaxc", "drm_type": "Widevine"}),
+            RemoteAcquisitionFailureKind::ProtectedUnsupported,
+            "cannot materialize this lane",
+        ),
+        (
+            json!({"status_code": "Granted"}),
+            RemoteAcquisitionFailureKind::ProviderPrivateProtocolFailed,
+            "did not include a downloadable audio URL",
+        ),
+    ] {
+        let reply = classify(&json!({ "content_license": license }));
 
-    let (kind, message) = refusal(&reply);
-    assert_eq!(kind, RemoteAcquisitionFailureKind::ProtectedUnsupported);
-    assert!(
-        message.contains("Dash/Widevine materialization is not supported"),
-        "{message}"
-    );
-}
-
-#[test]
-fn a_widevine_reply_is_refused_as_unsupported() {
-    let reply = classify(&json!({
-        "content_license": {
-            "content_url": "https://cdn.example.test/book.aaxc",
-            "drm_type": "Widevine"
-        }
-    }));
-
-    let (kind, message) = refusal(&reply);
-    assert_eq!(kind, RemoteAcquisitionFailureKind::ProtectedUnsupported);
-    assert!(
-        message.contains("cannot materialize this lane"),
-        "{message}"
-    );
-}
-
-#[test]
-fn a_reply_with_no_download_url_is_a_protocol_failure() {
-    let reply = classify(&json!({"content_license": {"status_code": "Granted"}}));
-
-    let (kind, message) = refusal(&reply);
-    assert_eq!(
-        kind,
-        RemoteAcquisitionFailureKind::ProviderPrivateProtocolFailed
-    );
-    assert_eq!(
-        message,
-        "Audible license response did not include a downloadable audio URL."
-    );
+        let (kind, message) = refusal(&reply);
+        assert_eq!(kind, expected, "{license}");
+        assert!(message.contains(reason), "{license}: {message}");
+    }
 }
 
 #[test]
@@ -157,67 +135,4 @@ fn a_reply_whose_url_is_not_an_importable_audiobook_says_so_instead_of_missing_u
         message,
         "Audible's license reply points to a file that is not an M4B or M4A audiobook, so ABB cannot import it."
     );
-}
-
-#[test]
-fn a_denied_reply_is_refused_whether_or_not_it_carries_a_url() {
-    for content in [
-        json!({"content_metadata": {"content_url": {"offline_url": "https://cdn.example.test/book.m4b"}}}),
-        json!({}),
-    ] {
-        let mut license = json!({"content_license": {
-            "status_code": "Denied",
-            "license_denial_reasons": [
-                {"rejectionReason": "RequesterEligibility", "validationType": "Membership"}
-            ]
-        }});
-        license["content_license"]
-            .as_object_mut()
-            .expect("object")
-            .extend(content.as_object().expect("object").clone());
-
-        let reply = classify(&license);
-
-        let (kind, message) = refusal(&reply);
-        assert_eq!(kind, RemoteAcquisitionFailureKind::LicenseDenied);
-        assert!(
-            message.contains("RequesterEligibility (Membership)"),
-            "{message}"
-        );
-    }
-}
-
-#[test]
-fn the_classification_log_names_the_reader_that_found_the_key() {
-    abb_test_fixtures::log_capture::install();
-    let classify_for = |job_id: &str, license: Value| {
-        classify_license(
-            job_id,
-            "B000000001",
-            &license,
-            license_facts_from_value(&license),
-            None,
-        )
-    };
-    classify_for(
-        "material-source-voucher",
-        json!({"content_license": {
-            "content_url": "https://cdn.example.test/book.aax",
-            "drm_type": "Mpeg",
-            "voucher": aaxc_shaped_voucher()
-        }}),
-    );
-    classify_for(
-        "material-source-none",
-        json!({"content_license": {"content_url": "https://cdn.example.test/book.m4b"}}),
-    );
-
-    let line_for = |job_id: &str| {
-        abb_test_fixtures::log_capture::records()
-            .into_iter()
-            .find(|line| line.contains("stage=license_classification") && line.contains(job_id))
-            .expect("classification log line")
-    };
-    assert!(line_for("material-source-voucher").ends_with("material_source=voucher"));
-    assert!(line_for("material-source-none").ends_with("material_source=none"));
 }

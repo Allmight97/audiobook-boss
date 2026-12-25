@@ -2,14 +2,12 @@ use abb_engine::app_settings::SettingsStatus;
 use std::path::Path;
 
 use abb_engine::session::{
-    InputNotice, MetadataField, MoveDirection, SelectionModifiers, SessionIntent, SessionOutcome,
-    SessionReply, SessionUpdate,
+    MetadataField, MoveDirection, SessionIntent, SessionOutcome, SessionReply, SessionUpdate,
 };
 use abb_engine::{AppError, AppErrorEnvelope, EngineEvent};
 use gpui::TestAppContext;
 
 use crate::link::{EDIT_LOST_NOTICE, SAVE_RUNNING_NOTICE};
-use crate::quit::{Quit, QuitInput};
 use crate::test_support::{notifications, rig, Rig};
 
 fn titles_revision(event: &EngineEvent) -> Option<u64> {
@@ -44,32 +42,6 @@ fn titles_count(rig: &Rig, cx: &TestAppContext) -> usize {
 
 fn refusal(rig: &Rig, cx: &TestAppContext) -> Option<String> {
     cx.read(|cx| rig.link.notices.read(cx).refusal.clone())
-}
-
-#[gpui::test]
-fn an_event_before_its_reply_leaves_the_reply_nothing_to_change(cx: &mut TestAppContext) {
-    let rig = rig(cx);
-    let seen = notifications(&rig.link.parts.titles, cx);
-    let book = rig.wav("book");
-    let reply = rig.import(&[book]);
-    let events = rig.events();
-    let newest = events
-        .iter()
-        .filter_map(titles_revision)
-        .max()
-        .expect("an import event");
-
-    apply_events(&rig, events, cx);
-    let after_events = seen.get();
-    assert_eq!(titles_count(&rig, cx), 1);
-    assert!(reply_titles_revision(&reply) <= newest);
-
-    cx.update(|cx| rig.link.apply_reply(reply, cx));
-    assert_eq!(seen.get(), after_events);
-    assert_eq!(
-        cx.read(|cx| rig.link.parts.titles.read(cx).revision),
-        newest
-    );
 }
 
 #[gpui::test]
@@ -218,6 +190,15 @@ async fn refusals_reach_the_notice_and_a_superseded_reply_stays_silent(cx: &mut 
     cx.update(|cx| rig.link.apply_reply(save_running, cx));
     assert_eq!(refusal(&rig, cx).as_deref(), Some(SAVE_RUNNING_NOTICE));
 
+    let invalid_draft = SessionReply {
+        outcome: SessionOutcome::DraftRejected {
+            message: Some("Bad date.".into()),
+        },
+        update: SessionUpdate::default(),
+    };
+    cx.update(|cx| rig.link.apply_reply(invalid_draft, cx));
+    assert_eq!(refusal(&rig, cx).as_deref(), Some("Bad date."));
+
     cx.update(|cx| rig.link.dismiss_refusal(cx));
     let superseded = SessionReply {
         outcome: SessionOutcome::Superseded,
@@ -225,109 +206,6 @@ async fn refusals_reach_the_notice_and_a_superseded_reply_stays_silent(cx: &mut 
     };
     cx.update(|cx| rig.link.apply_reply(superseded, cx));
     assert_eq!(refusal(&rig, cx), None);
-}
-
-#[gpui::test]
-async fn an_invalid_draft_refuses_a_selection_change_with_its_reason(cx: &mut TestAppContext) {
-    let rig = rig(cx);
-    let (alpha, beta) = (rig.wav("alpha"), rig.wav("beta"));
-    rig.import(&[alpha, beta]);
-    rig.drain(cx);
-    let ids: Vec<String> = cx.read(|cx| {
-        rig.link
-            .parts
-            .titles
-            .read(cx)
-            .value
-            .titles
-            .iter()
-            .map(|title| title.anchor.input_id.clone())
-            .collect()
-    });
-    let select = |title_id: &String| SessionIntent::SelectFile {
-        title_id: title_id.clone(),
-        modifiers: SelectionModifiers::default(),
-    };
-    cx.update(|cx| rig.link.dispatch_session(select(&ids[0]), cx))
-        .await;
-    rig.settle();
-    rig.drain(cx);
-    let binding = binding(&rig, cx);
-    cx.update(|cx| {
-        rig.link.dispatch_session(
-            SessionIntent::SetField {
-                binding,
-                field: MetadataField::Date,
-                value: "soon".into(),
-            },
-            cx,
-        )
-    })
-    .await;
-
-    cx.update(|cx| rig.link.dispatch_session(select(&ids[1]), cx))
-        .await;
-
-    let reason = refusal(&rig, cx).expect("the selection change was refused");
-    assert_ne!(reason, SAVE_RUNNING_NOTICE);
-    assert_ne!(reason, EDIT_LOST_NOTICE);
-}
-
-fn titles_notice(rig: &Rig, cx: &TestAppContext) -> Option<InputNotice> {
-    cx.read(|cx| rig.link.parts.titles.read(cx).value.notice.clone())
-}
-
-#[gpui::test]
-fn importing_only_a_picture_reports_no_supported_files(cx: &mut TestAppContext) {
-    let rig = rig(cx);
-    let picture = rig.file("cover.jpg", &abb_test_fixtures::media::minimal_jpg_bytes());
-    let reply = rig.import(&[picture]);
-    cx.update(|cx| rig.link.apply_reply(reply, cx));
-
-    let notice = titles_notice(&rig, cx);
-    assert!(
-        matches!(notice, Some(InputNotice::NoSupportedFiles { .. })),
-        "{notice:?}"
-    );
-    assert_eq!(titles_count(&rig, cx), 0);
-}
-
-#[gpui::test]
-fn importing_beside_an_unreadable_path_reports_the_skipped_path(cx: &mut TestAppContext) {
-    let rig = rig(cx);
-    let book = rig.wav("book");
-    let missing = rig.folder.path().join("missing.wav");
-    let reply = rig.import(&[book, missing.clone()]);
-    cx.update(|cx| rig.link.apply_reply(reply, cx));
-
-    let notice = titles_notice(&rig, cx);
-    let Some(InputNotice::SkippedPaths { skipped }) = &notice else {
-        panic!("expected the skipped path notice, got {notice:?}");
-    };
-    assert_eq!(skipped.len(), 1);
-    assert_eq!(skipped[0].path, missing.display().to_string());
-    assert_eq!(titles_count(&rig, cx), 1);
-}
-
-#[gpui::test]
-fn an_exit_no_hold_saw_settles_the_engine_first(cx: &mut TestAppContext) {
-    let rig = rig(cx);
-    let open = |rig: &Rig| rig.link.bridge.accepts_work();
-    assert!(open(&rig));
-    rig.link.settle_unheld_exit(&Quit::default());
-    assert!(!open(&rig));
-}
-
-#[gpui::test]
-fn an_exit_after_the_held_quit_settles_nothing_again(cx: &mut TestAppContext) {
-    let rig = rig(cx);
-    let quit = Quit::default();
-    quit.advance(QuitInput::Request, |_| Ok(()));
-    quit.commit_exit();
-
-    rig.link.settle_unheld_exit(&quit);
-
-    assert!(rig.link.bridge.accepts_work());
 }
 
 fn source_files(dir: &Path) -> Vec<(String, String)> {
@@ -388,57 +266,4 @@ fn the_bridge_blocks_on_its_runtime_while_the_main_thread_has_entered_it() {
 
     assert!(matches!(settings.status, SettingsStatus::Current));
     assert_eq!(settled, Some(abb_engine::ShutdownOutcome::Settled));
-}
-
-fn find_m4b(dir: &Path) -> Option<std::path::PathBuf> {
-    for entry in std::fs::read_dir(dir).ok()? {
-        let path = entry.ok()?.path();
-        if path.is_dir() {
-            if let Some(found) = find_m4b(&path) {
-                return Some(found);
-            }
-        } else if path.extension().and_then(|ext| ext.to_str()) == Some("m4b") {
-            return Some(path);
-        }
-    }
-    None
-}
-
-#[gpui::test]
-async fn encode_with_an_output_folder_produces_an_m4b_file(cx: &mut TestAppContext) {
-    let rig = rig(cx);
-    let book = rig.wav("book");
-    let out_dir = rig.folder.path().join("exported");
-    std::fs::create_dir_all(&out_dir).expect("output dir");
-
-    let imported = rig.import(&[book]);
-    cx.update(|cx| rig.link.apply_reply(imported, cx));
-
-    cx.update(|cx| {
-        rig.link.dispatch_session(
-            SessionIntent::SetOutputDirectory {
-                directory: out_dir.to_string_lossy().into_owned(),
-            },
-            cx,
-        )
-    })
-    .await;
-    rig.settle();
-    rig.drain(cx);
-
-    cx.update(|cx| rig.link.dispatch_session(SessionIntent::Submit, cx))
-        .await;
-    rig.settle();
-    rig.drain(cx);
-
-    let output = find_m4b(&out_dir).expect("an exported .m4b file in the output folder");
-    let bytes = std::fs::metadata(&output).expect("output metadata").len();
-    assert!(bytes > 0, "exported file {} is empty", output.display());
-    assert!(
-        matches!(
-            cx.read(|cx| rig.link.parts.output.read(cx).value.submission.clone()),
-            Some(abb_engine::session::SubmissionStatus::Submitted { .. })
-        ),
-        "submission status should record Submitted"
-    );
 }

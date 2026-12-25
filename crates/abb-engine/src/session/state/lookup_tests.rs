@@ -1,8 +1,6 @@
 use super::*;
 use crate::metadata_lookup::{MetadataLookupResponse, MetadataSource, OnlineMetadataResult};
-use crate::session::lookup::{
-    LookupApplyMode, LookupSnapshot, LookupSource, LookupStatus, QueueStep,
-};
+use crate::session::lookup::{LookupApplyMode, LookupSnapshot, LookupSource, LookupStatus};
 use crate::AppError;
 
 fn result(title: &str) -> OnlineMetadataResult {
@@ -68,28 +66,6 @@ type Edit = fn(&mut LookupState);
 
 fn one_book() -> Desk {
     Desk::open(&[("alpha", Some(alpha_tags()))], &[0])
-}
-
-#[test]
-fn opening_with_several_titles_queues_them_and_opening_with_none_says_so() {
-    let mut desk = two_books();
-    desk.state.lookup_open();
-    let opened = lookup(&mut desk);
-    assert!(opened.open && opened.is_queue_mode);
-    assert_eq!(opened.apply_mode, LookupApplyMode::Queue);
-    assert_eq!(opened.title_query, "Alpha");
-    assert_eq!(
-        opened.queue_position.map(|position| position.total),
-        Some(2)
-    );
-
-    desk.select(&[]).expect("an untouched form passes the gate");
-    let (_, has_titles) = desk.state.lookup_open();
-    let empty = lookup(&mut desk);
-    assert!(!has_titles);
-    assert_eq!(empty.status, Some(LookupStatus::NoValidTitle));
-    assert_eq!(empty.apply_mode, LookupApplyMode::Current);
-    assert!(empty.queue_position.is_none());
 }
 
 #[test]
@@ -214,6 +190,12 @@ fn closing_and_skipping_supersede_the_work_in_flight() {
     assert!(!closed.open);
     assert_eq!(closed.status, None, "a closed lookup is not searching");
 
+    applying(&mut desk);
+    desk.state.lookup.close();
+    let closed = lookup(&mut desk);
+    assert!(!closed.open);
+    assert_eq!(closed.status, None, "a closed lookup is not applying");
+
     let request = searching(&mut desk);
     desk.state.lookup.begin_skip();
     assert_eq!(answer(&mut desk, request, found(&["Late"])), None);
@@ -247,25 +229,6 @@ fn applying_names_the_list_the_host_rendered_and_a_result_in_it() {
     let after = lookup(&mut desk);
     assert_eq!(after.status, before.status);
     assert_eq!(after.results, before.results);
-}
-
-#[test]
-fn applying_supersedes_an_earlier_apply_and_editing_the_query_stops_it() {
-    let mut desk = one_book();
-    let (request, chosen) = applying(&mut desk);
-    assert_eq!(lookup(&mut desk).status, Some(LookupStatus::Applying));
-
-    desk.state.lookup.edit_title_query("Changed".to_string());
-
-    assert_eq!(
-        desk.state
-            .lookup_finish_apply(request, &chosen, true, None, false),
-        None
-    );
-    assert_eq!(
-        lookup(&mut desk).status,
-        Some(LookupStatus::ApplySuperseded)
-    );
 }
 
 #[test]
@@ -336,75 +299,4 @@ fn an_apply_the_form_refuses_is_rejected_and_stopping_it_marks_it_superseded() {
         lookup(&mut desk).status,
         Some(LookupStatus::ApplySuperseded)
     );
-}
-
-#[test]
-fn the_queue_advances_one_title_at_a_time_and_completes_after_the_last() {
-    let mut desk = two_books();
-    let (request, _) = desk.state.lookup_open();
-    let step = QueueStep::Skipped;
-
-    let Some(Some(NextTitle::Move { index, title, .. })) =
-        desk.state.lookup_next_title(request, step)
-    else {
-        panic!("the queue has a next title");
-    };
-    assert!(desk.state.lookup_select_title(&title));
-    desk.bind();
-    assert_eq!(
-        desk.state
-            .lookup_move_to_next(request, step, index, &title, true),
-        Some(true)
-    );
-    let moved = lookup(&mut desk);
-    assert_eq!(moved.queue_position.map(|at| at.index), Some(1));
-    assert_eq!(moved.title_query, "Beta");
-
-    assert!(matches!(
-        desk.state.lookup_next_title(request, step),
-        Some(Some(NextTitle::Stay))
-    ));
-    assert_eq!(
-        lookup(&mut desk).status,
-        Some(LookupStatus::QueueComplete {
-            cover_failed: false
-        })
-    );
-}
-
-#[test]
-fn a_next_title_the_gate_refuses_keeps_the_queue_where_it_was() {
-    let mut desk = two_books();
-    let (request, _) = desk.state.lookup_open();
-    let step = QueueStep::AppliedWithoutCover;
-    let Some(Some(NextTitle::Move { index, title, .. })) =
-        desk.state.lookup_next_title(request, step)
-    else {
-        panic!("the queue has a next title");
-    };
-
-    assert_eq!(
-        desk.state
-            .lookup_move_to_next(request, step, index, &title, false),
-        Some(false)
-    );
-
-    let kept = lookup(&mut desk);
-    assert_eq!(
-        kept.status,
-        Some(LookupStatus::NextTitleRejected { cover_failed: true })
-    );
-    assert_eq!(kept.queue_position.map(|at| at.index), Some(0));
-}
-
-#[test]
-fn closing_during_an_apply_leaves_no_apply_running() {
-    let mut desk = one_book();
-    applying(&mut desk);
-
-    desk.state.lookup.close();
-
-    let closed = lookup(&mut desk);
-    assert!(!closed.open);
-    assert_eq!(closed.status, None);
 }

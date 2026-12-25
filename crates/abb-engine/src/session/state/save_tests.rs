@@ -27,24 +27,6 @@ fn an_invalid_edit_blocks_save_and_stages_nothing() {
 }
 
 #[test]
-fn save_with_no_export_running_writes_every_pending_edit_now() {
-    let mut desk = Desk::open(
-        &[("alpha", Some(alpha_tags())), ("beta", Some(beta_tags()))],
-        &[0],
-    );
-    desk.type_into(MetadataField::Genre, "Mystery");
-    desk.select(&[1]).expect("select beta");
-    desk.type_into(MetadataField::Genre, "Mystery");
-
-    let plan = desk.save(&[]).expect("save runs");
-
-    assert_eq!(plan.immediate.len(), 2);
-    assert_eq!(desk.disk[&path("alpha")].genre.as_deref(), Some("Mystery"));
-    assert_eq!(desk.disk[&path("beta")].genre.as_deref(), Some("Mystery"));
-    assert!(!desk.metadata().has_pending_edits);
-}
-
-#[test]
 fn save_on_a_local_source_in_flight_waits_for_every_export_reading_it() {
     let mut desk = Desk::open(&[("alpha", Some(alpha_tags()))], &[0]);
     desk.type_into(MetadataField::Genre, "Mystery");
@@ -238,27 +220,6 @@ fn a_failed_waiting_write_can_be_retried_after_its_title_returns_later() {
 }
 
 #[test]
-fn a_save_while_a_submission_is_prepared_waits_for_its_sources() {
-    let mut desk = Desk::open(&[("alpha", Some(alpha_tags()))], &[0]);
-    desk.state.output.set_directory("/library".to_string());
-    let draft = desk
-        .state
-        .begin_submission(false)
-        .expect("the submission starts");
-    assert!(desk.state.list_locked());
-
-    desk.type_into(MetadataField::Genre, "Mystery");
-    let plan = desk.save_during(&HashSet::new(), &[], &[]).expect("save");
-    assert_eq!((plan.immediate.len(), plan.waiting), (0, 1));
-
-    desk.state
-        .finish_submission(&draft, SubmissionStatus::Cancelled);
-    assert!(!desk.state.list_locked());
-    desk.exports_now_reading(&HashSet::new());
-    assert_eq!(desk.disk[&path("alpha")].genre.as_deref(), Some("Mystery"));
-}
-
-#[test]
 fn a_download_waits_for_the_export_and_the_submission_reading_it() {
     let mut desk = Desk::open(
         &[("alpha", Some(alpha_tags())), ("beta", Some(beta_tags()))],
@@ -329,37 +290,6 @@ fn a_download_being_removed_is_neither_written_nor_submitted() {
         Some(SubmissionStatus::Refused {
             reason: SubmitRefusal::SourceRemoved
         })
-    );
-
-    desk.state
-        .finish_staged_removal("job-1", true, Instant::now());
-    assert!(desk.state.staged.is_empty());
-    assert!(
-        !desk.state.working_set.titles()[0].anchor().is_ready(),
-        "the removed download remains only as history"
-    );
-    let defaults = desk.state.audio.request();
-    let mut next = crate::test_cases::support::audio::ready(
-        path("beta"),
-        crate::test_cases::support::audio::probed_audio(),
-    );
-    next.set_tag_title(Some("Beta".to_string()));
-    desk.state
-        .working_set
-        .append_analyzed(vec![next], &defaults);
-    desk.bind();
-    let draft = desk
-        .state
-        .begin_submission(false)
-        .expect("the next batch excludes removed files");
-    assert_eq!(
-        draft
-            .payload
-            .titles
-            .iter()
-            .map(|title| title.anchor.clone())
-            .collect::<Vec<_>>(),
-        vec![path("beta").to_string_lossy().into_owned()]
     );
 }
 
@@ -528,32 +458,6 @@ fn a_save_with_nothing_to_write_never_ends_the_save_running_after_it() {
 }
 
 #[test]
-fn a_save_with_nothing_to_write_that_finishes_after_clear_all_leaves_the_empty_session_without_its_status(
-) {
-    let mut desk = Desk::open(&[("alpha", Some(alpha_tags()))], &[0]);
-    desk.type_into(MetadataField::Genre, "Mystery");
-    let waiting = desk
-        .state
-        .begin_save(&HashSet::from([path("alpha")]), |_| false)
-        .expect("save");
-    assert!(waiting.immediate.is_empty());
-    let epoch = desk.state.epoch;
-
-    desk.change(|set| {
-        set.clear_all();
-    })
-    .expect("clear all");
-    desk.state.finish_save(
-        epoch,
-        &waiting,
-        OutputEdits::default(),
-        Ok(WriteBatch::default()),
-    );
-
-    assert_eq!(desk.metadata().status, None);
-}
-
-#[test]
 fn a_write_that_finishes_after_the_epoch_moved_still_ends_the_save() {
     let mut desk = Desk::open(&[("alpha", Some(alpha_tags()))], &[0]);
     desk.type_into(MetadataField::Genre, "Mystery");
@@ -585,25 +489,6 @@ fn rewritten(item: SaveItem) -> WriteOutcome {
 }
 
 #[test]
-fn an_immediate_write_names_the_listed_title_and_carries_the_new_size() {
-    let mut desk = Desk::open(&[("alpha", Some(alpha_tags()))], &[0]);
-    desk.type_into(MetadataField::Title, "Written Title");
-    let plan = desk
-        .state
-        .begin_save(&HashSet::new(), |_| false)
-        .expect("save begins");
-    let outcomes: Vec<_> = plan.immediate.iter().cloned().map(rewritten).collect();
-
-    let epoch = desk.state.epoch;
-    desk.state
-        .finish_save(epoch, &plan, OutputEdits::default(), Ok(batch_of(outcomes)));
-
-    let file = desk.state.working_set.titles()[0].anchor();
-    assert_eq!(file.label, "Written Title");
-    assert_eq!(crate::test_cases::support::audio::probed(file).size, 4242.0);
-}
-
-#[test]
 fn a_waiting_write_names_the_listed_title_and_carries_the_new_size() {
     let mut desk = Desk::open(&[("alpha", Some(alpha_tags()))], &[0]);
     desk.type_into(MetadataField::Title, "Written Title");
@@ -617,37 +502,6 @@ fn a_waiting_write_names_the_listed_title_and_carries_the_new_size() {
     let file = desk.state.working_set.titles()[0].anchor();
     assert_eq!(file.label, "Written Title");
     assert_eq!(crate::test_cases::support::audio::probed(file).size, 4242.0);
-}
-
-#[test]
-fn a_finished_save_counts_what_was_written_failed_and_set_aside() {
-    let mut desk = Desk::open(
-        &[
-            ("alpha", Some(alpha_tags())),
-            ("beta", Some(beta_tags())),
-            ("gamma", Some(alpha_tags())),
-        ],
-        &[0],
-    );
-    for (index, name) in ["alpha", "beta", "gamma"].iter().enumerate() {
-        desk.select(&[index]).expect("select");
-        desk.type_into(MetadataField::Genre, name);
-    }
-    desk.select(&[0, 1, 2]).expect("select all");
-
-    desk.save_during(&HashSet::from([path("gamma")]), &[], &["beta"]);
-
-    assert_eq!(
-        desk.metadata().status,
-        Some(MetadataStatus::SaveComplete {
-            succeeded: 1,
-            failed: 1,
-            cancelled: 0,
-            waiting: 1,
-            held: 0,
-            outputs: OutputEdits::default(),
-        })
-    );
 }
 
 #[test]

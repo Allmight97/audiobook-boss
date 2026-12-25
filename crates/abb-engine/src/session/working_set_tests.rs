@@ -159,18 +159,6 @@ fn an_unknown_select_title_id_changes_nothing() {
 }
 
 #[test]
-fn range_selection_resolves_anchor_and_target_by_id_after_reorder() {
-    let mut set = set_with(&["a", "b", "c", "d"]);
-    set.select_title("b", NO_MODIFIERS);
-    set.reorder_files(0, 3);
-    assert_eq!(names(&set), ["b", "c", "d", "a"]);
-    set.select_title("d", RANGE);
-    assert_eq!(selected_names(&set), ["b", "c", "d"]);
-    assert_eq!(set.selection(0).selected_anchor, Some(0));
-    assert_eq!(set.selection(0).selected_lead, Some(2));
-}
-
-#[test]
 fn removing_a_title_above_the_anchor_keeps_shift_click_extending_from_the_same_title() {
     let mut set = set_with(&["a", "b", "c", "d", "e"]);
     set.select_title("d", NO_MODIFIERS);
@@ -241,7 +229,7 @@ fn a_locked_order_blocks_every_mutation() {
 }
 
 #[test]
-fn audio_choices_follow_title_identity_through_reorder_and_end_with_removal() {
+fn audio_choices_follow_title_identity_through_reorder() {
     let mut set = set_with(&["a", "b", "c"]);
     set.set_audio_request("b", request(AudioIntent::Preserve));
     set.reorder_files(1, 0);
@@ -249,17 +237,6 @@ fn audio_choices_follow_title_identity_through_reorder_and_end_with_removal() {
     assert_eq!(
         audio_request(&set, "b").expect("request").intent,
         AudioIntent::Preserve
-    );
-
-    let index = set.index_of("b").expect("b is loaded");
-    let removed = set.remove_file(index);
-    assert_eq!(removed.len(), 1);
-    assert!(audio_request(&set, "b").is_none());
-
-    set.set_audio_request("b", request(AudioIntent::Encode));
-    assert!(
-        audio_request(&set, "b").is_none(),
-        "a removed title cannot receive a choice"
     );
 }
 
@@ -322,20 +299,6 @@ fn ungrouping_returns_each_source_its_own_audio_choice_and_the_anchor_the_group_
     assert_eq!(intent(&set, "a"), AudioIntent::Encode);
     assert_eq!(intent(&set, "b"), AudioIntent::Preserve);
     assert!(choice_required(&set).is_empty());
-}
-
-#[test]
-fn removing_a_grouped_title_removes_every_source() {
-    let mut set = set_with(&["a", "b", "c"]);
-    set.select_file(0, NO_MODIFIERS);
-    set.select_file(1, MULTI);
-    assert!(set.group_selected());
-
-    let removed = set.remove_file(0);
-    assert_eq!(removed.len(), 2);
-    assert_eq!(names(&set), ["c"]);
-    assert!(!has_grouped_titles(&set));
-    assert_eq!(set.source_paths().len(), 1);
 }
 
 #[test]

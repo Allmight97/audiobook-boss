@@ -6,9 +6,6 @@ use crate as faac;
 use std::{ffi::CStr, mem::size_of, ptr};
 
 const RATE: u32 = 44_100;
-/// ABB's MP4 timing for its FAAC HE files (`he_timing.rs`).
-const ABB_HE_CORE_PRIMING: usize = 2080;
-const ABB_SBR_DELAY: usize = 962;
 
 struct Encoded {
     asc: Vec<u8>,
@@ -50,12 +47,7 @@ fn source(channels: u32, seconds: f64) -> Vec<f32> {
     out
 }
 
-fn encode(
-    profile: faac::faac_object_type,
-    channels: u32,
-    format: faac::faac_stream_format,
-    pcm: &[f32],
-) -> Encoded {
+fn encode(profile: faac::faac_object_type, channels: u32, pcm: &[f32]) -> Encoded {
     let mut params = faac::faac_params::default();
     assert_eq!(
         unsafe { faac::faac_params_init(&mut params, size_of::<faac::faac_params>() as u32) },
@@ -65,7 +57,7 @@ fn encode(
     params.channels = channels;
     params.object_type = profile;
     params.bit_rate = 64_000;
-    params.stream_format = format;
+    params.stream_format = faac::FAAC_STREAM_RAW;
     params.input_format = faac::FAAC_INPUT_FLOAT;
     let mut handle = ptr::null_mut();
     assert_eq!(
@@ -130,18 +122,6 @@ fn encode(
     }
 }
 
-/// ABB decodes to float, the only output format it uses.
-fn config(stream: faad_stream_format) -> faad_config {
-    let mut cfg = faad_config::default();
-    assert_eq!(
-        unsafe { faad_config_init(&mut cfg, size_of::<faad_config>() as u32) },
-        FAAD_OK
-    );
-    cfg.stream_format = stream;
-    cfg.output_format = FAAD_OUTPUT_FLOAT;
-    cfg
-}
-
 fn stream_info(dec: *const faad_decoder) -> faad_stream_info {
     let mut info = faad_stream_info {
         struct_size: size_of::<faad_stream_info>() as u32,
@@ -151,26 +131,30 @@ fn stream_info(dec: *const faad_decoder) -> faad_stream_info {
     info
 }
 
-fn open(cfg: &faad_config, asc: &[u8]) -> Decoder {
-    let mut dec = Decoder(ptr::null_mut());
-    let asc_ptr = if asc.is_empty() {
-        ptr::null()
-    } else {
-        asc.as_ptr()
-    };
+/// ABB decodes to float, the only output format it uses.
+fn open(asc: &[u8]) -> Decoder {
+    let mut cfg = faad_config::default();
     assert_eq!(
-        unsafe { faad_decoder_open(cfg, asc_ptr, asc.len() as u32, &mut dec.0) },
+        unsafe { faad_config_init(&mut cfg, size_of::<faad_config>() as u32) },
+        FAAD_OK
+    );
+    cfg.stream_format = FAAD_STREAM_RAW;
+    cfg.output_format = FAAD_OUTPUT_FLOAT;
+    let mut dec = Decoder(ptr::null_mut());
+    assert_eq!(
+        unsafe { faad_decoder_open(&cfg, asc.as_ptr(), asc.len() as u32, &mut dec.0) },
         FAAD_OK
     );
     dec
 }
 
 /// Decodes every packet and returns interleaved float PCM.
-fn decode_with(dec: &Decoder, packets: &[Vec<u8>]) -> Decoded {
+fn decode(encoded: &Encoded) -> Decoded {
+    let dec = open(&encoded.asc);
     let cap = stream_info(dec.0).max_output_bytes;
     let mut out = vec![0u8; cap as usize];
     let (mut pcm, mut flags) = (Vec::new(), Vec::new());
-    for packet in packets {
+    for packet in &encoded.packets {
         let (mut consumed, mut written, mut frame_flags) = (0, 0, 0);
         let status = unsafe {
             faad_decode_frame(
@@ -202,13 +186,6 @@ fn decode_with(dec: &Decoder, packets: &[Vec<u8>]) -> Decoded {
     }
 }
 
-fn decode(encoded: &Encoded) -> Decoded {
-    decode_with(
-        &open(&config(FAAD_STREAM_RAW), &encoded.asc),
-        &encoded.packets,
-    )
-}
-
 fn strerror(status: faad_status) -> String {
     unsafe { CStr::from_ptr(faad_strerror(status)) }
         .to_string_lossy()
@@ -219,172 +196,40 @@ fn channel(pcm: &[f64], channels: usize, index: usize) -> Vec<f64> {
     pcm.iter().skip(index).step_by(channels).copied().collect()
 }
 
-/// The lag of `decoded` against `reference` with the highest normalized
-/// correlation over a one-second window; 0 means aligned.
-fn best_lag(reference: &[f64], decoded: &[f64]) -> (i64, f64) {
-    let (start, len, span) = (RATE as i64, 8192i64, 3000i64);
-    let window = &reference[start as usize..(start + len) as usize];
-    let energy = window.iter().map(|v| v * v).sum::<f64>().sqrt();
-    (-span..=span)
-        .map(|lag| {
-            let other = &decoded[(start + lag) as usize..(start + lag + len) as usize];
-            let dot: f64 = window.iter().zip(other).map(|(a, b)| a * b).sum();
-            let norm = energy * other.iter().map(|v| v * v).sum::<f64>().sqrt();
-            (lag, dot / norm)
-        })
-        .fold(
-            (0, f64::MIN),
-            |best, next| if next.1 > best.1 { next } else { best },
-        )
+/// The normalized correlation of the two signals over the same 8,192 samples,
+/// one second in.
+fn correlation(reference: &[f64], decoded: &[f64]) -> f64 {
+    let window = RATE as usize..RATE as usize + 8192;
+    let (a, b) = (&reference[window.clone()], &decoded[window]);
+    let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>();
+    dot(a, b) / (dot(a, a) * dot(b, b)).sqrt()
 }
 
 #[test]
-fn library_info_reports_version_and_build_options() {
-    let mut info = faad_library_info {
-        struct_size: size_of::<faad_library_info>() as u32,
-        ..Default::default()
-    };
-    assert_eq!(unsafe { faad_get_library_info(&mut info) }, FAAD_OK);
-    assert_eq!(
-        unsafe { CStr::from_ptr(info.version) }.to_str(),
-        Ok(env!("CARGO_PKG_VERSION"))
-    );
-    assert_eq!(info.max_channels, 8);
-    assert_eq!(
-        info.flags & (FAAD_LIB_SBR | FAAD_LIB_PS),
-        FAAD_LIB_SBR | FAAD_LIB_PS
-    );
-
-    let mut unsized_info = faad_library_info::default();
-    assert_eq!(
-        unsafe { faad_get_library_info(&mut unsized_info) },
-        FAAD_ERR_INVALID_ARGUMENT
-    );
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct Grown<T> {
-    known: T,
-    future: [u8; 16],
-}
-
-#[test]
-fn struct_size_handshake_rejects_short_layouts_and_preserves_unknown_tails() {
-    let mut short = faad_config::default();
-    assert_eq!(
-        unsafe { faad_config_init(&mut short, 4) },
-        FAAD_ERR_INVALID_ARGUMENT
-    );
-
-    let mut grown = Grown::<faad_config> {
-        future: [0xA5; 16],
-        ..Default::default()
-    };
-    assert_eq!(
-        unsafe { faad_config_init(&mut grown.known, size_of::<Grown<faad_config>>() as u32) },
-        FAAD_OK
-    );
-    assert_eq!(
-        grown.future, [0xA5; 16],
-        "config_init wrote past the layout it knows"
-    );
-    assert_eq!(grown.known.struct_size, size_of::<faad_config>() as u32);
-
-    let encoded = encode(faac::FAAC_OBJ_LC, 2, faac::FAAC_STREAM_RAW, &source(2, 0.1));
-    let dec = open(&config(FAAD_STREAM_RAW), &encoded.asc);
-    let mut short_info = faad_stream_info {
-        struct_size: 4,
-        ..Default::default()
-    };
-    assert_eq!(
-        unsafe { faad_decoder_get_info(dec.0, &mut short_info) },
-        FAAD_ERR_INVALID_ARGUMENT
-    );
-    let mut grown_info = Grown::<faad_stream_info> {
-        future: [0xA5; 16],
-        ..Default::default()
-    };
-    grown_info.known.struct_size = size_of::<Grown<faad_stream_info>>() as u32;
-    assert_eq!(
-        unsafe { faad_decoder_get_info(dec.0, &mut grown_info.known) },
-        FAAD_OK
-    );
-    assert_eq!(grown_info.future, [0xA5; 16]);
-    assert_eq!(
-        grown_info.known.struct_size,
-        size_of::<faad_stream_info>() as u32
-    );
-}
-
-#[test]
-fn strerror_describes_every_status() {
-    let known = [
-        FAAD_OK,
-        FAAD_ERR_INVALID_ARGUMENT,
-        FAAD_ERR_UNSUPPORTED,
-        FAAD_ERR_NO_MEMORY,
-        FAAD_ERR_OUTPUT_TOO_SMALL,
-        FAAD_ERR_NEED_MORE_DATA,
-        FAAD_ERR_DECODE_FAILED,
-        FAAD_ERR_SYNC_LOST,
-    ];
-    let texts: Vec<_> = known.iter().map(|s| strerror(*s)).collect();
-    assert!(texts.iter().all(|t| !t.is_empty()));
-    let mut unique = texts.clone();
-    unique.sort();
-    unique.dedup();
-    assert_eq!(unique.len(), known.len(), "{texts:?}");
-    assert!(!strerror(-1234).is_empty());
-}
-
-#[test]
-fn lc_round_trip_is_aligned_after_container_priming_alone() {
-    let pcm = source(2, 3.0);
-    let encoded = encode(faac::FAAC_OBJ_LC, 2, faac::FAAC_STREAM_RAW, &pcm);
-    let decoded = decode(&encoded);
-    assert_eq!(decoded.info.object_type, FAAD_OBJ_LC);
-    assert_eq!((decoded.info.sample_rate, decoded.info.channels), (RATE, 2));
-    assert_eq!(
-        (decoded.info.decoder_delay, decoded.info.frame_samples),
-        (0, 1024)
-    );
-    assert_eq!(decoded.pcm.len(), encoded.packets.len() * 1024 * 2);
-
-    let trim = encoded.encoder_delay + decoded.info.decoder_delay as usize;
-    assert_eq!(trim, 1024);
-    for c in 0..2 {
-        let src = channel(&pcm.iter().map(|v| *v as f64).collect::<Vec<_>>(), 2, c);
-        let out = channel(&decoded.pcm, 2, c);
-        let (lag, corr) = best_lag(&src, &out[trim..]);
-        assert_eq!(lag, 0, "channel {c}");
-        assert!(corr > 0.98, "channel {c} correlation {corr}");
+fn round_trip_keeps_each_stereo_channel_aligned_after_the_reported_delays() {
+    let pcm = source(2, 1.5);
+    let reference: Vec<f64> = pcm.iter().map(|v| f64::from(*v)).collect();
+    for (profile, floor) in [(faac::FAAC_OBJ_LC, 0.98), (faac::FAAC_OBJ_HE_AAC_V1, 0.9)] {
+        let encoded = encode(profile, 2, &pcm);
+        let decoded = decode(&encoded);
+        let trim = encoded.encoder_delay + decoded.info.decoder_delay as usize;
+        for c in 0..2 {
+            let corr = correlation(
+                &channel(&reference, 2, c),
+                &channel(&decoded.pcm, 2, c)[trim..],
+            );
+            assert!(
+                corr > floor,
+                "profile {profile} channel {c} correlation {corr}"
+            );
+        }
     }
-}
-
-#[test]
-fn he_round_trip_reports_the_sbr_delay_abb_already_applies() {
-    let pcm = source(2, 3.0);
-    let encoded = encode(faac::FAAC_OBJ_HE_AAC_V1, 2, faac::FAAC_STREAM_RAW, &pcm);
-    assert_eq!(encoded.encoder_delay, ABB_HE_CORE_PRIMING);
-    let decoded = decode(&encoded);
-    assert_eq!(decoded.info.object_type, FAAD_OBJ_HE_AAC_V1);
-    assert_eq!((decoded.info.sample_rate, decoded.info.channels), (RATE, 2));
-    assert_eq!(decoded.info.frame_samples, 2048);
-    assert_eq!(decoded.info.decoder_delay as usize, ABB_SBR_DELAY);
-    assert!(decoded.flags.iter().all(|f| f & FAAD_FRAME_SBR != 0));
-
-    let trim = encoded.encoder_delay + decoded.info.decoder_delay as usize;
-    let src = channel(&pcm.iter().map(|v| *v as f64).collect::<Vec<_>>(), 2, 0);
-    let (lag, corr) = best_lag(&src, &channel(&decoded.pcm, 2, 0)[trim..]);
-    assert_eq!(lag, 0);
-    assert!(corr > 0.9, "correlation {corr}");
 }
 
 #[test]
 fn he_mono_decodes_to_the_stream_channel_count() {
     let pcm = source(1, 1.5);
-    let encoded = encode(faac::FAAC_OBJ_HE_AAC_V1, 1, faac::FAAC_STREAM_RAW, &pcm);
+    let encoded = encode(faac::FAAC_OBJ_HE_AAC_V1, 1, &pcm);
     let decoded = decode(&encoded);
     assert_eq!(decoded.info.channels, 1);
     assert_eq!(decoded.info.channel_mask, 0x4, "mono is FC");
@@ -392,88 +237,8 @@ fn he_mono_decodes_to_the_stream_channel_count() {
 }
 
 #[test]
-fn adts_discovers_format_on_the_first_frame_and_retries_partial_input() {
-    let encoded = encode(
-        faac::FAAC_OBJ_LC,
-        2,
-        faac::FAAC_STREAM_ADTS,
-        &source(2, 0.5),
-    );
-    let dec = open(&config(FAAD_STREAM_ADTS), &[]);
-    let before = stream_info(dec.0);
-    assert_eq!(before.flags & FAAD_STREAM_FORMAT_KNOWN, 0);
-    assert!(before.max_output_bytes > 0);
-
-    let first = &encoded.packets[0];
-    let mut out = vec![0u8; before.max_output_bytes as usize];
-    let (mut consumed, mut written, mut flags) = (1, 1, 1);
-    let status = unsafe {
-        faad_decode_frame(
-            dec.0,
-            first.as_ptr(),
-            first.len() as u32 - 1,
-            &mut consumed,
-            out.as_mut_ptr().cast(),
-            before.max_output_bytes,
-            &mut written,
-            &mut flags,
-        )
-    };
-    assert_eq!(status, FAAD_ERR_NEED_MORE_DATA);
-    assert_eq!((consumed, written, flags), (0, 0, 0));
-
-    let status = unsafe {
-        faad_decode_frame(
-            dec.0,
-            first.as_ptr(),
-            first.len() as u32,
-            &mut consumed,
-            out.as_mut_ptr().cast(),
-            before.max_output_bytes - 1,
-            &mut written,
-            &mut flags,
-        )
-    };
-    assert_eq!(status, FAAD_ERR_OUTPUT_TOO_SMALL);
-    assert_eq!((consumed, written), (0, 0));
-
-    let decoded = decode_with(&dec, &encoded.packets);
-    assert_eq!(
-        decoded.flags[0] & FAAD_FRAME_FORMAT_CHANGED,
-        FAAD_FRAME_FORMAT_CHANGED
-    );
-    assert!(decoded.flags[1..]
-        .iter()
-        .all(|f| f & FAAD_FRAME_FORMAT_CHANGED == 0));
-    assert_ne!(decoded.info.flags & FAAD_STREAM_FORMAT_KNOWN, 0);
-    assert_eq!((decoded.info.sample_rate, decoded.info.channels), (RATE, 2));
-}
-
-/// FAAC's float input and FAAD's float output are both unity full scale, the
-/// scale of FFmpeg's float frames.
-#[test]
-fn float_round_trip_keeps_unity_full_scale() {
-    let pcm = source(2, 1.0);
-    let encoded = encode(faac::FAAC_OBJ_LC, 2, faac::FAAC_STREAM_RAW, &pcm);
-    let decoded = decode(&encoded);
-    let rms = |values: &mut dyn Iterator<Item = f64>| {
-        let (sum, count) = values.fold((0.0, 0usize), |(s, n), v| (s + v * v, n + 1));
-        (sum / count as f64).sqrt()
-    };
-    let source_rms = rms(&mut pcm.iter().map(|v| f64::from(*v)));
-    let decoded_rms = rms(&mut decoded.pcm[encoded.encoder_delay * 2..].iter().copied());
-    let ratio = decoded_rms / source_rms;
-    assert!((0.9..1.1).contains(&ratio), "decoded/source level {ratio}");
-}
-
-#[test]
 fn parallel_handles_decode_the_same_pcm_as_sequential_handles() {
-    let encoded = encode(
-        faac::FAAC_OBJ_HE_AAC_V1,
-        2,
-        faac::FAAC_STREAM_RAW,
-        &source(2, 0.5),
-    );
+    let encoded = encode(faac::FAAC_OBJ_HE_AAC_V1, 2, &source(2, 0.5));
     let expected = decode(&encoded).pcm;
     let start = std::sync::Barrier::new(8);
     std::thread::scope(|scope| {

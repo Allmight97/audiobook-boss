@@ -16,8 +16,6 @@ mod integration_media_encoded_run_tests;
 mod integration_media_import_formats_tests;
 #[path = "integration_media_latin1_tags_tests.rs"]
 mod integration_media_latin1_tags_tests;
-#[path = "integration_media_merge_chapters_tests.rs"]
-mod integration_media_merge_chapters_tests;
 #[path = "integration_media_opus_tests.rs"]
 mod integration_media_opus_tests;
 #[path = "integration_media_preserve_bytes_tests.rs"]

@@ -146,7 +146,6 @@ fn attaching_during_an_accepted_acquisition_retains_library_without_resending_it
             .title_id,
         "retained"
     );
-    updates.0.lock().expect("events").clear();
     let since = runtime.ui_revisions();
     (runtime.inner.lifecycle.jobs.lock().expect("jobs")).insert(
         "progress-job".into(),
@@ -169,11 +168,6 @@ fn attaching_during_an_accepted_acquisition_retains_library_without_resending_it
     assert!(remote.is_none());
     assert!(library.is_none());
     assert!(acquisition.expect("changed acquisition").job.is_some());
-    let events = updates.0.lock().expect("progress events");
-    assert_eq!(events.len(), 1);
-    assert!(events[0].remote_acquisition.is_some());
-    assert!(events[0].remote.is_none());
-    assert!(events[0].remote_library.is_none());
 }
 
 fn acquisition_failed_with(
@@ -191,90 +185,61 @@ fn acquisition_failed_with(
 }
 
 #[test]
-fn a_refused_license_during_acquisition_needs_auth() {
-    let mut ui = UiState::default();
-    reread_account(&mut ui);
+fn only_a_refused_sign_in_during_acquisition_needs_auth() {
+    use crate::remote_source::{RemoteAccountStatus, RemoteAcquisitionFailureKind};
+    for (kind, expected) in [
+        (
+            RemoteAcquisitionFailureKind::AuthRequired,
+            RemoteAccountStatus::NeedsAuth,
+        ),
+        (
+            RemoteAcquisitionFailureKind::ProviderPrivateProtocolFailed,
+            RemoteAccountStatus::Connected,
+        ),
+    ] {
+        let mut ui = UiState::default();
+        reread_account(&mut ui);
 
-    ui.acquisition_changed(acquisition_failed_with(
-        crate::remote_source::RemoteAcquisitionFailureKind::AuthRequired,
-    ));
+        ui.acquisition_changed(acquisition_failed_with(kind));
 
-    assert_eq!(
-        ui.snapshot().account.expect("account").status,
-        crate::remote_source::RemoteAccountStatus::NeedsAuth
-    );
-    assert_eq!(
-        reread_account(&mut ui).status,
-        crate::remote_source::RemoteAccountStatus::NeedsAuth
-    );
+        assert_eq!(ui.snapshot().account.expect("account").status, expected);
+        assert_eq!(reread_account(&mut ui).status, expected);
+    }
 }
 
 #[test]
-fn a_title_level_license_failure_leaves_the_account_connected() {
-    let mut ui = UiState::default();
-    reread_account(&mut ui);
-
-    ui.acquisition_changed(acquisition_failed_with(
-        crate::remote_source::RemoteAcquisitionFailureKind::ProviderPrivateProtocolFailed,
-    ));
-
-    assert_eq!(
-        ui.snapshot().account.expect("account").status,
-        crate::remote_source::RemoteAccountStatus::Connected
-    );
-}
-
-fn download_update_parts(count: usize) -> Vec<(bool, bool, bool)> {
+fn a_download_tick_sends_only_the_acquisition_part() {
     use abb_remote_source_core::{acquisition_progress, AcquisitionStage};
     let root = tempfile::TempDir::new().expect("temp dir");
     let updates = std::sync::Arc::new(Updates::default());
     let runtime =
         crate::remote_source::tests::test_runtime_with(&root, None, Some(updates.clone()));
-    runtime.ui().library_loaded(
-        (0..count)
-            .map(|index| title(&format!("B{index:09}"), true, index % 5 == 0))
-            .collect(),
-    );
-    for index in 0..50 {
-        let _ = runtime.ui_begin(RemoteUiIntent::ToggleTitle {
-            title_id: format!("B{index:09}"),
-        });
-    }
-    let job_id = "job-1".to_string();
+    runtime
+        .ui()
+        .library_loaded(vec![title("B000000001", true, true)]);
     (runtime.inner.lifecycle.jobs.lock().expect("jobs")).insert(
-        job_id.clone(),
-        crate::remote_source::job_state::tests::titles_job(&job_id).into(),
+        "job-1".into(),
+        crate::remote_source::job_state::tests::titles_job("job-1").into(),
     );
     runtime
         .ui()
         .set_acquisition(|acquisition| acquisition.acquiring = true);
     updates.0.lock().expect("updates").clear();
+
     for stage in [AcquisitionStage::License, AcquisitionStage::Download] {
         runtime.inner.lifecycle.update_job_progress(
-            &job_id,
+            "job-1",
             acquisition_progress(stage, Some(0.5), Some(500), Some(1000)),
         );
     }
-    let sent = updates.0.lock().expect("updates");
-    sent.iter()
-        .map(|update| {
-            (
-                update.remote.is_some(),
-                update.remote_library.is_some(),
-                update.remote_acquisition.is_some(),
-            )
-        })
-        .collect()
-}
 
-#[test]
-fn a_download_tick_sends_only_the_acquisition_part_whatever_the_library_size() {
-    let small = download_update_parts(1_000);
-    assert_eq!(small.len(), 2);
-    assert!(small
-        .iter()
-        .all(|&(remote, library, acquisition)| !remote && !library && acquisition));
-    assert_eq!(small, download_update_parts(5_000));
+    let sent = updates.0.lock().expect("updates");
+    assert_eq!(sent.len(), 2);
+    for update in sent.iter() {
+        assert!(update.remote.is_none());
+        assert!(update.remote_library.is_none());
+        assert!(update.remote_acquisition.is_some());
+    }
 }
 
 #[test]

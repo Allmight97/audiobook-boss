@@ -223,25 +223,5 @@ fn copy_buffered(reader: &mut File, writer: &mut File) -> io::Result<u64> {
 }
 
 #[cfg(test)]
-pub(crate) fn clone_or_copy_data(src: &Path, dst: &Path) -> io::Result<CopyStats> {
-    let file = File::open(src)?;
-    let fs = filesystem_label_for_file(&file);
-    drop(file);
-    if try_cow_clone(src, dst)? {
-        return Ok(CopyStats {
-            strategy: "cow_clone",
-            fs,
-            bytes_written: 0,
-        });
-    }
-    let bytes_written = copy_data_only(src, dst)?;
-    Ok(CopyStats {
-        strategy: "data_copy",
-        fs,
-        bytes_written,
-    })
-}
-
-#[cfg(test)]
 #[path = "file_copy_tests.rs"]
 mod tests;

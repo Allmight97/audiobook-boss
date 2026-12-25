@@ -1,10 +1,10 @@
-use super::media_fixtures::{run_planned_title, single_title_payload, MediaLane};
+use super::media_fixtures::{run_planned_title, single_title_payload};
 use super::support::encoders::native_encoder_settings;
 use crate::audio::{
     get_file_list_info, AacDecoder, AudioIntent, OutputAudio, SampleRateConfig, TitleAudioRequest,
 };
 use crate::metadata::{read_metadata, save_metadata_intent, MetadataIntentPatch, PatchOp};
-use abb_test_fixtures::media::{assert_ffprobe_tag, ffprobe_format_tags, write_sine_mp3_with};
+use abb_test_fixtures::media::write_sine_mp3_with;
 use abb_test_fixtures::mp4_atoms::{append_ilst_items, mp4_fourcc_data, mp4_fourcc_utf8};
 use abb_test_fixtures::wav::{riff_inam_bytes, write_wav_with_raw_title};
 use std::path::{Path, PathBuf};
@@ -77,21 +77,6 @@ fn saving_another_field_keeps_the_original_title_bytes() {
     assert_eq!(riff_inam_bytes(&wav), LATIN1_TITLE);
     let metadata = read_metadata(&wav).expect("reread");
     assert_eq!(metadata.artist.as_deref(), Some("New Author"));
-    assert_eq!(metadata.title.as_deref(), Some(DISPLAYED_TITLE));
-}
-
-#[tokio::test]
-async fn an_export_of_a_latin1_titled_file_writes_the_title_as_that_text() {
-    let dir = TempDir::new().expect("workspace");
-    let wav = dir.path().join("book.wav");
-    write_wav_with_raw_title(&wav, LATIN1_TITLE);
-    let imported = read_metadata(&wav).expect("read the WAV");
-    let lane = MediaLane::for_inputs(vec![wav]);
-
-    let output = lane.process(Some(imported)).await;
-
-    assert_ffprobe_tag(&ffprobe_format_tags(&output), "title", DISPLAYED_TITLE);
-    let metadata = read_metadata(&output).expect("reread");
     assert_eq!(metadata.title.as_deref(), Some(DISPLAYED_TITLE));
 }
 

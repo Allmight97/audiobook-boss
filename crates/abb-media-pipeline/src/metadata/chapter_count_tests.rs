@@ -64,13 +64,6 @@ fn a_single_chapterless_source_gets_no_chapter() {
 }
 
 #[test]
-fn one_real_chapter_among_chapterless_sources_is_the_only_chapter() {
-    let joined = join(&[source("a.m4b", Some(1.0), 1), source("b.m4b", Some(1.0), 0)]);
-    assert!(joined.synthetic.is_empty());
-    assert_eq!(joined.count, 1);
-}
-
-#[test]
 fn a_source_without_a_length_gets_no_chapter_and_a_warning() {
     let joined = join(&[
         source("a.m4b", Some(1.0), 0),

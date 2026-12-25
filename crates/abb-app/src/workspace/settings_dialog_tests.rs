@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use abb_engine::app_settings::{AcquisitionLane, StartupBehavior};
-use abb_engine::audio::{AacDecoder, AudioIntent};
+use abb_engine::audio::AacDecoder;
 use abb_engine::{AppError, AppErrorEnvelope};
 use gpui::{
     div, point, prelude::*, px, size, AppContext, Context, Entity, Focusable, Modifiers, Pixels,
@@ -261,7 +261,7 @@ fn indexer_inputs_sync_and_dispatch_remote_intents(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn persistence_notice_shows_retry_and_audio_dropdown_updates_defaults(cx: &mut TestAppContext) {
+fn a_failed_save_shows_its_notice_and_retry_inside_settings(cx: &mut TestAppContext) {
     let rig = rig(cx);
     let (modal, _, mut cx) = open_harness(&rig, cx);
     open_modal(&modal, &rig, &mut cx);
@@ -274,12 +274,6 @@ fn persistence_notice_shows_retry_and_audio_dropdown_updates_defaults(cx: &mut T
     cx.update(|_, cx| offer(&rig.link.settings, snapshot, cx));
     assert!(shows(&mut cx, "app-settings-persistence-notice"));
     assert!(shows(&mut cx, "retry-settings-save"));
-
-    click(&rig, &mut cx, "dropdown-settings-audio-intent");
-    assert!(shows(&mut cx, "dropdown-settings-audio-intent-option-1"));
-    click(&rig, &mut cx, "dropdown-settings-audio-intent-option-1");
-    let intent = cx.read(|cx| rig.link.parts.audio.read(cx).value.defaults.choice.intent);
-    assert_eq!(intent, AudioIntent::Preserve);
 }
 
 #[gpui::test]

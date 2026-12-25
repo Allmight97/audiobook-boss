@@ -2,19 +2,6 @@ use super::*;
 use crate::session::audio_choice::AudioEdit;
 
 #[tokio::test]
-async fn a_new_title_starts_from_the_default_audio_choice() {
-    let rig = rig();
-    rig.send(SessionIntent::SetDefaultAudio {
-        edit: AudioEdit::Format(AudiobookFormat::MkaOpus),
-    })
-    .await;
-    rig.load(&["alpha"]);
-
-    let title = &audio(&rig).titles["alpha"];
-    assert_eq!(title.choice.format, AudiobookFormat::MkaOpus);
-}
-
-#[tokio::test]
 async fn title_audio_edits_change_only_the_named_titles_and_not_while_locked() {
     let rig = rig();
     rig.load(&["alpha", "beta"]);

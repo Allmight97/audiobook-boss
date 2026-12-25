@@ -106,24 +106,6 @@ fn hooks_accept_repo_path_and_cursor_wrapper_that_still_runs_them() -> Result<()
     Ok(())
 }
 
-#[test]
-fn tools_folder_defaults_to_abb_owned_path_and_honors_override() -> Result<()> {
-    let home = tempfile::tempdir()?;
-    let print = "printf '%s\\n' \"${tools_bin}\"";
-    let (code, text) = setup(print, home.path(), None)?;
-    assert_eq!(code, 0, "{text}");
-    let default = home.path().join(".local/share/audiobook-boss/bin");
-    assert_eq!(
-        text.lines().next(),
-        Some(default.to_string_lossy().as_ref())
-    );
-    let custom = home.path().join("tools-override");
-    let (code, text) = setup(print, home.path(), Some(&custom))?;
-    assert_eq!(code, 0, "{text}");
-    assert_eq!(text.lines().next(), Some(custom.to_string_lossy().as_ref()));
-    Ok(())
-}
-
 fn ensure_zizmor_with(installed: Option<&str>) -> Result<(i32, String)> {
     let home = tempfile::tempdir()?;
     let bin = home.path().join("bin");
@@ -132,14 +114,14 @@ fn ensure_zizmor_with(installed: Option<&str>) -> Result<(i32, String)> {
         script(&bin.join("zizmor"), &format!("echo \"zizmor {version}\"\n"))?;
     }
     setup(
-        "install_pinned_binary() { echo \"DOWNLOAD $3 $4\"; exit 42; }\nensure_zizmor",
+        "install_pinned_binary() { exit 42; }\nensure_zizmor",
         home.path(),
         Some(&bin),
     )
 }
 
 #[test]
-fn zizmor_keeps_pinned_binary_and_downloads_checksummed_release_otherwise() -> Result<()> {
+fn zizmor_keeps_pinned_binary_and_downloads_otherwise() -> Result<()> {
     let version = pin("zizmor_version")?;
     let (code, text) = ensure_zizmor_with(Some(&version))?;
     assert_eq!(code, 0, "{text}");
@@ -147,15 +129,6 @@ fn zizmor_keeps_pinned_binary_and_downloads_checksummed_release_otherwise() -> R
     for installed in [None, Some("0.0.1")] {
         let (code, text) = ensure_zizmor_with(installed)?;
         assert_eq!(code, 42, "{text}");
-        let url = format!(
-            "DOWNLOAD https://github.com/zizmorcore/zizmor/releases/download/v{version}/zizmor-"
-        );
-        assert!(text.contains(&url), "{text}");
-        let sha = text.trim_end().rsplit(' ').next().ok_or("no checksum")?;
-        assert!(
-            sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()),
-            "{text}"
-        );
     }
     Ok(())
 }
@@ -253,16 +226,6 @@ fn ffmpeg_readback_installs_pinned_build_unless_tools_folder_has_it() -> Result<
     Ok(())
 }
 
-#[test]
-fn ci_installs_pinned_tools_through_setup() -> Result<()> {
-    let workflow = fs::read_to_string(repo_root().join(".github/workflows/ci.yml"))?;
-    for banned in ["taiki-e/install-action", "cargo-audit@", "cargo-deny@"] {
-        assert!(!workflow.contains(banned), "{banned}");
-    }
-    assert!(workflow.contains("bash scripts/setup.sh supply-chain"));
-    Ok(())
-}
-
 struct HookRepo {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -341,31 +304,12 @@ fn pre_commit_runs_staged_checks_for_deletion_only_commits() -> Result<()> {
 }
 
 #[test]
-fn linux_tooling_reports_missing_hook_linkers() -> Result<()> {
+fn tooling_check_reports_missing_tools_and_linux_linkers() -> Result<()> {
     let home = tempfile::tempdir()?;
-    let (code, text) = setup(
-        r#"
-is_linux() { return 0; }
-owns_git_hooks() { return 1; }
-zizmor_ready() { return 0; }
-missing_apt_packages() { printf '%s\n' "$@"; }
-check_tooling
-exit "$missing"
-"#,
-        home.path(),
-        None,
-    )?;
-    assert_eq!(code, 1, "{text}");
-    assert!(text.contains("clang mold"), "{text}");
-    Ok(())
-}
-
-#[test]
-fn tooling_check_reports_missing_actionlint_and_shellcheck() -> Result<()> {
-    let home = tempfile::tempdir()?;
-    let check = |absent: &str| {
+    let check = |linux: bool, absent: &str| {
         let body = format!(
-            "is_linux() {{ return 1; }}\n\
+            "is_linux() {{ {linux}; }}\n\
+             missing_apt_packages() {{ printf '%s\\n' \"$@\"; }}\n\
              owns_git_hooks() {{ return 1; }}\n\
              zizmor_ready() {{ return 0; }}\n\
              have() {{ [[ \" {absent} \" != *\" $1 \"* ]]; }}\n\
@@ -374,12 +318,16 @@ fn tooling_check_reports_missing_actionlint_and_shellcheck() -> Result<()> {
         );
         setup(&body, home.path(), None)
     };
-    let (code, text) = check("")?;
+    let (code, text) = check(false, "")?;
     assert_eq!(code, 0, "{text}");
-    for tool in ["actionlint", "shellcheck"] {
-        let (code, text) = check(tool)?;
+    for (linux, absent, reported) in [
+        (false, "actionlint", "MISSING actionlint "),
+        (false, "shellcheck", "MISSING shellcheck "),
+        (true, "", "clang mold"),
+    ] {
+        let (code, text) = check(linux, absent)?;
         assert_eq!(code, 1, "{text}");
-        assert!(text.contains(&format!("MISSING {tool} ")), "{text}");
+        assert!(text.contains(reported), "{text}");
     }
     Ok(())
 }

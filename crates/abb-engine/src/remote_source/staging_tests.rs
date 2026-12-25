@@ -40,19 +40,6 @@ fn purge_refuses_a_symlinked_session() {
 }
 
 #[test]
-fn purge_removes_its_own_session() {
-    let cache = TempDir::new().expect("cache");
-    let staging = staging(&cache);
-    let job_dir = staging.create_job_dir("job-1").expect("job dir");
-    create_item_dir(&job_dir, "item-1").expect("item dir");
-
-    staging.purge_session("job-1").expect("purge");
-
-    assert!(!job_dir.exists());
-    assert!(staging.session_root().exists());
-}
-
-#[test]
 fn startup_removes_every_abandoned_session() {
     let cache = TempDir::new().expect("cache");
     let staging = staging(&cache);

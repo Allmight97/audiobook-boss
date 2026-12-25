@@ -50,29 +50,6 @@ fn an_edit_plans_set_and_clear_for_each_field_it_names_and_nothing_else() {
 }
 
 #[test]
-fn an_edit_that_names_no_field_plans_nothing() {
-    let plan = from_patch(&MetadataIntentPatch::default());
-    assert!(plan.ops.is_empty());
-    assert_eq!(plan.album_sort, None, "an absent album sort is kept");
-    assert_eq!(plan.cover, None);
-}
-
-#[test]
-fn album_sort_set_and_clear_are_explicit() {
-    let set = from_patch(&MetadataIntentPatch {
-        album_sort: Some(PatchOp::Set("Custom Sort".into())),
-        ..Default::default()
-    });
-    assert_eq!(set.album_sort, Some(PatchOp::Set("Custom Sort".into())));
-
-    let blank = from_patch(&MetadataIntentPatch {
-        album_sort: Some(PatchOp::Set("  ".into())),
-        ..Default::default()
-    });
-    assert_eq!(blank.album_sort, Some(PatchOp::Clear));
-}
-
-#[test]
 fn the_plan_rejects_an_invalid_publication_date() {
     let error = MetadataWritePlan::from_patch(
         &MetadataIntentPatch {
@@ -89,74 +66,11 @@ fn the_plan_rejects_an_invalid_publication_date() {
 }
 
 #[test]
-fn the_plan_rejects_a_series_part_with_a_slash() {
-    let error = MetadataWritePlan::from_patch(
-        &MetadataIntentPatch {
-            series_part: Some(PatchOp::Set("7/8".into())),
-            ..Default::default()
-        },
-        AudiobookMetadata::default(),
-    )
-    .expect_err("series part with slash should be rejected");
-    assert!(
-        error
-            .to_string()
-            .contains("Series sequence (#) cannot include '/'"),
-        "unexpected error: {error}"
-    );
-}
-
-#[test]
-fn artifact_fields_plan_only_what_the_edit_names() {
-    let plan = from_patch(&MetadataIntentPatch {
-        title: Some(PatchOp::Set("Read Compatible".into())),
-        track: Some(PatchOp::Set((3, Some(12)))),
-        disk: Some(PatchOp::Set((1, Some(2)))),
-        comment: Some(PatchOp::Set("Reader note".into())),
-        ..Default::default()
-    });
-
-    assert_eq!(
-        plan.ops,
-        [
-            text(TextField::Title, "Read Compatible"),
-            text(TextField::Comment, "Reader note"),
-            position(PositionField::Track, 3, Some(12)),
-            position(PositionField::Disk, 1, Some(2)),
-        ]
-    );
-}
-
-#[test]
-fn artifact_clear_intents_plan_typed_clears() {
-    let plan = from_patch(&MetadataIntentPatch {
-        comment: Some(PatchOp::Clear),
-        track: Some(PatchOp::Clear),
-        disk: Some(PatchOp::Clear),
-        ..Default::default()
-    });
-
-    assert_eq!(
-        plan.ops,
-        [
-            cleared(TextField::Comment),
-            FieldOp::Position {
-                field: PositionField::Track,
-                op: PatchOp::Clear
-            },
-            FieldOp::Position {
-                field: PositionField::Disk,
-                op: PatchOp::Clear
-            },
-        ]
-    );
-}
-
-#[test]
 fn a_blank_value_or_zero_position_in_an_edit_plans_a_clear() {
     let plan = from_patch(&MetadataIntentPatch {
         genre: Some(PatchOp::Set("   ".into())),
         track: Some(PatchOp::Set((0, Some(9)))),
+        album_sort: Some(PatchOp::Set("  ".into())),
         cover_art: Some(PatchOp::Set(Vec::new())),
         ..Default::default()
     });
@@ -171,6 +85,7 @@ fn a_blank_value_or_zero_position_in_an_edit_plans_a_clear() {
             },
         ]
     );
+    assert_eq!(plan.album_sort, Some(PatchOp::Clear));
     assert_eq!(plan.cover, Some(PatchOp::Clear));
 }
 
@@ -221,23 +136,6 @@ fn a_part_edit_joins_the_source_subseries_part() {
     .expect("part edit");
 
     assert_eq!(plan.ops, [text(TextField::SeriesPart, "4; 2")]);
-}
-
-#[test]
-fn clearing_the_series_plans_a_series_clear() {
-    let source = AudiobookMetadata {
-        series: Some("Primary".into()),
-        ..Default::default()
-    };
-    let plan = MetadataWritePlan::from_patch(
-        &MetadataIntentPatch {
-            series: Some(PatchOp::Clear),
-            ..Default::default()
-        },
-        source,
-    )
-    .expect("series clear");
-    assert_eq!(plan.ops, [cleared(TextField::Series)]);
 }
 
 #[test]

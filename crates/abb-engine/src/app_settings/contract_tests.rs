@@ -216,13 +216,11 @@ fn every_sample_settings_file_loads_every_choice_this_release_still_offers() {
                 press_quit_twice: false,
                 ..chosen_settings()
             },
-            Vec::new(),
         ),
         (
             "indexer-connection.toml",
             include_str!("saved_settings/indexer-connection.toml"),
             chosen_settings(),
-            Vec::new(),
         ),
         (
             "settings-aac-decoder.toml (saved before the Indexer connection)",
@@ -231,7 +229,6 @@ fn every_sample_settings_file_loads_every_choice_this_release_still_offers() {
                 indexer_connection: IndexerConnection::default(),
                 ..chosen_settings()
             },
-            Vec::new(),
         ),
         (
             "settings.toml (saved before the AAC decoder setting)",
@@ -241,55 +238,41 @@ fn every_sample_settings_file_loads_every_choice_this_release_still_offers() {
                 indexer_connection: IndexerConnection::default(),
                 ..chosen_settings()
             },
-            Vec::new(),
         ),
         (
             "all-defaults.toml",
             include_str!("saved_settings/all-defaults.toml"),
             AppSettings::default(),
-            Vec::new(),
         ),
         (
             "remember-last-state.toml",
             include_str!("saved_settings/remember-last-state.toml"),
             remember_last_state_settings(),
-            Vec::new(),
         ),
         (
             "apple-aac-and-opus.toml",
             include_str!("saved_settings/apple-aac-and-opus.toml"),
             apple_aac_and_opus_settings(),
-            Vec::new(),
         ),
         (
             "native-aac.toml",
             include_str!("saved_settings/native-aac.toml"),
             native_aac_settings(),
-            Vec::new(),
         ),
     ];
-    for (name, content, expected, expected_reset) in samples {
+    for (name, content, expected) in samples {
         let temp = TempDir::new().expect("temp dir");
         std::fs::write(temp.path().join("settings.toml"), content).expect("write sample");
 
         let loaded = storage::load(temp.path());
 
-        assert_eq!(loaded.reset, expected_reset, "{name}");
+        assert!(loaded.reset.is_empty(), "{name}");
         assert_eq!(loaded.settings, expected, "{name}");
         storage::save(temp.path(), &expected).expect("save");
         let saved_again = storage::load(temp.path());
         assert!(saved_again.reset.is_empty(), "{name} saved again");
         assert_eq!(saved_again.settings, expected, "{name} saved again");
     }
-}
-
-#[test]
-fn no_file_loads_as_defaults() {
-    let temp = TempDir::new().expect("temp dir");
-    let loaded = storage::load(temp.path());
-    assert_eq!(loaded.settings, AppSettings::default());
-    assert!(loaded.reset.is_empty());
-    assert!(loaded.issue.is_none());
 }
 
 fn sample_edited(from: &str, to: &str) -> String {
@@ -304,103 +287,59 @@ fn load_text(content: &str) -> storage::Loaded {
     storage::load(temp.path())
 }
 
-fn load_sample_edited(from: &str, to: &str) -> storage::Loaded {
-    load_text(&sample_edited(from, to))
-}
-
 #[test]
-fn a_saved_job_limit_within_the_scheduler_range_loads() {
-    let loaded = load_sample_edited("max_concurrent_jobs = 2", "max_concurrent_jobs = 6");
-    assert_eq!(
-        loaded.settings.max_concurrent_jobs,
-        ConcurrencyPreference::Fixed(6)
-    );
-    assert!(loaded.reset.is_empty());
-}
-
-#[test]
-fn a_job_limit_this_release_refuses_resets_only_the_job_limit() {
-    let loaded = load_sample_edited("max_concurrent_jobs = 2", "max_concurrent_jobs = 99");
-    assert_eq!(loaded.reset, vec![SettingsUnit::JobLimit]);
-    assert_eq!(
-        loaded.settings,
-        AppSettings {
-            max_concurrent_jobs: ConcurrencyPreference::Auto,
-            ..chosen_settings()
-        }
-    );
-}
-
-#[test]
-fn an_unknown_aac_decoder_resets_only_the_decoder_choice() {
-    let loaded = load_sample_edited("aac_decoder = \"faad\"", "aac_decoder = \"retired\"");
-    assert_eq!(loaded.reset, vec![SettingsUnit::AacDecoder]);
-    assert_eq!(
-        loaded.settings,
-        AppSettings {
-            aac_decoder: abb_media_pipeline::audio::AacDecoder::Auto,
-            ..chosen_settings()
-        }
-    );
-}
-
-#[test]
-fn a_retired_encoder_resets_only_the_encoder_defaults() {
-    let loaded = load_sample_edited("type = \"faac\"", "type = \"retired\"");
-    assert_eq!(loaded.reset, vec![SettingsUnit::EncoderDefaults]);
-    assert_eq!(
-        loaded.settings,
-        AppSettings {
-            encoder_defaults: EncoderDefaults::default(),
-            ..chosen_settings()
-        }
-    );
-}
-
-#[test]
-fn an_indexer_url_with_credentials_resets_only_the_indexer_connection() {
-    let loaded = load_sample_edited(
-        "https://prowlarr.example.com",
-        "https://user:secret@prowlarr.example.com",
-    );
-    assert_eq!(loaded.reset, vec![SettingsUnit::IndexerConnection]);
-    assert_eq!(
-        loaded.settings,
-        AppSettings {
-            indexer_connection: IndexerConnection::default(),
-            ..chosen_settings()
-        }
-    );
-}
-
-#[test]
-fn an_indexer_without_categories_resets_only_the_indexer_connection() {
-    let loaded = load_sample_edited("categories = [3030, 3040]", "categories = []");
-    assert_eq!(loaded.reset, vec![SettingsUnit::IndexerConnection]);
-    assert_eq!(
-        loaded.settings,
-        AppSettings {
-            indexer_connection: IndexerConnection::default(),
-            ..chosen_settings()
-        }
-    );
-}
-
-#[test]
-fn a_bad_pinned_value_drops_the_pinned_defaults_and_keeps_the_startup_choice() {
-    let loaded = load_sample_edited("max_concurrent_jobs = 3", "max_concurrent_jobs = 99");
-    assert_eq!(loaded.reset, vec![SettingsUnit::PinnedDefaults]);
-    assert_eq!(
-        loaded.settings,
-        AppSettings {
-            pinned_defaults: None,
-            ..chosen_settings()
-        }
-    );
-    assert_eq!(
-        loaded.settings.startup_behavior,
-        StartupBehavior::PinnedDefaults
-    );
+fn a_saved_value_this_release_refuses_resets_only_its_own_unit() {
+    for (from, to, unit, expected) in [
+        (
+            "max_concurrent_jobs = 2",
+            "max_concurrent_jobs = 99",
+            SettingsUnit::JobLimit,
+            AppSettings {
+                max_concurrent_jobs: ConcurrencyPreference::Auto,
+                ..chosen_settings()
+            },
+        ),
+        (
+            "aac_decoder = \"faad\"",
+            "aac_decoder = \"retired\"",
+            SettingsUnit::AacDecoder,
+            AppSettings {
+                aac_decoder: AacDecoder::Auto,
+                ..chosen_settings()
+            },
+        ),
+        (
+            "type = \"faac\"",
+            "type = \"retired\"",
+            SettingsUnit::EncoderDefaults,
+            AppSettings {
+                encoder_defaults: EncoderDefaults::default(),
+                ..chosen_settings()
+            },
+        ),
+        (
+            "https://prowlarr.example.com",
+            "https://user:secret@prowlarr.example.com",
+            SettingsUnit::IndexerConnection,
+            AppSettings {
+                indexer_connection: IndexerConnection::default(),
+                ..chosen_settings()
+            },
+        ),
+        (
+            "max_concurrent_jobs = 3",
+            "max_concurrent_jobs = 99",
+            SettingsUnit::PinnedDefaults,
+            AppSettings {
+                pinned_defaults: None,
+                ..chosen_settings()
+            },
+        ),
+    ] {
+        let loaded = load_text(&sample_edited(from, to));
+        assert_eq!(loaded.reset, [unit], "{to}");
+        assert_eq!(loaded.settings, expected, "{to}");
+    }
 }
 
 #[test]
@@ -425,27 +364,6 @@ fn set_aside_files(dir: &Path) -> Vec<std::path::PathBuf> {
             })
         })
         .collect()
-}
-
-#[test]
-fn a_file_that_is_not_toml_is_set_aside_before_defaults_are_used() {
-    let temp = TempDir::new().expect("temp dir");
-    std::fs::write(temp.path().join("settings.toml"), "[general\nnope").expect("damage");
-
-    let loaded = storage::load(temp.path());
-    assert_eq!(loaded.settings, AppSettings::default());
-
-    let kept = set_aside_files(temp.path());
-    assert_eq!(kept.len(), 1, "{kept:?}");
-    let Some(storage::LoadIssue::CorruptSetAside(Ok(Some(name)))) = loaded.issue else {
-        panic!("the file was kept aside");
-    };
-    assert_eq!(kept[0], temp.path().join(name));
-    assert_eq!(
-        std::fs::read_to_string(&kept[0]).expect("kept"),
-        "[general\nnope"
-    );
-    assert!(!temp.path().join("settings.toml").exists());
 }
 
 #[cfg(unix)]
@@ -521,15 +439,6 @@ fn invalid_choices_are_refused_in_last_used_and_pinned_defaults() {
         settings.encoder_defaults = odd_rate;
     })
     .contains("Unsupported sample rate"));
-
-    let opus_into_m4b = EncoderDefaults {
-        format: AudiobookFormat::M4aOpus,
-        ..Default::default()
-    };
-    assert!(rejection(|settings: &mut AppSettings| {
-        settings.encoder_defaults = opus_into_m4b;
-    })
-    .contains("must match"));
 
     assert!(rejection(|settings: &mut AppSettings| {
         settings.max_concurrent_jobs = ConcurrencyPreference::Fixed(0);

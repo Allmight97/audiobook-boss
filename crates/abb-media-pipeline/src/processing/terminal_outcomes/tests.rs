@@ -1,33 +1,10 @@
 mod classification_tests {
-    use super::super::classification::{is_cancellation_error, report_skipped, TitleOutcome};
-    use crate::errors::{AppErrorCategory, AppErrorCode, MediaError};
+    use super::super::classification::{report_skipped, TitleOutcome};
+    use crate::errors::MediaError;
     use crate::processing::{
         EventStage, JobIdentity, ProcessResultStatus, ProgressEvent, ProgressEventListener,
     };
     use std::sync::{Arc, Mutex};
-
-    #[test]
-    fn processing_error_classification_keeps_cancellation_and_failure_distinct() {
-        let cancelled = TitleOutcome::from_error(None, MediaError::cancelled());
-        let failed = TitleOutcome::from_error(
-            Some("job-1".to_string()),
-            MediaError::General("decoder unavailable".to_string()),
-        );
-
-        assert!(is_cancellation_error(&MediaError::cancelled()));
-        assert!(matches!(cancelled, TitleOutcome::Cancelled { .. }));
-        match failed {
-            TitleOutcome::Failed { job_id, error } => {
-                assert_eq!(job_id.as_deref(), Some("job-1"));
-                assert_eq!(error.code, AppErrorCode::InternalError);
-                assert_eq!(error.category, AppErrorCategory::Internal);
-                assert_eq!(error.message, "Operation failed: decoder unavailable");
-            }
-            other @ (TitleOutcome::Published { .. } | TitleOutcome::Cancelled { .. }) => {
-                panic!("expected failure outcome, got {other:?}")
-            }
-        }
-    }
 
     fn recorded() -> (ProgressEventListener, Arc<Mutex<Vec<ProgressEvent>>>) {
         let events = Arc::new(Mutex::new(Vec::new()));
@@ -74,14 +51,21 @@ mod classification_tests {
         let events = events.lock().expect("events");
         let ends: Vec<_> = events
             .iter()
-            .map(|event| (event.stage, event.input_index, event.job_id.clone()))
+            .map(|event| {
+                (
+                    event.stage,
+                    event.percentage,
+                    event.input_index,
+                    event.job_id.clone(),
+                )
+            })
             .collect();
         assert_eq!(
             ends,
             [
-                (EventStage::Failed, Some(0), Some("job-7".to_string())),
-                (EventStage::Cancelled, Some(1), None),
-                (EventStage::Skipped, Some(2), None),
+                (EventStage::Failed, 0.0, Some(0), Some("job-7".to_string())),
+                (EventStage::Cancelled, 0.0, Some(1), None),
+                (EventStage::Skipped, 100.0, Some(2), None),
             ]
         );
     }
@@ -104,11 +88,7 @@ mod classification_tests {
 }
 
 mod entry_tests {
-    use super::super::entries::{
-        build_all_skipped_batch_result, no_write_skip_message, skipped_entry,
-        terminal_cancelled_result, terminal_failure_result,
-    };
-    use crate::errors::{AppErrorCategory, AppErrorCode, AppErrorEnvelope};
+    use super::super::entries::{build_all_skipped_batch_result, no_write_skip_message};
     use crate::output_artifact::{
         CollisionPolicy, OutputKind, PlannedOutputAction, ResolvedOutputPlan,
     };
@@ -161,79 +141,30 @@ mod entry_tests {
     }
 
     #[test]
-    fn terminal_failure_result_preserves_job_id_when_available() {
-        let error = AppErrorEnvelope::new(
-            AppErrorCode::InternalError,
-            AppErrorCategory::Internal,
-            "Processing failed".to_string(),
-            None,
-        );
-
-        let entry = terminal_failure_result(4, Some("job-123".to_string()), error);
-
-        assert_eq!(entry.input_index, 4);
-        assert_eq!(entry.job_id.as_deref(), Some("job-123"));
-        assert_eq!(entry.status, ProcessResultStatus::Failed);
-        assert!(entry.error.is_some());
-    }
-
-    #[test]
-    fn entries_that_wrote_nothing_carry_no_output_path() {
-        let error = AppErrorEnvelope::new(
-            AppErrorCode::InternalError,
-            AppErrorCategory::Internal,
-            "Processing failed".to_string(),
-            None,
-        );
-        let existing = output_plan(PlannedOutputAction::SkipExisting, "/tmp/existing.m4b");
-        let review = output_plan(PlannedOutputAction::ReviewRequired, "/tmp/review.m4b");
-        let entries = [
-            skipped_entry(0, no_write_skip_message(&existing).expect("skipped")),
-            skipped_entry(1, no_write_skip_message(&review).expect("skipped")),
-            terminal_cancelled_result(2, "Processing was cancelled"),
-            terminal_failure_result(3, None, error),
-        ];
-
-        assert!(entries.iter().all(|entry| entry.output_path.is_none()));
-    }
-
-    #[test]
-    fn all_skip_existing_batch_builds_direct_skipped_result() {
-        let plan = batch_plan(vec![
+    fn only_a_batch_that_skips_every_title_short_circuits_to_skipped_entries() {
+        let result = build_all_skipped_batch_result(&batch_plan(vec![
             planned_batch_job(0, PlannedOutputAction::SkipExisting),
             planned_batch_job(1, PlannedOutputAction::SkipExisting),
-        ]);
+        ]))
+        .expect("all skipped batch should short-circuit");
 
-        let result =
-            build_all_skipped_batch_result(&plan).expect("all skipped batch should short-circuit");
-
-        assert_eq!(result.summary.total, 2);
-        assert_eq!(result.summary.skipped, 2);
-        assert_eq!(result.summary.succeeded, 0);
-        assert_eq!(result.summary.failed, 0);
-        assert_eq!(result.summary.cancelled, 0);
         assert_eq!(
             result
                 .results
                 .iter()
-                .map(|entry| entry.status)
+                .map(|entry| (entry.input_index, entry.status))
                 .collect::<Vec<_>>(),
-            vec![ProcessResultStatus::Skipped, ProcessResultStatus::Skipped]
+            [
+                (0, ProcessResultStatus::Skipped),
+                (1, ProcessResultStatus::Skipped)
+            ]
         );
-        assert_eq!(result.results[0].input_index, 0);
-        assert_eq!(result.results[1].input_index, 1);
-        assert!(result.results.iter().all(|entry| entry.job_id.is_none()));
-    }
-
-    #[test]
-    fn all_skip_existing_batch_ignores_mixed_runnable_plan() {
-        let plan = batch_plan(vec![
-            planned_batch_job(0, PlannedOutputAction::SkipExisting),
-            planned_batch_job(1, PlannedOutputAction::Write),
-        ]);
-
         assert!(
-            build_all_skipped_batch_result(&plan).is_none(),
+            build_all_skipped_batch_result(&batch_plan(vec![
+                planned_batch_job(0, PlannedOutputAction::SkipExisting),
+                planned_batch_job(1, PlannedOutputAction::Write),
+            ]))
+            .is_none(),
             "mixed runnable work must still use normal queue scheduling"
         );
     }
@@ -265,48 +196,8 @@ mod entry_tests {
 
 mod batch_tests {
     use super::super::batch::batch_results;
-    use super::super::entries::{terminal_cancelled_result, terminal_failure_result};
-    use crate::errors::{AppErrorCategory, AppErrorCode, AppErrorEnvelope, MediaError};
-    use crate::processing::{ProcessResultEntry, ProcessResultStatus};
-
-    fn published(input_index: usize) -> ProcessResultEntry {
-        ProcessResultEntry {
-            input_index,
-            status: ProcessResultStatus::Success,
-            message: "Successfully created audiobook: /tmp/ok.m4b".to_string(),
-            error: None,
-            output_path: None,
-            supplemental_warning: None,
-            warnings: Vec::new(),
-            job_id: Some("job-1".to_string()),
-        }
-    }
-
-    #[test]
-    fn a_batch_with_any_uncancelled_title_keeps_every_entry() {
-        let failure = AppErrorEnvelope::new(
-            AppErrorCode::FfmpegError,
-            AppErrorCategory::Toolchain,
-            "decoder unavailable".to_string(),
-            None,
-        );
-        let results = batch_results(vec![
-            published(0),
-            terminal_failure_result(1, Some("job-2".to_string()), failure),
-            terminal_cancelled_result(2, "Processing was cancelled"),
-        ])
-        .expect("mixed terminal states stay a batch result");
-
-        let statuses: Vec<_> = results.iter().map(|entry| entry.status).collect();
-        assert_eq!(
-            statuses,
-            [
-                ProcessResultStatus::Success,
-                ProcessResultStatus::Failed,
-                ProcessResultStatus::Cancelled
-            ]
-        );
-    }
+    use super::super::entries::terminal_cancelled_result;
+    use crate::errors::MediaError;
 
     #[test]
     fn a_batch_whose_every_title_was_cancelled_is_a_cancellation() {

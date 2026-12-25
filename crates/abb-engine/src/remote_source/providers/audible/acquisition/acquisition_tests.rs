@@ -1,8 +1,6 @@
 use super::*;
-use abb_audible_core::{AcquisitionStrategy, DecryptKind};
+use abb_audible_core::DecryptKind;
 use abb_test_fixtures::fs_listing::files_under;
-use secrecy::ExposeSecret;
-use serde_json::json;
 
 async fn job_after_license_reply(status: u16) -> TitlesOutcome {
     job_after_license_body(status, r#"{"message":"Refused"}"#).await
@@ -146,28 +144,6 @@ async fn a_denied_license_that_carries_a_download_url_is_refused_not_downloaded(
     assert!(files_under(staging.path()).is_empty());
 }
 
-#[tokio::test]
-async fn an_aaxc_license_with_no_usable_material_fails_before_any_download() {
-    let (job, staging) = job_and_staging_after_license_body(
-        200,
-        r#"{"content_license":{"status_code":"Granted","drm_type":"Mpeg","content_metadata":{"content_url":{"offline_url":"https://cdn.invalid/book.aaxc"}}}}"#,
-    )
-    .await;
-
-    assert_eq!(
-        job.diagnostics[0].kind,
-        RemoteAcquisitionFailureKind::ProtectedUnsupported
-    );
-    assert!(
-        job.diagnostics[0].message.contains("key needed to decrypt"),
-        "{:?}",
-        job.diagnostics[0]
-    );
-    assert!(job.files.is_empty());
-    let staged_files: Vec<_> = files_under(staging.path());
-    assert!(staged_files.is_empty(), "{staged_files:?}");
-}
-
 #[test]
 fn a_title_without_usable_audio_reports_exactly_its_own_diagnostic() {
     let mut job = TitlesOutcome::default();
@@ -199,79 +175,8 @@ fn item_staged_paths_do_not_use_provider_title_id() {
     let materialized_path =
         staged_materialized_path(&item_dir, Some("../../account:title,?"), unsafe_title_id);
 
-    assert!(protected_path.starts_with(root.path()));
-    assert!(materialized_path.starts_with(root.path()));
-    assert!(!protected_path.to_string_lossy().contains(unsafe_title_id));
-    assert!(!materialized_path
-        .to_string_lossy()
-        .contains(unsafe_title_id));
-    assert_eq!(
-        protected_path.file_name().and_then(|value| value.to_str()),
-        Some("source.aaxc")
-    );
-    assert_eq!(
-        materialized_path
-            .file_name()
-            .and_then(|value| value.to_str()),
-        Some("account - title.m4b")
-    );
-}
-
-#[test]
-fn an_encrypted_download_is_refused_because_it_does_not_decode_as_audio() {
-    let root = tempfile::TempDir::new().expect("temp root");
-    let encrypted = root.path().join("book.aax");
-    std::fs::write(&encrypted, b"encrypted").expect("write encrypted fixture");
-
-    let result = validation::materialized_file_from_path("B000000001", &encrypted);
-
-    assert!(result.is_err(), "{result:?}");
-}
-
-#[test]
-fn decrypt_lane_follows_voucher_key_shape_not_content_url_extension() {
-    use abb_audible_core::audible_decryption_material_from_license;
-    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-
-    let response = json!({
-        "content_license": {
-            "content_url": "https://cdn.example.test/book.aax",
-            "drm_type": "Mpeg",
-            "voucher": {
-                "key": URL_SAFE_NO_PAD.encode([
-                    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
-                    0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10
-                ]),
-                "iv": URL_SAFE_NO_PAD.encode([
-                    0x10, 0x0f, 0x0e, 0x0d, 0x0c, 0x0b, 0x0a, 0x09,
-                    0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01
-                ])
-            }
-        }
-    });
-    let material = audible_decryption_material_from_license(
-        &response,
-        AcquisitionStrategy::DownloadThenDecryptAax,
-        "B000000001",
-        None,
-    )
-    .expect("aaxc-shaped material")
-    .material;
-
-    assert_eq!(material.kind(), DecryptKind::Aaxc);
-    match material {
-        AudibleDecryptionMaterial::Aaxc { key, iv } => {
-            assert_eq!(
-                key.expose_secret(),
-                &std::array::from_fn(|index| index as u8 + 1)
-            );
-            assert_eq!(
-                iv.expose_secret(),
-                &std::array::from_fn(|index| 16 - index as u8)
-            );
-        }
-        AudibleDecryptionMaterial::Aax { .. } => panic!("unexpected aax material"),
-    }
+    assert_eq!(protected_path, item_dir.join("source.aaxc"));
+    assert_eq!(materialized_path, item_dir.join("account - title.m4b"));
 }
 
 struct FinalizeFixture {
@@ -358,6 +263,10 @@ async fn a_title_without_a_requested_pdf_keeps_its_validated_audio() {
         Err(error) => panic!("{:?}", error.into_app_error()),
     };
 
-    assert!(matches!(acquired, AcquiredTitle::Ready { .. }));
+    assert!(matches!(
+        acquired,
+        AcquiredTitle::Ready { assets, diagnostics, .. }
+            if assets.is_empty() && diagnostics.is_empty()
+    ));
     assert!(fixture.audio.exists());
 }

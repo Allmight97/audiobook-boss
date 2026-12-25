@@ -2,20 +2,16 @@
 	"source_sha256": "d7b0a78e86c66236ba22d62f2aaf1b9be1e690518c80a8bd4e4849a04c818cc5",
 	"lanes": {
 		"source": {
-			"pcm_sha256": "bc93ce3114b4612759b1a3316cccd566663e657235af3ff92439b713721016a6",
-			"samples": 352800
+			"pcm_sha256": "bc93ce3114b4612759b1a3316cccd566663e657235af3ff92439b713721016a6"
 		},
 		"native_aac": {
-			"pcm_sha256": "70fae74665e780788027575e50273f0aed28b7c66390f25fb6d3a58cd5c95bd3",
-			"samples": 352800
+			"pcm_sha256": "70fae74665e780788027575e50273f0aed28b7c66390f25fb6d3a58cd5c95bd3"
 		},
 		"faac": {
-			"pcm_sha256": "ca71e1e44bf664e1efa96add69f5f4e885a84783d95acd5c81123f7309600f77",
-			"samples": 352800
+			"pcm_sha256": "ca71e1e44bf664e1efa96add69f5f4e885a84783d95acd5c81123f7309600f77"
 		},
 		"faad_then_native": {
-			"pcm_sha256": "ab248ca7987ffc9c739adcb53d9b3a5ce37356f05c6da1d06912a00808e9aa3d",
-			"samples": 352800
+			"pcm_sha256": "ab248ca7987ffc9c739adcb53d9b3a5ce37356f05c6da1d06912a00808e9aa3d"
 		}
 	}
 }

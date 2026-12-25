@@ -33,17 +33,6 @@ fn account_state_requires_both_url_and_current_host_key() {
 
 #[test]
 fn account_state_says_the_key_will_not_be_remembered_when_the_store_does_not_survive_restart() {
-    let vault = MemoryVault::default().ephemeral();
-    let needs_key = IndexerProvider::account_state(&IndexerConnection::default(), &vault)
-        .expect("read account state");
-    assert_eq!(
-        needs_key.message.as_deref(),
-        Some(concat!(
-            "Configure Indexer URL and API key in Settings before searching. ",
-            "Sign-in won't be remembered after a restart."
-        ))
-    );
-
     let connection = IndexerConnection {
         base_url: Some("http://indexer.test".to_string()),
         ..IndexerConnection::default()

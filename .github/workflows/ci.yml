@@ -11,21 +11,46 @@ permissions: {}
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
   linux:
-    name: Linux
+    name: Linux (${{ matrix.lanes }})
     if: github.event_name != 'schedule'
     permissions:
       contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        lanes: [engine media, host]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - id: lanes
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          MINE: ${{ matrix.lanes }}
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          needed="$MINE"
+          if [ "$EVENT" = push ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            printf '#[allow(dead_code)] #[path = "%s/crates/xtask/src/plan_core.rs"] mod plan;\nfn main() { let base = std::env::args().nth(1).expect("base"); for lane in plan::required(".".as_ref(), &base, plan::Changes::WorkingTree).expect("plan") { println!("{}", lane.name()) } }\n' "$PWD" |
+              rustc --edition 2021 -o "$RUNNER_TEMP/plan" -
+            needed="$("$RUNNER_TEMP/plan" "$BEFORE")"
+          fi
+          lanes=""
+          for lane in $MINE; do
+            if grep -qw -- "$lane" <<< "$needed"; then lanes="$lanes$lane "; fi
+          done
+          echo "Linux lanes: ${lanes:-none}"
+          echo "lanes=$lanes" >> "$GITHUB_OUTPUT"
       - name: Keep only the pinned Rust toolchain
+        if: steps.lanes.outputs.lanes != ''
         run: |
           rustup toolchain install
           pinned="$(rustup show active-toolchain | cut -d' ' -f1)"
@@ -35,10 +60,13 @@ jobs:
           done
           [ "$(rustup toolchain list --quiet)" = "$pinned" ]
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        if: steps.lanes.outputs.lanes != ''
         with:
+          key: ${{ matrix.lanes }}
           cache-workspace-crates: false
           cache-on-failure: true
       - id: opus
+        if: steps.lanes.outputs.lanes != ''
         run: |
           exports="$(bash scripts/setup.sh --print-env)"
           eval "$exports"
@@ -48,29 +76,18 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: opus-cache
+        if: steps.lanes.outputs.lanes != ''
         with:
           path: ${{ steps.opus.outputs.prefix }}
           key: ${{ steps.opus.outputs.key }}
       - id: rust-setup
+        if: steps.lanes.outputs.lanes != ''
         run: bash scripts/setup.sh rust
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: always() && steps.opus-cache.outputs.cache-hit != 'true' && steps.rust-setup.outcome == 'success'
         with:
           path: ${{ steps.opus.outputs.prefix }}
           key: ${{ steps.opus.outputs.key }}
-      - id: lanes
-        env:
-          EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          if [ "$EVENT" = push ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
-            needed="$(cargo xtask plan needed "$BEFORE")"
-            lanes="$(printf '%s\n' "$needed" | grep -xE 'engine|media|host' | tr '\n' ' ')"
-          else
-            lanes="engine media host"
-          fi
-          echo "Linux lanes: ${lanes:-none}"
-          echo "lanes=$lanes" >> "$GITHUB_OUTPUT"
       - id: toolchain
         if: steps.lanes.outputs.lanes != ''
         run: |
@@ -83,7 +100,7 @@ jobs:
         if: steps.lanes.outputs.lanes != ''
         with:
           path: target/abb-ffmpeg-cache
-          key: ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('vendor/ffmpeg-sys-next/**', 'vendor/opus/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('vendor/ffmpeg-sys-next/**', 'vendor/opus/**') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
           restore-keys: |
             ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('vendor/ffmpeg-sys-next/**', 'vendor/opus/**') }}-
             ffmpeg-portable-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-
@@ -113,7 +130,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always() && steps.lanes.outputs.lanes != ''
         with:
-          name: proof-linux
+          name: proof-linux-${{ strategy.job-index }}
           path: |
             .logs/verification
             .logs/verify

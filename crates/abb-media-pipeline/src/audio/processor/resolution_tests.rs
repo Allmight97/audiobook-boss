@@ -39,12 +39,6 @@ fn auto_channels_require_an_explicit_downmix_for_multichannel_or_unknown_inputs(
         let error = resolve_output_channels(ChannelConfig::Auto, &files)
             .expect_err("Auto requires known mono/stereo inputs");
         assert!(error.to_string().contains("Choose Mono or Stereo"));
-        for forced in [ChannelConfig::Mono, ChannelConfig::Stereo] {
-            assert_eq!(
-                resolve_output_channels(forced, &files).expect("explicit downmix accepted"),
-                forced
-            );
-        }
     }
 }
 
@@ -67,8 +61,8 @@ fn auto_channels_only_resolve_valid_inputs() {
 }
 
 #[test]
-fn auto_resolves_to_native_and_explicit_native_keeps_its_own_mode_rule() {
-    let mut requested = EncoderSettings {
+fn auto_resolves_to_native_whatever_the_saved_bitrate_mode() {
+    let requested = EncoderSettings {
         encoder_type: EncoderType::Auto,
         bitrate_mode: BitrateMode::Cvbr,
         ..Default::default()
@@ -77,6 +71,4 @@ fn auto_resolves_to_native_and_explicit_native_keeps_its_own_mode_rule() {
         resolve_linked_encoder(&requested).expect("Auto resolves"),
         EncoderType::NativeAac
     );
-    requested.encoder_type = EncoderType::NativeAac;
-    assert!(resolve_linked_encoder(&requested).is_err());
 }

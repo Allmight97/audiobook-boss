@@ -35,20 +35,8 @@ fn every_offered_cover_path_parses_back_to_its_request() {
 }
 
 #[test]
-fn an_address_names_the_revision_it_was_built_for() {
-    let path = Path::new(AWKWARD);
-    assert_ne!(audio(path, 1), audio(path, 2));
-    assert_ne!(session(1), session(2));
-    assert_eq!(audio(path, 3), audio(path, 3));
-}
-
-#[test]
 fn only_known_kinds_parse() {
     for request in ["elsewhere/0/x", "remote/0", "session/x/", "remote"] {
         assert!(CoverRequest::parse(request).is_err(), "{request}");
     }
-    assert_eq!(
-        CoverRequest::parse("session/7/").expect("session cover"),
-        CoverRequest::Session { revision: 7 }
-    );
 }

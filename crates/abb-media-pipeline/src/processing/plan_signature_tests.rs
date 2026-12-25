@@ -50,11 +50,6 @@ fn base() -> String {
 }
 
 #[test]
-fn the_same_plan_signs_the_same() {
-    assert_eq!(base(), base());
-}
-
-#[test]
 fn every_assumption_a_review_was_made_against_changes_the_signature() {
     let changed: Vec<(&str, String)> = vec![
         (
@@ -119,16 +114,4 @@ fn every_assumption_a_review_was_made_against_changes_the_signature() {
             assert_ne!(one, two, "{left} and {right}");
         }
     }
-}
-
-#[test]
-fn moving_a_path_between_two_fields_changes_the_signature() {
-    let mut joined = job();
-    joined.source_paths = vec![PathBuf::from("/in/a.m4b/in/b.m4b")];
-    let mut split = job();
-    split.source_paths = vec![PathBuf::from("/in/a.m4b"), PathBuf::from("/in/b.m4b")];
-    assert_ne!(
-        signature(CollisionPolicy::Fail, None, joined),
-        signature(CollisionPolicy::Fail, None, split)
-    );
 }

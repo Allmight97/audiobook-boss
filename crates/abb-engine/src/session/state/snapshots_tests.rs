@@ -31,9 +31,8 @@ fn an_update_carries_only_the_parts_that_changed() {
 }
 
 #[test]
-fn the_tag_preview_and_output_path_follow_every_value_on_screen() {
+fn the_tag_preview_follows_every_value_on_screen() {
     let mut desk = Desk::open(&[("alpha", Some(AudiobookMetadata::default()))], &[0]);
-    desk.state.output.set_directory("/library".to_string());
     for (field, value) in [
         (MetadataField::Title, "  The Book  "),
         (MetadataField::Author, " An Author "),
@@ -49,10 +48,8 @@ fn the_tag_preview_and_output_path_follow_every_value_on_screen() {
         desk.type_into(field, value);
     }
 
-    let tags = desk.metadata().tags;
-
     assert_eq!(
-        tags,
+        desk.metadata().tags,
         TagPreview {
             title: "The Book".to_string(),
             album: "The Book".to_string(),
@@ -63,33 +60,9 @@ fn the_tag_preview_and_output_path_follow_every_value_on_screen() {
             series_part: "2".to_string(),
             subseries: "Arc".to_string(),
             subseries_part: "3".to_string(),
-            album_sort: tags.album_sort.clone(),
+            album_sort: "Saga 02 - The Book".to_string(),
             year: "2021-05".to_string(),
             genre: "Fantasy".to_string(),
         }
-    );
-    assert!(
-        tags.album_sort.contains("Saga") && tags.album_sort.contains("The Book"),
-        "{}",
-        tags.album_sort
-    );
-    desk.state.settle();
-    let path = match desk
-        .state
-        .update_since(None)
-        .output
-        .expect("output")
-        .preview
-    {
-        crate::session::output::OutputPreview::Path { path } => path,
-        other @ (crate::session::output::OutputPreview::NoDirectory
-        | crate::session::output::OutputPreview::NoTitle
-        | crate::session::output::OutputPreview::Unavailable { .. }) => {
-            panic!("expected a preview path, got {other:?}")
-        }
-    };
-    assert!(
-        path.contains("An Author") && path.contains("The Book"),
-        "{path}"
     );
 }

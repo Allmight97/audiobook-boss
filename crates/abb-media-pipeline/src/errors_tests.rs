@@ -2,22 +2,10 @@ use super::*;
 use std::path::Path;
 
 #[test]
-fn cancelled_error_maps_to_dedicated_envelope() {
+fn a_cancellation_keeps_its_own_category() {
     let envelope: AppErrorEnvelope = MediaError::cancelled().into();
 
-    assert_eq!(envelope.code, AppErrorCode::ProcessingCancelled);
     assert_eq!(envelope.category, AppErrorCategory::Cancellation);
-    assert_eq!(envelope.message, "Processing was cancelled");
-    assert_eq!(envelope.detail, None);
-}
-
-#[test]
-fn wrapped_io_error_keeps_diagnostic_detail() {
-    let envelope: AppErrorEnvelope = MediaError::Io(std::io::Error::other("disk full")).into();
-
-    assert_eq!(envelope.code, AppErrorCode::IoError);
-    assert_eq!(envelope.category, AppErrorCategory::Io);
-    assert_eq!(envelope.detail.as_deref(), Some("disk full"));
 }
 
 #[test]

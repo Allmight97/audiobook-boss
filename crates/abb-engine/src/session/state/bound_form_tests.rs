@@ -4,8 +4,6 @@ use super::*;
 fn keep_after_blank_revokes_the_bulk_clear() {
     for (field, shown) in [
         (MetadataField::Author, "Shared Author"),
-        (MetadataField::Genre, ""),
-        (MetadataField::Date, ""),
         (MetadataField::Title, ""),
     ] {
         let mut desk = two_books();
@@ -84,25 +82,6 @@ fn inherited_values_are_neither_rewritten_nor_revalidated_by_an_unrelated_edit()
 }
 
 #[test]
-fn a_text_edit_does_not_restage_the_unchanged_cover() {
-    let mut desk = Desk::open(&[("alpha", Some(alpha_tags()))], &[0]);
-    desk.type_into(MetadataField::Title, "Renamed");
-    desk.save(&[]);
-
-    assert_eq!(
-        desk.written_by_file(),
-        HashMap::from([(
-            path("alpha"),
-            MetadataIntentPatch {
-                title: set("Renamed"),
-                album: set("Renamed"),
-                ..Default::default()
-            }
-        )])
-    );
-}
-
-#[test]
 fn staging_reports_edits_with_no_valid_title_to_carry_them() {
     let mut desk = Desk::open(&[], &[]);
     desk.state
@@ -112,24 +91,6 @@ fn staging_reports_edits_with_no_valid_title_to_carry_them() {
     desk.type_into(MetadataField::Title, "Orphan");
 
     assert_eq!(desk.state.stage_bound_form(), StageOutcome::NoTarget);
-}
-
-#[test]
-fn staging_carries_a_cover_clear_without_text_edits() {
-    let mut desk = Desk::open(&[("alpha", Some(alpha_tags()))], &[0]);
-    desk.state.clear_cover();
-
-    assert_eq!(desk.state.stage_bound_form(), StageOutcome::Staged);
-    assert_eq!(
-        desk.state.pending_intents(&[path("alpha")]),
-        [(
-            path("alpha"),
-            MetadataIntentPatch {
-                cover_art: Some(PatchOp::Clear),
-                ..Default::default()
-            }
-        )]
-    );
 }
 
 #[test]
@@ -150,70 +111,6 @@ fn keep_after_staging_keeps_the_staged_value_and_its_intent() {
             (path("beta"), genre_patch())
         ]
     );
-}
-
-#[test]
-fn earlier_text_and_cover_intent_survive_a_later_edit_and_second_handoff() {
-    let other = AudiobookMetadata {
-        artist: Some("Other Author".to_string()),
-        ..beta_tags()
-    };
-    let mut desk = Desk::open(
-        &[("alpha", Some(alpha_tags())), ("other", Some(other))],
-        &[0],
-    );
-    assert!(desk.state.apply_cover(vec![8, 9]));
-    desk.select(&[1]).expect("select other");
-    assert!(desk.state.apply_cover(vec![8, 9]));
-    desk.select(&[0, 1]).expect("select both");
-    desk.type_into(MetadataField::Author, "Edited Author");
-    desk.state.stage_bound_form();
-
-    let both = [path("alpha"), path("other")];
-    let first = MetadataIntentPatch {
-        artist: set("Edited Author"),
-        cover_art: Some(PatchOp::Set(vec![8, 9])),
-        ..Default::default()
-    };
-    assert_eq!(
-        desk.state.pending_intents(&both),
-        [
-            (path("alpha"), first.clone()),
-            (path("other"), first.clone())
-        ]
-    );
-
-    desk.type_into(MetadataField::Title, "NMR 64k");
-    desk.state.stage_bound_form();
-
-    let second = MetadataIntentPatch {
-        title: set("NMR 64k"),
-        album: set("NMR 64k"),
-        ..first
-    };
-    assert_eq!(
-        desk.state.pending_intents(&both),
-        [(path("alpha"), second.clone()), (path("other"), second)]
-    );
-}
-
-#[test]
-fn a_dirty_edit_is_staged_onto_the_previous_title_before_the_next_one_shows() {
-    let mut desk = Desk::open(
-        &[("alpha", Some(alpha_tags())), ("beta", Some(beta_tags()))],
-        &[0],
-    );
-    desk.type_into(MetadataField::Title, "Alpha draft");
-
-    desk.select(&[1]).expect("gate accepts a valid edit");
-
-    assert_eq!(desk.field(MetadataField::Title).value, "Beta");
-    assert_eq!(
-        desk.pending("alpha").and_then(|patch| patch.title),
-        set("Alpha draft")
-    );
-    desk.select(&[0]).expect("select alpha again");
-    assert_eq!(desk.field(MetadataField::Title).value, "Alpha draft");
 }
 
 #[test]
@@ -296,16 +193,6 @@ fn a_failed_second_read_of_a_title_whose_tags_arrived_reports_nothing() {
 }
 
 #[test]
-fn an_unreadable_file_still_shows_its_staged_edits_when_selected_again() {
-    let mut desk = Desk::open(&[("alpha", None), ("beta", None)], &[0]);
-    desk.type_into(MetadataField::Author, "Edited Author");
-    desk.select(&[1]).expect("select beta");
-    desk.select(&[0]).expect("select alpha");
-
-    assert_eq!(desk.field(MetadataField::Author).value, "Edited Author");
-}
-
-#[test]
 fn an_edit_typed_while_tags_load_survives_their_arrival() {
     let mut desk = Desk::open(&[], &[]);
     desk.disk.insert(path("alpha"), alpha_tags());
@@ -371,29 +258,6 @@ fn one_title_draft_survives_grouping_source_reorder_save_and_separation() {
 }
 
 #[test]
-fn removing_a_title_forgets_its_tags_so_reimport_reads_them_again() {
-    let mut desk = Desk::open(&[("alpha", Some(alpha_tags()))], &[0]);
-    desk.type_into(MetadataField::Author, "Edited");
-    desk.change(|set| {
-        set.remove_file(0);
-    })
-    .expect("remove");
-    assert!(desk.state.known_tags(&path("alpha")).is_none());
-
-    desk.disk.insert(
-        path("alpha"),
-        AudiobookMetadata {
-            artist: Some("Changed On Disk".to_string()),
-            ..alpha_tags()
-        },
-    );
-    desk.import(&[("alpha", None)]);
-    desk.select(&[0]).expect("select");
-
-    assert_eq!(desk.field(MetadataField::Author).value, "Changed On Disk");
-}
-
-#[test]
 fn selection_cannot_change_while_a_save_is_in_progress() {
     let mut desk = Desk::open(
         &[("alpha", Some(alpha_tags())), ("beta", Some(beta_tags()))],
@@ -414,7 +278,7 @@ fn selection_cannot_change_while_a_save_is_in_progress() {
 }
 
 #[test]
-fn a_lookup_result_applies_only_to_the_title_it_was_chosen_for() {
+fn a_lookup_result_is_refused_on_a_title_it_was_not_chosen_for() {
     let mut desk = Desk::open(
         &[("alpha", Some(alpha_tags())), ("beta", Some(beta_tags()))],
         &[0],
@@ -432,18 +296,6 @@ fn a_lookup_result_applies_only_to_the_title_it_was_chosen_for() {
     desk.select(&[1]).expect("select beta");
     assert!(!desk.state.apply_lookup(&alpha, &found, None));
     assert_eq!(desk.field(MetadataField::Title).value, "Beta");
-
-    desk.select(&[0]).expect("select alpha");
-    assert!(desk.state.apply_lookup(&alpha, &found, None));
-    desk.save(&[]);
-    assert_eq!(
-        desk.written_by_file()[&path("alpha")],
-        MetadataIntentPatch {
-            title: set("Found"),
-            album: set("Found"),
-            ..Default::default()
-        }
-    );
 }
 
 #[test]

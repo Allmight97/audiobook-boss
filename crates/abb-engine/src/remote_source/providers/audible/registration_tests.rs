@@ -13,9 +13,8 @@ fn registration_request_carries_the_device_serial_and_its_client_id() {
     assert_eq!(body["cookies"]["domain"], ".amazon.com");
 }
 
-#[test]
-fn registration_reply_becomes_the_saved_device() {
-    let reply = json!({"response": {"success": {
+fn full_reply() -> Value {
+    json!({"response": {"success": {
         "tokens": {
             "mac_dms": {"adp_token": "adp", "device_private_key": "key"},
             "bearer": {"access_token": "access", "refresh_token": "refresh", "expires_in": "3600"},
@@ -23,9 +22,12 @@ fn registration_reply_becomes_the_saved_device() {
             "website_cookies": [{"Name": "session-id", "Value": "\"abc\""}]
         },
         "extensions": {"device_info": {"device_type": "A2CZJZGLK2JJVM"}, "customer_info": {"user_id": "u"}}
-    }}});
+    }}})
+}
 
-    let registration = registration_from_reply(&reply, "serial").expect("registration");
+#[test]
+fn registration_reply_becomes_the_saved_device() {
+    let registration = registration_from_reply(&full_reply(), "serial").expect("registration");
 
     assert_eq!(registration.adp_token, "adp");
     assert_eq!(registration.device_private_key, "key");
@@ -37,7 +39,8 @@ fn registration_reply_becomes_the_saved_device() {
 
 #[test]
 fn registration_reply_without_signing_key_is_refused() {
-    let reply = json!({"response": {"success": {"tokens": {"bearer": {"expires_in": 3600}}}}});
+    let mut reply = full_reply();
+    reply["response"]["success"]["tokens"]["mac_dms"] = json!({"adp_token": "adp"});
 
     assert!(registration_from_reply(&reply, "serial").is_err());
 }

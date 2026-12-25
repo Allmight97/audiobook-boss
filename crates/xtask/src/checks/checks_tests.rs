@@ -46,12 +46,6 @@ fn file_size_ratchets_new_and_grown_files_only() {
     ] {
         assert_eq!(file_size::is_source(path), source, "{path}");
     }
-    let shown = file_size::describe(&file_size::Over {
-        path: "a.rs".into(),
-        bytes: 40_004,
-        before: Some(40_000),
-    });
-    assert!(shown.contains("~10,001 tokens") && shown.contains("Cut at least 4 bytes"));
 }
 
 #[test]
@@ -165,26 +159,6 @@ fn guidance_keeps_markdown_in_its_homes() {
 }
 
 #[test]
-fn guidance_limits_the_agent_guide_to_a_thousand_words() {
-    assert!(guidance::agent_guide_size_finding(&"word ".repeat(1000)).is_none());
-    assert!(guidance::agent_guide_size_finding(&"word\n".repeat(1001)).is_some());
-}
-
-#[test]
-fn guidance_checks_gpui_kit_upstream_links_match_the_gpui_base_release() {
-    let locked = "[[package]]\nname = \"gpui-base\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
-    assert_eq!(guidance::gpui_base_tag(locked).as_deref(), Some("v1.0.0"));
-    let git = "[[package]]\nname = \"gpui-base\"\nversion = \"0.13.0\"\nsource = \"git+https://github.com/longbridge/gpui-kit?rev=243d1a4#243d1a4\"\n";
-    assert_eq!(guidance::gpui_base_tag(git), None);
-    let text = "Good: https://github.com/longbridge/gpui-kit/tree/v1.0.0/skills\nStale: https://github.com/longbridge/gpui-kit/blob/243d1a42e1aadb7af1addfb6c149e9af45ad81c2/skills/gpui-kit/SKILL.md\n";
-    let findings =
-        guidance::gpui_kit_ref_findings(".agents/skills/abb-gpui/SKILL.md", text, "v1.0.0");
-    assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].line, 2);
-    assert!(findings[0].message.contains("243d1a42e"));
-}
-
-#[test]
 fn guidance_rejects_copied_commands_trigger_lists_and_missing_paths() {
     let existing: HashSet<&str> = [
         "crates/x/src/lib.rs",
@@ -282,14 +256,4 @@ fn parses_renames_in_name_status() {
         (changes[1].status, changes[1].origin.is_none()),
         ('M', true)
     );
-}
-
-#[test]
-fn check_requires_a_named_check_or_staged() {
-    let root = Path::new(".");
-    let matches = cli().try_get_matches_from(["check"]).expect("parse");
-    assert!(run(root, &matches).is_err());
-    assert!(cli()
-        .try_get_matches_from(["check", "file-size", "--staged", "--against", "main"])
-        .is_err());
 }

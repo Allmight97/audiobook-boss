@@ -10,19 +10,19 @@ use crate::remote_source::{
     AcquireTitles, AcquisitionHandoff, AcquisitionSnapshot, MaterializedSourceFile,
     RemoteSourceRuntime, RemoteUiIntent, TitlesHandoff, TitlesOutcome,
 };
-use crate::session::{AudioEdit, MetadataField, Session, SessionDeps, SessionIntent};
+use crate::session::{MetadataField, Session, SessionDeps, SessionIntent};
 use crate::work_runtime::WorkRuntime;
-use abb_media_pipeline::audio::{AudioIntent, EncoderType};
+use abb_media_pipeline::output_artifact::lock_output_file;
 use abb_media_pipeline::power::PowerManager;
 use abb_test_fixtures::poll::until;
 
 const TITLE_ID: &str = "B0FIXTURE";
 
-fn downloads_one_wav(seconds: u32, title: Option<&'static str>) -> AcquireTitles {
+fn downloads_one_wav(title: Option<&'static str>) -> AcquireTitles {
     Arc::new(move |request| {
         Box::pin(async move {
             let path = request.job_dir.join("book.wav");
-            abb_test_fixtures::wav::write_wav(&path, seconds, title, None);
+            abb_test_fixtures::wav::write_wav(&path, 1, title, None);
             Ok(TitlesOutcome {
                 files: vec![MaterializedSourceFile {
                     input_id: "remote-1".into(),
@@ -105,7 +105,7 @@ fn shown(session: &Session, field: MetadataField) -> String {
 #[tokio::test]
 async fn an_acquired_title_reaches_the_list_and_its_download_leaves_with_it() {
     let root = TempDir::new().expect("engine root");
-    let (session, remote) = session_acquiring(&root, downloads_one_wav(1, None));
+    let (session, remote) = session_acquiring(&root, downloads_one_wav(None));
 
     let job = acquire(&session).await;
     assert_eq!(
@@ -138,34 +138,18 @@ async fn an_acquired_title_reaches_the_list_and_its_download_leaves_with_it() {
 #[tokio::test]
 async fn an_edit_left_unsaved_during_an_export_outlives_the_download_and_reaches_the_output() {
     let root = TempDir::new().expect("engine root");
-    let (session, remote) = session_acquiring(&root, downloads_one_wav(900, Some("Book")));
+    let (session, remote) = session_acquiring(&root, downloads_one_wav(Some("Book")));
     let job = acquire(&session).await;
     let staged = remote.staging_root().join(&job.job.job_id);
     let exports = root.path().join("exports");
-    std::fs::create_dir_all(&exports).expect("export folder");
+    let output = exports.join("Unknown Author/Book/Book.m4b");
+    std::fs::create_dir_all(output.parent().expect("title folder")).expect("export folder");
     session
         .dispatch(SessionIntent::SetOutputDirectory {
             directory: exports.to_string_lossy().into_owned(),
         })
         .await;
-    let title_ids: Vec<String> = session
-        .snapshot()
-        .titles
-        .expect("titles")
-        .titles
-        .into_iter()
-        .map(|title| title.anchor)
-        .map(|file| file.input_id)
-        .collect();
-    for edit in [
-        AudioEdit::Intent(AudioIntent::Encode),
-        AudioEdit::Encoder(EncoderType::NativeAac),
-    ] {
-        let title_ids = title_ids.clone();
-        session
-            .dispatch(SessionIntent::SetTitleAudio { title_ids, edit })
-            .await;
-    }
+    let hold = lock_output_file(&output);
     session.dispatch(SessionIntent::Submit).await;
     session
         .dispatch(SessionIntent::SetField {
@@ -175,6 +159,7 @@ async fn an_edit_left_unsaved_during_an_export_outlives_the_download_and_reaches
         })
         .await;
     assert!(staged.exists(), "typed while the export reads the download");
+    drop(hold);
 
     until("the finished export's download to leave", || {
         let titles = session.snapshot().titles?;
@@ -197,7 +182,6 @@ async fn an_edit_left_unsaved_during_an_export_outlives_the_download_and_reaches
         .await;
     session.dispatch(SessionIntent::Save).await;
 
-    let output = exports.join("Unknown Author/Book/Book.m4b");
     let tags = until("the Save to reach the finished output", || {
         let tags = abb_media_pipeline::metadata::read_metadata(&output).ok()?;
         tags.composer.is_some().then_some(tags)

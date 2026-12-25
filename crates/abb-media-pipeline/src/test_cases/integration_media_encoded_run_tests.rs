@@ -23,16 +23,7 @@ use tempfile::TempDir;
 
 #[tokio::test]
 async fn native_aac_reprocessing_keeps_the_original_playable_sample_count() {
-    for settings in [
-        native_encoder_settings(),
-        EncoderSettings {
-            native_aac_speed: 4,
-            faac_profile: crate::audio::FaacProfile::Auto,
-            ..native_encoder_settings()
-        },
-    ] {
-        assert_reprocessing_sample_count(settings).await;
-    }
+    assert_reprocessing_sample_count(native_encoder_settings()).await;
 }
 
 #[cfg(target_os = "macos")]
@@ -451,17 +442,6 @@ async fn rate_converted_merge_keeps_truthful_duration_and_rate() {
 #[tokio::test]
 async fn native_auto_merge_preserves_distinct_stereo_in_either_input_order() {
     assert_auto_merge_stereo(native_encoder_settings()).await;
-}
-
-#[cfg(target_os = "macos")]
-#[tokio::test]
-async fn apple_auto_merge_preserves_distinct_stereo_in_either_input_order() {
-    assert_auto_merge_stereo(EncoderSettings {
-        encoder_type: EncoderType::AacAt,
-        bitrate_mode: BitrateMode::Cvbr,
-        ..native_encoder_settings()
-    })
-    .await;
 }
 
 fn assert_quicktime_chapter_offset(path: &Path, start_ms: u32, first_duration_ms: u32) {

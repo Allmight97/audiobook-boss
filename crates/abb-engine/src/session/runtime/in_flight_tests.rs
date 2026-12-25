@@ -2,34 +2,21 @@ use super::*;
 use crate::session::runtime::in_flight::InFlight;
 
 #[test]
-fn a_dropped_sweep_claim_reopens_the_sweep_gate() {
+fn a_dropped_claim_reopens_its_gate() {
     let rig = rig();
-    assert!(rig.session.lock().sweeping.take());
+    let session = &rig.session;
+    assert!(session.lock().sweeping.take());
+    assert!(session.lock().deferred_writer.take());
+    session.lock().hold_keeping_location();
+    assert!(session.lock().keeping_location());
 
-    drop(rig.session.sweep_claim());
+    drop(session.sweep_claim());
+    drop(session.writer_claim());
+    drop(session.kept_location());
 
-    assert!(!rig.session.lock().sweeping.held());
-}
-
-#[test]
-fn a_dropped_writer_claim_reopens_the_writer_gate() {
-    let rig = rig();
-    assert!(rig.session.lock().deferred_writer.take());
-
-    drop(rig.session.writer_claim());
-
-    assert!(!rig.session.lock().deferred_writer.held());
-}
-
-#[test]
-fn a_dropped_kept_location_stops_keeping_the_location() {
-    let rig = rig();
-    rig.session.lock().hold_keeping_location();
-    assert!(rig.session.lock().keeping_location());
-
-    drop(rig.session.kept_location());
-
-    assert!(!rig.session.lock().keeping_location());
+    assert!(!session.lock().sweeping.held());
+    assert!(!session.lock().deferred_writer.held());
+    assert!(!session.lock().keeping_location());
 }
 
 #[test]

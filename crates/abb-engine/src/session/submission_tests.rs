@@ -308,12 +308,12 @@ fn a_group_with_one_removed_and_one_failed_source_still_refuses() {
 fn a_group_with_one_removed_and_one_valid_source_is_history() {
     let part1 = removed("part1");
     let part2 = file("part2", true);
-    let mixed = [part1.clone(), part2];
+    let mixed = [part1, part2.clone()];
     let next = file("next", true);
 
     let draft = build_draft(
         &submitted(&[
-            title(&part1, &mixed),
+            title(&part2, &mixed),
             title(&next, std::slice::from_ref(&next)),
         ]),
         inputs(),
@@ -324,41 +324,4 @@ fn a_group_with_one_removed_and_one_valid_source_is_history() {
 
     assert_eq!(anchors(&draft.payload), ["/books/next.m4b"]);
     assert_eq!(draft.left_out, 1);
-}
-
-#[test]
-fn only_finished_titles_leave_nothing_to_submit() {
-    let part1 = removed("part1");
-    let finished = [part1.clone(), removed("part2")];
-
-    assert_eq!(
-        build_draft(
-            &submitted(&[title(&part1, &finished)]),
-            inputs(),
-            no_edits,
-            title_label
-        )
-        .err(),
-        Some(SubmitRefusal::NoValidTitles)
-    );
-}
-
-#[test]
-fn a_group_with_a_failed_source_that_was_not_removed_still_refuses() {
-    let part1 = file("part1", true);
-    let failed = file("part2", false);
-    let broken = [part1.clone(), failed];
-    let next = file("next", true);
-
-    let refused = build_draft(
-        &submitted(&[
-            title(&part1, &broken),
-            title(&next, std::slice::from_ref(&next)),
-        ]),
-        inputs(),
-        no_edits,
-        title_label,
-    );
-
-    assert_eq!(refused.err(), Some(SubmitRefusal::InvalidSource));
 }

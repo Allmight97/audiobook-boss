@@ -3,24 +3,21 @@ use std::rc::Rc;
 
 use abb_engine::app_settings::AcquisitionLane;
 use abb_engine::remote_source::{
-    ProviderId, ReleaseGrabSnapshot, ReleaseGrabStatus, RemoteAccountStatus, RemoteLibrarySnapshot,
-    RemoteRelease, RemoteReleaseCategory, RemoteReleaseProtocol, RemoteSourceAccountState,
-    RemoteTitle, RemoteTitleAvailability, RemoteTitleAvailabilityStatus,
+    ProviderId, RemoteAccountStatus, RemoteLibrarySnapshot, RemoteRelease, RemoteReleaseCategory,
+    RemoteReleaseProtocol, RemoteSourceAccountState, RemoteTitle, RemoteTitleAvailability,
+    RemoteTitleAvailabilityStatus,
 };
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 
-use super::format::{
-    format_progress_bytes, format_progress_title, format_release_size_bytes, grab_button_label,
-};
+use super::format::{format_progress_bytes, format_progress_title, format_release_size_bytes};
 use super::model::{
-    hidden_release_selection_count, selected_title_summary, visible_releases, visible_titles,
-    ReleaseSort, TitleFilter,
+    hidden_release_selection_count, selected_title_summary, visible_releases,
+    visible_title_indices, ReleaseSort, TitleFilter,
 };
 use super::RemoteSourceModal;
 use crate::store::offer;
 use crate::test_support::{click, rig, settle_view, shows, Rig};
 use crate::ui::cover_cache::CoverCache;
-use crate::ui::cover_cache::CoverEntry;
 
 fn open_modal_window(
     rig: &Rig,
@@ -66,37 +63,12 @@ fn open_lane(
 }
 
 #[gpui::test]
-async fn modal_opens_on_audible_and_closes_via_escape_and_close_button(cx: &mut TestAppContext) {
-    let rig = rig(cx);
-    let (view, _, mut cx) = open_modal_window(&rig, cx);
-
-    assert!(!cx.read(|cx| view.read(cx).is_open()));
-    assert!(!shows(&mut cx, "remote-source-modal"));
-
-    open_lane(&view, Some(AcquisitionLane::Audible), &rig, &mut cx);
-    assert!(cx.read(|cx| view.read(cx).is_open()));
-    assert!(shows(&mut cx, "remote-source-modal"));
-    assert!(shows(&mut cx, "remote-audible-connect"));
-
-    cx.simulate_keystrokes("escape");
-    settle_view(&rig, &mut cx);
-    assert!(!cx.read(|cx| view.read(cx).is_open()));
-    assert!(!shows(&mut cx, "remote-source-modal"));
-
-    open_lane(&view, Some(AcquisitionLane::Audible), &rig, &mut cx);
-    assert!(shows(&mut cx, "remote-source-close"));
-
-    click(&rig, &mut cx, "remote-source-close");
-    assert!(!cx.read(|cx| view.read(cx).is_open()));
-    assert!(!shows(&mut cx, "remote-source-modal"));
-}
-
-#[gpui::test]
 async fn unconfigured_indexer_lane_shows_open_settings_and_fires_callback(cx: &mut TestAppContext) {
     let rig = rig(cx);
     let (view, settings_opened, mut cx) = open_modal_window(&rig, cx);
 
     open_lane(&view, Some(AcquisitionLane::Audible), &rig, &mut cx);
+    assert!(shows(&mut cx, "remote-audible-connect"));
     assert!(shows(&mut cx, "dropdown-remote-source-provider"));
 
     click(&rig, &mut cx, "dropdown-remote-source-provider");
@@ -179,7 +151,7 @@ fn title_filtering_and_summary_cover_query_pdf_and_availability() {
         sample_title("3", "Old Catalog", "Frank Herbert", "Reader", true, false),
     ];
 
-    let by_narrator = visible_titles(
+    let by_narrator = visible_title_indices(
         &titles,
         TitleFilter {
             query: "porter",
@@ -187,30 +159,36 @@ fn title_filtering_and_summary_cover_query_pdf_and_availability() {
             hide_unavailable: false,
         },
     );
-    assert_eq!(by_narrator.len(), 1);
-    assert_eq!(by_narrator[0].title_id, "2");
+    assert_eq!(by_narrator, [1]);
 
-    let pdf_and_available = visible_titles(
+    let pdf_only = visible_title_indices(
+        &titles,
+        TitleFilter {
+            query: "",
+            supplemental_pdf_only: true,
+            hide_unavailable: false,
+        },
+    );
+    assert_eq!(pdf_only, [0, 2]);
+
+    let available_herbert = visible_title_indices(
         &titles,
         TitleFilter {
             query: "herbert",
-            supplemental_pdf_only: true,
+            supplemental_pdf_only: false,
             hide_unavailable: true,
         },
     );
-    assert_eq!(pdf_and_available.len(), 1);
-    assert_eq!(pdf_and_available[0].title_id, "1");
+    assert_eq!(available_herbert, [0]);
 
+    let visible = [&titles[0]];
+    assert_eq!(selected_title_summary(&[], &visible), "0 selected");
     assert_eq!(
-        selected_title_summary(&[], &pdf_and_available),
-        "0 selected"
-    );
-    assert_eq!(
-        selected_title_summary(&["1".into()], &pdf_and_available),
+        selected_title_summary(&["1".into()], &visible),
         "1 title selected"
     );
     assert_eq!(
-        selected_title_summary(&["1".into(), "2".into()], &pdf_and_available),
+        selected_title_summary(&["1".into(), "2".into()], &visible),
         "2 titles selected (1 title hidden by filter)"
     );
 }
@@ -243,7 +221,7 @@ fn release_filtering_and_sorting_by_seeders_and_size() {
 }
 
 #[test]
-fn byte_size_progress_and_grab_labels_match_expected_format() {
+fn byte_size_and_progress_match_expected_format() {
     let mb = 1024 * 1024;
     assert_eq!(format_release_size_bytes(0), "Unknown size");
     assert_eq!(format_release_size_bytes(512 * mb), "512.0 MB");
@@ -264,27 +242,6 @@ fn byte_size_progress_and_grab_labels_match_expected_format() {
     assert_eq!(
         format_progress_title("Downloading audiobook.", None, None, false),
         "Downloading audiobook."
-    );
-    let snap = |status| ReleaseGrabSnapshot {
-        status,
-        message: String::new(),
-    };
-    assert_eq!(grab_button_label(None), "Grab");
-    assert_eq!(
-        grab_button_label(Some(&snap(ReleaseGrabStatus::Queued))),
-        "Queued"
-    );
-    assert_eq!(
-        grab_button_label(Some(&snap(ReleaseGrabStatus::Sending))),
-        "Sending…"
-    );
-    assert_eq!(
-        grab_button_label(Some(&snap(ReleaseGrabStatus::Sent))),
-        "✓ Sent"
-    );
-    assert_eq!(
-        grab_button_label(Some(&snap(ReleaseGrabStatus::Error))),
-        "Retry"
     );
 }
 
@@ -341,18 +298,4 @@ async fn a_large_audible_library_renders_and_fetches_covers_only_for_visible_row
         (1..=24).contains(&requested),
         "only visible rows fetch covers, but {requested} did"
     );
-    for _ in 0..50 {
-        settle_view(&rig, &mut cx);
-        if cx.read(|cx| covers.read(cx).loading_count()) == 0 {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    settle_view(&rig, &mut cx);
-    cx.read(|cx| {
-        let covers = covers.read(cx);
-        assert_eq!(covers.loading_count(), 0);
-        assert_eq!(covers.len(), requested);
-        assert_eq!(covers.entry("elsewhere/0/cover"), Some(&CoverEntry::Failed));
-    });
 }

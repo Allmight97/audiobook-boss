@@ -89,7 +89,7 @@ fn active_operation() -> OperationSnapshot {
 fn status_panel_toggles_queue_rows_and_work_center_details(cx: &mut TestAppContext) {
     let rig = rig(cx);
     let (_view, mut cx) = open_panel(&rig, cx);
-    let op = active_operation();
+    let op = with_eta(active_operation());
     let snapshot = WorkOperationsSnapshot {
         revision: u64::MAX,
         order: vec![op.operation_id.clone()],
@@ -100,6 +100,8 @@ fn status_panel_toggles_queue_rows_and_work_center_details(cx: &mut TestAppConte
     cx.run_until_parked();
 
     assert!(cx.debug_bounds("status-panel").is_some());
+    assert!(cx.debug_bounds("status-eta").is_some());
+    assert!(cx.debug_bounds("work-eta").is_some());
     assert!(cx.debug_bounds("queue-toggle").is_some());
     assert!(cx.debug_bounds("queue-job-row").is_none());
 
@@ -162,10 +164,6 @@ fn eta_and_elapsed_text_match_the_work_center_format() {
     assert_eq!(format_eta_remaining(65.4), "01:05 left");
     assert_eq!(format_eta_remaining(3725.0), "1:02:05 left");
     assert_eq!(format_eta_remaining(f64::NAN), "00:00 left");
-    assert_eq!(
-        format_elapsed(Some(0), Some(125_400)).as_deref(),
-        Some("02:05")
-    );
     assert_eq!(format_elapsed(None, Some(125_400)), None);
 }
 
@@ -189,21 +187,6 @@ fn running_work_shows_eta_and_finished_work_shows_wall_time() {
         "100%"
     );
     assert_eq!(child_status_text(&done.children[0]), "Completed in 01:01");
-}
-
-#[gpui::test]
-fn the_panels_show_eta_while_running_and_drop_it_when_finished(cx: &mut TestAppContext) {
-    let rig = rig(cx);
-    let (_view, mut cx) = open_panel(&rig, cx);
-    offer_operation(&rig, &mut cx, with_eta(active_operation()), 10);
-    assert!(cx.debug_bounds("status-eta").is_some());
-    assert!(cx.debug_bounds("work-eta").is_some());
-
-    offer_operation(&rig, &mut cx, finished(with_eta(active_operation())), 11);
-    assert!(cx.debug_bounds("status-eta").is_none());
-    assert!(cx.debug_bounds("work-eta").is_none());
-    assert!(cx.debug_bounds("work-progress-value").is_some());
-    assert!(cx.debug_bounds("work-status").is_some());
 }
 
 #[gpui::test]

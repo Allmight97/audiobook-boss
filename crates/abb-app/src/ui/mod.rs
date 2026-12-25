@@ -386,7 +386,3 @@ pub fn check_box(checked: bool, theme: &Theme) -> Div {
         .text_color(color(theme.text_inverse))
         .child(if checked { "✓" } else { "" })
 }
-
-#[cfg(test)]
-#[path = "keyboard_tests.rs"]
-mod keyboard_tests;

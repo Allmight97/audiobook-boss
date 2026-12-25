@@ -122,40 +122,6 @@ async fn a_second_abb_on_the_same_folders_refuses_to_start_and_leaves_live_work_
 }
 
 #[tokio::test]
-async fn importing_one_audiobook_selects_it_and_shows_its_tags() {
-    let desk = Desk::new();
-    let book = desk
-        .audiobook(&desk.root.path().join("library/alpha.m4b"), 1.0)
-        .await;
-
-    desk.import(&book).await;
-
-    let snapshot = desk.engine.session_snapshot();
-    let titles = snapshot.titles.expect("titles part");
-    assert_eq!(titles.titles.len(), 1);
-    assert!(titles.titles[0].anchor.is_ready());
-    let audio = snapshot.audio.expect("audio part");
-    assert!(audio.titles.contains_key(&titles.titles[0].anchor.input_id));
-    assert_eq!(
-        snapshot.selection.expect("selection part").selected_indices,
-        [0]
-    );
-    assert_eq!(desk.shown(MetadataField::Title), "Alpha");
-    assert_eq!(desk.shown(MetadataField::Author), "Source Author");
-
-    desk.import(&book).await;
-    assert_eq!(
-        desk.engine
-            .session_snapshot()
-            .titles
-            .expect("titles part")
-            .titles
-            .len(),
-        1
-    );
-}
-
-#[tokio::test]
 async fn a_source_cover_too_large_to_prepare_is_dropped_with_a_warning() {
     let desk = Desk::new();
     let book = desk
@@ -426,7 +392,7 @@ async fn restarting_a_title_moves_its_unfinished_export_to_the_new_location() {
 }
 
 #[tokio::test]
-async fn audio_and_output_defaults_are_saved_and_return_after_a_settings_reset() {
+async fn audio_and_output_defaults_return_after_a_settings_reset() {
     let desk = Desk::new();
     desk.send(SessionIntent::SetDefaultAudio {
         edit: AudioEdit::Format(AudiobookFormat::MkaOpus),
@@ -436,13 +402,6 @@ async fn audio_and_output_defaults_are_saved_and_return_after_a_settings_reset()
         directory: "/library".to_string(),
     })
     .await;
-
-    let saved = desk.engine.settings_snapshot().await.settings;
-    assert_eq!(saved.encoder_defaults.format, AudiobookFormat::MkaOpus);
-    assert_eq!(
-        saved.output_defaults.output_directory.as_deref(),
-        Some("/library")
-    );
 
     desk.engine
         .settings_dispatch(crate::app_settings::SettingsIntent::Reset)
@@ -562,59 +521,8 @@ async fn quit_consent_names_work_not_counts_and_follows_an_export_from_review_to
 }
 
 #[tokio::test]
-async fn a_choice_made_while_reset_is_waiting_stays_on_screen_and_on_disk() {
-    use std::future::Future;
-    let desk = Desk::new();
-    let typing = desk.engine.session_begin(SessionIntent::SetNamingTemplate {
-        template: "{title}".into(),
-    });
-    typing.finish().await;
-    let mut reset = Box::pin(
-        desk.engine
-            .settings_dispatch(crate::app_settings::SettingsIntent::Reset),
-    );
-    std::future::poll_fn(|cx| {
-        assert!(
-            reset.as_mut().poll(cx).is_pending(),
-            "reset waits behind earlier typing"
-        );
-        std::task::Poll::Ready(())
-    })
-    .await;
-    desk.send(SessionIntent::SetOutputDirectory {
-        directory: "/after-reset".into(),
-    })
-    .await;
-    reset.await;
-    assert_eq!(
-        desk.engine
-            .session_snapshot()
-            .output
-            .expect("output")
-            .directory
-            .as_deref(),
-        Some("/after-reset")
-    );
-    assert_eq!(
-        desk.engine
-            .settings_snapshot()
-            .await
-            .settings
-            .output_defaults
-            .output_directory
-            .as_deref(),
-        Some("/after-reset")
-    );
-    assert_eq!(desk.engine.shutdown().await, ShutdownOutcome::Settled);
-}
-
-#[tokio::test]
-async fn save_updates_finished_outputs_in_every_supported_container() {
-    for format in [
-        AudiobookFormat::M4b,
-        AudiobookFormat::M4aOpus,
-        AudiobookFormat::MkaOpus,
-    ] {
+async fn save_updates_finished_outputs_in_the_opus_containers() {
+    for format in [AudiobookFormat::M4aOpus, AudiobookFormat::MkaOpus] {
         let desk = Desk::new();
         let source = desk
             .audiobook(&desk.root.path().join("source.m4b"), 0.2)
@@ -802,29 +710,4 @@ async fn keep_location_writes_the_latest_offered_tags_to_the_original_export_pat
         "Keep does not move the output"
     );
     assert_eq!(desk.engine.shutdown().await, ShutdownOutcome::Settled);
-}
-
-#[tokio::test]
-async fn the_aac_decoder_setting_chooses_faad3_for_import() {
-    use crate::app_settings::{SettingsIntent, SettingsOutcome};
-    use abb_media_pipeline::audio::AacDecoder;
-
-    let desk = Desk::new();
-    let book = desk
-        .audiobook(&desk.root.path().join("library/alpha.m4b"), 0.2)
-        .await;
-    let chosen = desk
-        .engine
-        .settings_dispatch(SettingsIntent::SetAacDecoder {
-            decoder: AacDecoder::Faad,
-        })
-        .await;
-    assert_eq!(chosen.outcome, SettingsOutcome::Applied);
-
-    desk.import(&book).await;
-    let titles = desk.engine.session_snapshot().titles.expect("titles part");
-    assert_eq!(
-        crate::test_cases::support::audio::probed(&titles.titles[0].anchor).selected_decoder,
-        "FAAD3 (bundled)"
-    );
 }

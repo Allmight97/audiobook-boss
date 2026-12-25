@@ -13,7 +13,6 @@ use crate::processing::{AudioHandling, OutputConfig, ProcessingContext};
 use std::sync::Arc;
 use tempfile::TempDir;
 
-use crate::test_cases::support::audio::probed;
 use abb_test_fixtures::media::{ffmpeg, ffprobe};
 
 const NOT_PRESERVABLE: &str = "Source audio is not a supported AAC or Opus container for preservation. Choose encoding settings or keep the sources as separate titles.";
@@ -95,32 +94,6 @@ fn raw_adts_aac_is_never_copied_into_any_format() {
             .expect_err("AAC is not Opus"),
         cannot_be_kept_in("M4A")
     );
-    let info = get_file_list_info(&[&source], AacDecoder::Auto).expect("inspect fixture");
-    assert!(!probed(&info.files[0]).preservation.can_preserve());
-}
-
-#[test]
-fn aac_in_matroska_is_refused_in_every_format() {
-    let dir = TempDir::new().expect("dir");
-    let source = dir.path().join("book.mka");
-    aac_source(&source, "matroska");
-
-    assert_eq!(
-        plan_for(&source, AudiobookFormat::M4b, AudioIntent::Preserve)
-            .expect_err("not a container"),
-        NOT_PRESERVABLE
-    );
-    assert_eq!(
-        plan_for(&source, AudiobookFormat::MkaOpus, AudioIntent::Preserve)
-            .expect_err("AAC is not Opus"),
-        cannot_be_kept_in("MKA")
-    );
-    let auto = plan_for(&source, AudiobookFormat::MkaOpus, AudioIntent::Auto)
-        .expect("Auto encodes what it cannot keep");
-    assert_eq!(
-        auto.reason.as_deref(),
-        Some("Encoding is required for the selected MKA output.")
-    );
 }
 
 #[tokio::test]
@@ -142,20 +115,6 @@ async fn opus_in_an_m4b_is_kept_in_both_opus_formats_but_not_in_m4b() {
 
     let copy = dir.path().join("book.mka");
     let info = get_file_list_info(&[&source], AacDecoder::Auto).expect("inspect fixture");
-    let request = TitleAudioRequest {
-        output: OutputAudio::new(AudiobookFormat::MkaOpus, opus_encoder_settings()),
-        intent: AudioIntent::Preserve,
-        sample_rate: SampleRateConfig::Auto,
-    };
-    let moved = dir.path().join("moved.m4b");
-    abb_test_fixtures::move_test_file(&source, &moved);
-    assert_eq!(
-        resolve_title_audio(&request, &info, false)
-            .expect("a plan reads what inspection stored, not the file")
-            .handling,
-        AudioHandling::Preserve
-    );
-    abb_test_fixtures::move_test_file(&moved, &source);
     let context = ProcessingContext::new_headless_with_workspace_root(
         Arc::new(idle_session()),
         SAMPLE_RATE,

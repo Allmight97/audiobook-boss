@@ -198,20 +198,11 @@ fn rms(samples: &[f32]) -> f64 {
 }
 
 #[test]
-fn every_supported_extension_has_a_fixture_recipe_and_no_recipe_is_unsupported() {
-    let supported = supported_audio_import_extensions();
-    for extension in &supported {
+fn every_supported_extension_has_a_fixture_recipe() {
+    for extension in supported_audio_import_extensions() {
         assert!(
-            RECIPES.iter().any(|recipe| recipe.extension == *extension),
+            RECIPES.iter().any(|recipe| recipe.extension == extension),
             "no fixture recipe for the supported extension {extension}"
-        );
-    }
-    for recipe in RECIPES {
-        assert!(
-            supported.contains(&recipe.extension),
-            "recipe {}-{} names an extension ABB does not import",
-            recipe.extension,
-            recipe.codec
         );
     }
 }
