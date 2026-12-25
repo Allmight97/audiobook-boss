@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use gpui::{
     div, img, prelude::*, px, AnyElement, App, Context, Entity, Image, ImageFormat, ObjectFit,
-    SharedString, StyledImage,
+    Role, StyledImage,
 };
 
 use crate::link::SessionLink;
@@ -164,22 +164,29 @@ impl CoverCache {
 pub fn cover_thumb(
     cache: &Entity<CoverCache>,
     address: Option<&str>,
+    title: &str,
     size: f32,
-    theme: &Theme,
-    cx: &mut App,
-) -> AnyElement {
-    cover_image(cache, address, size, "Art", theme, cx)
-}
-
-pub fn cover_image(
-    cache: &Entity<CoverCache>,
-    address: Option<&str>,
-    size: f32,
-    placeholder: &'static str,
     theme: &Theme,
     cx: &mut App,
 ) -> AnyElement {
     let entry = address.map(|address| cache.update(cx, |cache, cx| cache.request(address, cx)));
+    let name = match &entry {
+        Some(CoverEntry::Ready(_)) => format!("Cover of {title}"),
+        Some(CoverEntry::Loading) => format!("Loading cover art for {title}"),
+        Some(CoverEntry::Absent | CoverEntry::Failed) | None => {
+            format!("No cover art for {title}")
+        }
+    };
+    div()
+        .id("cover-thumb")
+        .flex_none()
+        .role(Role::Image)
+        .aria_label(name)
+        .child(cover_image(entry, size, theme))
+        .into_any_element()
+}
+
+fn cover_image(entry: Option<CoverEntry>, size: f32, theme: &Theme) -> AnyElement {
     if let Some(CoverEntry::Ready(image)) = entry {
         return img(image)
             .debug_selector(|| "cover-image".into())
@@ -205,7 +212,7 @@ pub fn cover_image(
         .text_xs()
         .text_center()
         .text_color(color(theme.text_muted))
-        .child(SharedString::from(placeholder))
+        .child("Art")
         .into_any_element()
 }
 

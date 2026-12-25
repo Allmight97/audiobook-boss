@@ -199,6 +199,7 @@ pub fn body(
                 let title = &library.titles[source_index];
                 let state = TitleRowState {
                     index,
+                    count: visible_indices.len(),
                     selected: selected.contains(title.title_id.as_str()),
                     include_pdf: remote
                         .include_pdf_by_title_id

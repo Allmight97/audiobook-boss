@@ -299,6 +299,8 @@ pub fn title_panel(
     let ids = vec![title_id.to_string()];
     let card = panel(theme)
         .id(("audio-panel", index))
+        .role(Role::Group)
+        .aria_label(copy.heading.clone())
         .debug_selector(|| "audio-panel".into())
         .occlude()
         .w(px(380.0))

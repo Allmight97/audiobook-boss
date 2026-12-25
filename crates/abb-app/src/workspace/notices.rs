@@ -4,7 +4,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context};
 use super::text::recovery_text;
 use super::{Scene, WorkspaceView};
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, compact, panel, selectable_text, Tone};
+use crate::ui::{action_button, button, compact, named_notice, panel, said, selectable_text, Tone};
 
 #[cfg(target_os = "macos")]
 const QUIT_AGAIN: &str = "Press ⌘Q again to quit";
@@ -17,7 +17,11 @@ fn titled(id: &'static str, heading: &'static str, body: String, theme: &Theme) 
         .flex()
         .flex_col()
         .gap(px(2.0))
-        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(heading))
+        .child(
+            div()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(said(heading)),
+        )
         .child(selectable_text(id, body, theme.text_primary))
 }
 
@@ -95,7 +99,7 @@ pub(super) fn persistence_notice(
             }))
     });
     Some(
-        panel(theme)
+        named_notice(panel(theme).id(id), id, "Settings notice")
             .debug_selector(move || id.into())
             .border_color(color(theme.border_focus))
             .children(
@@ -118,7 +122,7 @@ pub(super) fn persistence_notice(
 
 pub fn refusal(scene: &Scene, theme: &Theme, cx: &Context<WorkspaceView>) -> Option<AnyElement> {
     scene.notices.refusal.clone().map(|message| {
-        div()
+        named_notice(div().id("refusal-banner"), "refusal-banner", "Refused")
             .debug_selector(|| "refusal-banner".into())
             .flex()
             .flex_row()
@@ -157,7 +161,7 @@ pub fn quit_reminder(scene: &Scene, theme: &Theme) -> Option<AnyElement> {
             .flex()
             .justify_center()
             .child(
-                div()
+                named_notice(div().id("quit-reminder"), "quit-reminder", "Quit reminder")
                     .debug_selector(|| "quit-reminder".into())
                     .px(px(18.0))
                     .py(px(10.0))
@@ -168,7 +172,7 @@ pub fn quit_reminder(scene: &Scene, theme: &Theme) -> Option<AnyElement> {
                     .text_color(color(theme.text_primary))
                     .text_sm()
                     .shadow_md()
-                    .child(QUIT_AGAIN),
+                    .child(said(QUIT_AGAIN)),
             )
             .into_any_element()
     })

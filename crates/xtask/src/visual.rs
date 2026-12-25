@@ -70,6 +70,7 @@ const REQUIRED_SCENES: &[&str] = &[
     "title_bitrate",
     "title_refusal",
     "work_history",
+    "work_running",
     "work_warning",
 ];
 

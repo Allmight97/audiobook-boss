@@ -59,6 +59,7 @@ fn cue(
                 Tone::Secondary,
                 theme,
             )
+            .accessibility_label(format!("{} for {}", cue_label(choice), title.anchor.label))
             .debug_selector(move || format!("cue-{index}-{slot}")),
             !locked,
             cx.listener(move |view, _, _, cx| {
@@ -83,6 +84,7 @@ fn cue(
 
 fn restart(
     offer: &RestartOffer,
+    label: &str,
     index: usize,
     theme: &Theme,
     cx: &Context<WorkspaceView>,
@@ -107,7 +109,8 @@ fn restart(
                 .flex_row()
                 .gap(px(6.0))
                 .child(action_button(
-                    button(("restart-title", index), "Restart", Tone::Primary, theme),
+                    button(("restart-title", index), "Restart", Tone::Primary, theme)
+                        .accessibility_label(format!("Restart {label}")),
                     true,
                     cx.listener(move |view, _, _, cx| {
                         let title_id = title_id.clone();
@@ -120,7 +123,8 @@ fn restart(
                         "Keep Location",
                         Tone::Secondary,
                         theme,
-                    ),
+                    )
+                    .accessibility_label(format!("Keep Location for {label}")),
                     true,
                     cx.listener(move |view, _, _, cx| {
                         let title_id = keep_id.clone();
@@ -274,6 +278,7 @@ fn sources(
             if expanded { "Hide" } else { "Show" },
             title.anchor.label
         ))
+        .aria_expanded(expanded)
         .debug_selector(move || format!("sources-toggle-{index}")),
         true,
         cx.listener(move |view, _, _, cx| view.toggle_expanded(&toggle_id, cx)),
@@ -296,6 +301,10 @@ fn sources(
                     Tone::Secondary,
                     theme,
                 )
+                .accessibility_label(format!(
+                    "Separate into individual titles: {}",
+                    title.anchor.label
+                ))
                 .debug_selector(|| "ungroup".into()),
                 !locked,
                 cx.listener(move |view, _, _, cx| {
@@ -329,7 +338,7 @@ pub fn render(
         .restart_offers
         .iter()
         .filter(|offer| offer.title_id == title.anchor.input_id)
-        .map(|offer| restart(offer, index, theme, cx));
+        .map(|offer| restart(offer, &title.anchor.label, index, theme, cx));
     sources(view, title, index, locked, theme, cx)
         .into_iter()
         .chain(cue(title, index, locked, theme, cx))

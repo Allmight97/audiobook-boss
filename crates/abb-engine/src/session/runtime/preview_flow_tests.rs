@@ -224,7 +224,9 @@ async fn an_export_keeps_showing_its_own_cover_after_the_list_moves_on_to_other_
     let blocking = BlockedExport::start(&deps.jobs, deps.jobs.max_concurrent()).await;
     rig.send(SessionIntent::Submit).await;
     let exporting = deps.work.list_operations().operations.remove(0);
-    let address = export_cover(&exporting).expect("a waiting export offers its cover");
+    let address = export_cover(&exporting)
+        .expect("a waiting export offers its cover")
+        .address;
 
     let SessionOutcome::ReviewRemoval(review) = rig.send(SessionIntent::ClearAll).await else {
         panic!("clearing an unsaved cover asks first");

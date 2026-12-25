@@ -30,9 +30,16 @@ On Linux, take Open With files from launch arguments. `gpui_platform_linux` 0.3.
 - A keyboard click fires on key-up and `simulate_keystrokes` sends only key-down; press Space and Enter with `test_support::press`.
 - Register every visual scenario through `for_each_theme` in `crates/abb-app/src/workspace/visual_tests.rs` so both themes run automatically.
 
+## Proving behavior
+
+Read the accessibility tree first, and take a screenshot only for what it cannot show: color, spacing, clipping and images.
+
+- In a test, read names, values and states with `test_support::Tree` and press with `test_support::press_as_agent`. Every GPUI test already fails when a control has no name, on-screen text is unreadable, or a press bypasses `ui::press`.
+- In the running app, open a `cargo xtask bundle --debug` build under its own `ABB_APP_IDENTIFIER` and drive it with Cua Driver, if installed, or another accessibility client. Read, act, then read again to confirm the effect. With Cua Driver, every read cancels the element tokens from the one before.
+
 ## Visual QA
 
-Run these steps for any change a user can see:
+Run these steps for any change to how something looks:
 
 1. **Pin.** Assert reproducible pixel or geometry rules (corner bleed, hover fill change, alignment) in `crates/abb-app/src/workspace/visual_tests.rs` and interaction/dispatch rules in GPUI tests. Done when a test fails without your change.
 2. **Capture.** Run `cargo xtask visual`. If the changed surface or state has no capture, add one first. Done when the run prints fresh PNGs for every changed surface and state in both themes.

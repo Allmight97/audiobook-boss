@@ -98,6 +98,7 @@ fn queue_chips(
                 Tone::Ghost,
                 theme,
             )
+            .aria_expanded(expanded)
             .debug_selector(|| "queue-toggle".into()),
             true,
             cx.listener(|view, _, _, cx| view.toggle_queue(cx)),
@@ -169,6 +170,7 @@ pub(super) struct StatusInput<'a> {
     pub work: &'a WorkOperationsSnapshot,
     pub settings: &'a SettingsSnapshot,
     pub cover_address: Option<&'a str>,
+    pub cover_title: &'a str,
 }
 
 fn focused_operation<'a>(
@@ -284,6 +286,18 @@ fn step_line(step_text: String, concurrency: String, theme: &Theme) -> gpui::Div
         .child(muted(concurrency, theme).flex_none())
 }
 
+fn working_cover(
+    op: &OperationSnapshot,
+    output: &OutputSnapshot,
+    is_preview: bool,
+) -> Option<(String, String)> {
+    if is_preview {
+        let address = output.preview_run.as_ref()?.cover.clone()?;
+        return Some((address, op.title.clone()));
+    }
+    export_cover(op).map(|cover| (cover.address, cover.title))
+}
+
 pub(super) fn render(
     view: &StatusAndWorkPanel,
     input: StatusInput<'_>,
@@ -295,6 +309,7 @@ pub(super) fn render(
         work,
         settings,
         cover_address,
+        cover_title,
     } = input;
     let (focused_op, is_preview) = focused_operation(output, work);
     let pct = focused_op.map_or(0.0, |op| op.progress.percentage);
@@ -318,15 +333,11 @@ pub(super) fn render(
     let cancel_target = focused_op
         .filter(|op| op.cancellable && !op.state.is_finished())
         .map(|op| (op.operation_id.clone(), is_preview));
-    let working_cover = match focused_op {
-        Some(_) if is_preview => output
-            .preview_run
-            .as_ref()
-            .and_then(|run| run.cover.clone()),
-        Some(op) => export_cover(op),
-        None => None,
+    let working_cover = focused_op.and_then(|op| working_cover(op, output, is_preview));
+    let (thumb_address, thumb_title) = match &working_cover {
+        Some((address, title)) => (Some(address.as_str()), title.as_str()),
+        None => (cover_address, cover_title),
     };
-    let thumb_address = working_cover.as_deref().or(cover_address);
     let has_children = focused_op.is_some_and(|op| !op.children.is_empty());
     let mut card = panel(theme).debug_selector(|| "status-panel".into()).child(
         div()
@@ -334,7 +345,14 @@ pub(super) fn render(
             .flex_row()
             .items_center()
             .gap(px(12.0))
-            .child(cover_thumb(view.covers(), thumb_address, 44.0, theme, cx))
+            .child(cover_thumb(
+                view.covers(),
+                thumb_address,
+                thumb_title,
+                44.0,
+                theme,
+                cx,
+            ))
             .child(
                 div()
                     .flex_1()

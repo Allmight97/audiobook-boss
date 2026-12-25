@@ -88,6 +88,8 @@ fn a_refusal_shows_until_dismissed_and_a_quit_press_reminds(cx: &mut TestAppCont
             .refuse("That change couldn't be applied.".into(), cx)
     });
     assert!(shows(&mut cx, "refusal-banner"));
+    let tree = crate::test_support::Tree::read(&mut cx);
+    assert!(tree.find("Status", "Refused").is_some());
     click(&rig, &mut cx, "dismiss-refusal");
     assert!(!shows(&mut cx, "refusal-banner"));
     cx.update(|_, cx| crate::store::remind_of_quit(&rig.link.notices, 1500, cx));

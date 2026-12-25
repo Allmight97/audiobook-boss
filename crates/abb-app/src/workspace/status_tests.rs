@@ -315,7 +315,9 @@ fn the_progress_panel_shows_the_exporting_books_cover_not_the_selected_one(
         covers.read_with(cx, |covers, _| covers.entry(address).is_some())
     };
     let exporting = active_operation();
-    let address = abb_engine::session::export_cover(&exporting).expect("running title");
+    let address = abb_engine::session::export_cover(&exporting)
+        .expect("running title")
+        .address;
     assert!(!requested(&mut cx, &address));
     offer_operation(&rig, &mut cx, exporting, 10);
     assert!(requested(&mut cx, &address));

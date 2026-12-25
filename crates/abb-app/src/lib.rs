@@ -57,5 +57,7 @@ pub fn run() {
     };
     let runtime_owner = bridge.as_ref().ok().cloned();
     let _entered = runtime_owner.as_ref().map(|bridge| bridge.enter());
+    #[cfg(target_os = "macos")]
+    platform::report_the_focused_control();
     application.run(move |cx| launch::launch(&identity, bridge, held, cx));
 }

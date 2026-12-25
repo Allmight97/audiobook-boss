@@ -1,12 +1,12 @@
 # AudioBook Boss
 
-This is the only agent guide. Learn how the code works from the code, its
-tests and Git history. Run Cargo from here.
+This is the only agent guide. Learn how it works from the code, its tests
+and Git history. Run Cargo from here.
 
 Set up with `bash scripts/setup.sh`. While working, agents and subagents run
 only tests that prove the change in hand. The pre-push hook runs the full check
 once, when the PR or agreed changes are finished. Verification, setup probes
-(`--check`, `--print-env`) and planning need no approval.
+and planning need no approval.
 
 ## Golden Path
 
@@ -80,6 +80,7 @@ Prefer end-to-end proof: drive intents, then read snapshots or output files.
 Use core tests for pure logic with many cases, engine tests for slow or
 nondeterministic work, and GPUI tests for view state and dispatch. Before
 adding another narrow test, try to reach the case end to end.
+Prove interface behavior through accessibility before screenshots.
 Write the expected names of an exported surface by hand, not from the registry
 under test. Integration proofs that need private items live in the crate's
 `src/test_cases`; helpers that need no engine live in
@@ -94,7 +95,7 @@ it.
 
 When merging two code paths, say what each relied on and keep it or state what
 is dropped. Report a suspicious seam with its evidence, impact and owner, and
-decide whether to fix or reject it. A function exempted in
+fix or reject it. A function exempted in
 `crates/xtask/src/complexity/allowlist.rs` may gain only a dispatch arm for a
 new intent. When you touch one, the commit says why it stays exempt and what
 should prompt the next look.
@@ -110,8 +111,8 @@ should prompt the next look.
   the hook, such as the GitHub action's, pushes a branch and opens a PR
   instead.
 - After pushing to main, finish without waiting for GitHub CI. Before your next
-  push to main, look once at its last finished CI run and fix any failure
-  first. Only a release waits for CI.
+  push to main, look once at its last finished CI run and fix any failure.
+  Only a release waits for CI.
 - Land bot PRs from a local checkout so the hook runs.
 - For releases follow [the release policy](docs/DECISIONS.md#releases)
   before bumping. Hold further main pushes until publication finishes.

@@ -8,6 +8,7 @@ use gpui::{
 use gpui_base::{Scrollbar, ScrollbarAxis, ScrollbarHandle, ScrollbarMode};
 
 use crate::theme::{alpha_color, Theme};
+use crate::ui::press::ScrollScope;
 
 const TRACK: Pixels = px(12.0);
 
@@ -50,11 +51,14 @@ impl RenderOnce for ScrollY {
             reason = "ui::scroll pairs every scroll region with its scrollbar"
         )]
         let area = area.id(self.id).overflow_y_scroll();
-        reveals_focus(area.track_scroll(&handle), &handle).child(scrollbar(
-            &handle,
-            &self.theme,
-            cx,
-        ))
+        ScrollScope::new(
+            handle.clone(),
+            reveals_focus(area.track_scroll(&handle), &handle).child(scrollbar(
+                &handle,
+                &self.theme,
+                cx,
+            )),
+        )
     }
 }
 
@@ -71,7 +75,10 @@ pub fn list(
     let list = gpui::list(state.clone(), render_item);
     reveals_focus(div(), state)
         .relative()
-        .child(with_gutter(list, cx).size_full())
+        .child(ScrollScope::new(
+            state.clone(),
+            with_gutter(list, cx).size_full(),
+        ))
         .child(scrollbar(state, theme, cx))
 }
 
@@ -90,7 +97,10 @@ pub fn uniform_list<R: IntoElement>(
     let list = gpui::uniform_list(id, item_count, render_range).track_scroll(handle);
     reveals_focus(div(), handle)
         .relative()
-        .child(with_gutter(list, cx).size_full())
+        .child(ScrollScope::new(
+            handle.clone(),
+            with_gutter(list, cx).size_full(),
+        ))
         .child(scrollbar(handle, theme, cx))
 }
 

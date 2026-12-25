@@ -1,5 +1,5 @@
 use abb_engine::remote_source::{ProviderId, RemoteUiIntent, RemoteUiSnapshot};
-use gpui::{div, prelude::*, px, AnyElement, Context, Role, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
 use gpui_base::FocusTrapElement;
 
 use super::{RemoteSourceModal, PROVIDER_MENU};
@@ -7,7 +7,7 @@ use crate::theme::{alpha_color, color, Theme};
 use crate::ui::dialog::{DismissDialog, DIALOG_CONTEXT};
 use crate::ui::dropdown::Dropdown;
 use crate::ui::scroll::scroll_y;
-use crate::ui::{action_button, button, muted, overlay, said, section_header, Layer, Tone};
+use crate::ui::{action_button, button, modal, muted, overlay, said, section_header, Layer, Tone};
 
 const TITLE: &str = "Acquire Audiobooks";
 
@@ -26,60 +26,60 @@ pub fn render_modal(
     cx: &Context<RemoteSourceModal>,
 ) -> AnyElement {
     let status = content.status;
-    let card = div()
-        .id(("remote-source-modal", 0usize))
-        .role(Role::Dialog)
-        .accessibility_id("remote-source-modal")
-        .aria_label(TITLE)
-        .key_context(DIALOG_CONTEXT)
-        .on_action(cx.listener(|view, _: &DismissDialog, window, cx| view.close(window, cx)))
-        .flex()
-        .flex_col()
-        .gap(px(12.0))
-        .w(px(880.0))
-        .max_w_full()
-        .max_h(gpui::relative(0.88))
-        .p(px(20.0))
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(color(theme.border_primary))
-        .bg(color(theme.bg_panel))
-        .text_color(color(theme.text_primary))
-        .shadow_lg()
-        .child(render_header(remote, content.connected, theme, cx))
-        .child(
+    let card = modal(
+        div().id(("remote-source-modal", 0usize)),
+        "remote-source-modal",
+        TITLE,
+    )
+    .key_context(DIALOG_CONTEXT)
+    .on_action(cx.listener(|view, _: &DismissDialog, window, cx| view.close(window, cx)))
+    .flex()
+    .flex_col()
+    .gap(px(12.0))
+    .w(px(880.0))
+    .max_w_full()
+    .max_h(gpui::relative(0.88))
+    .p(px(20.0))
+    .rounded(px(10.0))
+    .border_1()
+    .border_color(color(theme.border_primary))
+    .bg(color(theme.bg_panel))
+    .text_color(color(theme.text_primary))
+    .shadow_lg()
+    .child(render_header(remote, content.connected, theme, cx))
+    .child(
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_end()
+            .gap(px(10.0))
+            .child(render_provider_dropdown(view, remote, theme, cx))
+            .children(content.lane_toolbar),
+    )
+    .when(!status.trim().is_empty(), |el| {
+        el.child(
             div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_end()
-                .gap(px(10.0))
-                .child(render_provider_dropdown(view, remote, theme, cx))
-                .children(content.lane_toolbar),
+                .debug_selector(|| "remote-source-status".into())
+                .px(px(10.0))
+                .py(px(6.0))
+                .rounded(px(6.0))
+                .bg(color(theme.bg_main))
+                .text_sm()
+                .text_color(color(theme.text_secondary))
+                .child(said(status)),
         )
-        .when(!status.trim().is_empty(), |el| {
-            el.child(
-                div()
-                    .debug_selector(|| "remote-source-status".into())
-                    .px(px(10.0))
-                    .py(px(6.0))
-                    .rounded(px(6.0))
-                    .bg(color(theme.bg_main))
-                    .text_sm()
-                    .text_color(color(theme.text_secondary))
-                    .child(said(status)),
-            )
-        })
-        .child(scroll_y(
-            ("remote-source-modal", 1usize),
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(content.lane_body),
-            theme,
-        ))
-        .focus_trap(("remote-source-modal", 2usize), &view.focus);
+    })
+    .child(scroll_y(
+        ("remote-source-modal", 1usize),
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(content.lane_body),
+        theme,
+    ))
+    .focus_trap(("remote-source-modal", 2usize), &view.focus);
     overlay(
         div()
             .id(("remote-source-modal", 3usize))

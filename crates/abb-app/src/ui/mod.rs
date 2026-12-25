@@ -3,6 +3,7 @@ pub mod dialog;
 pub mod dropdown;
 pub mod info_tip;
 pub mod menu;
+pub mod press;
 pub mod scroll;
 pub mod split_button;
 pub mod text_field;
@@ -17,6 +18,7 @@ use gpui::{
 };
 use gpui_base::{A11yDisabledExt as _, Button, Checkbox, CheckboxState, Progress, SelectableText};
 
+use self::press::pressable;
 use crate::theme::{color, Theme};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,7 +128,7 @@ pub fn styled_button(
             .text_color(color(theme.button_disabled_text))
             .cursor_default();
     }
-    button(id, label, tone, theme)
+    pressable(button(id, label, tone, theme))
 }
 
 fn named(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
@@ -244,19 +246,57 @@ fn semantic(element: Stateful<Div>, role: Role, name: impl Into<SharedString>) -
         .when_some(id, |element, id| element.accessibility_id(id.to_string()))
 }
 
+pub fn row_control(
+    element: Stateful<Div>,
+    id: String,
+    name: impl Into<SharedString>,
+    enabled: bool,
+    theme: &Theme,
+) -> AnyElement {
+    let element = semantic(element, Role::Button, name).accessibility_id(id);
+    if enabled {
+        reachable(element, theme)
+    } else {
+        element.a11y_disabled(true).into_any_element()
+    }
+}
+
+fn reachable(element: Stateful<Div>, theme: &Theme) -> AnyElement {
+    focus_ring(pressable(element).tab_index(0), Ring::Inside, theme)
+        .a11y_disabled(false)
+        .into_any_element()
+}
+
+pub fn modal(
+    element: Stateful<Div>,
+    id: &'static str,
+    name: impl Into<SharedString>,
+) -> Stateful<Div> {
+    element
+        .role(Role::Dialog)
+        .accessibility_id(id)
+        .aria_label(name)
+        .a11y_synthetic_children(|dialog| dialog.parent_node().set_modal())
+}
+
+pub fn named_notice(
+    element: Stateful<Div>,
+    id: &'static str,
+    name: impl Into<SharedString>,
+) -> Stateful<Div> {
+    element
+        .role(Role::Status)
+        .accessibility_id(id)
+        .aria_label(name)
+}
+
 pub fn focusable(
     element: Stateful<Div>,
     role: Role,
     name: impl Into<SharedString>,
     theme: &Theme,
 ) -> AnyElement {
-    focus_ring(
-        semantic(element, role, name).tab_index(0),
-        Ring::Inside,
-        theme,
-    )
-    .a11y_disabled(false)
-    .into_any_element()
+    reachable(semantic(element, role, name), theme)
 }
 
 pub fn inert(element: Stateful<Div>, role: Role, name: impl Into<SharedString>) -> AnyElement {
@@ -275,7 +315,7 @@ pub fn action_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
     if enabled {
-        button.on_click(on_click)
+        pressable(button).on_click(on_click)
     } else {
         button
             .disabled(true)
@@ -415,7 +455,10 @@ pub fn checkbox_row(
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let label = label.into();
-    focus_ring(Checkbox::new(id), Ring::Inside, theme)
+    let id = id.into();
+    let name = id.to_string();
+    focus_ring(pressable(Checkbox::new(id)), Ring::Inside, theme)
+        .accessibility_id(name)
         .checked(checked)
         .accessibility_label(label.clone())
         .on_change(move |state, _, window, cx| {

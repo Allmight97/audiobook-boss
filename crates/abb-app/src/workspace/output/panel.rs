@@ -14,7 +14,7 @@ use crate::ui::dropdown::{menu_toggle, Dropdown, MenuToggle};
 use crate::ui::info_tip::{info_tip, InfoTip, InfoTipSlots, TipEvent};
 use crate::ui::text_field::TextField;
 use crate::ui::{
-    action_button, button, checkbox_row, compact, field_label, inset, muted, panel,
+    action_button, button, checkbox_row, compact, field_label, inset, muted, panel, said,
     selectable_text, Tone, LABEL_TEXT,
 };
 
@@ -216,10 +216,10 @@ fn naming_preset_info(
             card: "naming-preset-info-popover",
             width: 260.0,
             content: div()
-                .child(
+                .child(said(
                     "ABS Default keeps Audiobookshelf-compatible paths. Custom Template \
                      stores your draft template.",
-                )
+                ))
                 .into_any_element(),
         },
         view.naming_info,

@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
@@ -16,6 +17,7 @@ pub type ChangeHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
 pub struct Field<M: InputModeKind> {
     state: Entity<InputBaseState<M>>,
+    keeps_caret: Rc<Cell<bool>>,
     _subscription: Subscription,
 }
 
@@ -37,14 +39,23 @@ impl<M: InputModeKind> Field<M> {
         cx: &mut App,
     ) -> Self {
         state.update(cx, |state, _| state.set_accessibility(accessibility));
-        let subscription = window.subscribe(&state, cx, move |state, event, window, cx| {
-            if matches!(event, InputEvent::Change) {
-                let value = state.read(cx).value();
-                on_change(value, window, cx);
-            }
-        });
+        let keeps_caret = Rc::new(Cell::new(false));
+        let caret = Rc::clone(&keeps_caret);
+        let subscription =
+            window.subscribe(&state, cx, move |state, event, window, cx| match event {
+                InputEvent::Change => {
+                    let value = state.read(cx).value();
+                    on_change(value, window, cx);
+                }
+                InputEvent::Focus if window.is_a11y_active() && !caret.get() => {
+                    state.update(cx, |state, cx| state.select_all(window, cx));
+                }
+                InputEvent::Blur => caret.set(!window.is_window_active()),
+                InputEvent::PressEnter { .. } | InputEvent::Focus => {}
+            });
         Self {
             state,
+            keeps_caret,
             _subscription: subscription,
         }
     }
@@ -109,7 +120,7 @@ impl TextField {
     }
 
     pub fn render(&self, theme: &Theme) -> AnyElement {
-        frame(theme)
+        frame(theme, &self.keeps_caret)
             .child(Input::new(&self.state))
             .a11y_disabled(false)
             .into_any_element()
@@ -136,15 +147,17 @@ impl TextArea {
     }
 
     pub fn render(&self, theme: &Theme) -> AnyElement {
-        frame(theme)
+        frame(theme, &self.keeps_caret)
             .child(Textarea::new(&self.state))
             .a11y_disabled(false)
             .into_any_element()
     }
 }
 
-fn frame(theme: &Theme) -> gpui::Div {
+fn frame(theme: &Theme, keeps_caret: &Rc<Cell<bool>>) -> gpui::Div {
+    let clicked = Rc::clone(keeps_caret);
     div()
+        .capture_any_mouse_down(move |_, _, _| clicked.set(true))
         .w_full()
         .min_w(px(0.0))
         .px(px(10.0))

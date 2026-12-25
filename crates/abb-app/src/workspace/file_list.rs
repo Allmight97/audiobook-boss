@@ -8,7 +8,8 @@ use super::text::{audio_properties, title_details};
 use super::{click_modifiers, title_extras, Scene, WorkspaceView};
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::cover_thumb;
-use crate::ui::{action_button, chip, focusable, icon_button, inert, muted, said, Tone};
+use crate::ui::press::pressable;
+use crate::ui::{action_button, chip, icon_button, muted, row_control, said, Tone};
 
 struct RowFacts {
     index: usize,
@@ -99,25 +100,28 @@ fn audio_inline(
         .text_xs()
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(color(fg))
+        .aria_expanded(view.audio_panel.as_deref() == Some(facts.id.as_str()))
         .child(copy.glyph);
     let name = format!("Audio settings for {}", facts.label);
     let trigger = if facts.locked {
-        inert(trigger.opacity(0.4), Role::Button, name)
+        trigger.opacity(0.4)
     } else {
-        focusable(
-            trigger
-                .cursor_pointer()
-                .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    cx.stop_propagation();
-                    view.audio_trigger = window.focused(cx);
-                    view.toggle_audio_panel(&id, cx);
-                })),
-            Role::Button,
-            name,
-            theme,
-        )
+        trigger
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                cx.stop_propagation();
+                view.audio_trigger = window.focused(cx);
+                view.toggle_audio_panel(&id, cx);
+            }))
     };
+    let trigger = row_control(
+        trigger,
+        format!("audio-badge-{}", facts.index),
+        name,
+        !facts.locked,
+        theme,
+    );
     let popover = (view.audio_panel.as_deref() == Some(facts.id.as_str()))
         .then(|| title_panel(view, facts.index, &facts.id, audio, theme, cx));
     let badge = div()
@@ -287,13 +291,21 @@ fn row(
         .anchor
         .probed()
         .and_then(|probed| probed.cover.clone());
-    let cover = cover_thumb(&view.covers, cover_address.as_deref(), 40.0, theme, cx);
-    let select = div()
-        .id("title-select")
+    let cover = cover_thumb(
+        &view.covers,
+        cover_address.as_deref(),
+        &facts.label,
+        40.0,
+        theme,
+        cx,
+    );
+    let select = pressable(div().id("title-select"))
         .role(Role::ListBoxOption)
         .accessibility_id(format!("title-row-{index}"))
         .aria_label(facts.label.clone())
         .aria_selected(facts.selected)
+        .aria_position_in_set(index + 1)
+        .aria_size_of_set(scene.titles.titles.len())
         .debug_selector(move || format!("title-row-{index}"))
         .flex_1()
         .min_w(px(0.0))

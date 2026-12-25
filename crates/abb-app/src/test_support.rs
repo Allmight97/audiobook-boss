@@ -8,6 +8,9 @@ use gpui::{AppContext as _, Entity, TestAppContext};
 use crate::bridge::{BridgeConfig, EngineBridge};
 use crate::link::SessionLink;
 
+mod drawn;
+pub use drawn::{recording, silent_text};
+
 pub struct Rig {
     pub link: SessionLink,
     pub folder: tempfile::TempDir,
@@ -25,6 +28,11 @@ pub fn bridge(folder: &Path) -> Rc<EngineBridge> {
 }
 
 pub fn rig(cx: &mut TestAppContext) -> Rig {
+    *cx = TestAppContext::build_with_text_system(
+        cx.dispatcher.clone(),
+        cx.test_function_name(),
+        recording(std::sync::Arc::new(gpui::NoopTextSystem)),
+    );
     cx.executor().allow_parking();
     let folder = tempfile::TempDir::new().expect("temp dir");
     let bridge = bridge(folder.path());
@@ -168,12 +176,38 @@ pub fn settle_view(rig: &Rig, cx: &mut gpui::VisualTestContext) {
         cx.update(|_, cx| rig.link.drain_events(cx));
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+    assert_drivable(cx);
+}
+
+fn assert_drivable(cx: &mut gpui::VisualTestContext) {
     cx.run_until_parked();
     assert_eq!(
         unreachable_controls(&Tree::read(cx)),
         Vec::<String>::new(),
         "every control has a role and a readable name an agent can find"
     );
+    assert_eq!(
+        silent_text(cx),
+        Vec::<String>::new(),
+        "every word on screen is readable in the accessibility tree"
+    );
+    let tree = Tree::read(cx);
+    let clickable = tree
+        .nodes
+        .iter()
+        .filter(|node| node.accepts("Click") && node.role != "ComboBox");
+    let pressable = cx.update(crate::ui::press::pressable_count);
+    assert_eq!(
+        clickable.count(),
+        pressable,
+        "every control except a menu button, which opens directly, is pressed through ui::press"
+    );
+}
+
+pub fn press_as_agent(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+    let bounds = cx.debug_bounds(selector).expect(selector);
+    cx.update(|window, cx| crate::ui::press::press_at(bounds, window, cx));
+    cx.run_until_parked();
 }
 
 #[derive(Clone, Debug)]
@@ -181,7 +215,11 @@ pub struct Node {
     pub role: String,
     pub name: String,
     pub value: String,
+    pub placeholder: String,
+    pub description: String,
     pub selected: bool,
+    pub expanded: Option<bool>,
+    pub place: Option<(u64, u64)>,
     pub actions: Vec<String>,
     pub source: String,
 }
@@ -235,7 +273,13 @@ impl Node {
             role: text(&aria["role"]),
             name: text(&aria["label"]),
             value: text(&aria["value"]),
+            placeholder: text(&aria["placeholder"]),
+            description: text(&aria["description"]),
             selected: aria["selected"].as_bool().unwrap_or_default(),
+            expanded: aria["expanded"].as_bool(),
+            place: aria["position_in_set"]
+                .as_u64()
+                .zip(aria["size_of_set"].as_u64()),
             actions: aria["on_action"]
                 .as_array()
                 .map(|actions| actions.iter().map(text).collect())
@@ -301,7 +345,7 @@ pub fn unreachable_controls(tree: &Tree) -> Vec<String> {
 }
 
 pub fn shows(cx: &mut gpui::VisualTestContext, selector: &'static str) -> bool {
-    cx.run_until_parked();
+    assert_drivable(cx);
     cx.debug_bounds(selector).is_some()
 }
 

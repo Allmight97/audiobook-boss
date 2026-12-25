@@ -59,10 +59,10 @@ fn empty_results(theme: &Theme, cx: &Context<MetadataLookupModal>) -> AnyElement
             div()
                 .text_xs()
                 .text_color(color(theme.text_secondary))
-                .child(
+                .child(said(
                     "Older CD-era or rare audiobook editions may not be indexed. Use manual \
                      entry to finish metadata for this file.",
-                ),
+                )),
         )
         .child(action_button(
             button(
@@ -156,6 +156,7 @@ fn result_card(
         cover_thumb(
             &modal.covers,
             result.cover.as_deref(),
+            &result.title,
             COVER_THUMB_SIZE,
             theme,
             cx,

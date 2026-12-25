@@ -55,10 +55,10 @@ fn security_notice(connection: &IndexerDraftSnapshot, theme: &Theme) -> AnyEleme
             .debug_selector(|| "app-settings-indexer-http-warning".into())
             .text_sm()
             .text_color(color(theme.text_error))
-            .child(
+            .child(said(
                 "HTTP is unencrypted. Your API key, searches, and results could be read or \
                  modified by someone able to intercept this connection.",
-            )
+            ))
             .into_any_element()
     } else {
         muted("HTTPS recommended.", theme).into_any_element()

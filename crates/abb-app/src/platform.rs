@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod focus;
 mod identity;
 mod log_file;
 mod open;
@@ -5,6 +7,8 @@ mod opened_files;
 mod paths;
 mod window_size;
 
+#[cfg(target_os = "macos")]
+pub use focus::report_the_focused_control;
 pub use identity::{
     current_launch_identity, current_run_id, production_identity_refusal,
     refuses_production_identity, window_title, LaunchIdentity, BUILD_REVISION,

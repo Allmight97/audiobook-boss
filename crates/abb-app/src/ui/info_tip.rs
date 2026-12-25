@@ -62,6 +62,8 @@ pub fn info_tip(
         overlay(
             div()
                 .id(slots.card)
+                .role(Role::Group)
+                .aria_label(slots.name)
                 .debug_selector(move || slots.card.into())
                 .occlude()
                 .mt(px(4.0))
@@ -106,6 +108,7 @@ pub fn info_tip(
                 })
                 .on_hover(move |hovered, window, cx| hover(&TipEvent::Hover(*hovered), window, cx))
                 .on_click(move |_, window, cx| click(&TipEvent::Click { shown: state }, window, cx))
+                .aria_expanded(state.is_open())
                 .child("i"),
             Role::Button,
             slots.name,

@@ -8,6 +8,7 @@ version = "1.23.0"
 dependencies = [
  "abb-engine",
  "abb-test-fixtures",
+ "accesskit_macos",
  "dirs 7.0.0",
  "env_logger",
  "gpui",

@@ -1,5 +1,5 @@
 mod artwork;
-pub use artwork::export_cover;
+pub use artwork::{export_cover, ExportCover};
 mod audio;
 mod audio_choice;
 mod cover_address;

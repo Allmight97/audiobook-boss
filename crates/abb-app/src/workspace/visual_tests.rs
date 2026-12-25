@@ -15,7 +15,7 @@ use gpui::{
 use image::{imageops, Rgba, RgbaImage};
 
 use crate::link::SessionLink;
-use crate::test_support::{bridge, click, settle_view, Rig};
+use crate::test_support::{bridge, click, recording, settle_view, Rig};
 use crate::theme::{Theme, DARK, LIGHT};
 use crate::ui::Ring;
 use crate::workspace::WorkspaceView;
@@ -54,8 +54,11 @@ pub(super) fn measure_bounds_after(
     selectors: &[&'static str],
 ) -> Vec<Bounds<Pixels>> {
     Theme::with_override(theme, || {
-        let mut cx =
-            TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system());
+        let mut cx = TestAppContext::build_with_text_system(
+            TestDispatcher::new(0),
+            None,
+            recording(text_system()),
+        );
         cx.executor().allow_parking();
         let folder = tempfile::TempDir::new().expect("temp dir");
         let link = cx.update(|cx| SessionLink::new(bridge(folder.path()), cx).expect("snapshot"));

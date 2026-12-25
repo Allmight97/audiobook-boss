@@ -183,14 +183,12 @@ impl Editor<'_> {
         match disclosure {
             Some(disclosure) => {
                 let glyph = if disclosure.open { "▾" } else { "▸" };
-                let title = format!(
-                    "{glyph} Encoding settings · {}",
-                    if self.mixed.is_empty() {
-                        encoding_summary(choice, facts)
-                    } else {
-                        "Mixed".into()
-                    }
-                );
+                let summary = if self.mixed.is_empty() {
+                    encoding_summary(choice, facts)
+                } else {
+                    "Mixed".into()
+                };
+                let title = format!("{glyph} Encoding settings · {summary}");
                 let trigger = div()
                     .id(SharedString::from(format!("{}-advanced", self.prefix)))
                     .debug_selector(|| "audio-encoding-toggle".into())
@@ -201,6 +199,7 @@ impl Editor<'_> {
                     .cursor_pointer()
                     .on_click(disclosure.on_toggle)
                     .aria_expanded(disclosure.open)
+                    .aria_value(summary)
                     .child(title.clone());
                 rows.push(focusable(
                     trigger,

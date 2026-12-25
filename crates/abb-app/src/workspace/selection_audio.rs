@@ -1,10 +1,12 @@
 use abb_engine::session::{AutoOutcome, AutoReading};
-use gpui::{anchored, div, point, prelude::*, px, AnyElement, Context, Edges, SharedString};
+use gpui::{anchored, div, point, prelude::*, px, AnyElement, Context, Edges, Role};
 
 use super::audio::{apply_defaults_link, editor_rows};
 use super::{Scene, WorkspaceView};
 use crate::theme::{color, Theme};
-use crate::ui::{action_button, button, compact, icon_button, muted, overlay, panel, Layer, Tone};
+use crate::ui::{
+    action_button, button, compact, icon_button, muted, overlay, panel, said, Layer, Tone,
+};
 
 pub fn selection_trigger(
     view: &WorkspaceView,
@@ -23,6 +25,7 @@ pub fn selection_trigger(
             Tone::Secondary,
             theme,
         )
+        .aria_expanded(view.selection_audio_open)
         .debug_selector(|| "selection-audio".into()),
         !scene.titles.order_locked,
         cx.listener(|view, _, window, cx| {
@@ -54,10 +57,13 @@ fn selection_panel(
 ) -> Option<AnyElement> {
     let selection = scene.audio.selection.as_ref()?;
     let ids = scene.selected_ids();
+    let heading = format!("Audio for {count} selected titles");
     Some(
         overlay(
             panel(theme)
                 .id("selection-audio-panel")
+                .role(Role::Group)
+                .aria_label(heading.clone())
                 .debug_selector(|| "selection-audio-panel".into())
                 .occlude()
                 .w(px(380.0))
@@ -75,9 +81,11 @@ fn selection_panel(
                         .items_center()
                         .justify_between()
                         .gap(px(8.0))
-                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(
-                            SharedString::from(format!("Audio for {count} selected titles")),
-                        ))
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(said(heading.clone())),
+                        )
                         .child(action_button(
                             compact(icon_button(
                                 "selection-audio-close",

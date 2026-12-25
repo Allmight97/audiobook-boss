@@ -5,6 +5,7 @@ use gpui_base::{Button, Checkbox, CheckboxState};
 use super::RemoteSourceModal;
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::cover_thumb;
+use crate::ui::press::pressable;
 use crate::ui::{
     action_button, button, check_box, compact, focus_ring, said, Ring, Tone, LINE_HEIGHT,
 };
@@ -16,6 +17,7 @@ const TITLE_ROW_GAP: f32 = 6.0;
 #[derive(Debug, Clone, Copy)]
 pub struct TitleRowState {
     pub index: usize,
+    pub count: usize,
     pub selected: bool,
     pub include_pdf: bool,
     pub busy: bool,
@@ -29,7 +31,14 @@ pub fn render_title_row(
     cx: &mut Context<RemoteSourceModal>,
 ) -> AnyElement {
     let acquirable = title.availability.acquirable;
-    let cover = cover_thumb(&view.covers, title.cover.as_deref(), 48.0, theme, cx);
+    let cover = cover_thumb(
+        &view.covers,
+        title.cover.as_deref(),
+        &title.title,
+        48.0,
+        theme,
+        cx,
+    );
     let title_id = title.title_id.clone();
     let availability = (!acquirable).then(|| {
         let mut note = title.availability.label.clone();
@@ -47,6 +56,8 @@ pub fn render_title_row(
     .accessibility_id(format!("remote-title-toggle-{}", state.index))
     .accessibility_label(title.title.clone())
     .aria_selected(state.selected)
+    .aria_position_in_set(state.index + 1)
+    .aria_size_of_set(state.count)
     .line_height(relative(LINE_HEIGHT))
     .items_start()
     .justify_start()
@@ -146,23 +157,26 @@ fn pdf_controls(
             cx,
         );
     });
-    let pdf_checkbox = focus_ring(
-        Checkbox::new(("remote-title-pdf", index)),
-        Ring::Inside,
-        theme,
-    )
-    .checked(include_pdf)
-    .disabled(!acquirable)
-    .accessibility_label(format!("Include PDF for {}", title.title))
-    .on_change(move |_: CheckboxState, _, window, cx| on_toggle(&(), window, cx))
-    .flex()
-    .flex_row()
-    .items_center()
-    .gap(px(4.0))
-    .when(acquirable, |el| el.cursor_pointer())
-    .when(!acquirable, |el| el.opacity(0.5))
-    .child(check_box(include_pdf, theme))
-    .child(div().text_xs().child("PDF"));
+    let checkbox = Checkbox::new(("remote-title-pdf", index));
+    let checkbox = if acquirable {
+        pressable(checkbox)
+    } else {
+        checkbox
+    };
+    let pdf_checkbox = focus_ring(checkbox, Ring::Inside, theme)
+        .checked(include_pdf)
+        .disabled(!acquirable)
+        .accessibility_label(format!("Include PDF for {}", title.title))
+        .accessibility_id(format!("remote-title-pdf-{index}"))
+        .on_change(move |_: CheckboxState, _, window, cx| on_toggle(&(), window, cx))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .when(acquirable, |el| el.cursor_pointer())
+        .when(!acquirable, |el| el.opacity(0.5))
+        .child(check_box(include_pdf, theme))
+        .child(div().text_xs().child("PDF"));
     div()
         .flex_none()
         .flex()

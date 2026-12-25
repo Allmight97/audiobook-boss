@@ -7,6 +7,7 @@ use gpui_base::{Checkbox, CheckboxState};
 
 use super::AppSettingsModal;
 use crate::theme::{color, Theme};
+use crate::ui::press::pressable;
 use crate::ui::{focus_ring, focusable, inert, section_header, Ring};
 
 pub(super) fn rule(theme: &Theme) -> gpui::Div {
@@ -31,9 +32,10 @@ pub(super) fn checkbox_option(
 ) -> AnyElement {
     let selector = selector.into();
     let label = label.into();
-    focus_ring(Checkbox::new(id), Ring::Inside, theme)
+    focus_ring(pressable(Checkbox::new(id)), Ring::Inside, theme)
         .checked(checked)
         .accessibility_label(label.clone())
+        .accessibility_id(selector.clone())
         .debug_selector(move || selector.to_string())
         .on_change(move |state, _, window, cx| {
             on_change(state == CheckboxState::Checked, window, cx)

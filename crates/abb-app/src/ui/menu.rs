@@ -9,6 +9,7 @@ use gpui_base::actions::{SelectDown, SelectUp};
 use gpui_base::{A11yDisabledExt as _, ElementExt as _, Select};
 
 use crate::theme::{color, Theme};
+use crate::ui::press::pressable;
 use crate::ui::scroll::scroll_y;
 use crate::ui::{overlay, ring, Layer, Ring, BODY_TEXT};
 
@@ -119,11 +120,14 @@ impl RenderOnce for Menu {
         let list = (open && !self.disabled).then(|| {
             list(
                 &self.id,
+                self.label.clone(),
                 self.items,
                 &rows,
                 &anchor,
-                Rc::clone(&toggle),
-                Rc::clone(&pick),
+                &Choice {
+                    toggle: Rc::clone(&toggle),
+                    pick: Rc::clone(&pick),
+                },
                 &theme,
             )
         });
@@ -137,6 +141,7 @@ impl RenderOnce for Menu {
             .when_some(rows.get(start), |select, row| {
                 select.content_focus_handle(row)
             })
+            .accessibility_id(self.id)
             .accessibility_label(self.label)
             .when_some(self.value, |select, value| {
                 select.accessibility_value(value)
@@ -160,15 +165,21 @@ impl RenderOnce for Menu {
     }
 }
 
+struct Choice {
+    toggle: Toggle,
+    pick: Pick,
+}
+
 fn list(
     id: &SharedString,
+    label: SharedString,
     items: Vec<MenuItem>,
     rows: &[FocusHandle],
     anchor: &MenuAnchor,
-    toggle: Toggle,
-    pick: Pick,
+    choice: &Choice,
     theme: &Theme,
 ) -> impl IntoElement {
+    let count = items.len();
     let hover = color(theme.bg_hover);
     let focused_row = ring(theme, Ring::Inside);
     let entries = items
@@ -176,12 +187,11 @@ fn list(
         .zip(rows)
         .enumerate()
         .map(|(index, (item, row))| {
-            let toggle = Rc::clone(&toggle);
-            let pick = Rc::clone(&pick);
+            let toggle = Rc::clone(&choice.toggle);
+            let pick = Rc::clone(&choice.pick);
             let selector = item.selector;
             let focused_row = focused_row.clone();
-            div()
-                .id(selector.clone())
+            pressable(div().id(selector.clone()))
                 .accessibility_id(selector.clone())
                 .debug_selector(move || selector.to_string())
                 .px(px(12.0))
@@ -201,15 +211,20 @@ fn list(
                 .role(Role::ListBoxOption)
                 .aria_label(item.label.clone())
                 .aria_selected(item.chosen)
+                .aria_position_in_set(index + 1)
+                .aria_size_of_set(count)
                 .child(item.label)
                 .track_control_focus(row)
         });
     let down = rows.to_vec();
     let up = rows.to_vec();
-    let close = Rc::clone(&toggle);
+    let close = Rc::clone(&choice.toggle);
     let menu_id = id.clone();
     let rows = scroll_y(id.clone(), div().max_h(px(272.0)).children(entries), theme);
     let menu = div()
+        .id("options")
+        .role(Role::ListBox)
+        .aria_label(label)
         .debug_selector(move || menu_id.to_string())
         .occlude()
         .min_w(px(140.0))

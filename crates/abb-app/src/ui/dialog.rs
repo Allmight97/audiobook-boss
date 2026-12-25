@@ -1,12 +1,12 @@
 use gpui::{
-    actions, div, prelude::*, px, AnyElement, App, FocusHandle, IntoElement, KeyBinding, Role,
+    actions, div, prelude::*, px, AnyElement, App, FocusHandle, IntoElement, KeyBinding,
     SharedString, Window,
 };
 use gpui_base::FocusTrapElement;
 
 use crate::theme::{alpha_color, color, Theme};
 use crate::ui::scroll::scroll_y;
-use crate::ui::{overlay, section_header, Layer};
+use crate::ui::{modal, overlay, section_header, Layer};
 
 actions!(abb_dialog, [DismissDialog]);
 
@@ -98,11 +98,7 @@ pub fn dialog(
             .gap(px(8.0))
             .child(footer)
     });
-    let card = div()
-        .id((id, 0usize))
-        .role(Role::Dialog)
-        .accessibility_id(id)
-        .aria_label(name)
+    let card = modal(div().id((id, 0usize)), id, name)
         .key_context(DIALOG_CONTEXT)
         .on_action(move |_: &DismissDialog, window, cx| on_dismiss(window, cx))
         .flex()

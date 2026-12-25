@@ -72,3 +72,56 @@ fn typing_reports_changes_and_a_snapshot_never_clobbers_the_focused_field(cx: &m
     assert!(!synced);
     assert_eq!(value(&view, &mut cx), "Dune");
 }
+
+fn typed_after(
+    arrive: impl FnOnce(&Entity<Harness>, &mut VisualTestContext),
+    cx: &mut TestAppContext,
+) -> String {
+    let (view, _changes, mut cx) = open(cx);
+    cx.simulate_accessibility_activation();
+    cx.update(|window, cx| {
+        window.activate_window();
+        view.update(cx, |harness, cx| harness.field.set("Old", window, cx));
+    });
+    cx.run_until_parked();
+    arrive(&view, &mut cx);
+    cx.run_until_parked();
+    cx.simulate_input("New");
+    value(&view, &mut cx)
+}
+
+fn focus(view: &Entity<Harness>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        let handle = view.read(cx).field.state().read(cx).focus_handle(cx);
+        handle.focus(window, cx);
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn focus_from_an_accessibility_tool_selects_the_text_so_typing_replaces_it(
+    cx: &mut TestAppContext,
+) {
+    assert_eq!(typed_after(focus, cx), "New");
+}
+
+#[gpui::test]
+fn clicking_a_field_keeps_the_caret_where_it_was_put(cx: &mut TestAppContext) {
+    let click = |_: &Entity<Harness>, cx: &mut VisualTestContext| {
+        let far_right = gpui::point(gpui::px(200.0), gpui::px(14.0));
+        cx.simulate_click(far_right, gpui::Modifiers::default());
+    };
+    assert_eq!(typed_after(click, cx), "OldNew");
+}
+
+#[gpui::test]
+fn returning_to_the_window_does_not_select_what_was_being_typed(cx: &mut TestAppContext) {
+    let leave_and_return = |view: &Entity<Harness>, cx: &mut VisualTestContext| {
+        focus(view, cx);
+        cx.simulate_input("Half");
+        cx.deactivate_window();
+        cx.run_until_parked();
+        cx.update(|window, _| window.activate_window());
+    };
+    assert_eq!(typed_after(leave_and_return, cx), "HalfNew");
+}

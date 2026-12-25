@@ -100,7 +100,12 @@ impl Render for StatusAndWorkPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_appearance(window.appearance());
         let output = self.link.parts.output.read(cx).value.clone();
-        let cover = self.link.parts.metadata.read(cx).value.cover.image.clone();
+        let metadata = &self.link.parts.metadata.read(cx).value;
+        let cover = metadata.cover.image.clone();
+        let cover_title = match metadata.tags.title.as_str() {
+            "" => "the selected title".to_string(),
+            title => title.to_string(),
+        };
         let work = self.link.work.read(cx).value.clone();
         let settings = self.link.settings.read(cx).value.clone();
         base_text(div(), theme)
@@ -114,6 +119,7 @@ impl Render for StatusAndWorkPanel {
                     work: &work,
                     settings: &settings,
                     cover_address: cover.as_deref(),
+                    cover_title: &cover_title,
                 },
                 theme,
                 cx,

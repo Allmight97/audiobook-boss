@@ -186,7 +186,7 @@ pub(super) fn render(
         )
         .child(action_button(
             compact(button("cover-paste", "Paste URL", Tone::Ghost, theme))
-                .accessibility_label("Paste cover URL"),
+                .accessibility_label("Paste URL of cover"),
             !loading,
             cx.listener(move |panel, _, _, cx| panel.paste_cover(cx)),
         ))

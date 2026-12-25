@@ -55,7 +55,13 @@ impl ExportArtwork {
     }
 }
 
-pub fn export_cover(operation: &OperationSnapshot) -> Option<String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportCover {
+    pub address: String,
+    pub title: String,
+}
+
+pub fn export_cover(operation: &OperationSnapshot) -> Option<ExportCover> {
     if operation.kind != OperationKind::ProcessingBatch || operation.state.is_finished() {
         return None;
     }
@@ -68,6 +74,9 @@ pub fn export_cover(operation: &OperationSnapshot) -> Option<String> {
             .iter()
             .find(|title| matches!(title.status, ChildJobStatus::Queued { .. }))
     };
-    let index = running.or_else(queued)?.input_index?;
-    Some(cover_address::export(&operation.operation_id, index))
+    let title = running.or_else(queued)?;
+    Some(ExportCover {
+        address: cover_address::export(&operation.operation_id, title.input_index?),
+        title: title.label.clone(),
+    })
 }

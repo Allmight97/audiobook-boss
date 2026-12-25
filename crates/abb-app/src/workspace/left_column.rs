@@ -210,6 +210,7 @@ pub fn render(
                         .role(Role::ListBox)
                         .accessibility_id("file-list")
                         .aria_label("Titles")
+                        .aria_value(list_counts(&scene.titles.titles))
                         .key_context(FILE_LIST_CONTEXT)
                         .track_focus(&view.list_focus)
                         .on_action(select_all_listener(cx))

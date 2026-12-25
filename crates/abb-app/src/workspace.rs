@@ -398,6 +398,8 @@ impl Render for WorkspaceView {
             .or_else(|| collision_dialog::render_restart(self, &scene, theme, cx));
         base_text(div(), theme)
             .id("workspace")
+            .role(gpui::Role::Group)
+            .aria_label("AudioBook Boss")
             .key_context(if self.audio_panel.is_some() || self.selection_audio_open {
                 "Workspace AudioPopover"
             } else {
