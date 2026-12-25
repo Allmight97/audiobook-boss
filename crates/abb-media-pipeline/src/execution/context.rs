@@ -59,6 +59,7 @@ pub struct ProcessingContext {
     pub(crate) identity: JobIdentity,
     pub(crate) progress_listener: ProgressEventListener,
     pub(crate) publish_gate: Option<Arc<dyn PublishGate>>,
+    pub(crate) spare_cores: Option<super::SpareCores>,
 }
 
 impl std::fmt::Debug for ProcessingContext {
@@ -96,6 +97,7 @@ impl ProcessingContext {
             },
             progress_listener: Arc::new(|_| {}),
             publish_gate: None,
+            spare_cores: None,
         }
     }
 

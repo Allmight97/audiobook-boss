@@ -108,6 +108,7 @@ dependencies = [
  "icu_normalizer",
  "image",
  "keepawake",
+ "libc",
  "log",
  "rustix",
  "serde",

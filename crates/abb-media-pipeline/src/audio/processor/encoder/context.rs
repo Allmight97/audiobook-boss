@@ -8,6 +8,7 @@ use super::options::{
 };
 use super::{
     faac::FaacEncoder,
+    pieces::{Pieces, Recipe},
     session::{Backend, EncoderSession},
 };
 
@@ -113,6 +114,7 @@ pub(in crate::audio::processor) fn setup_encoder(
     target_channels: i32,
     metadata: Option<&crate::metadata::AudiobookMetadata>,
     passthrough: Option<&crate::metadata::PassthroughMetadata>,
+    split_across: Option<crate::execution::SpareCores>,
 ) -> Result<EncoderSession> {
     let resolved_encoder_type = encoder_settings.encoder_type;
     settings_encoder::validate_encoder_settings(encoder_settings)?;
@@ -126,6 +128,7 @@ pub(in crate::audio::processor) fn setup_encoder(
         log::debug!("Container metadata set successfully");
     }
 
+    let global_header = octx.wants_global_header();
     let enc_ctx = if resolved_encoder_type == EncoderType::Faac {
         Backend::Faac(FaacEncoder::open(
             target_sample_rate,
@@ -137,7 +140,7 @@ pub(in crate::audio::processor) fn setup_encoder(
             encoder_settings,
             target_sample_rate,
             target_channels,
-            octx.wants_global_header(),
+            global_header,
         )?)
     };
     let layout = enc_ctx.channel_layout()?;
@@ -219,8 +222,18 @@ pub(in crate::audio::processor) fn setup_encoder(
     let frame_samples = samples_per_frame(enc_ctx.frame_size() as usize, resolved_encoder_type)?;
 
     let ost_time_base = muxer.stream_time_base(ost_index)?;
+    let pieces = split_across.map(|cores| {
+        let recipe = Recipe {
+            settings: encoder_settings.clone(),
+            rate: target_sample_rate,
+            channels: target_channels,
+            global_header,
+            frame_samples,
+        };
+        Pieces::new(recipe, cores)
+    });
     Ok(EncoderSession::new(
-        enc_ctx,
+        (enc_ctx, pieces),
         layout,
         muxer,
         ost_index,

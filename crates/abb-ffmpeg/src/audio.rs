@@ -179,6 +179,13 @@ fn empty_layout() -> sys::AVChannelLayout {
 
 pub struct AudioFrame(NonNull<sys::AVFrame>);
 
+// SAFETY: a frame owns its allocation and its sample buffers are atomically
+// reference counted, so any thread may use or free it.
+unsafe impl Send for AudioFrame {}
+// SAFETY: every `&self` method only reads, and FFmpeg takes a shared frame as
+// const and adds an atomic reference.
+unsafe impl Sync for AudioFrame {}
+
 impl AudioFrame {
     pub fn empty() -> Result<Self> {
         // SAFETY: av_frame_alloc returns a blank frame or null.

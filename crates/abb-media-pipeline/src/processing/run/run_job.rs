@@ -75,6 +75,7 @@ pub(crate) async fn run_processing_job(request: ProcessingJobRequest) -> TitleOu
         title_output: request.title_output.clone(),
         output_plan: request.output_plan.clone(),
         workspace_root: request.workspace_root,
+        spare_cores: request.registry.spare_cores(),
     });
     context
         .new_emitter()
@@ -276,6 +277,7 @@ struct ProcessingContextRequest {
     title_output: Option<Arc<crate::processing::TitleOutput>>,
     output_plan: ResolvedOutputPlan,
     workspace_root: PathBuf,
+    spare_cores: crate::processing::SpareCores,
 }
 
 fn build_processing_context(request: ProcessingContextRequest) -> ProcessingContext {
@@ -292,6 +294,7 @@ fn build_processing_context(request: ProcessingContextRequest) -> ProcessingCont
         publish_gate: request
             .title_output
             .map(|output| output as Arc<dyn PublishGate>),
+        spare_cores: Some(request.spare_cores),
     };
 
     if context.is_preview() {

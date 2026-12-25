@@ -6,6 +6,7 @@ pub mod preview_config;
 mod progress;
 mod publish_gate;
 mod session;
+mod spare_cores;
 
 pub use aac_decoder::AacDecoder;
 pub use cancel::CancellationChecker;
@@ -18,3 +19,4 @@ pub(crate) use progress::{
 pub use progress::{EventStage, ProgressEvent, ProgressEventListener};
 pub(crate) use publish_gate::{PublishGate, PublishedOutput};
 pub(crate) use session::ProcessingSession;
+pub use spare_cores::SpareCores;

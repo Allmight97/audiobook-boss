@@ -1,3 +1,4 @@
+mod cores;
 mod permit;
 mod registered;
 mod types;
@@ -16,7 +17,7 @@ pub use registered::RegisteredJob;
 pub use types::{JobId, MaxConcurrentJobsCapabilities};
 
 pub const MIN_CONCURRENT_JOBS: usize = 1;
-pub const MAX_CONCURRENT_JOBS: usize = 8;
+pub const MAX_CONCURRENT_JOBS: usize = 16;
 
 pub struct JobRegistry {
     admission: Mutex<Admission>,
@@ -182,15 +183,8 @@ impl JobRegistry {
         max.clamp(MIN_CONCURRENT_JOBS, MAX_CONCURRENT_JOBS)
     }
 
-    fn detected_cores() -> usize {
-        std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(1)
-    }
-
     pub fn default_max() -> usize {
-        let cores = Self::detected_cores();
-        Self::normalize_max(cores / 2)
+        Self::normalize_max(cores::fast_cores())
     }
 
     pub fn max_concurrent_jobs_capabilities() -> MaxConcurrentJobsCapabilities {

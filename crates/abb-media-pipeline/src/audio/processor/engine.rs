@@ -54,6 +54,10 @@ pub(super) fn encode(
             input_facts: Vec::new(),
             encoder_details: None,
         });
+        let split_across = context.spare_cores.clone().filter(|cores| {
+            !context.is_preview()
+                && super::encoder::worth_splitting(settings.encoder_type, total_duration, cores)
+        });
         let result = super::encoder::setup_encoder(
             &temp_output,
             settings,
@@ -61,6 +65,7 @@ pub(super) fn encode(
             target.channels,
             metadata,
             passthrough,
+            split_across,
         )
         .and_then(|encoder| {
             encode_mux(

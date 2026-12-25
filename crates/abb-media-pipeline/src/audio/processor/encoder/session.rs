@@ -1,12 +1,13 @@
 use super::{
     faac::{self, FaacEncoder},
+    pieces::Pieces,
     write,
 };
 use crate::{
     audio::EncoderType,
     errors::{MediaError, Result},
 };
-use abb_ffmpeg::{AudioFrame, ChannelLayout, CodecId, Muxer, Rational, SampleFormat};
+use abb_ffmpeg::{AudioFrame, ChannelLayout, CodecId, Muxer, Packet, Rational, SampleFormat};
 
 pub(super) enum Backend {
     Ffmpeg(abb_ffmpeg::AudioEncoder),
@@ -65,10 +66,12 @@ pub(super) struct PacketStats {
     pub trailing_padding: i64,
     pub first_pts: Option<i64>,
     pub last_pts: Option<i64>,
+    pub next_pts: Option<i64>,
 }
 
 pub(crate) struct EncoderSession {
     backend: Backend,
+    pieces: Option<Pieces>,
     layout: ChannelLayout,
     output: Option<Muxer>,
     stream_index: usize,
@@ -82,7 +85,7 @@ pub(crate) struct EncoderSession {
 
 impl EncoderSession {
     pub(super) fn new(
-        backend: Backend,
+        (backend, pieces): (Backend, Option<Pieces>),
         layout: ChannelLayout,
         output: Muxer,
         stream_index: usize,
@@ -92,6 +95,7 @@ impl EncoderSession {
     ) -> Self {
         Self {
             backend,
+            pieces,
             layout,
             output: Some(output),
             stream_index,
@@ -119,7 +123,7 @@ impl EncoderSession {
         crate::audio::settings_encoder::resolve_encoder_name(self.resolved)
     }
 
-    pub(crate) fn submit(&mut self, frame: &AudioFrame) -> Result<()> {
+    pub(crate) fn submit(&mut self, frame: AudioFrame) -> Result<()> {
         let Some(output) = self
             .output
             .as_mut()
@@ -130,17 +134,31 @@ impl EncoderSession {
             ));
         };
         self.submitted_samples += frame.samples() as i64;
+        if let Some(pieces) = &mut self.pieces {
+            pieces.push(frame)?;
+            let mut writer = PieceWriter {
+                output,
+                stream_index: self.stream_index,
+                stream_time_base: self.time_base,
+                encoder_time_base: self.backend.time_base(),
+                stats: &mut self.stats,
+            };
+            while let Some(packets) = pieces.next_finished() {
+                writer.write(packets?, self.submitted_samples)?;
+            }
+            return Ok(());
+        }
         match &mut self.backend {
             Backend::Ffmpeg(encoder) => write::encode_and_write_frame(
                 encoder,
-                frame,
+                &frame,
                 output,
                 self.stream_index,
                 self.time_base,
                 &mut self.stats,
             ),
             Backend::Faac(encoder) => {
-                if let Some(mut packet) = encoder.encode(frame)? {
+                if let Some(mut packet) = encoder.encode(&frame)? {
                     write::write_packet(
                         &mut packet,
                         output,
@@ -161,6 +179,20 @@ impl EncoderSession {
         let Some(mut output) = self.output.take() else {
             return Err(MediaError::General("The encoder already finished.".into()));
         };
+        if let Some(pieces) = &mut self.pieces {
+            pieces.end();
+            let mut writer = PieceWriter {
+                output: &mut output,
+                stream_index: self.stream_index,
+                stream_time_base: self.time_base,
+                encoder_time_base: self.backend.time_base(),
+                stats: &mut self.stats,
+            };
+            while let Some(packets) = pieces.next() {
+                writer.write(packets?, self.submitted_samples)?;
+            }
+            return self.close(output);
+        }
         match &mut self.backend {
             Backend::Ffmpeg(encoder) => write::flush_encoder(
                 encoder,
@@ -186,6 +218,10 @@ impl EncoderSession {
                 }
             }
         }
+        self.close(output)
+    }
+
+    fn close(&mut self, output: Muxer) -> Result<()> {
         output
             .finish()
             .map_err(|e| MediaError::General(format!("Write trailer failed: {e}")))?;
@@ -202,6 +238,10 @@ impl EncoderSession {
             Backend::Ffmpeg(_) if self.resolved == EncoderType::Opus => "codec=Opus encoder=libopus rate_control=VBR".into(),
             Backend::Ffmpeg(_) => "profile=AAC-LC encoder=AudioToolbox".into(),
         };
+        let codec = match &self.pieces {
+            Some(pieces) => format!("{codec} {}", pieces.describe()),
+            None => codec,
+        };
         let seconds = self.submitted_samples as f64 / f64::from(self.rate());
         let bitrate = if seconds > 0.0 {
             self.stats.bytes as f64 * 8.0 / seconds / 1000.0
@@ -212,5 +252,38 @@ impl EncoderSession {
             self.rate(), self.channel_layout().channels(), self.format(), self.frame_samples,
             self.submitted_samples, self.stats.packets, self.stats.bytes, self.stats.first_pts,
             self.stats.last_pts, self.stats.postroll_packets, self.stats.trailing_padding, self.finished)
+    }
+}
+
+struct PieceWriter<'a> {
+    output: &'a mut Muxer,
+    stream_index: usize,
+    stream_time_base: Rational,
+    encoder_time_base: Rational,
+    stats: &'a mut PacketStats,
+}
+
+impl PieceWriter<'_> {
+    fn write(&mut self, packets: Vec<Packet>, audio_end_pts: i64) -> Result<()> {
+        for mut packet in packets {
+            let expected = self.stats.next_pts;
+            if expected.is_some() && packet.pts() != expected {
+                return Err(MediaError::General(
+                    "The encoded parts of this title do not line up.".into(),
+                ));
+            }
+            self.stats.next_pts = packet.pts().map(|pts| pts + packet.duration());
+            write::write_packet(
+                &mut packet,
+                self.output,
+                self.stream_index,
+                self.stream_time_base,
+                self.encoder_time_base,
+                audio_end_pts,
+                false,
+                self.stats,
+            )?;
+        }
+        Ok(())
     }
 }

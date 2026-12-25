@@ -197,6 +197,7 @@ pub(crate) struct MediaLane {
     encoder_settings: EncoderSettings,
     sample_rate: SampleRateConfig,
     aac_decoder: AacDecoder,
+    spare_cores: Option<crate::processing::SpareCores>,
 }
 
 impl MediaLane {
@@ -217,6 +218,7 @@ impl MediaLane {
             encoder_settings: native_encoder_settings(),
             sample_rate: SampleRateConfig::Auto,
             aac_decoder: AacDecoder::Auto,
+            spare_cores: None,
         }
     }
 
@@ -228,11 +230,17 @@ impl MediaLane {
             encoder_settings: native_encoder_settings(),
             sample_rate: SampleRateConfig::Auto,
             aac_decoder: AacDecoder::Auto,
+            spare_cores: None,
         }
     }
 
     pub(crate) fn with_aac_decoder(mut self, aac_decoder: AacDecoder) -> Self {
         self.aac_decoder = aac_decoder;
+        self
+    }
+
+    pub(crate) fn with_spare_cores(mut self, count: usize) -> Self {
+        self.spare_cores = Some(crate::processing::SpareCores::of(count));
         self
     }
 
@@ -290,6 +298,7 @@ impl MediaLane {
             self.workspace_root(),
         );
         context.aac_decoder = self.aac_decoder;
+        context.spare_cores.clone_from(&self.spare_cores);
         context
     }
 

@@ -41,6 +41,10 @@ impl SkipSamples {
 
 pub struct Packet(NonNull<sys::AVPacket>);
 
+// SAFETY: a packet owns its allocation and its data buffer is atomically
+// reference counted, so any thread may use or free it.
+unsafe impl Send for Packet {}
+
 impl Packet {
     pub fn new() -> Result<Self> {
         // SAFETY: av_packet_alloc returns a blank packet or null.
