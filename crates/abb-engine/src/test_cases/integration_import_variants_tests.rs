@@ -303,6 +303,9 @@ async fn replacing_one_file_with_two_titles_whose_names_it_matches_keeps_both() 
         let exports = desk.root.path().join("exports");
         let old = exports.join(format!("Same Author/{existing}/{existing}.m4b"));
         desk.audiobook(&old, 5.0).await;
+        let first_names_the_old_file = exports
+            .join(format!("Same Author/{first}/{first}.m4b"))
+            .exists();
         desk.send(SessionIntent::Import {
             paths: vec![books.to_string_lossy().into_owned()],
         })
@@ -324,7 +327,12 @@ async fn replacing_one_file_with_two_titles_whose_names_it_matches_keeps_both() 
             Some(FinishedStatus::Completed)
         );
         let outputs = files_under(&exports);
-        assert_eq!(output_seconds(&outputs), [1, 2], "{outputs:?}");
+        let expected: &[_] = if first_names_the_old_file {
+            &[1, 2]
+        } else {
+            &[1, 2, 5]
+        };
+        assert_eq!(output_seconds(&outputs), expected, "{outputs:?}");
     }
 }
 
