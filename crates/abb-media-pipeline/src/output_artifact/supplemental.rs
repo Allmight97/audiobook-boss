@@ -238,16 +238,8 @@ pub fn publish_supplemental_pdf(
     output_root: &Path,
     request: SupplementalOutputAssetCommitRequest<'_>,
 ) -> Result<PathBuf> {
-    let output = super::ResolvedOutputPlan {
-        kind: super::OutputKind::Final,
-        requested_path: request.destination.clone(),
-        resolved_path: request.destination.clone(),
-        rename: abb_output_artifact_core::RenameOption::Unneeded,
-        choices: Default::default(),
-        collision: None,
-        action: super::PlannedOutputAction::Write,
-    };
-    let mut folders = super::ensure_output_parent_dirs(records, output_root, [&output])?;
+    let written = [Some(request.destination.as_path())];
+    let mut folders = super::parent_dirs::ensure_parent_dirs_of(records, output_root, written)?;
     let published = commit_supplemental_output_asset(request)?;
     folders.release();
     Ok(published)

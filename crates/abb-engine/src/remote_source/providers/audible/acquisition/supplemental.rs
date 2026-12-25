@@ -8,6 +8,7 @@ use crate::remote_source::providers::audible::supplemental_pdf::{
     download_supplemental_pdf, log_supplemental_pdf_failed, supplemental_pdf_failure_message,
     PdfFailure, SupplementalPdfFailure, SupplementalPdfRequest,
 };
+use crate::remote_source::scoped_output::ProvisionalCommittedFile;
 use crate::remote_source::{
     MaterializedSourceFile, RemoteAcquisitionFailureKind, RemoteSourceDiagnostic, StagedPdf,
     SupplementalAsset,
@@ -17,11 +18,29 @@ use abb_audible_core::supplemental_pdf_display_file_name;
 
 pub(super) struct SupplementalPdfAcquisitionRequest<'a> {
     pub(super) auth: &'a Auth,
-    pub(super) file: &'a MaterializedSourceFile,
-    pub(super) title_name: Option<&'a str>,
     pub(super) include_pdf: bool,
     pub(super) api_pdf_hint_present: bool,
     pub(super) ctx: TitleAcquisitionCtx<'a>,
+}
+
+#[derive(Default)]
+pub(super) struct Companion {
+    pdf: Option<(StagedPdf, ProvisionalCommittedFile)>,
+    diagnostics: Vec<RemoteSourceDiagnostic>,
+}
+
+impl Companion {
+    pub(super) fn keep_with(
+        self,
+        file: &MaterializedSourceFile,
+        title_name: Option<&str>,
+    ) -> (Vec<SupplementalAsset>, Vec<RemoteSourceDiagnostic>) {
+        let kept = self.pdf.map(|(pdf, staged)| {
+            staged.permanent();
+            companion_asset(file, title_name, pdf)
+        });
+        (kept.into_iter().collect(), self.diagnostics)
+    }
 }
 
 pub(super) fn hint_present_for_acquisition(
@@ -40,11 +59,9 @@ fn requested_pdf_is_required(include_pdf: bool, api_pdf_hint_present: bool) -> b
 pub(super) async fn download_if_requested(
     request: SupplementalPdfAcquisitionRequest<'_>,
     is_cancelled: &impl Fn() -> bool,
-) -> AudibleAcquisitionResult<(Vec<SupplementalAsset>, Vec<RemoteSourceDiagnostic>)> {
+) -> AudibleAcquisitionResult<Companion> {
     let SupplementalPdfAcquisitionRequest {
         auth,
-        file,
-        title_name,
         include_pdf,
         api_pdf_hint_present,
         ctx,
@@ -55,55 +72,43 @@ pub(super) async fn download_if_requested(
         item_dir: job_dir,
         ..
     } = ctx;
-    let mut assets = Vec::new();
-    let mut diagnostics = Vec::new();
-    if !include_pdf {
-        AudibleAcquisitionError::ensure_not_cancelled(is_cancelled)?;
-        return Ok((assets, diagnostics));
-    }
-
     AudibleAcquisitionError::ensure_not_cancelled(is_cancelled)?;
+    if !include_pdf {
+        return Ok(Companion::default());
+    }
     if !requested_pdf_is_required(include_pdf, api_pdf_hint_present) {
-        diagnostics.push(RemoteSourceDiagnostic {
-            kind: RemoteAcquisitionFailureKind::SupplementalPdfUnavailable,
-            title_id: Some(title_id.to_string()),
-            message: "Audible offers no Supplemental PDF for this title; the audiobook was imported without one.".to_string(),
+        return Ok(Companion {
+            pdf: None,
+            diagnostics: vec![RemoteSourceDiagnostic {
+                kind: RemoteAcquisitionFailureKind::SupplementalPdfUnavailable,
+                title_id: Some(title_id.to_string()),
+                message: "Audible offers no Supplemental PDF for this title; the audiobook was imported without one.".to_string(),
+            }],
         });
-        return Ok((assets, diagnostics));
     }
 
-    let committed_pdf = match download_supplemental_pdf(
-        SupplementalPdfRequest {
-            auth,
-            title_id,
-            job_id,
-            api_pdf_hint_present,
-            job_dir,
-        },
-        &mut |_, _| {},
-        is_cancelled,
-    )
-    .await
-    {
-        Ok((pdf, committed)) => {
-            assets.push(companion_asset(file, title_name, pdf));
-            Some(committed)
-        }
+    let request = SupplementalPdfRequest {
+        auth,
+        title_id,
+        job_id,
+        api_pdf_hint_present,
+        job_dir,
+    };
+    match download_supplemental_pdf(request, &mut |_, _| {}, is_cancelled).await {
+        Ok(pdf) => Ok(Companion {
+            pdf: Some(pdf),
+            diagnostics: Vec::new(),
+        }),
         Err(failure) if failure.category == PdfFailure::Cancelled => {
-            return Err(AudibleAcquisitionError::cancelled());
+            Err(AudibleAcquisitionError::cancelled())
         }
         Err(failure) => {
             log_supplemental_pdf_failed(job_id, title_id, failure);
-            return Err(AudibleAcquisitionError::supplemental_pdf(
+            Err(AudibleAcquisitionError::supplemental_pdf(
                 AppError::General(required_failure_message(failure)),
-            ));
+            ))
         }
-    };
-    AudibleAcquisitionError::ensure_not_cancelled(is_cancelled)?;
-    if let Some(committed) = committed_pdf {
-        committed.permanent();
     }
-    Ok((assets, diagnostics))
 }
 
 fn companion_asset(

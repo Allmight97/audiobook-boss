@@ -17,7 +17,6 @@ use super::types::{
 
 const AUDNEXUS_DEFAULT_REGION: &str = "us";
 const AUDNEXUS_USER_AGENT: &str = "audiobook-boss/metadata-lookup";
-const AUDIBLE_MAX_CONCURRENCY: usize = 6;
 
 fn lookup_client() -> Result<Client> {
     static CLIENT: OnceLock<std::result::Result<Client, String>> = OnceLock::new();
@@ -246,40 +245,36 @@ async fn fetch_audnexus_with_audible(
 
     let mut combined = Vec::new();
     let mut diagnostics = Vec::new();
-    for chunk in audible_items.chunks(AUDIBLE_MAX_CONCURRENCY) {
-        let mut handles = Vec::new();
-        for item in chunk {
-            let client = client.clone();
-            let endpoints = endpoints.clone();
-            let region = region.to_string();
-            let item = item.clone();
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "joined by fetch_audnexus_with_audible"
-            )]
-            let handle = tokio::spawn(async move {
-                match fetch_audnexus_book(&client, &endpoints, &item.asin, &region).await {
-                    Ok(result) => (result, false),
-                    Err(err) => {
-                        log::warn!("Audnexus lookup failed for {}: {}", item.asin, err);
-                        (map_audible_item(item), true)
-                    }
-                }
-            });
-            handles.push(handle);
-        }
-
-        for handle in handles {
-            match handle.await {
-                Ok((result, used_audible_only_provenance)) => {
-                    if used_audible_only_provenance {
-                        push_audible_only_diagnostic_once(&mut diagnostics);
-                    }
-                    combined.push(result);
-                }
+    let mut lookups = Vec::new();
+    for item in audible_items {
+        let client = client.clone();
+        let endpoints = endpoints.clone();
+        let region = region.to_string();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "joined by fetch_audnexus_with_audible"
+        )]
+        let lookup = tokio::spawn(async move {
+            match fetch_audnexus_book(&client, &endpoints, &item.asin, &region).await {
+                Ok(result) => (result, false),
                 Err(err) => {
-                    log::error!("Audnexus lookup task failed: {}", err);
+                    log::warn!("Audnexus lookup failed for {}: {}", item.asin, err);
+                    (map_audible_item(item), true)
                 }
+            }
+        });
+        lookups.push(lookup);
+    }
+    for lookup in lookups {
+        match lookup.await {
+            Ok((result, used_audible_only_provenance)) => {
+                if used_audible_only_provenance {
+                    push_audible_only_diagnostic_once(&mut diagnostics);
+                }
+                combined.push(result);
+            }
+            Err(err) => {
+                log::error!("Audnexus lookup task failed: {}", err);
             }
         }
     }

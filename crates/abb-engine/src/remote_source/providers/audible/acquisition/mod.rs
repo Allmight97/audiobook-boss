@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 mod paths;
 mod pdf;
@@ -10,10 +10,8 @@ use super::audio_download::download_audio;
 use super::auth::Auth;
 use super::diagnostics::AudibleAcquisitionError;
 use super::http::AudibleApi;
-use super::license::{
-    license_decrypt_context_from_auth, lookup_title_details, request_license, AudibleTitleDetails,
-};
-use super::license_plan::{LicensePlan, LicenseReply};
+use super::license::{license_decrypt_context_from_auth, lookup_title_details, request_license};
+use super::license_plan::LicensePlan;
 use super::materialization::materialize_protected_download;
 use crate::engine_tasks::EngineTasks;
 use crate::remote_source::job_state::{AcquisitionOutcome, TitlesOutcome};
@@ -25,9 +23,9 @@ use crate::remote_source::{
     SupplementalAsset,
 };
 use crate::Result;
-use abb_audible_core::AudibleDecryptionMaterial;
 use abb_audible_core::{title_ref, AudibleLicenseDecryptContext};
 use abb_remote_source_core::{AcquisitionProgress, AcquisitionStage};
+use tokio::sync::mpsc;
 
 pub(super) enum AcquiredTitle {
     Ready {
@@ -37,6 +35,9 @@ pub(super) enum AcquiredTitle {
     },
     Refused(RemoteSourceDiagnostic),
 }
+
+use progress::Screen;
+use supplemental::{Companion, SupplementalPdfAcquisitionRequest};
 
 type AudibleAcquisitionResult<T> = std::result::Result<T, AudibleAcquisitionError>;
 
@@ -52,19 +53,21 @@ struct TitleAcquisitionRequest<'a> {
     include_pdf: bool,
     job_id: &'a str,
     job_dir: &'a Path,
-    tasks: &'a EngineTasks,
     license_decrypt_context: Option<&'a AudibleLicenseDecryptContext>,
     progress_context: TitleProgressContext<'a>,
 }
 
-struct FinalizeAcquisitionRequest<'a> {
-    auth: &'a Auth,
-    materialized_path: std::path::PathBuf,
-    purge_diagnostic: Option<RemoteSourceDiagnostic>,
-    include_pdf: bool,
-    title_details: &'a AudibleTitleDetails,
-    license: &'a LicenseReply,
-    ctx: TitleAcquisitionCtx<'a>,
+enum TitleDownload {
+    Refused(RemoteSourceDiagnostic),
+    Staged(Box<StagedTitle>),
+}
+
+struct StagedTitle {
+    item_dir: PathBuf,
+    title_name: Option<String>,
+    audio: ProvisionalCommittedFile,
+    plan: LicensePlan,
+    companion: Companion,
 }
 
 #[derive(Clone, Copy)]
@@ -86,7 +89,16 @@ pub(super) async fn acquire(
 ) -> Result<AcquisitionOutcome> {
     match work {
         AcquisitionWork::Titles(plan) => {
-            acquire_titles(auth, plan, job_id, job_dir, tasks, progress, is_cancelled)
+            ensure_not_cancelled(&is_cancelled)?;
+            let api = AudibleApi::new(&auth)?;
+            let job = TitlesJob {
+                auth: &auth,
+                plan,
+                job_id,
+                job_dir,
+                tasks,
+            };
+            acquire_titles(&api, job, progress, is_cancelled)
                 .await
                 .map(Into::into)
         }
@@ -96,38 +108,94 @@ pub(super) async fn acquire(
     }
 }
 
+struct TitlesJob<'a> {
+    auth: &'a Auth,
+    plan: &'a AcquisitionPlan,
+    job_id: &'a str,
+    job_dir: &'a Path,
+    tasks: &'a EngineTasks,
+}
+
+impl TitlesJob<'_> {
+    fn progress_context(&self, index: usize) -> TitleProgressContext<'_> {
+        let selections = &self.plan.selections;
+        TitleProgressContext {
+            title_id: &selections[index].title_id,
+            item_index: u32::try_from(index + 1).unwrap_or(u32::MAX),
+            total_items: u32::try_from(selections.len()).unwrap_or(u32::MAX),
+        }
+    }
+}
+
+type DownloadedTitle = (usize, AudibleAcquisitionResult<TitleDownload>);
+
 async fn acquire_titles(
-    auth: Auth,
-    plan: &AcquisitionPlan,
-    job_id: &str,
-    job_dir: &Path,
-    tasks: &EngineTasks,
-    mut progress: impl FnMut(AcquisitionProgress),
+    api: &AudibleApi,
+    job: TitlesJob<'_>,
+    progress: impl FnMut(AcquisitionProgress),
     is_cancelled: impl Fn() -> bool,
 ) -> Result<TitlesOutcome> {
-    ensure_not_cancelled(&is_cancelled)?;
-    let license_decrypt_context = license_decrypt_context_from_auth(&auth);
-    let api = AudibleApi::new(&auth)?;
-    let mut outcome = TitlesOutcome::default();
+    let screen = Screen::new(progress);
+    let (downloaded, waiting) = mpsc::channel(1);
+    let (downloads, titles) = tokio::join!(
+        download_in_turn(api, &job, downloaded, &screen, &is_cancelled),
+        unlock_as_they_arrive(&job, waiting, &screen, &is_cancelled),
+    );
+    let titles = titles?;
+    downloads?;
+    Ok(titles)
+}
 
-    let total_items = u32::try_from(plan.selections.len()).unwrap_or(u32::MAX);
-    for (selection_index, selection) in plan.selections.iter().enumerate() {
-        ensure_not_cancelled(&is_cancelled)?;
+async fn download_in_turn(
+    api: &AudibleApi,
+    job: &TitlesJob<'_>,
+    downloaded: mpsc::Sender<DownloadedTitle>,
+    screen: &Screen<impl FnMut(AcquisitionProgress)>,
+    is_cancelled: &impl Fn() -> bool,
+) -> Result<()> {
+    let license_decrypt_context = license_decrypt_context_from_auth(job.auth);
+    for (index, selection) in job.plan.selections.iter().enumerate() {
+        ensure_not_cancelled(is_cancelled)?;
         let request = TitleAcquisitionRequest {
             title_id: &selection.title_id,
             include_pdf: selection.include_supplemental_pdf,
-            job_id,
-            job_dir,
-            tasks,
+            job_id: job.job_id,
+            job_dir: job.job_dir,
             license_decrypt_context: license_decrypt_context.as_ref(),
-            progress_context: TitleProgressContext {
-                title_id: &selection.title_id,
-                item_index: u32::try_from(selection_index + 1).unwrap_or(u32::MAX),
-                total_items,
-            },
+            progress_context: job.progress_context(index),
         };
-        let title = acquire_one(&api, &auth, request, &mut progress, &is_cancelled).await;
-        record_title_outcome(&mut outcome, job_id, &selection.title_id, title)?;
+        let mut show = |progress| screen.show(progress);
+        let title = download_title(api, job.auth, request, &mut show, is_cancelled).await;
+        if downloaded.send((index, title)).await.is_err() {
+            break;
+        }
+    }
+    screen.downloads_finished();
+    Ok(())
+}
+
+async fn unlock_as_they_arrive(
+    job: &TitlesJob<'_>,
+    mut waiting: mpsc::Receiver<DownloadedTitle>,
+    screen: &Screen<impl FnMut(AcquisitionProgress)>,
+    is_cancelled: &impl Fn() -> bool,
+) -> Result<TitlesOutcome> {
+    let mut outcome = TitlesOutcome::default();
+    while let Some((index, title)) = waiting.recv().await {
+        let progress_context = job.progress_context(index);
+        let title = match title {
+            Ok(download) => {
+                let request = UnlockRequest {
+                    job_id: job.job_id,
+                    progress_context,
+                    tasks: job.tasks,
+                };
+                let mut show = |progress| screen.show_when_nothing_downloads(progress);
+                unlock_title(request, download, &mut show, is_cancelled).await
+            }
+            Err(error) => Err(error),
+        };
+        record_title_outcome(&mut outcome, job.job_id, progress_context.title_id, title)?;
     }
     Ok(outcome)
 }
@@ -169,20 +237,19 @@ fn record_title_outcome(
 
 pub(in crate::remote_source::providers::audible) use crate::remote_source::cancellation::ensure_not_cancelled;
 
-async fn acquire_one(
+async fn download_title(
     api: &AudibleApi,
     auth: &Auth,
     request: TitleAcquisitionRequest<'_>,
     progress: &mut impl FnMut(AcquisitionProgress),
     is_cancelled: &impl Fn() -> bool,
-) -> AudibleAcquisitionResult<AcquiredTitle> {
+) -> AudibleAcquisitionResult<TitleDownload> {
     AudibleAcquisitionError::ensure_not_cancelled(is_cancelled)?;
     let TitleAcquisitionRequest {
         title_id,
         include_pdf,
         job_id,
         job_dir,
-        tasks,
         license_decrypt_context,
         progress_context,
     } = request;
@@ -215,30 +282,72 @@ async fn acquire_one(
     let license = request_license(api, ctx, license_decrypt_context, progress, is_cancelled)
         .await
         .map_err(AudibleAcquisitionError::request)?;
-    let (url, downloaded_path, material) = match &license.plan {
+    let (url, downloaded_path) = match &license.plan {
         LicensePlan::Refused { kind, message } => {
-            return Ok(refused_title(title_id, kind.clone(), message.clone()));
+            let refusal = refusal(title_id, kind.clone(), message.clone());
+            return Ok(TitleDownload::Refused(refusal));
         }
         LicensePlan::ImportReady { url } => (
             url,
             staged_materialized_path(&item_dir, title_name, title_id),
-            None,
         ),
-        LicensePlan::Decrypt {
-            url,
-            kind,
-            material,
-            ..
-        } => (
-            url,
-            staged_protected_source_path(&item_dir, *kind),
-            Some(material),
-        ),
+        LicensePlan::Decrypt { url, kind, .. } => {
+            (url, staged_protected_source_path(&item_dir, *kind))
+        }
     };
     download_audio(url, &downloaded_path, ctx, progress, is_cancelled)
         .await
         .map_err(AudibleAcquisitionError::download)?;
+    let audio = ProvisionalCommittedFile::new(downloaded_path);
+    let request = SupplementalPdfAcquisitionRequest {
+        auth,
+        include_pdf,
+        api_pdf_hint_present: supplemental::hint_present_for_acquisition(
+            include_pdf,
+            &title_details,
+            &license,
+        ),
+        ctx,
+    };
+    let companion = supplemental::download_if_requested(request, is_cancelled).await?;
+    Ok(TitleDownload::Staged(Box::new(StagedTitle {
+        title_name: title_details.title,
+        audio,
+        plan: license.plan,
+        companion,
+        item_dir,
+    })))
+}
+
+struct UnlockRequest<'a> {
+    job_id: &'a str,
+    progress_context: TitleProgressContext<'a>,
+    tasks: &'a EngineTasks,
+}
+
+async fn unlock_title(
+    request: UnlockRequest<'_>,
+    download: TitleDownload,
+    progress: &mut impl FnMut(AcquisitionProgress),
+    is_cancelled: &impl Fn() -> bool,
+) -> AudibleAcquisitionResult<AcquiredTitle> {
+    let staged = match download {
+        TitleDownload::Refused(diagnostic) => return Ok(AcquiredTitle::Refused(diagnostic)),
+        TitleDownload::Staged(staged) => *staged,
+    };
     AudibleAcquisitionError::ensure_not_cancelled(is_cancelled)?;
+    let UnlockRequest {
+        job_id,
+        progress_context,
+        tasks,
+    } = request;
+    let title_name = staged.title_name.as_deref();
+    let ctx = TitleAcquisitionCtx {
+        job_id,
+        title_id: progress_context.title_id,
+        item_dir: &staged.item_dir,
+        progress_context,
+    };
     progress(title_progress(
         progress_context,
         AcquisitionStage::Validation,
@@ -246,92 +355,30 @@ async fn acquire_one(
         None,
         None,
     ));
-    let (materialized_path, purge_diagnostic) = importable_source(
-        downloaded_path,
-        title_name,
-        material,
-        ctx,
-        tasks,
-        progress,
-        is_cancelled,
-    )
-    .await?;
-    finalize_acquired_title(
-        FinalizeAcquisitionRequest {
-            auth,
-            materialized_path,
-            purge_diagnostic,
-            include_pdf,
-            title_details: &title_details,
-            license: &license,
-            ctx,
-        },
-        progress,
-        is_cancelled,
-    )
-    .await
-}
-
-async fn importable_source(
-    downloaded_path: std::path::PathBuf,
-    title_name: Option<&str>,
-    material: Option<&AudibleDecryptionMaterial>,
-    ctx: TitleAcquisitionCtx<'_>,
-    tasks: &EngineTasks,
-    progress: &mut impl FnMut(AcquisitionProgress),
-    is_cancelled: &impl Fn() -> bool,
-) -> AudibleAcquisitionResult<(std::path::PathBuf, Option<RemoteSourceDiagnostic>)> {
-    let Some(material) = material else {
-        return Ok((downloaded_path, None));
+    let (audio, purge_diagnostic) = match &staged.plan {
+        LicensePlan::Decrypt { material, .. } => {
+            let unlocked = materialize_protected_download(
+                staged.audio.path(),
+                title_name,
+                material,
+                ctx,
+                tasks,
+                progress,
+                is_cancelled,
+            )
+            .await
+            .map_err(AudibleAcquisitionError::materialization)?;
+            let audio = ProvisionalCommittedFile::new(unlocked.path);
+            (audio, unlocked.purge_diagnostic)
+        }
+        LicensePlan::ImportReady { .. } | LicensePlan::Refused { .. } => (staged.audio, None),
     };
-    let materialized = materialize_protected_download(
-        &downloaded_path,
-        title_name,
-        material,
-        ctx,
-        tasks,
-        progress,
-        is_cancelled,
-    )
-    .await
-    .map_err(AudibleAcquisitionError::materialization)?;
-    Ok((materialized.path, materialized.purge_diagnostic))
-}
-
-async fn finalize_acquired_title(
-    request: FinalizeAcquisitionRequest<'_>,
-    progress: &mut impl FnMut(AcquisitionProgress),
-    is_cancelled: &impl Fn() -> bool,
-) -> AudibleAcquisitionResult<AcquiredTitle> {
-    let FinalizeAcquisitionRequest {
-        auth,
-        materialized_path,
-        purge_diagnostic,
-        include_pdf,
-        title_details,
-        license,
-        ctx,
-    } = request;
-    let title_name = title_details.title.as_deref();
-    let committed_audio = ProvisionalCommittedFile::new(materialized_path);
-    let file = validation::validate_materialized_audio(committed_audio.path(), ctx, progress)
+    let file = validation::validate_materialized_audio(audio.path(), ctx, progress)
         .await
         .map_err(AudibleAcquisitionError::validation)?;
-    let supplemental_pdf_hint_present =
-        supplemental::hint_present_for_acquisition(include_pdf, title_details, license);
-    let (assets, mut diagnostics) = supplemental::download_if_requested(
-        supplemental::SupplementalPdfAcquisitionRequest {
-            auth,
-            file: &file,
-            title_name,
-            include_pdf,
-            api_pdf_hint_present: supplemental_pdf_hint_present,
-            ctx,
-        },
-        is_cancelled,
-    )
-    .await?;
-    committed_audio.permanent();
+    AudibleAcquisitionError::ensure_not_cancelled(is_cancelled)?;
+    audio.permanent();
+    let (assets, mut diagnostics) = staged.companion.keep_with(&file, title_name);
     diagnostics.extend(purge_diagnostic);
     Ok(AcquiredTitle::Ready {
         file,
@@ -340,16 +387,16 @@ async fn finalize_acquired_title(
     })
 }
 
-fn refused_title(
+fn refusal(
     title_id: &str,
     kind: RemoteAcquisitionFailureKind,
     message: String,
-) -> AcquiredTitle {
-    AcquiredTitle::Refused(RemoteSourceDiagnostic {
+) -> RemoteSourceDiagnostic {
+    RemoteSourceDiagnostic {
         kind,
         title_id: Some(title_id.to_string()),
         message,
-    })
+    }
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ use crate::remote_source::vault::{account_message, SecretVault};
 use crate::{AppError, Result};
 
 use connection::{api_key_configured, apply_key_change, configured_connection, draft_credentials};
-use prowlarr::{build_search_params, ProwlarrSearchOutcome};
+use prowlarr::build_search_params;
 
 pub(in crate::remote_source) use api_key::validate_api_key;
 pub(in crate::remote_source) use connection::ConfiguredIndexerConnection;
@@ -89,10 +89,9 @@ impl IndexerProvider {
         request: RemoteReleaseSearchRequest,
     ) -> Result<RemoteReleaseSearchResponse> {
         let params = build_search_params(&request, &connection.category_ids)?;
-        let outcome = adapter
+        adapter
             .search(&connection.base_url, &connection.api_key, &params)
-            .await?;
-        Ok(map_search_outcome(outcome))
+            .await
     }
 
     pub(in crate::remote_source) async fn grab_release(
@@ -104,9 +103,9 @@ impl IndexerProvider {
         let request_id = uuid::Uuid::new_v4();
         let started = std::time::Instant::now();
         log::info!(
-            "remote_source indexer_grab request_id={} stage=start indexer_id={} indexer={:?} title={:?} protocol={:?}",
+            "remote_source indexer_grab request_id={} stage=start indexer_id={} indexer={:?} protocol={:?}",
             request_id, request.release.indexer_id, request.release.indexer,
-            request.release.title, request.release.protocol
+            request.release.protocol
         );
         let result = adapter
             .grab(
@@ -130,7 +129,7 @@ impl IndexerProvider {
             outcome,
             started.elapsed().as_millis()
         );
-        result.map(map_grab_outcome)
+        result
     }
 
     pub(in crate::remote_source) async fn test_connection(
@@ -138,28 +137,7 @@ impl IndexerProvider {
         base_url: String,
         api_key: SecretString,
     ) -> Result<crate::remote_source::types::RemoteIndexerConnectionTestResult> {
-        let outcome = adapter.system_status(&base_url, &api_key).await?;
-        Ok(
-            crate::remote_source::types::RemoteIndexerConnectionTestResult {
-                ok: outcome.ok,
-                message: outcome.message,
-            },
-        )
-    }
-}
-
-fn map_search_outcome(outcome: ProwlarrSearchOutcome) -> RemoteReleaseSearchResponse {
-    RemoteReleaseSearchResponse {
-        releases: outcome.releases,
-        diagnostics: outcome.diagnostics,
-    }
-}
-
-fn map_grab_outcome(outcome: prowlarr::ProwlarrGrabOutcome) -> RemoteReleaseGrabResponse {
-    RemoteReleaseGrabResponse {
-        delivery: outcome.delivery,
-        message: outcome.message,
-        diagnostics: outcome.diagnostics,
+        adapter.system_status(&base_url, &api_key).await
     }
 }
 

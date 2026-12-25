@@ -7,8 +7,9 @@ use serde::Deserialize;
 
 use super::api_key::api_key_header_value;
 use crate::remote_source::types::{
-    release_key, GrabDelivery, RemoteAcquisitionFailureKind, RemoteRelease, RemoteReleaseCategory,
-    RemoteReleaseProtocol, RemoteReleaseSearchRequest, RemoteSourceDiagnostic,
+    release_key, GrabDelivery, RemoteAcquisitionFailureKind, RemoteIndexerConnectionTestResult,
+    RemoteRelease, RemoteReleaseCategory, RemoteReleaseGrabResponse, RemoteReleaseProtocol,
+    RemoteReleaseSearchRequest, RemoteReleaseSearchResponse, RemoteSourceDiagnostic,
 };
 use crate::{AppError, Result};
 
@@ -21,25 +22,6 @@ const LOGGED_MESSAGE_CHARS: usize = 200;
 pub(super) struct ProwlarrSearchParams {
     pub query: String,
     pub category_ids: Vec<u32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ProwlarrSearchOutcome {
-    pub releases: Vec<RemoteRelease>,
-    pub diagnostics: Vec<RemoteSourceDiagnostic>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ProwlarrGrabOutcome {
-    pub delivery: GrabDelivery,
-    pub message: String,
-    pub diagnostics: Vec<RemoteSourceDiagnostic>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ProwlarrSystemStatusOutcome {
-    pub ok: bool,
-    pub message: String,
 }
 
 pub(in crate::remote_source) struct ReqwestProwlarrAdapter {
@@ -84,7 +66,7 @@ impl ReqwestProwlarrAdapter {
         base_url: &str,
         api_key: &SecretString,
         params: &ProwlarrSearchParams,
-    ) -> Result<ProwlarrSearchOutcome> {
+    ) -> Result<RemoteReleaseSearchResponse> {
         let url = build_search_url(base_url, params)?;
         let response = self
             .client()?
@@ -103,7 +85,7 @@ impl ReqwestProwlarrAdapter {
         &self,
         base_url: &str,
         api_key: &SecretString,
-    ) -> Result<ProwlarrSystemStatusOutcome> {
+    ) -> Result<RemoteIndexerConnectionTestResult> {
         let url = join_api_path(base_url, "/api/v1/system/status")?;
         let response = self
             .client()?
@@ -124,7 +106,7 @@ impl ReqwestProwlarrAdapter {
         api_key: &SecretString,
         release: &RemoteRelease,
         request_id: &str,
-    ) -> Result<ProwlarrGrabOutcome> {
+    ) -> Result<RemoteReleaseGrabResponse> {
         let url = join_api_path(base_url, "/api/v1/search")?;
         let body = serde_json::json!({
             "guid": release.guid,
@@ -153,7 +135,7 @@ impl ReqwestProwlarrAdapter {
                     request_id,
                     error.without_url()
                 );
-                return Ok(ProwlarrGrabOutcome {
+                return Ok(RemoteReleaseGrabResponse {
                     delivery: GrabDelivery::Unconfirmed,
                     ..grab_failed(GRAB_UNCONFIRMED)
                 });
@@ -180,7 +162,7 @@ impl ReqwestProwlarrAdapter {
         };
 
         if rejects_api_key(status) {
-            return Ok(ProwlarrGrabOutcome {
+            return Ok(RemoteReleaseGrabResponse {
                 delivery: GrabDelivery::Failed,
                 message: API_KEY_REJECTED.to_string(),
                 diagnostics: vec![api_key_rejected_diagnostic()],
@@ -213,7 +195,7 @@ impl ReqwestProwlarrAdapter {
             return Ok(grab_failed(&line));
         }
 
-        Ok(ProwlarrGrabOutcome {
+        Ok(RemoteReleaseGrabResponse {
             delivery: GrabDelivery::Sent,
             message: "Release sent to downloader.".to_string(),
             diagnostics: Vec::new(),
@@ -356,7 +338,7 @@ fn api_key_headers(api_key: &SecretString) -> Result<HeaderMap> {
 
 async fn parse_system_status_response(
     response: reqwest::Response,
-) -> Result<ProwlarrSystemStatusOutcome> {
+) -> Result<RemoteIndexerConnectionTestResult> {
     let status = response.status();
     let body = response.text().await.map_err(|error| {
         AppError::General(format!(
@@ -365,14 +347,14 @@ async fn parse_system_status_response(
     })?;
 
     if rejects_api_key(status) {
-        return Ok(ProwlarrSystemStatusOutcome {
+        return Ok(RemoteIndexerConnectionTestResult {
             ok: false,
             message: API_KEY_REJECTED.to_string(),
         });
     }
 
     if !status.is_success() {
-        return Ok(ProwlarrSystemStatusOutcome {
+        return Ok(RemoteIndexerConnectionTestResult {
             ok: false,
             message: failure_line("Indexer connection test failed", status, &body),
         });
@@ -383,32 +365,32 @@ async fn parse_system_status_response(
         .and_then(|raw| raw.version.filter(|value| !value.trim().is_empty()));
 
     Ok(match version {
-        Some(version) => ProwlarrSystemStatusOutcome {
+        Some(version) => RemoteIndexerConnectionTestResult {
             ok: true,
             message: format!("Connected to Indexer (version {version})."),
         },
-        None => ProwlarrSystemStatusOutcome {
+        None => RemoteIndexerConnectionTestResult {
             ok: false,
             message: "Indexer returned an unexpected system status response. Check the URL and reverse-proxy configuration.".to_string(),
         },
     })
 }
 
-async fn parse_search_response(response: reqwest::Response) -> Result<ProwlarrSearchOutcome> {
+async fn parse_search_response(response: reqwest::Response) -> Result<RemoteReleaseSearchResponse> {
     let status = response.status();
     let body = response.text().await.map_err(|error| {
         AppError::General(format!("Indexer search response unreadable: {error}"))
     })?;
 
     if rejects_api_key(status) {
-        return Ok(ProwlarrSearchOutcome {
+        return Ok(RemoteReleaseSearchResponse {
             releases: Vec::new(),
             diagnostics: vec![api_key_rejected_diagnostic()],
         });
     }
 
     if !status.is_success() {
-        return Ok(ProwlarrSearchOutcome {
+        return Ok(RemoteReleaseSearchResponse {
             releases: Vec::new(),
             diagnostics: vec![RemoteSourceDiagnostic {
                 kind: RemoteAcquisitionFailureKind::ReleaseSearchFailed,
@@ -432,7 +414,7 @@ async fn parse_search_response(response: reqwest::Response) -> Result<ProwlarrSe
         .filter_map(|raw| map_release(raw, &mut diagnostics))
         .collect();
 
-    Ok(ProwlarrSearchOutcome {
+    Ok(RemoteReleaseSearchResponse {
         releases,
         diagnostics,
     })
@@ -556,9 +538,9 @@ const ANSWER_UNREADABLE_MAY_BE_SENT: &str = "Prowlarr's answer could not be read
 const PROWLARR_NOT_RESPONDING: &str =
     "Prowlarr is not responding. Check that it is running, then Retry.";
 
-fn unreadable_answer(status: StatusCode) -> ProwlarrGrabOutcome {
+fn unreadable_answer(status: StatusCode) -> RemoteReleaseGrabResponse {
     if status.is_success() {
-        ProwlarrGrabOutcome {
+        RemoteReleaseGrabResponse {
             delivery: GrabDelivery::Unconfirmed,
             ..grab_failed(ANSWER_UNREADABLE_MAY_BE_SENT)
         }
@@ -567,8 +549,8 @@ fn unreadable_answer(status: StatusCode) -> ProwlarrGrabOutcome {
     }
 }
 
-fn grab_failed(line: &str) -> ProwlarrGrabOutcome {
-    ProwlarrGrabOutcome {
+fn grab_failed(line: &str) -> RemoteReleaseGrabResponse {
+    RemoteReleaseGrabResponse {
         delivery: GrabDelivery::Failed,
         message: line.to_string(),
         diagnostics: vec![RemoteSourceDiagnostic {
