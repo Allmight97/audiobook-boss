@@ -66,6 +66,7 @@ pub(crate) fn audio_packet_bytes(path: &Path) -> Vec<Vec<u8>> {
 
 pub(crate) fn chapters_of(path: &Path) -> Vec<(Option<String>, i64, i64)> {
     let passthrough = extract_passthrough_metadata(&[PassthroughSource {
+        has_cover: true,
         chapters: None,
         path: path.to_path_buf(),
         duration: None,
@@ -94,7 +95,7 @@ pub(crate) fn payload_title(source: &Path, request: TitleAudioRequest) -> Payloa
         sources: vec![TitleSource {
             path: path.clone(),
             input_id: path,
-            chapter_plan: None,
+            imported: None,
             companions: Vec::new(),
         }],
         audio_request: request,

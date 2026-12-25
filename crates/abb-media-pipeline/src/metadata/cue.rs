@@ -1,4 +1,4 @@
-use super::{parse_cue, validate_chapters, ChapterSpec, CueInterpretation};
+use super::{parse_cue, ChapterSpec, CueInterpretation};
 use crate::errors::{MediaError, Result};
 use abb_metadata_core::normalize_embedded_chapters;
 use std::collections::HashMap;
@@ -78,7 +78,7 @@ pub fn source_fingerprint(path: &Path) -> Result<String> {
 pub fn validate_source_fingerprint(stat: &std::fs::Metadata, expected: &str) -> Result<()> {
     if source_fingerprint_from_metadata(stat)? != expected {
         return Err(MediaError::InvalidInput(
-            "Audio changed since inspection. Remove and import it again.".into(),
+            "The audio file changed while ABB was using it. Try again.".into(),
         ));
     }
     Ok(())
@@ -216,16 +216,6 @@ fn read_cue(path: &Path, parent: &Path, duration_ms: i64) -> Result<super::CueSh
         ));
     }
     Ok(parse_cue(&text, duration_ms)?)
-}
-
-pub fn validate_chapter_plan(path: &Path, duration_ms: i64, plan: &ChapterPlan) -> Result<()> {
-    if source_fingerprint(path)? != plan.source_fingerprint {
-        return Err(MediaError::InvalidInput(
-            "Audio changed since chapter inspection. Remove and import it again.".into(),
-        ));
-    }
-    validate_chapters(&plan.chapters, duration_ms)?;
-    Ok(())
 }
 
 #[cfg(test)]

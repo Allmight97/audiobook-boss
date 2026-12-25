@@ -42,6 +42,15 @@ pub(crate) fn for_each_in_order<T: Sync, R: Send>(
     });
 }
 
+pub(crate) fn map_in_order<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let mut results = Vec::with_capacity(items.len());
+    for_each_in_order(items, work, |result| {
+        results.push(result);
+        ControlFlow::Continue(())
+    });
+    results
+}
+
 #[cfg(test)]
 #[path = "in_order_tests.rs"]
 mod tests;

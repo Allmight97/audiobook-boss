@@ -594,6 +594,7 @@ impl WorkingSet {
                 return;
             };
             probed.size = rewrite.after_bytes as f64;
+            probed.has_cover = true;
             if probed.chapter_plan.source_fingerprint == rewrite.before {
                 probed.chapter_plan.source_fingerprint = rewrite.after.clone();
             }

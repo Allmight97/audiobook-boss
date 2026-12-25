@@ -8,9 +8,9 @@ pub use abb_metadata_core::{
     parse_cue, validate_chapters, ChapterSpec, CueInterpretation, CueSheet,
 };
 use container::Container;
+pub(crate) use cue::validate_source_fingerprint;
 pub(crate) use cue::{inspect_chapter_source, ChapterReading, CueListings};
 pub use cue::{source_fingerprint, source_fingerprint_from_metadata};
-pub(crate) use cue::{validate_chapter_plan, validate_source_fingerprint};
 pub use cue::{ChapterPlan, CueChoice, CueSource, CueStatus};
 mod chapter_count;
 mod cover_art;
@@ -41,8 +41,7 @@ pub use abb_metadata_core::{
 pub use chapter_count::{join_chapters, JoinedSource};
 pub use intent_plan::CoverArtPassthroughPolicy;
 pub(crate) use intent_plan::{
-    plan_metadata_outcome, plan_metadata_outcome_from, plan_metadata_write_for_path,
-    MetadataOutcomePlan,
+    plan_metadata_outcome_from, plan_metadata_write_for_path, MetadataOutcomePlan,
 };
 
 impl From<MetadataCoreError> for MediaError {
@@ -157,6 +156,7 @@ pub(crate) fn remux_preserved_audio_container(
         crate::errors::MediaError::InvalidInput("Unsupported audiobook container.".into())
     })?;
     let source = extract_passthrough_metadata(&[PassthroughSource {
+        has_cover: true,
         path: path.into(),
         duration: None,
         chapters: None,

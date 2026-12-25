@@ -148,7 +148,7 @@ fn preserve_copy_rejects_a_source_truncated_or_overwritten_during_copy() {
         .expect_err(change);
 
         assert!(
-            matches!(&error, MediaError::InvalidInput(message) if message.contains("changed since")),
+            matches!(&error, MediaError::InvalidInput(message) if message.contains("changed while ABB was using it")),
             "{change}: {error}"
         );
         assert!(

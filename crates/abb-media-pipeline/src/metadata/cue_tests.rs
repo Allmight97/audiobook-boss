@@ -38,34 +38,18 @@ fn sibling_cue_association_diagnostics_and_accepted_plan_isolation() {
     assert_eq!(cue.expect("standard sidecar").status, CueStatus::Ready);
     std::fs::write(dir.join("one.cue"), "FILE \"../unsafe.mp3\" MP3")
         .expect("change sidecar after intake");
-    let files = [&one, &two].map(|path| {
+    let files = [(&one, &first), (&two, &second)].map(|(path, plan)| {
         crate::test_cases::support::audio::ready(
             path.clone(),
             crate::audio::ProbedAudio {
                 duration: 2.0,
                 sample_rate: Some(44_100),
+                chapter_plan: plan.clone(),
                 ..crate::test_cases::support::audio::probed_audio()
             },
         )
     });
-    let mut inputs = crate::audio::FileListInfo {
-        files: files.to_vec(),
-        total_duration: 4.0,
-        total_size: 6.0,
-        valid_count: 2,
-        invalid_count: 0,
-    };
-    let accepted = std::collections::HashMap::from([
-        (one.to_string_lossy().into_owned(), first.clone()),
-        (two.to_string_lossy().into_owned(), second.clone()),
-    ]);
-    crate::audio::apply_chapter_plans(&mut inputs, Some(&accepted))
-        .expect("job handoff retains accepted data despite changed CUE");
-    let plan = |index: usize| {
-        &crate::test_cases::support::audio::probed(&inputs.files[index]).chapter_plan
-    };
-    assert_eq!(plan(0), &first);
-    assert_eq!(plan(1), &second);
+    let inputs = crate::audio::FileListInfo::from_files(files.to_vec());
     assert_eq!(first.chapters[0].start_ms, 940);
     assert_eq!(second.chapters[0].start_ms, 1000);
     let grouped_title = crate::audio::TitleAudioRequest {
@@ -89,8 +73,6 @@ fn sibling_cue_association_diagnostics_and_accepted_plan_isolation() {
             .status,
         CueStatus::Invalid
     );
-    std::fs::write(&one, b"changed audio").expect("mutate audio");
-    assert!(validate_chapter_plan(&one, 2000, &first).is_err());
     std::fs::write(dir.join("two.CUE"), "duplicate").expect("ambiguous sidecar");
     assert_eq!(
         inspect(&two, &mut Vec::new())

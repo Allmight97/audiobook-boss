@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -6,7 +7,7 @@ use std::sync::Arc;
 use abb_ffmpeg::{IndexEntry, Input, StreamFacts};
 
 use super::processor::{AudioReading, JoinShape};
-use super::{AacDecoder, AudioFile, AudioStatus, ProbedAudio};
+use super::{AacDecoder, AudioFile, AudioStatus, FileListInfo, ProbedAudio};
 use crate::errors::{MediaError, Result};
 use crate::metadata::{AudiobookMetadata, CoverThumbnails, CueListings};
 
@@ -49,6 +50,75 @@ pub fn inspect_files<P: AsRef<Path> + Sync>(
         |path| inspect_file(path.as_ref(), aac_decoder, &shared),
         deliver,
     );
+}
+
+pub(crate) fn files_for_export(
+    sources: &[(PathBuf, Option<&ProbedAudio>)],
+    aac_decoder: AacDecoder,
+) -> Result<Vec<AudioFile>> {
+    let stale: Vec<&PathBuf> = sources
+        .iter()
+        .filter(|(path, imported)| {
+            !imported.is_some_and(|read| read.aac_decoder == aac_decoder && still_holds(path, read))
+        })
+        .map(|(path, _)| path)
+        .collect();
+    if !stale.is_empty() {
+        log::info!(
+            "export_sources read_again={} of={}",
+            stale.len(),
+            sources.len()
+        );
+    }
+    let mut read_again = HashMap::new();
+    inspect_files(&stale, aac_decoder, |inspected| {
+        read_again.insert(inspected.file.path.clone(), inspected.file);
+        ControlFlow::Continue(())
+    });
+    sources
+        .iter()
+        .map(
+            |(path, imported)| match (read_again.remove(path), imported) {
+                (Some(mut file), Some(imported)) => {
+                    if let Some(fresh) = file.probed_mut() {
+                        keep_chapter_choice(imported, fresh)?;
+                    }
+                    Ok(file)
+                }
+                (Some(file), None) => {
+                    FileListInfo::check_cue_chapters(std::slice::from_ref(&file))?;
+                    Ok(file)
+                }
+                (None, Some(imported)) => {
+                    let kept = AudioStatus::Ready(Box::new((*imported).clone()));
+                    Ok(AudioFile::new(path.clone(), kept))
+                }
+                (None, None) => Err(MediaError::InvalidInput(
+                    "An audio source could not be read.".into(),
+                )),
+            },
+        )
+        .collect()
+}
+
+fn still_holds(path: &Path, read: &ProbedAudio) -> bool {
+    crate::metadata::source_fingerprint(path)
+        .is_ok_and(|current| current == read.chapter_plan.source_fingerprint)
+}
+
+fn keep_chapter_choice(imported: &ProbedAudio, fresh: &mut ProbedAudio) -> Result<()> {
+    let unchanged =
+        imported.chapter_plan.source_fingerprint == fresh.chapter_plan.source_fingerprint;
+    let chapters = if unchanged || imported.chapter_plan.from_cue {
+        imported.chapter_plan.chapters.clone()
+    } else {
+        fresh.chapters.clone()
+    };
+    crate::metadata::validate_chapters(&chapters, (fresh.duration * 1000.0).round() as i64)?;
+    fresh.chapter_plan.chapters = chapters;
+    fresh.chapter_plan.from_cue = imported.chapter_plan.from_cue;
+    fresh.cue_source.clone_from(&imported.cue_source);
+    Ok(())
 }
 
 fn inspect_file(path: &Path, aac_decoder: AacDecoder, shared: &Shared) -> InspectedFile {
@@ -216,3 +286,7 @@ fn check_audio_is_complete(index: &[IndexEntry], file_size: u64) -> Result<()> {
         "MP4 audio is incomplete or truncated: invalid indexed audio byte range.".into(),
     ))
 }
+
+#[cfg(test)]
+#[path = "inspection_tests.rs"]
+mod tests;

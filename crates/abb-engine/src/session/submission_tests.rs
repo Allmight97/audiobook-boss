@@ -242,7 +242,7 @@ fn the_operation_is_named_after_the_edited_title_and_carries_pending_edits() {
         draft.payload.titles[0]
             .sources
             .iter()
-            .filter(|source| source.chapter_plan.is_some())
+            .filter(|source| source.imported.is_some())
             .count(),
         1
     );

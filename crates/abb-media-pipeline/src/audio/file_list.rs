@@ -94,31 +94,6 @@ impl FileListInfo {
     }
 }
 
-pub fn apply_chapter_plans(
-    files: &mut FileListInfo,
-    plans: Option<&std::collections::HashMap<String, crate::metadata::ChapterPlan>>,
-) -> Result<()> {
-    for file in &mut files.files {
-        let path = file.path.clone();
-        let Some(probed) = file.probed_mut() else {
-            continue;
-        };
-        let accepted = plans.and_then(|plans| path.to_str().and_then(|key| plans.get(key)));
-        if let Some(plan) = accepted {
-            crate::metadata::validate_chapter_plan(
-                &path,
-                (probed.duration * 1000.0).round() as i64,
-                plan,
-            )?;
-            probed.chapter_plan = plan.clone();
-            probed.cue_source = None;
-        } else if let Some(cue) = &probed.cue_source {
-            return Err(cue_review_error(cue));
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 #[path = "file_list_tests.rs"]
 mod tests;

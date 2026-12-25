@@ -42,14 +42,6 @@ pub(crate) struct MetadataOutcomePlan {
     pub(crate) write_intent: Option<MetadataIntentPatch>,
 }
 
-pub(crate) fn plan_metadata_outcome(
-    input_path: &Path,
-    intent_patch: Option<&MetadataIntentPatch>,
-) -> Result<MetadataOutcomePlan> {
-    let source = crate::metadata::read_metadata(input_path)?;
-    plan_metadata_outcome_from(source, intent_patch)
-}
-
 pub(crate) fn plan_metadata_outcome_from(
     source: AudiobookMetadata,
     intent_patch: Option<&MetadataIntentPatch>,

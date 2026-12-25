@@ -30,7 +30,7 @@ pub(super) fn payload_titles(anchors: &[String]) -> Vec<PayloadTitle> {
             sources: vec![TitleSource {
                 path: anchor.clone(),
                 input_id: anchor.clone(),
-                chapter_plan: None,
+                imported: None,
                 companions: Vec::new(),
             }],
             audio_request: request.clone(),

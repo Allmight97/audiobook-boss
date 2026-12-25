@@ -521,7 +521,7 @@ async fn encoding_rejects_a_non_anchor_source_replaced_after_planning() {
         .await
         .expect_err("reject stale source identity");
     assert!(
-        error.to_string().contains("changed since inspection"),
+        error.to_string().contains("changed while ABB was using it"),
         "{error}"
     );
     assert!(!lane.output_path().exists());

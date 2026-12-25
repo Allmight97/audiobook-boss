@@ -154,7 +154,7 @@ pub enum SampleRateConfig {
 }
 
 pub use ffmpeg_log::limit_ffmpeg_logging;
-pub use file_list::{apply_chapter_plans, get_file_list_info, FileListInfo};
+pub use file_list::{get_file_list_info, FileListInfo};
 pub use format::CodecFamily;
 pub(crate) use format::{
     format_for_extension, is_matroska_format, is_mp4_family_format, muxer_for_path,
@@ -165,6 +165,7 @@ pub use imports::{
     supported_audio_import_extensions, supported_audio_import_formats_text,
     supported_audio_import_support_text, SkippedImportPath,
 };
+pub(crate) use inspection::files_for_export;
 pub use inspection::{inspect_files, CoverThumbnail, InspectedFile};
 pub use output_header::write_output_header;
 pub use path_validation::{validate_input_audio_path, validate_input_image_path};

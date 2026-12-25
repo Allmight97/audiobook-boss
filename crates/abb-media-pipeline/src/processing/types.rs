@@ -9,7 +9,7 @@ use abb_output_artifact_core::CollisionChoices;
 pub struct TitleSource {
     pub path: String,
     pub input_id: String,
-    pub chapter_plan: Option<crate::metadata::ChapterPlan>,
+    pub imported: Option<Box<audio::ProbedAudio>>,
     pub companions: Vec<SupplementalProcessingAsset>,
 }
 

@@ -153,10 +153,7 @@ impl Title {
                 .map(|source| TitleSource {
                     path: path(&source.file),
                     input_id: source.file.input_id.clone(),
-                    chapter_plan: source
-                        .file
-                        .probed()
-                        .map(|probed| probed.chapter_plan.clone()),
+                    imported: source.file.probed().cloned().map(Box::new),
                     companions: source.companions.clone(),
                 })
                 .collect(),

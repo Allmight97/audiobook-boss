@@ -3,7 +3,7 @@ use crate::test_cases::support::audio::{failed, probed_audio, probed_mut, ready}
 use abb_media_pipeline::audio::{
     AudiobookFormat, EncoderSettings, OutputAudio, SampleRateConfig, TitleAudioPlan,
 };
-use abb_media_pipeline::metadata::{CueSource, CueStatus};
+use abb_media_pipeline::metadata::{ChapterPlan, CueSource, CueStatus};
 
 fn source(name: &str, seconds: f64, bytes: f64) -> AudioFile {
     let mut file = ready(
@@ -33,22 +33,12 @@ fn cbr(kbps: u16) -> EncoderSettings {
     }
 }
 
-fn chapter_plan(from_cue: bool) -> ChapterPlan {
+fn chapter_plan() -> ChapterPlan {
     ChapterPlan {
         chapters: Vec::new(),
-        from_cue,
+        from_cue: false,
         source_fingerprint: "fingerprint".to_string(),
     }
-}
-
-#[test]
-fn a_merged_title_cannot_carry_cue_chapters() {
-    let mut first = source("one", 60.0, 1.0);
-    probed_mut(&mut first).chapter_plan = chapter_plan(true);
-    let second = source("two", 60.0, 1.0);
-
-    assert!(chapter_plans_for(&[first.clone(), second]).is_err());
-    assert_eq!(chapter_plans_for(&[first]).expect("plans").len(), 1);
 }
 
 fn input<'a>(request: &'a TitleAudioRequest, file: &AudioFile) -> PlanInput<'a> {
@@ -145,24 +135,14 @@ fn a_failure_one_audio_setting_causes_names_that_setting() {
         let ticket = plans.refresh([input(&encode, file)]).remove(0);
         ticket.resolve().expect_err("refused")
     };
-    let dir = tempfile::TempDir::new().expect("tempdir");
-    let on_disk = || {
-        let path = dir.path().join("alpha.m4b");
-        std::fs::write(&path, b"audio").expect("source");
-        let mut file = source("alpha", 60.0, 1.0);
-        probed_mut(&mut file).chapter_plan.source_fingerprint =
-            abb_media_pipeline::metadata::source_fingerprint(&path).expect("fingerprint");
-        file.path = path;
-        file
-    };
-    let mut surround = on_disk();
+    let mut surround = source("alpha", 60.0, 1.0);
     probed_mut(&mut surround).sample_rate = Some(44_100);
     probed_mut(&mut surround).channels = Some(6);
     let failure = resolve(&surround);
     assert_eq!(failure.field, Some(AudioPlanField::Channels));
     assert!(failure.message.starts_with("'"), "{}", failure.message);
 
-    let mut unknown_rate = on_disk();
+    let mut unknown_rate = source("alpha", 60.0, 1.0);
     probed_mut(&mut unknown_rate).channels = Some(2);
     assert_eq!(
         resolve(&unknown_rate).field,
@@ -199,10 +179,10 @@ fn resolved_plan() -> TitleAudioPlan {
 }
 
 #[test]
-fn a_saved_tag_leaves_a_resolved_plan_resolved_with_no_new_ticket() {
+fn a_saved_tag_leaves_a_plan_as_it_is_with_no_new_ticket() {
     let request = request(AudioIntent::Auto, cbr(64));
     let mut source = source("alpha", 60.0, 1_000.0);
-    probed_mut(&mut source).chapter_plan = chapter_plan(false);
+    probed_mut(&mut source).chapter_plan = chapter_plan();
     let mut plans = Plans::default();
     let tickets = plans.refresh([input(&request, &source)]);
     plans.finish(&tickets[0], Ok(resolved_plan()));
@@ -214,31 +194,6 @@ fn a_saved_tag_leaves_a_resolved_plan_resolved_with_no_new_ticket() {
     probed_mut(&mut resampled).sample_rate = Some(22_050);
     assert_eq!(plans.refresh([input(&request, &resampled)]).len(), 1);
     assert_eq!(plans.plan("alpha"), TitlePlan::Pending);
-}
-
-#[test]
-fn a_plan_read_across_a_tag_write_is_dropped_and_read_again() {
-    let request = request(AudioIntent::Auto, cbr(64));
-    let mut source = source("alpha", 60.0, 1_000.0);
-    probed_mut(&mut source).chapter_plan = chapter_plan(false);
-    let mut plans = Plans::default();
-    let across_the_write = plans.refresh([input(&request, &source)]).remove(0);
-
-    let again = plans.refresh([input(&request, &saved(&source))]);
-    assert_eq!(again.len(), 1);
-
-    let stale = PlanFailure::from("Audio changed since chapter inspection.".to_string());
-    plans.finish(&across_the_write, Err(stale.clone()));
-    assert_eq!(plans.plan("alpha"), TitlePlan::Pending);
-
-    plans.finish(&again[0], Err(stale));
-    assert!(matches!(plans.plan("alpha"), TitlePlan::Failed { .. }));
-    let settled = saved(&source);
-    assert!(plans.refresh([input(&request, &settled)]).is_empty());
-
-    let mut rewritten = settled;
-    probed_mut(&mut rewritten).chapter_plan.source_fingerprint = "after a later write".to_string();
-    assert_eq!(plans.refresh([input(&request, &rewritten)]).len(), 1);
 }
 
 #[test]

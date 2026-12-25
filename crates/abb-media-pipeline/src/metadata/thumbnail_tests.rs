@@ -105,6 +105,7 @@ fn an_export_keeps_the_cover_the_app_shows() {
             .cover_art
             .unwrap_or_else(|| panic!("{label}: the app shows a cover"));
         let exported = extract_passthrough_metadata(&[PassthroughSource {
+            has_cover: true,
             path: path.clone(),
             duration: Some(0.5),
             chapters: None,

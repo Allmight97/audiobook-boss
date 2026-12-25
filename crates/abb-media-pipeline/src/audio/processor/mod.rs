@@ -155,6 +155,7 @@ pub(crate) fn passthrough_sources_from_audio_files(files: &[AudioFile]) -> Vec<P
                 path: file.path.clone(),
                 duration: Some(probed.duration),
                 chapters: Some(probed.chapter_plan.chapters.clone()),
+                has_cover: probed.has_cover,
             })
         })
         .collect()

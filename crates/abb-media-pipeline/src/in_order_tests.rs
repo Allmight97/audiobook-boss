@@ -8,12 +8,7 @@ fn slow_items_still_arrive_in_order_and_nothing_follows_a_stop() {
         std::thread::sleep(Duration::from_millis((40 - item) % 7));
         *item
     };
-    let mut all = Vec::new();
-    for_each_in_order(&items, work, |item| {
-        all.push(item);
-        ControlFlow::Continue(())
-    });
-    assert_eq!(all, items);
+    assert_eq!(map_in_order(&items, work), items);
 
     let mut delivered = Vec::new();
     for_each_in_order(&items, work, |item| {

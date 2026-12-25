@@ -131,7 +131,7 @@ pub(crate) fn payload_title<S: AsRef<Path>>(
             .map(|path| crate::processing::TitleSource {
                 path: text(path.as_ref()),
                 input_id: text(path.as_ref()),
-                chapter_plan: None,
+                imported: None,
                 companions: Vec::new(),
             })
             .collect(),
@@ -334,6 +334,7 @@ impl MediaLane {
 
 pub(crate) fn chapters_of(path: &Path) -> Vec<(Option<String>, i64, i64)> {
     let passthrough = extract_passthrough_metadata(&[PassthroughSource {
+        has_cover: true,
         chapters: None,
         path: path.to_path_buf(),
         duration: None,
