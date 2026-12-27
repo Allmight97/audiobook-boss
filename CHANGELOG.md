@@ -4,6 +4,12 @@ All notable changes to AudioBook Boss™ will be documented in this file.
 
 ## [Unreleased]
 
+## [1.24.1] - 2026-12-26
+
+### Added
+
+- The AudioBook Boss menu on macOS has an About item that shows the version and exact build.
+
 ## [1.24.0] - 2026-12-25
 
 ### Added
