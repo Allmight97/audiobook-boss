@@ -1,4 +1,6 @@
 #[cfg(target_os = "macos")]
+mod about;
+#[cfg(target_os = "macos")]
 mod focus;
 mod identity;
 mod log_file;
@@ -7,6 +9,8 @@ mod opened_files;
 mod paths;
 mod window_size;
 
+#[cfg(target_os = "macos")]
+pub use about::show_about_panel;
 #[cfg(target_os = "macos")]
 pub use focus::report_the_focused_control;
 pub use identity::{

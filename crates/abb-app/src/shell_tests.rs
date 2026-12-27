@@ -34,3 +34,13 @@ async fn missing_prompt_does_not_choose_quit_anyway(cx: &mut TestAppContext) {
     });
     assert_eq!(answer.await, None);
 }
+
+#[test]
+fn app_menu_opens_with_about() {
+    let menus = super::menus("ABB");
+    let Some(gpui::MenuItem::Action { name, action, .. }) = menus[0].items.first() else {
+        panic!("the app menu does not start with an action");
+    };
+    assert_eq!(name.as_ref(), "About ABB");
+    assert!(action.partial_eq(&super::About));
+}

@@ -13,6 +13,7 @@ use gpui_base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 actions!(
     abb,
     [
+        About,
         QuitApp,
         Hide,
         HideOthers,
@@ -47,6 +48,8 @@ impl Global for Shell {}
 fn menus(product_name: &str) -> Vec<Menu> {
     vec![
         Menu::new(product_name.to_string()).items([
+            MenuItem::action(format!("About {product_name}"), About),
+            MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
             MenuItem::action(format!("Hide {product_name}"), Hide),
@@ -200,6 +203,8 @@ pub fn bind_keys(cx: &mut App) {
 pub fn install(shell: Shell, product_name: &str, cx: &mut App) {
     cx.set_global(shell);
     bind_keys(cx);
+    #[cfg(target_os = "macos")]
+    cx.on_action(|_: &About, _| crate::platform::show_about_panel());
     cx.on_action(|_: &QuitApp, cx| quit_pressed(cx));
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
