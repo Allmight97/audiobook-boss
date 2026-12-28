@@ -2,9 +2,11 @@ use crate::app_settings::SettingsStatus;
 use tempfile::TempDir;
 
 use super::*;
+use crate::app_settings::core::Aside;
 use crate::app_settings::SettingsUnit;
 use crate::test_cases::support::blocked_export::BlockedExport;
 use abb_media_pipeline::audio::{AudioIntent, AudiobookFormat};
+use std::future::Future;
 
 struct Rig {
     root: TempDir,
@@ -136,7 +138,7 @@ fn a_launch_starts_from_pinned_defaults_only_when_chosen_and_pinned() {
         ..last_used.clone()
     };
     let directory =
-        |settings: &AppSettings| startup_defaults(settings).output_defaults.output_directory;
+        |settings: &AppSettings| settings.startup_defaults().output_defaults.output_directory;
 
     let remember = StartupBehavior::RememberLastState;
     let use_pinned = StartupBehavior::PinnedDefaults;
@@ -614,27 +616,102 @@ async fn choosing_a_default_source_changes_only_the_source_and_reaches_the_file(
 
 #[test]
 fn a_file_kept_aside_before_a_failed_save_is_still_named_when_the_retry_saves() {
-    let mut state = State {
-        persistence: Persistence::Pending {
-            error: None,
-            aside: Aside::Needed,
-        },
-        ..State::default()
+    let jobs = JobRegistry::auto();
+    let mut core = SettingsCore::new(storage::Loaded {
+        settings: AppSettings::default(),
+        reset: Vec::new(),
+        issue: Some(storage::LoadIssue::CorruptSetAside(Err(
+            std::io::Error::other("no copy"),
+        ))),
+    });
+    let mut retry = |aside: Option<&str>, result| {
+        let ticket = core
+            .call(Change::Intent(SettingsIntent::Retry), &jobs)
+            .call
+            .ticket;
+        let work = core.next_work(ticket).expect("a save is due");
+        let mut done = work.failed(AppError::General("disk full".into()));
+        if let Some(name) = aside {
+            done.aside = Aside::Kept(name.to_string());
+        }
+        if let Some(result) = result {
+            done.result = result;
+        }
+        core.finish(&work, done);
+        core.view(&jobs)
     };
 
-    state.settle_write(
-        Aside::Kept("settings.toml.unusable-1".to_string()),
-        Err(AppError::General("disk full".into())),
-    );
-    assert!(matches!(state.status(), SettingsStatus::SaveFailed(_)));
+    let failed = retry(Some("settings.toml.unusable-1"), None);
+    assert!(matches!(failed.status, SettingsStatus::SaveFailed(_)));
 
-    state.persistence = state.persistence.unsaved();
-    state.settle_write(state.persistence.aside(), Ok(()));
-
-    assert!(matches!(state.status(), SettingsStatus::Current));
+    let saved = retry(None, Some(Ok(None)));
+    assert!(matches!(saved.status, SettingsStatus::Current));
     assert_eq!(
-        state.recovery.expect("recovery").set_aside_as.as_deref(),
+        saved.recovery.expect("recovery").set_aside_as.as_deref(),
         Some("settings.toml.unusable-1")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_later_call_settles_typing_without_waiting_for_the_pause() {
+    let rig = start();
+    let tasks = EngineTasks::default();
+    let began = tokio::time::Instant::now();
+    let typed = rig.settings.remember_output_after_pause(
+        output_in("/typed"),
+        EditStamp::default(),
+        LatestEdit(Arc::new(std::sync::atomic::AtomicU64::new(1)), 1),
+        &tasks,
+    );
+    let pinned = rig
+        .settings
+        .begin(SettingsIntent::PinCurrentDefaults, &tasks);
+    assert_eq!(rig.settings.output_defaults(), output_in("/typed"));
+    pinned.finish().await;
+    assert!(typed.await.expect("typing task").is_some());
+    assert!(began.elapsed() < TEMPLATE_PAUSE);
+    let saved = rig.on_disk().pinned_defaults.expect("pinned");
+    assert_eq!(saved.output_defaults, output_in("/typed"));
+}
+
+#[tokio::test]
+async fn a_flush_saves_typing_and_idle_settings_leave_no_tracked_task() {
+    let rig = start();
+    let tasks = EngineTasks::default();
+    let typed = rig.settings.remember_output_after_pause(
+        output_in("/typed"),
+        EditStamp::default(),
+        LatestEdit(Arc::new(std::sync::atomic::AtomicU64::new(1)), 1),
+        &tasks,
+    );
+    assert_eq!(rig.settings.flush().await, None);
+    assert_eq!(rig.on_disk().output_defaults, output_in("/typed"));
+    assert!(typed.await.expect("typing task").is_some());
+    tasks.close();
+    tokio::time::timeout(std::time::Duration::from_secs(5), tasks.wait())
+        .await
+        .expect("idle settings hold no task open");
+}
+
+#[tokio::test]
+async fn a_dropped_flush_still_finishes_its_write_before_the_next_one() {
+    let rig = start();
+    rig.set_writable(false);
+    rig.remember_output("/kept").await;
+    rig.set_writable(true);
+    {
+        let mut flush = std::pin::pin!(rig.settings.flush());
+        let waker = std::task::Waker::noop();
+        assert!(flush
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(waker))
+            .is_pending());
+    }
+    drop(rig.settings.inner.writer.lock().await);
+    assert_eq!(rig.on_disk().output_defaults, output_in("/kept"));
+    assert_eq!(
+        rig.settings.snapshot().await.status,
+        SettingsStatus::Current
     );
 }
 

@@ -1,14 +1,16 @@
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
+use tokio::sync::oneshot;
+
+use super::core::{rejected, Call, Change, SettingsCore, View};
 use super::edit_stamp::TEMPLATE_PAUSE;
-use super::recovery::SaveSource;
-use super::SettingsUnit;
 use super::{
     storage, AcquisitionLane, AppSettings, ConcurrencyPreference, EditStamp, EncoderDefaults,
     IndexerConnection, LatestEdit, OutputDefaults, PinnedDefaults, SettingsRecovery,
     StartupBehavior,
 };
+use crate::engine_tasks::EngineTasks;
 use crate::ManagedJobRegistry;
 use crate::{AppError, AppErrorEnvelope};
 use abb_media_pipeline::audio::AacDecoder;
@@ -47,23 +49,6 @@ pub enum SettingsStatus {
     ReadFailed(AppErrorEnvelope),
     SaveFailed(AppErrorEnvelope),
     Recovered,
-}
-
-impl State {
-    fn status(&self) -> SettingsStatus {
-        match &self.persistence {
-            Persistence::Unreadable { error } => SettingsStatus::ReadFailed(error.clone()),
-            Persistence::Pending {
-                error: Some(error), ..
-            } => SettingsStatus::SaveFailed(error.clone()),
-            Persistence::Saved if matches!(self.source, SaveSource::Recover(_)) => {
-                SettingsStatus::Recovered
-            }
-            Persistence::Saved | Persistence::Pending { error: None, .. } => {
-                SettingsStatus::Current
-            }
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -121,95 +106,21 @@ struct Inner {
     config_dir: PathBuf,
     jobs: ManagedJobRegistry,
     power: PowerManager,
-    current: RwLock<Arc<AppSettings>>,
-    state: tokio::sync::Mutex<State>,
-    turn: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    live: Mutex<Live>,
+    writer: Arc<tokio::sync::Mutex<()>>,
 }
 
-enum Change {
-    Intent(SettingsIntent),
-    IndexerConnection(IndexerConnection),
-    Defaults {
-        encoder_defaults: Option<EncoderDefaults>,
-        output_defaults: Option<OutputDefaults>,
-        stamp: EditStamp,
-    },
+struct Live {
+    core: SettingsCore,
+    typing_reply: Option<oneshot::Sender<Call>>,
 }
 
-#[derive(Clone, Default)]
-enum Persistence {
-    #[default]
-    Saved,
-    Unreadable {
-        error: AppErrorEnvelope,
-    },
-    Pending {
-        error: Option<AppErrorEnvelope>,
-        aside: Aside,
-    },
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-enum Aside {
-    #[default]
-    NotNeeded,
-    Needed,
-    Kept(String),
-}
-
-impl Persistence {
-    fn unsaved(&self) -> Self {
-        match self {
-            Self::Saved | Self::Unreadable { .. } => Self::Pending {
-                error: None,
-                aside: Aside::NotNeeded,
-            },
-            Self::Pending { .. } => self.clone(),
+impl Live {
+    fn typing_settled(&mut self, typed: Option<Call>) {
+        let reply = self.typing_reply.take();
+        if let (Some(reply), Some(call)) = (reply, typed) {
+            let _unheard = reply.send(call);
         }
-    }
-
-    fn aside(&self) -> Aside {
-        match self {
-            Self::Saved | Self::Unreadable { .. } => Aside::NotNeeded,
-            Self::Pending { aside, .. } => aside.clone(),
-        }
-    }
-}
-
-#[derive(Default)]
-struct State {
-    source: SaveSource,
-    revision: u64,
-    accepted: AppSettings,
-    persistence: Persistence,
-    recovery: Option<SettingsRecovery>,
-    applied: EditStamp,
-}
-
-impl State {
-    fn settle_write(&mut self, aside: Aside, saved: crate::Result<()>) {
-        match saved {
-            Ok(()) => {
-                self.persistence = Persistence::Saved;
-                if let Aside::Kept(name) = aside {
-                    self.recovery.get_or_insert_default().set_aside_as = Some(name);
-                }
-            }
-            Err(error) => {
-                log::warn!("App settings were not saved: {error}");
-                self.persistence = Persistence::Pending {
-                    error: Some(AppErrorEnvelope::from(&error)),
-                    aside,
-                };
-            }
-        }
-    }
-}
-
-fn startup_defaults(settings: &AppSettings) -> PinnedDefaults {
-    match (&settings.startup_behavior, &settings.pinned_defaults) {
-        (StartupBehavior::PinnedDefaults, Some(pinned)) => pinned.clone(),
-        _ => settings.launch(),
     }
 }
 
@@ -225,21 +136,13 @@ pub(super) fn not_kept(error: &std::io::Error) -> AppError {
     ))
 }
 
-fn rejected(error: &AppError) -> SettingsOutcome {
-    SettingsOutcome::Rejected {
-        error: AppErrorEnvelope::from(error),
-    }
-}
-
 impl SettingsRuntime {
     pub(crate) fn start(
         config_dir: PathBuf,
         power: PowerManager,
     ) -> (Self, ManagedJobRegistry, PinnedDefaults) {
-        let loaded = storage::load(&config_dir);
-        let mut accepted = loaded.settings;
-        let startup = startup_defaults(&accepted);
-        accepted.set_launch(startup.clone());
+        let core = SettingsCore::new(storage::load(&config_dir));
+        let startup = core.accepted.launch();
         let jobs: ManagedJobRegistry = Arc::new(match startup.max_concurrent_jobs {
             ConcurrencyPreference::Fixed(value) => JobRegistry::new(value),
             ConcurrencyPreference::Auto => JobRegistry::auto(),
@@ -248,50 +151,31 @@ impl SettingsRuntime {
             "Job registry initialized: max_concurrent = {}",
             jobs.max_concurrent()
         );
-        power.set_enabled(accepted.keep_awake_while_working);
-        let mut state = State::default();
-        let set_aside_as = match loaded.issue {
-            Some(storage::LoadIssue::CorruptSetAside(Ok(kept))) => kept,
-            Some(storage::LoadIssue::CorruptSetAside(Err(error))) => {
-                state.persistence = Persistence::Pending {
-                    error: Some(AppErrorEnvelope::from(&not_kept(&error))),
-                    aside: Aside::Needed,
-                };
-                None
-            }
-            Some(storage::LoadIssue::ReadFailed(error)) => {
-                state.source = SaveSource::Recover(Default::default());
-                state.persistence = Persistence::Unreadable {
-                    error: AppErrorEnvelope::from(&not_read(&error)),
-                };
-                None
-            }
-            None => None,
-        };
-        state.recovery = SettingsRecovery::found(&accepted, loaded.reset, set_aside_as);
-        let current = RwLock::new(Arc::new(accepted.clone()));
-        state.accepted = accepted;
+        power.set_enabled(core.accepted.keep_awake_while_working);
         let runtime = Self {
             inner: Arc::new(Inner {
                 config_dir,
                 jobs: Arc::clone(&jobs),
                 power,
-                current,
-                state: tokio::sync::Mutex::new(state),
-                turn: Mutex::default(),
+                live: Mutex::new(Live {
+                    core,
+                    typing_reply: None,
+                }),
+                writer: Arc::default(),
             }),
         };
         (runtime, jobs, startup)
     }
 
+    fn live(&self) -> MutexGuard<'_, Live> {
+        self.inner
+            .live
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn current(&self) -> Arc<AppSettings> {
-        Arc::clone(
-            &self
-                .inner
-                .current
-                .read()
-                .unwrap_or_else(PoisonError::into_inner),
-        )
+        Arc::clone(&self.live().core.accepted)
     }
 
     pub(crate) fn aac_decoder(&self) -> AacDecoder {
@@ -312,30 +196,34 @@ impl SettingsRuntime {
     }
 
     pub(crate) async fn snapshot(&self) -> SettingsSnapshot {
-        self.snapshot_of(&*self.inner.state.lock().await)
+        let view = self.live().core.view(&self.inner.jobs);
+        self.snapshot_of(view)
     }
 
-    fn snapshot_of(&self, state: &State) -> SettingsSnapshot {
+    fn snapshot_of(&self, view: View) -> SettingsSnapshot {
         SettingsSnapshot {
-            revision: state.revision,
-            settings: state.accepted.clone(),
-            status: state.status(),
+            revision: view.revision,
+            settings: (*view.settings).clone(),
+            status: view.status,
             concurrency: ConcurrencySnapshot {
-                preference: state.accepted.max_concurrent_jobs,
-                effective: self.inner.jobs.max_concurrent(),
+                preference: view.settings.max_concurrent_jobs,
+                effective: view.effective,
                 capabilities: JobRegistry::max_concurrent_jobs_capabilities(),
             },
-            startup_defaults: startup_defaults(&state.accepted),
-            applied_edits: state.applied,
-            recovery: state.recovery.clone(),
+            startup_defaults: view.settings.startup_defaults(),
+            applied_edits: view.applied,
+            recovery: view.recovery,
             keep_awake_warning: self.inner.power.hold_error(),
         }
     }
 
     pub(crate) async fn bump_and_snapshot(&self) -> SettingsSnapshot {
-        let mut state = self.inner.state.lock().await;
-        state.revision += 1;
-        self.snapshot_of(&state)
+        let view = {
+            let mut live = self.live();
+            live.core.bump();
+            live.core.view(&self.inner.jobs)
+        };
+        self.snapshot_of(view)
     }
 
     pub(crate) fn downgrade(&self) -> WeakSettingsRuntime {
@@ -344,20 +232,16 @@ impl SettingsRuntime {
         }
     }
 
-    pub(crate) fn begin(
-        &self,
-        intent: SettingsIntent,
-        tasks: &crate::engine_tasks::EngineTasks,
-    ) -> SettingsRun {
-        self.enqueue(Change::Intent(intent), tasks)
+    pub(crate) fn begin(&self, intent: SettingsIntent, tasks: &EngineTasks) -> SettingsRun {
+        self.call(Change::Intent(intent), tasks)
     }
 
     pub(crate) fn set_indexer_connection(
         &self,
         connection: IndexerConnection,
-        tasks: &crate::engine_tasks::EngineTasks,
+        tasks: &EngineTasks,
     ) -> SettingsRun {
-        self.enqueue(Change::IndexerConnection(connection), tasks)
+        self.call(Change::IndexerConnection(connection), tasks)
     }
 
     pub(crate) fn remember_defaults(
@@ -365,9 +249,9 @@ impl SettingsRuntime {
         encoder_defaults: Option<EncoderDefaults>,
         output_defaults: Option<OutputDefaults>,
         stamp: EditStamp,
-        tasks: &crate::engine_tasks::EngineTasks,
+        tasks: &EngineTasks,
     ) -> SettingsRun {
-        self.enqueue(
+        self.call(
             Change::Defaults {
                 encoder_defaults,
                 output_defaults,
@@ -382,315 +266,98 @@ impl SettingsRuntime {
         output: OutputDefaults,
         stamp: EditStamp,
         latest: LatestEdit,
-        tasks: &crate::engine_tasks::EngineTasks,
+        tasks: &EngineTasks,
     ) -> tokio::task::JoinHandle<Option<SettingsReply>> {
-        let closing = tasks.clone();
         let deadline = tokio::time::Instant::now() + TEMPLATE_PAUSE;
-        self.ordered(tasks, |settings| async move {
-            if latest.is_current() {
-                #[expect(
-                    clippy::let_underscore_must_use,
-                    reason = "shutdown ends the pause early and falls through to save the typed template"
-                )]
-                let _ = closing
-                    .until_closing(async move {
-                        tokio::time::sleep_until(deadline).await;
-                        Ok(())
-                    })
-                    .await;
-            }
-            if latest.is_current() {
-                Some(
-                    settings
-                        .apply_ordered(Change::Defaults {
-                            encoder_defaults: None,
-                            output_defaults: Some(output),
-                            stamp,
-                        })
-                        .await,
-                )
-            } else {
-                None
-            }
+        let (reply, mut settled) = oneshot::channel();
+        {
+            let mut live = self.live();
+            live.core.type_output(output, stamp, latest.clone());
+            live.typing_reply = Some(reply);
+        }
+        let settings = self.clone();
+        let closing = tasks.clone();
+        tasks.spawn(async move {
+            let pause = closing.until_closing(async move {
+                tokio::time::sleep_until(deadline).await;
+                Ok(())
+            });
+            let call = tokio::select! {
+                call = &mut settled => call.ok(),
+                _ended = pause => {
+                    settings.end_pause(&latest);
+                    settled.await.ok()
+                }
+            }?;
+            Some(settings.settle(call).await)
         })
     }
 
-    fn enqueue(&self, change: Change, tasks: &crate::engine_tasks::EngineTasks) -> SettingsRun {
+    fn end_pause(&self, latest: &LatestEdit) {
+        let mut live = self.live();
+        if live.core.is_typing(latest) {
+            let typed = live.core.settle_typing(&self.inner.jobs);
+            live.typing_settled(typed);
+        }
+    }
+
+    fn call(&self, change: Change, tasks: &EngineTasks) -> SettingsRun {
+        let call = {
+            let mut live = self.live();
+            let turn = live.core.call(change, &self.inner.jobs);
+            live.typing_settled(turn.typed);
+            turn.call
+        };
+        let settings = self.clone();
         SettingsRun {
             settings: self.clone(),
-            reply: self.ordered(tasks, |settings| async move {
-                settings.apply_ordered(change).await
-            }),
+            reply: tasks.spawn(async move { settings.settle(call).await }),
         }
     }
 
-    fn ordered<T: Send + 'static, F: std::future::Future<Output = T> + Send + 'static>(
-        &self,
-        tasks: &crate::engine_tasks::EngineTasks,
-        work: impl FnOnce(Self) -> F,
-    ) -> tokio::task::JoinHandle<T> {
-        let (done, next) = tokio::sync::oneshot::channel();
-        let previous = self
-            .inner
-            .turn
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .replace(next);
-        let settings = self.clone();
-        let work = work(settings);
-        tasks.spawn(async move {
-            if let Some(previous) = previous {
-                #[expect(
-                    clippy::let_underscore_must_use,
-                    reason = "only the order matters; the previous run replies to its own caller"
-                )]
-                let _ = previous.await;
-            }
-            let reply = work.await;
-            let _receiver = done.send(());
-            reply
-        })
-    }
-
-    async fn apply_ordered(&self, change: Change) -> SettingsReply {
-        let mut state = self.inner.state.lock().await;
-        let outcome = match change {
-            Change::Intent(intent) => self.apply(&mut state, intent).await,
-            Change::Defaults {
-                encoder_defaults,
-                output_defaults,
-                stamp,
-            } => {
-                if encoder_defaults.is_some() {
-                    state.applied.audio = state.applied.audio.max(stamp.audio);
-                }
-                if output_defaults.is_some() {
-                    state.applied.output = state.applied.output.max(stamp.output);
-                }
-                self.accept(&mut state, None, |settings| {
-                    if let Some(encoder_defaults) = encoder_defaults {
-                        settings.encoder_defaults = encoder_defaults;
-                    }
-                    if let Some(output_defaults) = output_defaults {
-                        settings.output_defaults = output_defaults;
-                    }
-                })
-                .await
-            }
-            Change::IndexerConnection(connection) => {
-                self.accept(
-                    &mut state,
-                    Some(SettingsUnit::IndexerConnection),
-                    |settings| settings.indexer_connection = connection,
-                )
-                .await
-            }
-        };
-        state.revision += 1;
+    async fn settle(&self, call: Call) -> SettingsReply {
+        let turn = Arc::clone(&self.inner.writer).lock_owned().await;
+        if call.changed {
+            let keep_awake = self.current().keep_awake_while_working;
+            self.inner.power.set_enabled(keep_awake);
+        }
+        self.write(turn, call.ticket).await;
+        let view = self.live().core.settled_view(&call, &self.inner.jobs);
         SettingsReply {
-            outcome,
-            snapshot: self.snapshot_of(&state),
+            outcome: call.outcome,
+            snapshot: self.snapshot_of(view),
         }
     }
 
-    async fn apply(&self, state: &mut State, intent: SettingsIntent) -> SettingsOutcome {
-        match intent {
-            SettingsIntent::SetDefaultAcquisitionLane { lane } => {
-                self.accept(state, Some(SettingsUnit::AcquisitionLane), |settings| {
-                    settings.default_acquisition_lane = lane
-                })
-                .await
-            }
-            SettingsIntent::SetConcurrency { preference } => {
-                self.set_concurrency(state, preference).await
-            }
-            SettingsIntent::SetKeepAwake { enabled } => {
-                self.accept(state, Some(SettingsUnit::KeepAwake), |settings| {
-                    settings.keep_awake_while_working = enabled
-                })
-                .await
-            }
-            SettingsIntent::SetPressQuitTwice { enabled } => {
-                self.accept(state, Some(SettingsUnit::PressQuitTwice), |settings| {
-                    settings.press_quit_twice = enabled
-                })
-                .await
-            }
-            SettingsIntent::SetAacDecoder { decoder } => {
-                self.accept(state, Some(SettingsUnit::AacDecoder), |settings| {
-                    settings.aac_decoder = decoder
-                })
-                .await
-            }
-            SettingsIntent::SetStartupBehavior { behavior } => {
-                self.accept(state, Some(SettingsUnit::StartupBehavior), |settings| {
-                    settings.startup_behavior = behavior
-                })
-                .await
-            }
-            SettingsIntent::PinCurrentDefaults => self.pin_current_defaults(state).await,
-            SettingsIntent::Retry => {
-                if matches!(state.persistence, Persistence::Unreadable { .. }) {
-                    let dir = self.inner.config_dir.clone();
-                    #[expect(clippy::disallowed_methods, reason = "joined by settings retry")]
-                    let result = tokio::task::spawn_blocking(move || storage::readable(&dir))
-                        .await
-                        .unwrap_or_else(|error| {
-                            Err(AppError::General(format!("Settings read failed: {error}")))
-                        });
-                    state.persistence = match result {
-                        Ok(()) => Persistence::Saved,
-                        Err(error) => Persistence::Unreadable {
-                            error: AppErrorEnvelope::from(&error),
-                        },
-                    };
-                } else {
-                    self.write(state).await;
-                }
-                SettingsOutcome::Applied
-            }
-            SettingsIntent::Reset => self.reset(state).await,
-        }
-    }
-
-    async fn accept(
-        &self,
-        state: &mut State,
-        unit: Option<SettingsUnit>,
-        change: impl FnOnce(&mut AppSettings),
-    ) -> SettingsOutcome {
-        match state.accepted.changed(change) {
-            Ok(next) => {
-                state.source.record(unit, &state.accepted, &next);
-                state.accepted = next;
-            }
-            Err(error) => return rejected(&error),
-        }
-        state.recovery = None;
-        self.apply_to_runtime(state);
-        state.persistence = state.persistence.unsaved();
-        self.write(state).await;
-        SettingsOutcome::Applied
-    }
-
-    async fn write(&self, state: &mut State) {
-        if matches!(
-            state.persistence,
-            Persistence::Saved | Persistence::Unreadable { .. }
-        ) {
+    async fn write(&self, turn: tokio::sync::OwnedMutexGuard<()>, ticket: u64) {
+        let Some(work) = self.live().core.next_work(ticket) else {
             return;
-        }
-        let config_dir = self.inner.config_dir.clone();
-        let settings = state.accepted.clone();
-        let source = state.source.clone();
-        let aside = state.persistence.aside();
-        let before = aside.clone();
+        };
+        let settings = self.clone();
+        let attempt = work.clone();
         #[expect(clippy::disallowed_methods, reason = "joined by write")]
-        let (aside, saved) = tokio::task::spawn_blocking(move || {
-            let aside = match aside {
-                Aside::Needed => match storage::set_aside(&config_dir) {
-                    Ok(Some(name)) => Aside::Kept(name),
-                    Ok(None) => Aside::NotNeeded,
-                    Err(error) => return (Aside::Needed, Err(not_kept(&error))),
-                },
-                kept @ (Aside::NotNeeded | Aside::Kept(_)) => kept,
-            };
-            let saved = source
-                .target(&config_dir, settings)
-                .and_then(|(target, found)| storage::save(&config_dir, &target).map(|()| found));
-            (aside, saved)
+        let written = tokio::task::spawn_blocking(move || {
+            let _turn = turn;
+            let done = attempt.run(&settings.inner.config_dir);
+            settings.live().core.finish(&attempt, done);
         })
-        .await
-        .unwrap_or_else(|error| {
-            (
-                before,
-                Err(AppError::General(format!("Settings write failed: {error}"))),
-            )
-        });
-        let saved = saved.map(|found| {
-            if found.is_some() {
-                state.recovery = found;
-            }
-            if matches!(state.source, SaveSource::Reset) {
-                state.source = SaveSource::Session;
-            }
-        });
-        state.settle_write(aside, saved);
+        .await;
+        if let Err(error) = written {
+            let done = work.failed(AppError::General(format!("Settings work failed: {error}")));
+            self.live().core.finish(&work, done);
+        }
     }
 
     pub(crate) async fn flush(&self) -> Option<AppErrorEnvelope> {
-        let mut state = self.inner.state.lock().await;
-        self.write(&mut state).await;
-        match &state.persistence {
-            Persistence::Saved | Persistence::Unreadable { .. } => None,
-            Persistence::Pending { error, .. } => error.clone(),
-        }
-    }
-
-    fn apply_to_runtime(&self, state: &State) {
-        self.inner
-            .power
-            .set_enabled(state.accepted.keep_awake_while_working);
-        *self
-            .inner
-            .current
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = Arc::new(state.accepted.clone());
-    }
-
-    async fn set_concurrency(
-        &self,
-        state: &mut State,
-        preference: ConcurrencyPreference,
-    ) -> SettingsOutcome {
-        if let Err(error) = preference.validate() {
-            return rejected(&error);
-        }
-        let requested = preference.requested_value(JobRegistry::default_max());
-        let effective = match self.inner.jobs.update_max_concurrent(requested) {
-            Ok(effective) => effective,
-            Err(error) => return rejected(&AppError::from(error)),
+        let ticket = {
+            let mut live = self.live();
+            let (typed, ticket) = live.core.begin_flush(&self.inner.jobs);
+            live.typing_settled(typed);
+            ticket
         };
-        let accepted = preference.accepted(effective);
-        self.accept(state, Some(SettingsUnit::JobLimit), |settings| {
-            settings.max_concurrent_jobs = accepted
-        })
-        .await
-    }
-
-    async fn pin_current_defaults(&self, state: &mut State) -> SettingsOutcome {
-        let pinned = state.accepted.launch();
-        self.accept(state, Some(SettingsUnit::PinnedDefaults), |settings| {
-            settings.pinned_defaults = Some(pinned)
-        })
-        .await
-    }
-
-    async fn reset(&self, state: &mut State) -> SettingsOutcome {
-        if self.inner.jobs.reset_to_auto().is_err() {
-            return rejected(&AppError::InvalidInput(
-                "Settings can't be reset while exports are running. Try again when they finish."
-                    .to_string(),
-            ));
-        }
-        let settings = AppSettings::default();
-        *state = State {
-            source: match state.source {
-                SaveSource::Session => SaveSource::Session,
-                SaveSource::Recover(_) | SaveSource::Reset => SaveSource::Reset,
-            },
-            revision: state.revision,
-            accepted: settings,
-            persistence: Persistence::Pending {
-                error: None,
-                aside: state.persistence.aside(),
-            },
-            recovery: None,
-            applied: state.applied,
-        };
-        self.apply_to_runtime(state);
-        self.write(state).await;
-        SettingsOutcome::Applied
+        let turn = Arc::clone(&self.inner.writer).lock_owned().await;
+        self.write(turn, ticket).await;
+        self.live().core.unsaved_error()
     }
 }
 
