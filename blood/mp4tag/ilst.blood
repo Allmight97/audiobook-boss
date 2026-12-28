@@ -1,0 +1,299 @@
+/// The iTunes tag list (`ilst`), parsed into items that write back byte for byte.
+namespace mp4tag
+
+pub const TITLE: u32 = 0xa96e616d
+pub const ARTIST: u32 = 0xa9415254
+pub const ALBUM_ARTIST: u32 = 0x61415254
+pub const ALBUM: u32 = 0xa9616c62
+pub const COVER: u32 = 0x636f7672
+pub const MEDIA_TYPE: u32 = 0x7374696b
+pub const TRACK: u32 = 0x74726b6e
+pub const DISC: u32 = 0x6469736b
+const FREEFORM: u32 = 0x2d2d2d2d
+const DATA: u32 = 0x64617461
+const MEAN: u32 = 0x6d65616e
+const NAME: u32 = 0x6e616d65
+
+const RESERVED: u32 = 0
+const UTF8: u32 = 1
+const UTF16: u32 = 2
+const JPEG: u32 = 13
+const PNG: u32 = 14
+const BE_SIGNED: u32 = 21
+const BMP: u32 = 27
+
+@derive(Eq)
+pub enum Ident {
+    Code(u32)
+    Freeform { mean: str, name: str }
+}
+
+/// One child of an item. The type code and payload are kept as read, so text that does not
+/// decode still writes back unchanged; readers decode on demand.
+@derive(Eq)
+pub enum Atom {
+    Data { code: u32, payload: Vec<u8> }
+    /// A whole box, header included, that is not a version-0 `data` atom.
+    Raw(Vec<u8>)
+}
+
+@derive(Eq)
+pub enum Entry {
+    Item { ident: Ident, atoms: Vec<Atom> }
+    /// A whole freeform item with no usable name.
+    Raw(Vec<u8>)
+}
+
+@derive(Eq)
+pub struct Tag {
+    pub entries: Vec<Entry>
+}
+
+pub fn Tag.new() -> Tag { Tag { entries: [] } }
+
+/// Parses the content of an `ilst` box, dropping padding and stopping at damage.
+pub fn Tag.parse(ilst: [u8]) -> Tag {
+    let tag = Tag.new()
+    for item in children(ilst) {
+        if item.kind != FREE && item.kind != SKIP {
+            let body = ilst[item.body..item.end]
+            tag.entries.push(parse_entry(item.kind, body, children(body), ilst[item.start..item.end]))
+        }
+    }
+    tag
+}
+
+/// Parses the content of an `ilst` box, refusing damage that a rewrite would lose.
+pub fn Tag.parse_strict(ilst: [u8]) -> Tag fails { TagError } {
+    let tag = Tag.new()
+    for item in children_strict(ilst)? {
+        if item.kind != FREE && item.kind != SKIP {
+            let body = ilst[item.body..item.end]
+            tag.entries.push(parse_entry(item.kind, body, children_strict(body)?, ilst[item.start..item.end]))
+        }
+    }
+    tag
+}
+
+priv fn parse_entry(kind: u32, body: [u8], parts: Vec<Child>, whole: [u8]) -> Entry {
+    if kind == FREEFORM { return parse_freeform(body, parts, whole) }
+    let atoms = Vec.with_capacity<Atom>(parts.len())
+    for part in parts { atoms.push(parse_atom(body, part)) }
+    .Item { ident: .Code(kind), atoms }
+}
+
+priv fn parse_freeform(body: [u8], parts: Vec<Child>, whole: [u8]) -> Entry {
+    let mean = ""
+    let name: Option<str> = .None
+    let atoms: Vec<Atom> = []
+    for part in parts {
+        if part.kind == MEAN || part.kind == NAME {
+            if part.end - part.body < 4 { return .Raw(whole.to_vec()) }
+            let text = std.text.from_utf8_lossy(body[part.body + 4..part.end])
+            if part.kind == MEAN { mean = text } else { name = .Some(text) }
+        } else {
+            atoms.push(parse_atom(body, part))
+        }
+    }
+    match move name {
+        .Some(name) => .Item { ident: .Freeform { mean, name }, atoms }
+        .None => .Raw(whole.to_vec())
+    }
+}
+
+priv fn parse_atom(body: [u8], part: Child) -> Atom {
+    let content = body[part.body..part.end]
+    if part.kind != DATA || content.len() < 8 || content[0] != 0 {
+        return .Raw(body[part.start..part.end].to_vec())
+    }
+    .Data { code: std.bytes.load_u32_be(content, 0), payload: content[8..].to_vec() }
+}
+
+priv fn Atom.len(atom: Atom) -> u64 {
+    match atom {
+        .Data { payload, .. } => box_len(8 + payload.len())
+        .Raw(whole) => whole.len()
+    }
+}
+
+priv fn Atom.write(atom: Atom, mut out: Vec<u8>) {
+    match atom {
+        .Data { code, payload } => {
+            push_header(mut out, DATA, 8 + payload.len())
+            out.push_u32_be(code)
+            out.push_u32_be(0)
+            out.push_bytes(payload)
+        }
+        .Raw(whole) => out.push_bytes(whole)
+    }
+}
+
+/// The content length of an item, freeform names included.
+priv fn item_len(ident: Ident, atoms: Vec<Atom>) -> u64 {
+    let len: u64 = match ident {
+        .Code(_) => 0
+        .Freeform { mean, name } => box_len(4 + mean.len()) + box_len(4 + name.len())
+    }
+    for atom in atoms { len += atom.len() }
+    len
+}
+
+priv fn push_name(mut out: Vec<u8>, kind: u32, text: str) {
+    push_header(mut out, kind, 4 + text.len())
+    out.push_u32_be(0)
+    out.push_bytes(text)
+}
+
+/// The size of the whole `ilst` box that `write` appends.
+pub fn Tag.len(tag: Tag) -> u64 { box_len(tag.content_len()) }
+
+priv fn Tag.content_len(tag: Tag) -> u64 {
+    let len: u64 = 0
+    for entry in tag.entries {
+        match entry {
+            .Raw(whole) => { len += whole.len() }
+            .Item { ident, atoms } => { if !atoms.is_empty() { len += box_len(item_len(ident, atoms)) } }
+        }
+    }
+    len
+}
+
+/// Appends the whole `ilst` box; an item left with no atoms is dropped.
+pub fn Tag.write(tag: Tag, mut out: Vec<u8>) {
+    push_header(mut out, ILST, tag.content_len())
+    for entry in tag.entries {
+        match entry {
+            .Raw(whole) => out.push_bytes(whole)
+            .Item { ident, atoms } => {
+                if !atoms.is_empty() {
+                    let len = item_len(ident, atoms)
+                    match ident {
+                        .Code(kind) => push_header(mut out, kind, len)
+                        .Freeform { mean, name } => {
+                            push_header(mut out, FREEFORM, len)
+                            push_name(mut out, MEAN, mean)
+                            push_name(mut out, NAME, name)
+                        }
+                    }
+                    for atom in atoms { atom.write(mut out) }
+                }
+            }
+        }
+    }
+}
+
+pub fn Tag.encode(tag: Tag) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(tag.len())
+    tag.write(mut out)
+    out
+}
+
+priv fn is_item(entry: Entry, want: Ident) -> bool {
+    match entry {
+        .Item { ident, .. } => ident == want
+        .Raw(_) => false
+    }
+}
+
+/// Puts one atom under `ident`, at the first existing item's place, and drops duplicates.
+pub fn Tag.set(mut tag: Tag, move ident: Ident, move atom: Atom) {
+    let seen = false
+    tag.entries.retain { e =>
+        let same = is_item(e, ident)
+        let keep = !(same && seen)
+        seen = seen || same
+        keep
+    }
+    match tag.entries.find_index({ e => is_item(e, ident) }) {
+        .Some(at) => { tag.entries[at] = .Item { ident: move ident, atoms: [move atom] } }
+        .None => tag.entries.push(.Item { ident: move ident, atoms: [move atom] })
+    }
+}
+
+pub fn Tag.set_text(mut tag: Tag, kind: u32, text: str) {
+    tag.set(.Code(kind), .Data { code: UTF8, payload: std.bytes.of_str(text) })
+}
+
+pub fn Tag.remove(mut tag: Tag, ident: Ident) {
+    tag.entries.retain { e => !is_item(e, ident) }
+}
+
+/// Marks the file as an audiobook for Apple's players.
+pub fn Tag.set_audiobook(mut tag: Tag) {
+    tag.set(.Code(MEDIA_TYPE), .Data { code: BE_SIGNED, payload: [2] })
+}
+
+pub fn Tag.set_position(mut tag: Tag, kind: u32, number: u16, total: u16) {
+    let payload: Vec<u8> = [0, 0]
+    payload.push_u16_be(number)
+    payload.push_u16_be(total)
+    payload.push_u16_be(0)
+    tag.set(.Code(kind), .Data { code: RESERVED, payload })
+}
+
+/// The number and total under `kind`, each `.None` when absent or zero.
+pub fn Tag.position(tag: Tag, kind: u32) -> (Option<u16>, Option<u16>) {
+    for entry in tag.entries {
+        if entry is .Item { ident: .Code(k), atoms } && k == kind {
+            for atom in atoms {
+                if atom is .Data { code, payload } && code == RESERVED && payload.len() >= 6 {
+                    return (non_zero(std.bytes.load_u16_be(payload, 2)), non_zero(std.bytes.load_u16_be(payload, 4)))
+                }
+            }
+        }
+    }
+    (.None, .None)
+}
+
+priv fn non_zero(n: u16) -> Option<u16> { if n == 0 { .None } else { .Some(n) } }
+
+/// Every text value under `ident`, in file order.
+pub fn Tag.texts(tag: Tag, want: Ident) -> Vec<str> {
+    let out: Vec<str> = []
+    for entry in tag.entries {
+        if entry is .Item { ident, atoms } && ident == want {
+            for atom in atoms {
+                if atom.text() is .Some(text) { out.push(text.clone()) }
+            }
+        }
+    }
+    out
+}
+
+/// The atom's text. Bytes that are not the UTF-8 they claim to be are shown as Latin-1.
+pub fn Atom.text(atom: Atom) -> Option<str> {
+    match atom {
+        .Raw(_) => .None
+        .Data { code, payload } => {
+            if code == UTF8 {
+                .Some(payload.view_of().to_str() ?? latin1(payload))
+            } else if code == UTF16 {
+                let units = Vec.with_capacity<u16>(payload.len() / 2)
+                for i in 0..payload.len() / 2 { units.push(std.bytes.load_u16_be(payload, i * 2)) }
+                .Some(std.utf16.utf16_to_utf8_lossy(units))
+            } else {
+                .None
+            }
+        }
+    }
+}
+
+priv fn latin1(bytes: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(bytes.len() * 2)
+    for b in bytes { let _ = out.push_scalar(b.to_u32()) }
+    out.into_str_lossy()
+}
+
+/// The first embedded picture.
+pub fn Tag.artwork(tag: Tag) -> Option<Vec<u8>> {
+    for entry in tag.entries {
+        if entry is .Item { ident: .Code(k), atoms } && k == COVER {
+            for atom in atoms {
+                if atom is .Data { code, payload } && (code == JPEG || code == PNG || code == BMP) {
+                    return .Some(payload.clone())
+                }
+            }
+        }
+    }
+    .None
+}

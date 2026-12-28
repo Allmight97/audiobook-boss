@@ -1,0 +1,35 @@
+/// Fingerprints of the audio, to prove that a save left it alone.
+namespace mp4tag
+
+const CHUNK: u64 = 1048576
+
+pub struct Digest {
+    pub boxes: Vec<FileBox>
+    /// The SHA-256 of each `mdat` payload, in file order.
+    pub mdat: Vec<str>
+}
+
+pub fn digest(path: str) -> Digest needs { std.sys.Fs } fails { std.sys.IoError, TagError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let boxes = scan_strict(fd, std.sys.Fs.size(fd)?)?
+    let mdat: Vec<str> = []
+    let chunk = std.bytes.Bytes.with_capacity(CHUNK)
+    for b in boxes {
+        if b.kind == MDAT {
+            if b.content_len() == 0 { fail TagError.Invalid("MP4 mdat box at offset ${b.offset} has no payload") }
+            let hasher = std.crypto.Sha256.new()
+            let at = b.content_offset()
+            while at < b.end() {
+                chunk.clear()
+                let got = std.sys.Fs.read_at(fd, at, std.num.min(CHUNK, b.end() - at), mut chunk)?
+                if got == 0 { fail std.sys.IoError { kind: .UnexpectedEof, path: path.clone() } }
+                hasher.update(chunk)
+                at += got
+            }
+            mdat.push(std.enc.hex_32(hasher.finish()))
+        }
+    }
+    if mdat.is_empty() { fail TagError.Invalid("MP4 file has no mdat box") }
+    Digest { boxes, mdat }
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "mp4tag"
+    entry: "mp4tag.main"
+    caps: [.Fs, .Env, .Stdio]
+    test_caps: [.Fs, .Env]
+}
