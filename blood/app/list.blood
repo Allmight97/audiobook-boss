@@ -1,7 +1,7 @@
 /// The left column above the title rows: grouping, jobs, imports and the drop zone.
 namespace abb.app
 
-pub const COLUMN_PAD: f32 = 14.0
+pub const COLUMN_PAD: f32 = 15.0
 priv const FORMATS: str = "Supports MKA, MP3, M4A/M4B, AAC, WAV, and FLAC audio files"
 
 priv fn jobs_labels(s: App) -> Vec<str> {
@@ -138,7 +138,7 @@ priv fn notice(mut v: ui.View<Msg>, p: Palette, s: App) {
 
 /// The whole left column, `width` wide.
 pub fn left_column(mut v: ui.View<Msg>, p: Palette, s: App, width: f32) {
-    let inner = width - 2.0 - COLUMN_PAD * 2.0
+    let inner = width - COLUMN_PAD * 2.0
     let card = v.style(ui.Style { clip_children: true, pad: ui.Insets.zero(), ..panel_style(p) })
     v.col("left", ui.Box { w: .Fixed { pt: width }, h: .Fill, style: card }) { mut v =>
         v.col("top", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.all(COLUMN_PAD) }) { mut v =>

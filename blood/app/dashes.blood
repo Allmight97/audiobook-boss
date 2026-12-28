@@ -9,7 +9,7 @@ priv const SIDE_LENGTH: f32 = 1200.0
 priv struct Dash { width: f32, radius: f32, thick: f32, ink: ui.Color }
 
 priv fn dash_stroke(d: Dash) -> ui.canvas.StrokeStyle {
-    ui.canvas.StrokeStyle { width: d.thick, ink: d.ink, dash_period: d.thick * 5.0 + 1.0, dash_duty: 0.6 }
+    ui.canvas.StrokeStyle { width: d.thick, ink: d.ink, dash_period: d.thick * 5.0 + 1.0, dash_duty: 0.6, caps: ui.CAP_DASH }
 }
 
 priv fn cap(mut c: ui.canvas.Ctx, d: Dash, top: bool) {

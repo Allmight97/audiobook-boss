@@ -44,7 +44,7 @@ pub fn text_box(mut v: ui.View<Msg>, p: Palette, s: App, at: Box, key: str, name
             bg: .Some(p.bg_input)
             hover_bg: .Some(p.bg_input)
             pressed_bg: .Some(p.bg_input)
-            color: .Some(p.text_primary)
+            color: .Some(if value.is_empty() { p.text_muted.with_alpha(0.65) } else { p.text_primary })
             caret_ink: .Some(p.text_primary)
             shadow_blur: 3.0
             shadow_dy: 1.0
@@ -52,7 +52,8 @@ pub fn text_box(mut v: ui.View<Msg>, p: Palette, s: App, at: Box, key: str, name
             opacity: if enabled { 1.0 } else { 0.5 }
             focus_for: id
         })
-        v.field("field", name, value, ui.FieldSpec { h: .Fill, style: frame }) { move text => if enabled { .Typed { at, text: move text } } else { .Nothing } }
+        v.field("field", hint, value, ui.FieldSpec { h: .Fill, style: frame }) { move text => if enabled { .Typed { at, text: move text } } else { .Nothing } }
+        name_field(mut v, name)
         v.on_input { move e => match e.kind {
             .Focus => .Send(.FocusedBox(at))
             .Blur => .Send(.LeftBox(at))
@@ -60,18 +61,15 @@ pub fn text_box(mut v: ui.View<Msg>, p: Palette, s: App, at: Box, key: str, name
             _ => .Pass
         } }
         if !enabled { v.describe(ui.DISABLED, "") }
-        if value.is_empty() {
-            let quiet = v.style(ui.Style {
-                font: ui.Font.sized(BODY_TEXT, ui.FACE_REGULAR)
-                color: .Some(p.text_muted.with_alpha(0.65))
-                pad: ui.Insets.xy(11.0, 0.0)
-            })
-            v.row("hint", ui.Box { h: .Fill, align: .Center }) { mut v =>
-                v.decorative()
-                v.text_box("text", hint, .Fill, .Fixed { pt: 18.0 }, quiet)
-            }
-        }
     }
+}
+
+/// BloodUI's field shows its spoken name while it is empty. ABB's boxes show an example there
+/// instead, so the field just declared gets its spoken name separately.
+priv fn name_field(mut v: ui.View<Msg>, name: str) {
+    let at = v.decl.bytes.len().to_u32()
+    for i in 0..name.len { v.decl.bytes.push(name.byte(i)) }
+    for m in mut v.decl.marks { if m.node == v.fields[v.fields.len() - 1].node { m.field_label = .Some((at, name.len.to_u32())) } }
 }
 
 /// Underlined words that act, such as a web link.

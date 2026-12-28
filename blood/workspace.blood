@@ -1,1 +1,1 @@
-Workspace { members: ["app", "contract", "mac", "mp4tag", "probe"] }
+Workspace { members: ["app", "contract", "mac", "mp4tag", "probe", "shots"] }

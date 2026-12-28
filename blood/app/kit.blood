@@ -20,6 +20,8 @@ pub struct ButtonLook {
     pub width: f32 = 0.0
     /// A square or round glyph button draws `label` but is announced by `name`.
     pub pad_x: f32 = -1.0
+    /// Keeps no background when it can't be pressed.
+    pub bare: bool = false
 }
 
 pub fn font(size: f32, face: u8) -> ui.Font {
@@ -51,6 +53,7 @@ priv fn button_style(p: Palette, look: ButtonLook, id: ui.Id) -> ui.Style {
         bg: .Some(ui.Color.clear())
         border: .Some(ui.Color.clear())
     }
+    if !look.enabled && look.bare { return ui.Style { color: .Some(p.button_disabled_text), opacity: 0.6, ..base } }
     if !look.enabled {
         return ui.Style {
             bg: .Some(p.button_disabled_fill)
@@ -62,6 +65,7 @@ priv fn button_style(p: Palette, look: ButtonLook, id: ui.Id) -> ui.Style {
     match look.tone {
         .Primary => ui.Style {
             bg: .Some(p.button_fill)
+            gradient: .Some(ui.Gradient { from: p.button_fill, to: p.accent })
             hover_bg: .Some(p.accent)
             pressed_bg: .Some(p.accent)
             border: .Some(p.button_fill)
@@ -111,9 +115,10 @@ pub fn button_named(mut v: ui.View<Msg>, p: Palette, key: str, label: str, name:
     if !look.enabled { v.describe(ui.DISABLED, "") }
 }
 
+/// Paddings count the border's own point, which BloodUI draws inside the box.
 pub fn panel_style(p: Palette) -> ui.Style {
     ui.Style {
-        pad: ui.Insets.all(12.0)
+        pad: ui.Insets.all(13.0)
         radius: 10.0
         border_w: 1.0
         border: .Some(p.border_primary)
@@ -127,7 +132,7 @@ pub fn panel_style(p: Palette) -> ui.Style {
 
 pub fn inset_style(p: Palette) -> ui.Style {
     ui.Style {
-        pad: ui.Insets.all(10.0)
+        pad: ui.Insets.all(11.0)
         radius: 8.0
         border_w: 1.0
         border: .Some(p.border_primary)
@@ -216,7 +221,11 @@ pub fn checkbox(mut v: ui.View<Msg>, p: Palette, key: str, text: str, checked: b
                 color: .Some(p.text_inverse)
                 opacity: if enabled { 1.0 } else { 0.4 }
             })
-            v.text_box("box", if checked { "✓" } else { "" }, .Fixed { pt: 15.0 }, .Fixed { pt: 15.0 }, square)
+            if checked {
+                v.text_box("box", "✓", .Fixed { pt: 15.0 }, .Fixed { pt: 15.0 }, square)
+            } else {
+                v.rect("box", ui.Box { w: .Fixed { pt: 15.0 }, h: .Fixed { pt: 15.0 }, style: square })
+            }
         }
     }
 }

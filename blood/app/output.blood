@@ -45,7 +45,6 @@ priv fn naming(mut v: ui.View<Msg>, p: Palette, s: App) {
 priv fn encoder(mut v: ui.View<Msg>, p: Palette, s: App) {
     v.col("encoder", ui.Box { gap: 6.0 }) { mut v =>
         rule(mut v, p, "rule")
-        v.spacer("space", .Fill, .Fixed { pt: 2.0 })
         v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             label(mut v, p, "label", "Default Audio / Encoder")
             one_line(mut v, "summary", summary_text(s.audio), LABEL_TEXT, ui.FACE_REGULAR, p.text_muted)

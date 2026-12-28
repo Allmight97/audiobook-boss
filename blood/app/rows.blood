@@ -1,8 +1,11 @@
 /// The rows of the title list, with what each one can expand to.
 namespace abb.app
 
+/// Room for the scroll bar beside the rows.
+priv const ROW_GUTTER: f32 = 12.0
+
 priv fn glyph(mut v: ui.View<Msg>, p: Palette, key: str, mark: str, name: str, enabled: bool, move msg: Msg) {
-    button_named(mut v, p, key, mark, name, ButtonLook { tone: .Ghost, enabled }, move msg)
+    button_named(mut v, p, key, mark, name, ButtonLook { tone: .Ghost, enabled, bare: true, width: 38.0, pad_x: 0.0 }, move msg)
 }
 
 priv fn grip(mut v: ui.View<Msg>, p: Palette, width: f32, size: f32, locked: bool) {
@@ -67,9 +70,9 @@ priv fn facts(mut v: ui.View<Msg>, p: Palette, s: App, title: abb.contract.Title
         if audio is .Some(a) && !audio_copy(a).needs_choice && estimate_text(a.estimate) is .Some(e) {
             line(mut v, "estimate", e, SMALL_TEXT, ui.FACE_REGULAR, p.text_muted)
         }
-        one_line(mut v, "details", title_details(title), SMALL_TEXT, ui.FACE_REGULAR, p.text_muted)
+        muted(mut v, p, "details", title_details(title))
         if title.sources.len() == 1 && anchor.status is .Ready(_) {
-            one_line(mut v, "properties", audio_properties(anchor), SMALL_TEXT, ui.FACE_REGULAR, p.text_muted)
+            muted(mut v, p, "properties", audio_properties(anchor))
         }
     }
 }
@@ -249,8 +252,8 @@ priv fn title_row(mut v: ui.View<Msg>, p: Palette, s: App, at: u64, title: abb.c
 pub fn title_rows(mut v: ui.View<Msg>, p: Palette, s: App, width: f32) {
     v.col("titles", ui.Box { h: .Fill }) { mut v =>
         v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
-            v.col("rows", ui.Box { gap: 4.0 }) { mut v =>
-                for i in 0..s.titles.titles.len() { title_row(mut v, p, s, i, s.titles.titles[i], width) }
+            v.col("rows", ui.Box { gap: 4.0, pad: ui.Insets { left: 0.0, top: 0.0, right: ROW_GUTTER, bottom: 0.0 } }) { mut v =>
+                for i in 0..s.titles.titles.len() { title_row(mut v, p, s, i, s.titles.titles[i], width - ROW_GUTTER) }
             }
         }
     }

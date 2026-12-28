@@ -1,0 +1,14 @@
+/// `abb.shots`: draws the window's screens to PNG files, for comparing them with the Rust app.
+Package {
+    name: "abb.shots"
+    entry: "abb.shots.main"
+    deps: [
+        Dep { name: "abb.app", allow_ffi: true }
+        Dep { name: "abb.contract" }
+        Dep { name: "abb.mac", allow_ffi: true }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

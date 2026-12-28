@@ -215,10 +215,12 @@ pub fn status_panel(mut v: ui.View<Msg>, p: Palette, s: App) {
                     muted_line(mut v, p, "jobs", if s.work.concurrency_locked { "${jobs} (locked while running)" } else { move jobs })
                 }
             }
-            button(mut v, p, "start-processing", "Start Processing", ButtonLook { tone: .Primary, enabled: s.output.can_submit }, .Do(.Submit))
-            let can_cancel = focused is .Some(op) && op.cancellable && !finished(op.state)
-            let stop: Msg = if focused is .Some(op) { cancel_message(op, preview, .None) } else { .Nothing }
-            button_named(mut v, p, "status-cancel", "Cancel", "Cancel processing", ButtonLook { enabled: can_cancel }, move stop)
+            v.row("buttons", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                button(mut v, p, "start-processing", "Start Processing", ButtonLook { tone: .Primary, enabled: s.output.can_submit }, .Do(.Submit))
+                let can_cancel = focused is .Some(op) && op.cancellable && !finished(op.state)
+                let stop: Msg = if focused is .Some(op) { cancel_message(op, preview, .None) } else { .Nothing }
+                button_named(mut v, p, "status-cancel", "Cancel", "Cancel processing", ButtonLook { enabled: can_cancel }, move stop)
+            }
         }
         if s.output.submission is .Some(status) {
             let bad = status is .Refused { .. } | .Blocked { .. } | .Failed { .. }
