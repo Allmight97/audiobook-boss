@@ -209,7 +209,7 @@ pub fn status_panel(mut v: ui.View<Msg>, p: Palette, s: App) {
                     line(mut v, "stage", if focused is .Some(op) { stage_label(op.progress.stage) } else { "Ready" }, LABEL_TEXT, ui.FACE_SEMIBOLD, p.text_primary)
                     if focused is .Some(op) && operation_eta(op) is .Some(eta) { line(mut v, "eta", "· ${eta}", LABEL_TEXT, ui.FACE_SEMIBOLD, p.text_muted) }
                 }
-                progress(mut v, p, "progress", percent / 100.0)
+                progress(mut v, p, "progress", "Progress", percent / 100.0)
                 v.row("step", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
                     one_line(mut v, "text", if focused is .Some(op) { operation_message(op) } else { "Select files and press Start Processing." }, BODY_TEXT, ui.FACE_REGULAR, p.text_primary)
                     let jobs = "${s.settings.concurrency.effective} concurrent jobs"
@@ -259,10 +259,10 @@ priv fn child_details(mut v: ui.View<Msg>, p: Palette, at: u64, child: abb.contr
     }
 }
 
-priv fn operation_row(mut v: ui.View<Msg>, p: Palette, s: App, at: u64, op: abb.contract.OperationSnapshot) {
+priv fn operation_row(mut v: ui.View<Msg>, p: Palette, s: App, op: abb.contract.OperationSnapshot) {
     let open = has(s.open_operations, op.operation_id.id)
     let card = v.style(inset_style(p))
-    v.col_at("operation", at, ui.Box { style: card, gap: 4.0 }) { mut v =>
+    v.col("operation ${op.operation_id.id}", ui.Box { style: card, gap: 4.0 }) { mut v =>
         v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             one_line(mut v, "title", op.title, BODY_TEXT, ui.FACE_SEMIBOLD, p.text_primary)
             line(mut v, "status", operation_status(op), LABEL_TEXT, ui.FACE_SEMIBOLD, p.text_secondary)
@@ -274,7 +274,7 @@ priv fn operation_row(mut v: ui.View<Msg>, p: Palette, s: App, at: u64, op: abb.
             }
         }
         v.row("progress", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-            v.col("track", ui.Box {}) { mut v => progress(mut v, p, "bar", op.progress.percentage / 100.0) }
+            v.col("track", ui.Box {}) { mut v => progress(mut v, p, "bar", "${op.title} progress", op.progress.percentage / 100.0) }
             let percent = "${std.text.fmt_f32_fixed(op.progress.percentage, 0)}%"
             muted_line(mut v, p, "percent", if operation_eta(op) is .Some(eta) { "${percent} · ${eta}" } else { move percent })
         }
@@ -303,7 +303,7 @@ pub fn work_center(mut v: ui.View<Msg>, p: Palette, s: App) {
             v.scroll("history", ui.Box { max_h: 126.0 }) { mut v =>
                 let gutter = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: SCROLL_GUTTER, bottom: 0.0 } })
                 v.col("rows", ui.Box { gap: 8.0, style: gutter }) { mut v =>
-                    for i in 0..list.len() { operation_row(mut v, p, s, i, list[i]) }
+                    for i in 0..list.len() { operation_row(mut v, p, s, list[i]) }
                 }
             }
         }

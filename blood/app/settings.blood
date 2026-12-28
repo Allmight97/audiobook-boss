@@ -109,7 +109,7 @@ pub fn alert(mut v: ui.View<Msg>, p: Palette, key: str, text: str) {
 
 priv fn form_row(mut v: ui.View<Msg>, p: Palette, key: str, name: str, body: |mut ui.View<Msg>| -> ()) {
     v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
-        let words = line_ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_muted)
+        let words = ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_muted)
         v.text_box("name", name, .Fixed { pt: FORM_LABEL }, .Hug, words)
         body(mut v)
     }
@@ -179,7 +179,7 @@ priv fn categories(mut v: ui.View<Msg>, p: Palette, c: abb.contract.IndexerDraft
 
 priv fn summary_row(mut v: ui.View<Msg>, p: Palette, key: str, name: str, value: str) {
     v.row(key, ui.Box { gap: 8.0 }) { mut v =>
-        let words = line_ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_muted)
+        let words = ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_muted)
         v.text_box("name", name, .Fixed { pt: 140.0 }, .Hug, words)
         muted(mut v, p, "value", value)
     }

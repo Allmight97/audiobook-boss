@@ -55,6 +55,7 @@ pub enum AreaEffect { None, Changed, Copy(str), Paste }
 
 pub fn Area.show(mut a: Area, move text: str) {
     if a.text == text { return }
+    a.pressing = false
     a.text = move text
     a.anchor = 0
     a.caret = 0
@@ -79,7 +80,16 @@ priv fn remember(mut a: Area, typing: bool) {
     a.redo = []
 }
 
+/// `at`, or the start of the character it falls inside.
+priv fn on_character(text: str, at: u64) -> u64 {
+    let i = std.num.min<u64>(at, text.len)
+    while i > 0 && i < text.len && (text.byte(i) & 192u8) == 128u8 { i -= 1 }
+    i
+}
+
+/// Puts `text` in place of a range. A drag that was selecting ends, since its ends may be gone.
 priv fn splice(mut a: Area, from: u64, to: u64, text: str) {
+    a.pressing = false
     let next: str = ""
     next.push(a.text[0..from])
     next.push(text)
@@ -114,6 +124,7 @@ priv fn back(mut a: Area, mut from: Vec<AreaMoment>, mut to: Vec<AreaMoment>) ->
         .Ok(was) => {
             to.push(moment(a))
             a.text = was.text.clone()
+            a.pressing = false
             a.anchor = was.anchor
             a.caret = was.caret
             a.follow = true
@@ -188,7 +199,7 @@ pub fn Area.on(mut a: Area, move msg: AreaMsg) -> AreaEffect {
         .Press { at, clicks, extend } => {
             a.typing = false
             a.follow = true
-            let at = std.num.min<u64>(at, a.text.len)
+            let at = on_character(a.text, at)
             let (lo, hi) = if clicks >= 3 {
                 paragraph(a.text, at)
             } else if clicks == 2 {
@@ -207,7 +218,8 @@ pub fn Area.on(mut a: Area, move msg: AreaMsg) -> AreaEffect {
         }
         .DragTo(to) => {
             let (lo, hi) = (a.pressed_lo, a.pressed_hi)
-            let at = std.num.min<u64>(to, a.text.len)
+            if !a.pressing { return .None }
+            let at = on_character(a.text, to)
             a.follow = true
             if at < lo { a.anchor = hi; a.caret = at } else { a.anchor = lo; a.caret = if at > hi { at } else { hi } }
             .None
@@ -215,7 +227,7 @@ pub fn Area.on(mut a: Area, move msg: AreaMsg) -> AreaEffect {
         .Caret { at, extend } => {
             a.typing = false
             a.follow = true
-            a.caret = std.num.min<u64>(at, a.text.len)
+            a.caret = on_character(a.text, at)
             if !extend { a.anchor = a.caret }
             .None
         }
@@ -282,14 +294,39 @@ pub fn line_of(lines: Vec<AreaLine>, at: u64) -> u64 {
     found
 }
 
-/// The byte nearest `x` on a line, from one width per character.
-priv fn byte_at(text: str, line: AreaLine, x: f32, widths: Vec<f32>, other: f32) -> u64 {
+/// How wide each character is drawn: one width per plain ASCII character, and the others by text.
+priv struct Widths { plain: Vec<f32>, others: Map<str, f32> }
+
+priv fn is_plain(text: str, at: u64, next: u64) -> bool { next == at + 1 && text.byte(at) >= 32u8 && text.byte(at) < 127u8 }
+
+priv fn Widths.of(w: Widths, text: str, at: u64, next: u64) -> f32 {
+    if is_plain(text, at, next) { return w.plain[(text.byte(at) - 32u8).to_u64()] }
+    let known: Option<f32> = try w.others.get(text[at..next])
+    known ?? 0.0
+}
+
+/// Measures the characters of the lines from `from` to `to`.
+priv fn Widths.add(mut w: Widths, mut v: ui.View<Msg>, text: str, lines: Vec<AreaLine>, from: u64, to: u64, face: ui.Font) {
+    for i in from..std.num.min<u64>(to, lines.len()) {
+        let at = lines[i].from
+        while at < lines[i].to {
+            let next = std.text.next_grapheme(text, at)
+            if !is_plain(text, at, next) {
+                let known: Option<f32> = try w.others.get(text[at..next])
+                if known is .None { w.others.insert(text[at..next].clone(), v.measure_bytes(text[at..next], face)) }
+            }
+            at = next
+        }
+    }
+}
+
+/// The byte nearest `x` on a line.
+priv fn byte_at(text: str, line: AreaLine, x: f32, widths: Widths) -> u64 {
     let at = line.from
     let left: f32 = 0.0
     while at < line.to {
         let next = std.text.next_grapheme(text, at)
-        let b = text.byte(at)
-        let w = if next == at + 1 && b >= 32u8 && b < 127u8 { widths[(b - 32u8).to_u64()] } else { other }
+        let w = widths.of(text, at, next)
         if x < left + w * 0.5 { return at }
         left += w
         at = next
@@ -297,13 +334,20 @@ priv fn byte_at(text: str, line: AreaLine, x: f32, widths: Vec<f32>, other: f32)
     line.to
 }
 
+/// Where a place in the shown text is in the text itself, when `drafted` unfinished bytes stand in
+/// for the range from `low` to `high`.
+priv fn settled_place(at: u64, low: u64, high: u64, drafted: u64) -> u64 {
+    if drafted == 0 || at <= low { at } else if at <= low + drafted { low } else { at - drafted - low + high }
+}
+
 /// Draws the box and answers its input. `width` is the space for text inside the padding.
 pub fn area(mut v: ui.View<Msg>, p: Palette, a: Area, key: str, name: str, hint: str, width: f32) {
     let face = ui.Font.sized(BODY_TEXT, ui.FACE_REGULAR)
-    let shown: str = if a.composing.is_empty() { a.text.clone() } else {
-        "${a.text[0..a.caret]}${a.composing}${a.text[a.caret..a.text.len]}"
-    }
-    let caret = a.caret + a.composing.len
+    // Unfinished text stands in for what is selected, as it will once it is finished.
+    let composing = !a.composing.is_empty()
+    let (low, high, drafted) = (a.low(), a.high(), a.composing.len)
+    let shown: str = if composing { "${a.text[0..low]}${a.composing}${a.text[high..a.text.len]}" } else { a.text.clone() }
+    let caret = if composing { low + drafted } else { a.caret }
     let lines = area_lines(mut v, shown, width, face)
     let rows = if lines.len() < AREA_ROWS_MIN { AREA_ROWS_MIN } else if lines.len() > AREA_ROWS_MAX { AREA_ROWS_MAX } else { lines.len() }
     let most = if lines.len() > rows { lines.len() - rows } else { 0u64 }
@@ -312,9 +356,9 @@ pub fn area(mut v: ui.View<Msg>, p: Palette, a: Area, key: str, name: str, hint:
     if a.follow && a.focused {
         if at_line < top { top = at_line } else if at_line >= top + rows { top = at_line + 1 - rows }
     }
-    let widths: Vec<f32> = []
-    for c in 32u8..127u8 { widths.push(v.measure_bytes([c], face)) }
-    let other = v.measure_text("é", face)
+    let widths = Widths { plain: [v.measure_bytes([c], face) for c in 32u8..127u8], others: Map.new() }
+    widths.add(mut v, shown, lines, top, top + rows, face)
+    widths.add(mut v, shown, lines, if at_line > 0 { at_line - 1 } else { 0u64 }, at_line + 2, face)
     let id = v.scope_id().child(key)
     let frame = v.style(ui.Style {
         pad: ui.Insets.xy(10.0, 5.0)
@@ -337,7 +381,7 @@ pub fn area(mut v: ui.View<Msg>, p: Palette, a: Area, key: str, name: str, hint:
             v.stack_at("line", i, ui.Box { w: .Fill, h: .Fixed { pt: AREA_LINE } }) { mut v =>
                 let lo = std.num.max<u64>(a.low(), line.from)
                 let hi = std.num.min<u64>(a.high(), line.to)
-                if a.focused && lo < hi {
+                if a.focused && !composing && lo < hi {
                     let x = v.measure_bytes(shown[line.from..lo], face)
                     let w = v.measure_bytes(shown[lo..hi], face)
                     v.row("mark", ui.Box { h: .Fill }) { mut v =>
@@ -359,7 +403,7 @@ pub fn area(mut v: ui.View<Msg>, p: Palette, a: Area, key: str, name: str, hint:
     v.on_input { move e =>
         let row = std.f32.floor((e.y - 6.0) / AREA_LINE)
         let line = if row < 0.0 { top } else { std.num.min<u64>(top + row.to_u64(), lines.len() - 1) }
-        let hit = byte_at(shown, lines[line], e.x - 11.0, widths, other)
+        let hit = settled_place(byte_at(shown, lines[line], e.x - 11.0, widths), low, high, drafted)
         match e.kind {
             .Down { button: .Left, clicks } => .Send(.Area(.Press { at: hit, clicks, extend: e.mods.shift }))
             .Move => if a.focused && a.pressing { .Send(.Area(.DragTo(hit))) } else { .Pass }
@@ -377,14 +421,14 @@ pub fn area(mut v: ui.View<Msg>, p: Palette, a: Area, key: str, name: str, hint:
                 .Enter => .Send(.Area(.Insert("\n")))
                 .Space if !e.mods.cmd && !e.mods.ctrl => .Send(.Area(.Insert(" ")))
                 .Up | .Down => {
-                    let x = caret_x(shown, lines[at_line], caret, widths, other)
+                    let x = caret_x(shown, lines[at_line], caret, widths)
                     let up = pressed is .Up
                     let to = if e.mods.cmd || up && at_line == 0 || !up && at_line + 1 == lines.len() {
                         if up { 0u64 } else { shown.len }
                     } else {
-                        byte_at(shown, lines[if up { at_line - 1 } else { at_line + 1 }], x, widths, other)
+                        byte_at(shown, lines[if up { at_line - 1 } else { at_line + 1 }], x, widths)
                     }
-                    .Send(.Area(.Caret { at: to, extend: e.mods.shift }))
+                    .Send(.Area(.Caret { at: settled_place(to, low, high, drafted), extend: e.mods.shift }))
                 }
                 _ => {
                     let change = ui.edit_key(pressed, e.mods)
@@ -398,13 +442,12 @@ pub fn area(mut v: ui.View<Msg>, p: Palette, a: Area, key: str, name: str, hint:
     name_box(mut v, name)
 }
 
-priv fn caret_x(text: str, line: AreaLine, caret: u64, widths: Vec<f32>, other: f32) -> f32 {
+priv fn caret_x(text: str, line: AreaLine, caret: u64, widths: Widths) -> f32 {
     let at = line.from
     let x: f32 = 0.0
     while at < caret && at < line.to {
         let next = std.text.next_grapheme(text, at)
-        let b = text.byte(at)
-        x += if next == at + 1 && b >= 32u8 && b < 127u8 { widths[(b - 32u8).to_u64()] } else { other }
+        x += widths.of(text, at, next)
         at = next
     }
     x

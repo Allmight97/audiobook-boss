@@ -67,6 +67,8 @@ pub struct App {
     pub shutdown_serial: u64 = 0
     /// The engine was just asked to finish, so the patience timer starts over.
     pub shutdown_asked: bool = false
+    /// Someone chose not to wait for the engine, so the program must end without it.
+    pub abandoned: bool = false
     pub prompts: Vec<Prompt> = []
 
     pub menu: Option<Menu> = .None
@@ -107,6 +109,15 @@ pub struct App {
     pub file_drag: Option<(f32, f32)> = .None
 
     pub places: Places = Places {}
+    /// The control the keyboard was on in the last frame, and whether it was in the title list.
+    pub focus: ui.Id = ui.NO_KEY
+    pub in_titles: bool = false
+    /// Open dialogs, the newest last, each with the control that gets the keyboard back.
+    pub dialogs: Vec<OpenDialog> = []
+    /// The button that opened the audio popover.
+    pub audio_button: ui.Id = ui.NO_KEY
+    /// The titles and limits of the bitrate being typed, kept from the first key.
+    pub bitrate: Option<BitrateEntry> = .None
 
     pub focused: Option<Box> = .None
     priv drafts: Vec<Draft> = []
@@ -178,6 +189,10 @@ pub fn App.apply(mut s: App, update: abb.contract.SessionUpdate) {
     if update.titles is .Some(next) && next.revision > s.titles.revision {
         s.titles = next.clone()
         s.rows.follow(s.titles.titles)
+        if s.drag is .Some(d) {
+            let id = match d.what { .Title { title_id } => title_id.clone(), .Source { title_id, .. } => title_id.clone() }
+            if !s.titles.titles.any({ t => t.anchor.input_id == id }) { s.drag = .None }
+        }
     }
     if update.selection is .Some(next) && next.revision > s.selection.revision { s.selection = next.clone() }
     if update.metadata is .Some(next) && next.revision > s.metadata.revision {
@@ -207,6 +222,8 @@ pub fn App.shown(s: App, at: Box, engine: str) -> str {
     for d in s.drafts { if d.at == at { return d.text.clone() } }
     engine.clone()
 }
+
+pub fn App.has_draft(s: App, at: Box) -> bool { s.drafts.any({ d => d.at == at }) }
 
 pub fn App.draft(s: App, at: Box) -> str { s.shown(at, "") }
 
@@ -259,8 +276,28 @@ pub fn toggle(mut list: Vec<str>, move item: str) {
     if has(list, item) { list.retain({ x => x != item }) } else { list.push(move item) }
 }
 
-/// A dialog that belongs to the workspace is open, so its shortcuts are off.
-pub fn App.modal(s: App) -> bool {
-    s.settings_open || s.remote_open || s.lookup.open || s.prompts.len() > 0
-        || s.output.collision_review.is_some() || s.output.restart_prompt.is_some()
+/// The window's dialogs, from the one drawn on top down. Each is also the key it is drawn under.
+@derive(Copy, Eq, Show)
+pub enum Dialog { Prompt, Remote, Settings, Lookup, Collision, Restart }
+
+pub struct OpenDialog { pub which: Dialog, pub opener: ui.Id }
+
+pub fn App.shows(s: App, which: Dialog) -> bool {
+    match which {
+        .Prompt => s.prompts.len() > 0
+        .Remote => s.remote_open
+        .Settings => s.settings_open
+        .Lookup => s.lookup.open
+        .Collision => s.output.collision_review.is_some()
+        .Restart => s.output.restart_prompt.is_some() && s.output.collision_review.is_none()
+    }
 }
+
+/// The dialog that has the keyboard.
+pub fn App.top_dialog(s: App) -> Option<Dialog> {
+    for d in [Dialog.Prompt, .Remote, .Settings, .Lookup, .Collision, .Restart] { if s.shows(d) { return .Some(d) } }
+    .None
+}
+
+/// A dialog that belongs to the workspace is open, so its shortcuts are off.
+pub fn App.modal(s: App) -> bool { s.top_dialog().is_some() }

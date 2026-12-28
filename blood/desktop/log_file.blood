@@ -15,13 +15,13 @@ fn start_log(dir: str) needs { std.sys.Fs, std.sys.Stdio } {
     }
 }
 
-/// Adds warnings and errors to the file at `path`, one line each, and to standard error.
+/// Adds each line, from Info up, to the file at `path`, and warnings and errors to standard error.
 layer std.Log.File(path: str): std.Log needs { std.Log, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
-    fn enabled(level: std.log.Level, _target: str) -> bool { level.severity() >= std.log.Level.Warn.severity() }
+    fn enabled(level: std.log.Level, _target: str) -> bool { level.severity() >= std.log.Level.Info.severity() }
     fn emit(level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, msg: str, _fields: [std.log.Field]) {
-        if level.severity() < std.log.Level.Warn.severity() { return }
+        if level.severity() < std.log.Level.Info.severity() { return }
         let line = "${std.time.format_rfc3339(std.sys.Clock.wall())} [${level.as_str()}] $msg"
-        std.sys.Stdio.eprintln(line)
+        if level.severity() >= std.log.Level.Warn.severity() { std.sys.Stdio.eprintln(line) }
         line.push("\n")
         let fd = std.sys.Fs.open(path, .Append) catch { _ => return }
         defer std.sys.Fs.close_quiet(move fd)

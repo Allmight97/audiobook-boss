@@ -50,6 +50,8 @@ pub fn after_turn(mut s: App, mut scene: ui.Scene<Msg>, mut w: ui.Window) -> boo
     let changed = s.covers.upload(mut w)
     if settle_scroll(mut s, mut scene) { changed = true }
     if measure(mut s, scene, scene.vp().h) { changed = true }
+    // Rows that scrolled into view are known only now.
+    want_covers(mut s)
     if std.mem.replace(mut s.copy_out, .None) is .Some(text) {
         if !w.clipboard_write(text) { refuse(mut s, "The text could not be copied."); changed = true }
     }
@@ -61,11 +63,16 @@ pub fn after_turn(mut s: App, mut scene: ui.Scene<Msg>, mut w: ui.Window) -> boo
     changed
 }
 
+/// How the window ended. `abandoned` means someone chose not to wait for the engine, which may still
+/// be stuck, so the program must end without it.
+@derive(Copy)
+pub struct Ending { pub code: u8, pub abandoned: bool = false }
+
 /// Runs the window. The engine must already be running; `title` names the app and window.
-pub fn run(name: str, title: str) -> u8 needs { abb.contract.Engine, abb.mac.Desktop, ui.desktop.Host, ui.WindowHost, std.sys.Stdio } {
+pub fn run(name: str, title: str) -> Ending needs { abb.contract.Engine, abb.mac.Desktop, ui.desktop.Host, ui.WindowHost, std.sys.Stdio } {
     let opened = abb.mac.Desktop.prepare()
     let first = App.new(abb.mac.Desktop.look(), abb.contract.Engine.session_snapshot(), abb.contract.Engine.settings_snapshot(), abb.contract.Engine.list_work_operations())
-    let .Some(s) = move first else { return run_failure("ABB could not start", "The first session snapshot was missing a part.") }
+    let .Some(s) = move first else { return Ending { code: run_failure("ABB could not start", "The first session snapshot was missing a part.") } }
     want_covers(mut s)
     let wakes: Vec<i32> = []
     if opened is .Some(fd) { wakes.push(fd) }
@@ -84,7 +91,7 @@ pub fn run(name: str, title: str) -> u8 needs { abb.contract.Engine, abb.mac.Des
     ) {
         if r.has_open_error(ui.app.MAIN) {
             std.sys.Stdio.eprintln("The main window did not open")
-            return 1
+            return Ending { code: 1 }
         }
         if !attached && r.is_open(ui.app.MAIN) {
             attached = true
@@ -113,7 +120,7 @@ pub fn run(name: str, title: str) -> u8 needs { abb.contract.Engine, abb.mac.Des
             r.wake_now()
         }
     }
-    0
+    Ending { code: 0, abandoned: s.abandoned }
 }
 
 @derive(Copy, Eq)
@@ -142,10 +149,10 @@ pub fn run_failure(title: str, message: str) -> u8 needs { abb.mac.Desktop, ui.W
 priv fn draw_failure(mut v: ui.View<FailureMsg>, p: Palette, title: str, message: str) {
     let back = v.style(ui.Style { pad: ui.Insets.all(20.0), bg: .Some(p.bg_main) })
     v.col("root", ui.Box { h: .Fill, gap: 10.0, style: back }) { mut v =>
-        let strong = v.style(ui.Style { font: font(15.0, ui.FACE_SEMIBOLD), color: .Some(p.text_primary) })
+        let strong = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(p.text_primary) })
         v.text_box("title", title, .Fill, .Hug, strong)
         v.describe_heading()
-        let words = v.style(ui.Style { font: font(BODY_TEXT, ui.FACE_REGULAR), color: .Some(p.text_secondary) })
+        let words = v.style(ui.Style { font: ui.Font.sized(BODY_TEXT, ui.FACE_REGULAR), color: .Some(p.text_secondary) })
         v.text_box("message", message, .Fill, .Fill, words)
         v.row("buttons", ui.Box { justify: .End }) { mut v =>
             let id = v.scope_id().child("quit")

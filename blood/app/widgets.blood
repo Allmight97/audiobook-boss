@@ -178,7 +178,7 @@ pub fn dialog(mut v: ui.View<Msg>, p: Palette, key: str, title: str, look: Dialo
     let shade = v.style(ui.Style { overlay: true, bg: .Some(p.modal_backdrop), pad: ui.Insets.all(16.0) })
     v.col(key, ui.Box { w: .Fixed { pt: vw }, h: .Fixed { pt: vh }, style: shade, align: .Center, justify: .Center }) { mut v =>
         v.describe_dialog()
-        v.key(.Escape, ui.Mods {}, .Escape)
+        keys(mut v)
         let sheet = v.style(ui.Style {
             pad: ui.Insets.all(look.pad)
             radius: 10.0
@@ -203,6 +203,7 @@ pub fn dialog(mut v: ui.View<Msg>, p: Palette, key: str, title: str, look: Dialo
             if look.footed { v.col("bottom", ui.Box {}) { mut v => footer(mut v, width - look.pad * 2.0) } }
         }
         v.on_input { move e => match e.kind { .Down { .. } => .Send(.CloseMenus), _ => .Pass } }
+        v.describe(0u8, title)
     }
     v.describe_pane_title(title)
 }

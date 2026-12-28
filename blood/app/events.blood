@@ -40,7 +40,11 @@ priv fn settled(mut s: App, reply: abb.contract.SessionReply) needs { abb.mac.De
         }
         _ => {}
     }
-    if refusal_notice(reply.outcome) is .Some(notice) { refuse(mut s, notice.clone()) }
+    if refusal_notice(reply.outcome) is .Some(notice) {
+        refuse(mut s, notice.clone())
+        // A refused description goes back to the engine's, once nothing typed is still on its way.
+        if s.waiting.len() == 0 { s.description.show(field_text(s.metadata, .Description)) }
+    }
 }
 
 /// Opens a finished preview in the player that macOS uses for it.
@@ -191,7 +195,17 @@ pub fn answer(mut s: App, yes: bool) needs { abb.contract.Engine } {
     match asked.question {
         .RemoveTitles(review) => { if yes { send(mut s, .ConfirmRemoval(review)) } }
         .QuitWhileWorking(consent) => { if yes { close_for_quit(mut s, consent) } else { s.quit = .Running } }
-        .KeepWaiting => { if yes { s.shutdown_asked = true } else { s.quit = .Exiting } }
-        .RetrySettings => { if yes { begin_shutdown(mut s) } else { s.quit = .Exiting } }
+        .KeepWaiting => { if yes { s.shutdown_asked = true } else { abandon(mut s) } }
+        .RetrySettings => { if yes { begin_shutdown(mut s) } else { abandon(mut s) } }
     }
+}
+
+priv fn abandon(mut s: App) {
+    s.quit = .Exiting
+    s.abandoned = true
+}
+
+/// Escape takes the answer that changes nothing. Where both answers do something it does nothing.
+pub fn dismiss_question(mut s: App) needs { abb.contract.Engine } {
+    if s.prompts.len() > 0 && s.prompts[s.prompts.len() - 1].question is .RemoveTitles(_) | .QuitWhileWorking(_) { answer(mut s, false) }
 }

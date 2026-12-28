@@ -56,7 +56,12 @@ priv fn run(at: Places) -> u8 needs { Machine, Screen } {
             let code: u8 = 0
             scope {
                 let host = fork { abb.engine.serve(core) }
-                provide { abb.contract.Engine.Live(core) } { code = abb.app.run(NAME, NAME) }
+                provide { abb.contract.Engine.Live(core) } {
+                    let ended = abb.app.run(NAME, NAME)
+                    // The engine may be stuck on a disk that does not answer.
+                    if ended.abandoned { std.sys.Process.exit(ended.code) }
+                    code = ended.code
+                }
                 abb.engine.stop(core)
                 host.join_ok()
             }

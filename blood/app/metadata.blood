@@ -58,7 +58,7 @@ priv fn cover_column(mut v: ui.View<Msg>, p: Palette, s: App) {
             button_named(mut v, p, "retry", "Try again", "Try loading the cover again", ButtonLook { compact: true, tone: .Ghost }, .RetryCover(a.clone()))
         }
         if c.notice is .Some(n) {
-            let quiet = v.style(ui.Style { font: ui.Font { line_height: 15.0, ..ui.Font.aligned(LABEL_TEXT, ui.FACE_REGULAR, .Center) }, color: .Some(p.text_muted) })
+            let quiet = v.style(ui.Style { font: ui.Font.aligned(LABEL_TEXT, ui.FACE_REGULAR, .Center), color: .Some(p.text_muted) })
             v.text_box("notice", cover_notice(n), .Fill, .Hug, quiet)
             v.describe_live_polite()
         }

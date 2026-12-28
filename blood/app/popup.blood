@@ -68,7 +68,7 @@ priv fn menu_width(mut v: ui.View<Msg>, labels: Vec<str>) -> f32 {
 
 pub fn menu_item_id(at: u64) -> ui.Id { popup_sheet("menu").child("rows").child("item").index(at).child("hit") }
 
-/// The open menu. Arrow keys move between its rows.
+/// The open menu. Arrow keys move between its rows and stop at the ends.
 pub fn open_menu(mut v: ui.View<Msg>, p: Palette, s: App) {
     let .Some(m) = s.menu else { return }
     let width = menu_width(mut v, m.labels)

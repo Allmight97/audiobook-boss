@@ -77,7 +77,7 @@ priv fn facts(mut v: ui.View<Msg>, p: Palette, s: App, title: abb.contract.Title
 }
 
 priv fn label_line(mut v: ui.View<Msg>, p: Palette, text: str, width: f32) {
-    let ink = line_ink(mut v, BODY_TEXT + 1.0, ui.FACE_SEMIBOLD, p.text_primary)
+    let ink = ink(mut v, BODY_TEXT + 1.0, ui.FACE_SEMIBOLD, p.text_primary)
     v.text_box("label", text, .Fixed { pt: width }, .Fixed { pt: 19.0 }, ink)
 }
 
@@ -208,7 +208,7 @@ priv fn title_row(mut v: ui.View<Msg>, p: Palette, s: App, at: u64, title: abb.c
         bg: .Some(if selected { p.bg_selected } else { p.bg_panel })
     })
     let inset = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: ROW_GUTTER, bottom: ROW_SPACE } })
-    v.stack_at("title", at, ui.Box { style: inset }) { mut v =>
+    v.stack(title_row_key(id), ui.Box { style: inset }) { mut v =>
         v.col("card", ui.Box { style: card, gap: 6.0 }) { mut v =>
             v.row("main", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                 v.row("select", ui.Box { gap: 8.0, align: .Center }) { mut v =>
