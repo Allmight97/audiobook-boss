@@ -266,7 +266,7 @@ fn a_failed_save_shows_its_notice_and_retry_inside_settings(cx: &mut TestAppCont
     let (modal, _, mut cx) = open_harness(&rig, cx);
     open_modal(&modal, &rig, &mut cx);
 
-    let mut snapshot = cx.read(|cx| rig.link.settings.read(cx).value.clone());
+    let mut snapshot = cx.read(|cx| (*rig.link.settings.read(cx).value).clone());
     snapshot.revision = u64::MAX - 1;
     snapshot.status = abb_engine::app_settings::SettingsStatus::SaveFailed(AppErrorEnvelope::from(
         AppError::General("The disk is full.".into()),

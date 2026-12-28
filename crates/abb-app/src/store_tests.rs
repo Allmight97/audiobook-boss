@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use abb_engine::session::SessionUpdate;
 use gpui::{AppContext, TestAppContext};
 
@@ -27,6 +29,25 @@ fn a_part_takes_only_a_newer_revision() {
     assert!(part.accept(titles.clone()));
     assert_eq!(part.revision, 6);
     assert_eq!(part.value.order_locked, titles.order_locked);
+}
+
+#[test]
+fn readers_share_one_snapshot_until_a_newer_revision_arrives() {
+    let mut titles = first_snapshot().titles.expect("titles part");
+    titles.revision = 5;
+    let mut part = Part::new(titles.clone());
+    let first = part.value.clone();
+    let second = part.value.clone();
+    assert!(Rc::ptr_eq(&first, &second));
+
+    assert!(!part.accept(titles.clone()));
+    assert!(Rc::ptr_eq(&first, &part.value));
+
+    titles.revision = 6;
+    assert!(part.accept(titles));
+    assert!(!Rc::ptr_eq(&first, &part.value));
+    assert_eq!(first.revision, 5);
+    assert_eq!(part.value.revision, 6);
 }
 
 #[test]

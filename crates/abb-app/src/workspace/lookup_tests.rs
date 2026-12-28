@@ -115,7 +115,7 @@ fn replace_lookup_snapshot(
     };
     visual.update(|_, cx| {
         rig.link.parts.lookup.update(cx, |part, cx| {
-            part.value = snapshot;
+            part.value = std::rc::Rc::new(snapshot);
             cx.notify();
         });
     });

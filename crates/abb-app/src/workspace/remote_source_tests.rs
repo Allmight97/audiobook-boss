@@ -254,7 +254,7 @@ async fn a_large_audible_library_renders_and_fetches_covers_only_for_visible_row
     open_lane(&view, Some(AcquisitionLane::Audible), &rig, &mut cx);
     cx.update(|_, cx| {
         let parts = &rig.link.parts;
-        let mut remote = parts.remote.read(cx).value.clone();
+        let mut remote = (*parts.remote.read(cx).value).clone();
         remote.revision += 1_000;
         remote.lane = ProviderId::Audible;
         remote.account = Some(RemoteSourceAccountState {

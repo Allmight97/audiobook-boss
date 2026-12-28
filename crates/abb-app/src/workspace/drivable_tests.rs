@@ -177,7 +177,7 @@ fn an_open_menu_is_a_named_list(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_same_offer_on_two_books_names_each_book(cx: &mut TestAppContext) {
     let (rig, mut cx) = with_books(&["First", "Second"], cx);
-    let mut output = cx.read(|cx| rig.link.parts.output.read(cx).value.clone());
+    let mut output = cx.read(|cx| (*rig.link.parts.output.read(cx).value).clone());
     output.revision += 1;
     output.restart_offers = cx.read(|cx| {
         let titles = &rig.link.parts.titles.read(cx).value.titles;

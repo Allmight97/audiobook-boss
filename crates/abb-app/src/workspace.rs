@@ -47,12 +47,12 @@ type SelectAllHandler = Box<dyn Fn(&SelectAllTitles, &mut Window, &mut App)>;
 pub const FILE_LIST_CONTEXT: &str = "FileList";
 
 pub(crate) struct Scene {
-    pub titles: TitlesSnapshot,
-    pub selection: SelectionSnapshot,
-    pub audio: AudioSnapshot,
-    pub output: OutputSnapshot,
-    pub settings: SettingsSnapshot,
-    pub work: WorkOperationsSnapshot,
+    pub titles: Rc<TitlesSnapshot>,
+    pub selection: Rc<SelectionSnapshot>,
+    pub audio: Rc<AudioSnapshot>,
+    pub output: Rc<OutputSnapshot>,
+    pub settings: Rc<SettingsSnapshot>,
+    pub work: Rc<WorkOperationsSnapshot>,
     pub notices: NoticeStore,
 }
 
