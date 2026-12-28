@@ -124,12 +124,22 @@ priv fn audio_card(mut v: ui.View<Msg>, p: Palette, title: str, edge: ui.Color, 
     v.describe_pane_title(title)
 }
 
-pub fn title_audio(mut v: ui.View<Msg>, p: Palette, s: App, title: abb.contract.TitleSnapshot, audio: abb.contract.TitleAudio) {
+/// The open audio popover, for one title or for the selected ones.
+pub fn open_audio(mut v: ui.View<Msg>, p: Palette, s: App) {
+    if s.titles.order_locked { return }
+    if s.audio_panel is .Some(id) {
+        let audio: Option<abb.contract.TitleAudio> = try s.audio.titles.get(id)
+        if audio is .Some(a) { title_audio(mut v, p, s, id, a) }
+    } else if s.selection_audio_open && s.audio.selection is .Some(chosen) {
+        selected_audio(mut v, p, s, chosen)
+    }
+}
+
+priv fn title_audio(mut v: ui.View<Msg>, p: Palette, s: App, id: str, audio: abb.contract.TitleAudio) {
     let copy = audio_copy(audio)
-    let id = title.anchor.input_id.clone()
-    let panel = popup_id(v, "panel")
-    popup(mut v, "panel", Placement { down: 26.0, width: AUDIO_PANEL, lift: s.panel_lift }) { mut v =>
-        audio_card(mut v, p, copy.heading, if copy.needs_choice { p.text_error } else { p.border_secondary }, .ToggleAudio { title_id: id.clone(), panel }) { mut v =>
+    let trigger = s.panel_anchor.control
+    popup(mut v, "audio", s.panel_anchor, AUDIO_PANEL, false) { mut v =>
+        audio_card(mut v, p, copy.heading, if copy.needs_choice { p.text_error } else { p.border_secondary }, .ToggleAudio { title_id: id.clone(), trigger }) { mut v =>
             muted(mut v, p, "body", copy.body)
             link(mut v, p, "defaults", "Apply App Settings", .Do(.ApplyDefaultAudio { title_ids: [id.clone()] }))
             let e = AudioEditor { prefix: "title-audio", title_ids: [id.clone()], choice: audio.choice, facts: audio.facts.clone(), mixed: [], folds: true, quiet: true }
@@ -140,24 +150,24 @@ pub fn title_audio(mut v: ui.View<Msg>, p: Palette, s: App, title: abb.contract.
     }
 }
 
+/// The button that opens audio settings for every selected title.
 pub fn selection_audio(mut v: ui.View<Msg>, p: Palette, s: App, text: str, width: f32) {
-    let free = !s.titles.order_locked
-    v.stack("selection-audio", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 28.0 } }) { mut v =>
-        let panel = popup_id(v, "panel")
-        button(mut v, p, "trigger", text, ButtonLook { enabled: free, wide: true }, .ToggleSelectionAudio { panel })
-        if free { v.describe(if s.selection_audio_open { ui.EXPANDED } else { 0u8 }, "") }
-        if s.selection_audio_open && free && s.audio.selection is .Some(chosen) {
-            popup(mut v, "panel", Placement { down: 34.0, width: AUDIO_PANEL, lift: s.panel_lift }) { mut v =>
-                audio_card(mut v, p, "Audio for ${s.selection.selected_indices.len()} selected titles", p.border_secondary, .ToggleSelectionAudio { panel }) { mut v =>
-                    muted(mut v, p, "body", "Changes apply to these titles. Other settings stay as they are.")
-                    link(mut v, p, "defaults", "Apply App Settings", .Do(.ApplyDefaultAudio { title_ids: s.selected_ids() }))
-                    let e = AudioEditor { prefix: "selection-audio", title_ids: s.selected_ids(), choice: chosen.choice, facts: chosen.facts.clone(), mixed: chosen.mixed.clone(), folds: true, quiet: true }
-                    audio_rows(mut v, p, s, e)
-                    if auto_hint(chosen.auto_sample_rate, true) is .Some(h) { muted(mut v, p, "auto-rate", h) }
-                    if auto_hint(chosen.auto_channels, false) is .Some(h) { muted(mut v, p, "auto-channels", h) }
-                    if chosen.facts.downmix_warning { muted(mut v, p, "downmix", "Multichannel audio will be downmixed.") }
-                }
-            }
+    let state = if s.selection_audio_open { ui.EXPANDED } else { 0u8 }
+    let trigger = v.scope_id().child("selection-audio")
+    button_named(mut v, p, "selection-audio", text, text, ButtonLook { enabled: !s.titles.order_locked, width, state }, .ToggleSelectionAudio { trigger })
+}
+
+priv fn selected_audio(mut v: ui.View<Msg>, p: Palette, s: App, chosen: abb.contract.SelectionAudio) {
+    let trigger = s.panel_anchor.control
+    popup(mut v, "audio", s.panel_anchor, AUDIO_PANEL, false) { mut v =>
+        audio_card(mut v, p, "Audio for ${s.selection.selected_indices.len()} selected titles", p.border_secondary, .ToggleSelectionAudio { trigger }) { mut v =>
+            muted(mut v, p, "body", "Changes apply to these titles. Other settings stay as they are.")
+            link(mut v, p, "defaults", "Apply App Settings", .Do(.ApplyDefaultAudio { title_ids: s.selected_ids() }))
+            let e = AudioEditor { prefix: "selection-audio", title_ids: s.selected_ids(), choice: chosen.choice, facts: chosen.facts.clone(), mixed: chosen.mixed.clone(), folds: true, quiet: true }
+            audio_rows(mut v, p, s, e)
+            if auto_hint(chosen.auto_sample_rate, true) is .Some(h) { muted(mut v, p, "auto-rate", h) }
+            if auto_hint(chosen.auto_channels, false) is .Some(h) { muted(mut v, p, "auto-channels", h) }
+            if chosen.facts.downmix_warning { muted(mut v, p, "downmix", "Multichannel audio will be downmixed.") }
         }
     }
 }

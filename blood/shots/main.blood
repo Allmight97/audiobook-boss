@@ -29,9 +29,13 @@ priv fn stage(mut app: abb.app.App, scene: str) {
     match scene {
         "all_tags" => app.all_tags = true
         "encoder" => app.encoder_open = true
-        "lookup" => open_lookup(mut app)
+        "lookup" | "lookup_menu" => open_lookup(mut app)
         "settings" | "settings_end" => open_settings(mut app)
-        "indexer_help" => { open_settings(mut app); app.tip = "indexer-help"; app.tip_state = .Pinned }
+        "refusal" => app.refusal = .Some("Enter a bitrate from 16 to 320 kbps.")
+        "quit" => app.quit_reminder = true
+        "collision" => app.output.collision_review = .Some(abb.contract.CollisionReview { review_id: 1, outputs: [abb.contract.PlannedOutput { input_path: "/demo/Chapter One.wav", requested_path: "/demo/Narrator/Chapter One/Chapter One.m4b", resolved_path: "/demo/Narrator/Chapter One/Chapter One.m4b" }] })
+        "restart" => app.output.restart_prompt = .Some(abb.contract.RestartOffer { title_id: TITLE, revision: 1, from: "/demo/Old Name/Chapter One.m4b", to: "/demo/Narrator/Chapter One/Chapter One.m4b" })
+        "indexer_help" => open_settings(mut app)
         "remote" => open_remote(mut app)
         "library" => open_library(mut app, 1500)
         "releases" => open_releases(mut app)
@@ -39,7 +43,34 @@ priv fn stage(mut app: abb.app.App, scene: str) {
     }
 }
 
-priv fn shoot(out: str, dark: bool, scene: str) -> u8 needs { ui.WindowHost, std.sys.Stdio } {
+/// What a scene presses, by the names a screen reader says.
+priv fn clicks(scene: str) -> Vec<str> {
+    match scene {
+        "add_menu" => ["Add options"]
+        "jobs_menu" => ["Number of Jobs"]
+        "naming_info" => ["About naming presets"]
+        "indexer_help" => ["About the indexer connection"]
+        "audio" => ["Audio settings for Chapter One"]
+        "lookup_menu" => ["Lookup source"]
+        _ => []
+    }
+}
+
+priv fn press(mut app: abb.app.App, mut w: ui.Scene<abb.app.Msg>, name: str) -> bool needs { abb.contract.Engine, abb.mac.Desktop, ui.desktop.Host, std.sys.Stdio } {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let gone: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = w.a11y.pack_full(mut nodes, mut gone, mut bytes)
+    for n in nodes {
+        let id = ui.Id { bits: n.id }
+        if n.role != 7u8 || !w.a11y.speak(id).starts_with("${name}, ") { continue }
+        feed(mut app, mut w, .Activate { id })
+        return true
+    }
+    false
+}
+
+priv fn shoot(out: str, dark: bool, scene: str) -> u8 needs { ui.WindowHost, std.sys.Stdio, abb.contract.Engine, abb.mac.Desktop, ui.desktop.Host } {
     let sh = ui.Window.open(WIDTH, HEIGHT, "ABB", if dark { .Dark } else { .Light }, .Headless)
     if !sh.is_open() {
         std.sys.Stdio.eprintln("no offscreen window")
@@ -56,6 +87,13 @@ priv fn shoot(out: str, dark: bool, scene: str) -> u8 needs { ui.WindowHost, std
     app.covers.loaded(COVER, .Some(magenta()))
     let w = ui.Scene.open<abb.app.Msg>(4096, WIDTH, HEIGHT)
     settle(mut app, mut w, mut sh)
+    if scene == "settings_end" || scene == "indexer_help" {
+        feed(mut app, mut w, .Wheel { x: WIDTH * 0.5, y: HEIGHT * 0.5, dy: if scene == "indexer_help" { 380.0 } else { 5000.0 }, precise: true })
+        settle(mut app, mut w, mut sh)
+    }
+    for name in clicks(scene) {
+        if press(mut app, mut w, name) { settle(mut app, mut w, mut sh) } else { std.sys.Stdio.eprintln("nothing here is called ${name}") }
+    }
     if !sh.screenshot(out) {
         std.sys.Stdio.eprintln("could not write the picture")
         return 4

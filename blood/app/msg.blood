@@ -45,8 +45,11 @@ pub enum Msg {
     Do(abb.contract.SessionIntent)
     Set(abb.contract.SettingsIntent)
 
-    /// Opens or closes a menu; `list` is where it will draw.
-    Menu { key: str, list: ui.Id }
+    /// Opens a menu, or closes it when it is the open one.
+    Menu(Menu)
+    /// Moves the keyboard into the menu just drawn.
+    FocusMenu
+    StepMenu { down: bool }
     CloseMenus
     /// A press outside the open menu, popover or tip.
     ClickedAway
@@ -72,8 +75,8 @@ pub enum Msg {
     DropBar
     ToggleExpanded(str)
 
-    ToggleAudio { title_id: str, panel: ui.Id }
-    ToggleSelectionAudio { panel: ui.Id }
+    ToggleAudio { title_id: str, trigger: ui.Id }
+    ToggleSelectionAudio { trigger: ui.Id }
     ToggleAdvancedAudio
 
     Choose(Pick)
@@ -88,7 +91,7 @@ pub enum Msg {
     ToggleOperation(str)
     CancelWork { operation: abb.contract.OperationId, child: Option<str> }
 
-    Tip { name: str, event: TipEvent }
+    Tip(Tip)
     DismissRefusal
     EndQuitReminder(u64)
 
@@ -119,3 +122,6 @@ pub enum Msg {
 
 @derive(Copy, Eq, Show)
 pub enum TipEvent { Hover(bool), Click, Dismiss }
+
+/// What an "i" button shows, and what just happened to it.
+pub struct Tip { pub key: str, pub trigger: ui.Id, pub text: str, pub width: f32, pub event: TipEvent }

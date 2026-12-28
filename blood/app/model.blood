@@ -69,13 +69,15 @@ pub struct App {
     pub shutdown_asked: bool = false
     pub prompts: Vec<Prompt> = []
 
-    /// The open menu's key, or empty.
-    pub menu: str = ""
-    /// Where the open menu and the open audio popover draw, and how far each moved up to fit.
-    pub menu_node: ui.Id = ui.NO_KEY
-    pub menu_lift: f32 = 0.0
-    pub panel_node: ui.Id = ui.NO_KEY
-    pub panel_lift: f32 = 0.0
+    pub menu: Option<Menu> = .None
+    /// The menu row the keyboard is on.
+    pub menu_row: u64 = 0
+    /// Where the open menu, audio popover and tip belong.
+    pub menu_anchor: Anchor = Anchor {}
+    pub panel_anchor: Anchor = Anchor {}
+    pub tip_anchor: Anchor = Anchor {}
+    pub tip_text: str = ""
+    pub tip_width: f32 = 0.0
     pub tip: str = ""
     pub tip_state: TipState = .Closed
     pub expanded: Vec<str> = []
@@ -166,8 +168,7 @@ pub fn field_text(m: abb.contract.MetadataSnapshot, field: abb.contract.Metadata
     ""
 }
 
-/// How far the menu `key` is lifted, when it is the open one.
-pub fn App.menu_open(s: App, key: str) -> Option<f32> { if s.menu == key { .Some(s.menu_lift) } else { .None } }
+pub fn App.menu_open(s: App, key: str) -> bool { s.menu is .Some(m) && m.key == key }
 
 /// Takes the parts of `update` that are newer than what is shown.
 pub fn App.apply(mut s: App, update: abb.contract.SessionUpdate) {

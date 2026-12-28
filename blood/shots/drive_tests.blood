@@ -71,22 +71,7 @@ priv fn Desk.settle(mut d: Desk) {
 }
 
 priv fn Desk.feed(mut d: Desk, ev: ui.Input) needs { abb.contract.Engine, abb.mac.Desktop, ui.desktop.Host, std.sys.Stdio } {
-    let (drv, pump) = ui.engine.InputDriver.begin_input(mut d.w, ev, 0u64)
-    loop {
-        match move pump {
-            .Done => break
-            .Draw => {
-                abb.app.draw(d.app, mut d.w.draft)
-                pump = drv.after_draw(mut d.w)
-            }
-            .On { msg } => {
-                let cmds = ui.dispatch_prepare(mut d.w)
-                abb.app.update(mut d.app, move msg, mut cmds)
-                ui.dispatch_commit(mut d.w, move cmds)
-                pump = .Draw
-            }
-        }
-    }
+    feed(mut d.app, mut d.w, ev)
     d.settle()
 }
 
@@ -279,14 +264,50 @@ test "a menu opens, a choice in it is sent and a press outside only closes it" {
     provide { Bench } {
         let d = sit(app_with(session(true))?)
         assert d.press("Number of Jobs")
-        assert !d.app.menu.is_empty()
+        assert d.app.menu.is_some()
         d.click(W * 0.5, 6.0)
-        assert d.app.menu.is_empty()
+        assert d.app.menu.is_none()
         assert Asked.take() == ""
         assert d.press("Number of Jobs")
         assert d.press("3")
         assert Asked.take().contains("SetConcurrency")
-        assert d.app.menu.is_empty()
+        assert d.app.menu.is_none()
+    }
+}
+
+test "menus, tips and the audio popover open whole, over whatever is beside them" {
+    provide { Bench } {
+        let d = sit(app_with(session(true))?)
+        for (name, sheet, wide) in [("Add options", "menu", 139.0f32), ("About naming presets", "tip", 259.0f32), ("Audio settings for Chapter One", "audio", 379.0f32)] {
+            assert d.press(name)
+            let .Some(r) = d.w.rect_of(abb.app.popup_sheet(sheet)) else { assert false; return }
+            assert r.w >= wide && r.x >= 0.0 && r.x + r.w <= W && r.y + r.h <= H
+            d.key(.Escape, ui.Mods {})
+        }
+        assert Asked.take() == ""
+        // The panel's own menu opens over the panel and leaves it open.
+        assert d.press("Audio settings for Chapter One")
+        assert d.press("Output")
+        assert d.press("M4A ?? Opus")
+        assert Asked.take() == "audio for 1"
+        assert d.app.audio_panel.is_some() && d.app.menu.is_none()
+    }
+}
+
+test "the keyboard opens a menu, moves in it and chooses" {
+    provide { Bench } {
+        let d = sit(app_with(session(true))?)
+        let .Some(id) = d.named("Number of Jobs") else { assert false; return }
+        d.feed(.Focus { id })
+        d.key(.Enter, ui.Mods {})
+        assert d.app.menu.is_some()
+        d.feed(.Tick { now_ns: d.w.now_ns + 5_000_000u64 })
+        d.key(.Down, ui.Mods {})
+        d.key(.Down, ui.Mods {})
+        d.key(.Enter, ui.Mods {})
+        assert Asked.take().contains("Fixed")
+        assert d.app.menu.is_none()
+        assert d.w.focused() == id
     }
 }
 

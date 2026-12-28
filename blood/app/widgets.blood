@@ -102,6 +102,7 @@ pub fn info_tip(mut v: ui.View<Msg>, p: Palette, s: App, key: str, name: str, te
     let mine = s.tip == key
     let state: TipState = if mine { s.tip_state } else { .Closed }
     let open = !(state is .Closed)
+    let id = v.scope_id().child(key)
     v.stack(key, ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 } }) { mut v =>
         let round = ui.Style {
             font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
@@ -116,16 +117,11 @@ pub fn info_tip(mut v: ui.View<Msg>, p: Palette, s: App, key: str, name: str, te
             color: .Some(p.text_muted)
             hover_color: .Some(p.text_primary)
         }
-        spoken_button(mut v, "trigger", "i", name, Spoken { w: .Fill, style: round, flags: if open { ui.EXPANDED } else { 0u8 } }, .Tip { name: key.clone(), event: .Click })
-        if open {
-            popup(mut v, "card", Placement { down: 24.0, width }) { mut v =>
-                tip_card(mut v, p, text)
-            }
-        }
+        spoken_button(mut v, "trigger", "i", name, Spoken { w: .Fill, style: round, flags: if open { ui.EXPANDED } else { 0u8 } }, .Tip(Tip { key: key.clone(), trigger: id, text: text.clone(), width, event: .Click }))
     }
     v.on_input { move e => match e.kind {
-        .Move if !open => .Send(.Tip { name: key.clone(), event: .Hover(true) })
-        .Leave if state is .Hovered => .Send(.Tip { name: key.clone(), event: .Hover(false) })
+        .Move if !open => .Send(.Tip(Tip { key: key.clone(), trigger: id, text: text.clone(), width, event: .Hover(true) }))
+        .Leave if state is .Hovered => .Send(.Tip(Tip { key: key.clone(), trigger: id, text: text.clone(), width, event: .Hover(false) }))
         _ => .Pass
     } }
 }
@@ -133,6 +129,11 @@ pub fn info_tip(mut v: ui.View<Msg>, p: Palette, s: App, key: str, name: str, te
 priv fn body_text_strong(mut v: ui.View<Msg>, p: Palette, key: str, text: str) {
     let strong = ink(mut v, BODY_TEXT, ui.FACE_SEMIBOLD, p.text_primary)
     v.text_box(key, text, .Fill, .Hug, strong)
+}
+
+pub fn open_tip(mut v: ui.View<Msg>, p: Palette, s: App) {
+    if s.tip_state is .Closed { return }
+    popup(mut v, "tip", s.tip_anchor, s.tip_width, false) { mut v => tip_card(mut v, p, s.tip_text) }
 }
 
 /// A line break ends a paragraph, and the first of several is a heading.
@@ -148,9 +149,10 @@ priv fn tip_card(mut v: ui.View<Msg>, p: Palette, text: str) {
         shadow_alpha: 0.14
     })
     v.col("sheet", ui.Box { style: card, gap: 4.0 }) { mut v =>
+        let small = ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_primary)
         let parts = text.split("\n")
         for i in 0..parts.len() {
-            if i == 0 && parts.len() > 1 { body_text_strong(mut v, p, "about", parts[0]) } else { muted(mut v, p, "part-${i}", parts[i]) }
+            if i == 0 && parts.len() > 1 { body_text_strong(mut v, p, "about", parts[0]) } else { v.text_box("part-${i}", parts[i], .Fill, .Hug, small) }
         }
     }
 }

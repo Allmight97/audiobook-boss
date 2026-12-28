@@ -181,7 +181,8 @@ priv fn queue(mut v: ui.View<Msg>, p: Palette, s: App, op: abb.contract.Operatio
         v.describe(if s.queue_open { ui.EXPANDED } else { 0u8 }, "")
     }
     if !s.queue_open { return }
-    v.scroll("queue", ui.Box { max_h: 144.0 }) { mut v =>
+    let gutter = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: SCROLL_GUTTER, bottom: 0.0 } })
+    v.scroll("queue", ui.Box { max_h: 144.0 }) { mut v => v.col("jobs", ui.Box { style: gutter }) { mut v =>
         for i in 0..op.children.len() {
             let child = op.children[i]
             v.row_at("job", i, ui.Box { h: .Fixed { pt: 24.0 }, gap: 8.0, align: .Center }) { mut v =>
@@ -190,7 +191,7 @@ priv fn queue(mut v: ui.View<Msg>, p: Palette, s: App, op: abb.contract.Operatio
                 button_named(mut v, p, "cancel", "Cancel", "Cancel ${child.label}", ButtonLook { tone: .Danger, compact: true, enabled: cancellable(child.status) }, cancel_message(op, preview, .Some(child.child_job_id.clone())))
             }
         }
-    }
+    } }
 }
 
 pub fn status_panel(mut v: ui.View<Msg>, p: Palette, s: App) {
@@ -300,7 +301,8 @@ pub fn work_center(mut v: ui.View<Msg>, p: Palette, s: App) {
         }
         if list.len() > 0 {
             v.scroll("history", ui.Box { max_h: 126.0 }) { mut v =>
-                v.col("rows", ui.Box { gap: 8.0 }) { mut v =>
+                let gutter = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: SCROLL_GUTTER, bottom: 0.0 } })
+                v.col("rows", ui.Box { gap: 8.0, style: gutter }) { mut v =>
                     for i in 0..list.len() { operation_row(mut v, p, s, i, list[i]) }
                 }
             }

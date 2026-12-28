@@ -43,6 +43,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
             }
         }
         scroll_bars(mut v, p, s, false)
+        open_audio(mut v, p, s)
         drag_ghost(mut v, p, s)
         if s.output.collision_review is .Some(review) {
             collision_dialog(mut v, p, review)
@@ -53,10 +54,12 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
         settings_dialog(mut v, p, s)
         remote_dialog(mut v, p, s)
         scroll_bars(mut v, p, s, true)
+        open_menu(mut v, p, s)
+        open_tip(mut v, p, s)
         prompt_dialog(mut v, p, s)
         quit_reminder(mut v, p, s)
     }
-    let popped = !s.menu.is_empty() || s.audio_panel.is_some() || s.selection_audio_open || s.tip_state is .Pinned
+    let popped = s.menu.is_some() || s.audio_panel.is_some() || s.selection_audio_open || s.tip_state is .Pinned
     v.on_input { move e => match e.kind { .Down { .. } if popped => .Send(.ClickedAway), _ => .Pass } }
 }
 
@@ -80,14 +83,9 @@ pub fn measure(mut s: App, scene: ui.Scene<Msg>, height: f32) -> bool {
         s.bars = move bars
         changed = true
     }
-    if !s.menu.is_empty() && lift(scene, s.menu_node, height, s.menu_lift) is .Some(by) {
-        s.menu_lift = by
-        changed = true
-    }
-    if (s.audio_panel.is_some() || s.selection_audio_open) && lift(scene, s.panel_node, height, s.panel_lift) is .Some(by) {
-        s.panel_lift = by
-        changed = true
-    }
+    if s.menu.is_some() && s.menu_anchor.measure(scene, popup_sheet("menu")) { changed = true }
+    if (s.audio_panel.is_some() || s.selection_audio_open) && s.panel_anchor.measure(scene, popup_sheet("audio")) { changed = true }
+    if !(s.tip_state is .Closed) && s.tip_anchor.measure(scene, popup_sheet("tip")) { changed = true }
     if s.remote_open {
         let first = (std.num.max<f32>(scene.scroll_of(title_list_id()), 0.0) / TITLE_PITCH).to_u64()
         if first != s.remote_view.first {
@@ -119,15 +117,4 @@ priv fn row_under(s: App, scene: ui.Scene<Msg>, d: RowDrag) -> Option<u64> {
         }
     }
     .None
-}
-
-/// The new lift of a popup whose sheet runs past the bottom of the window.
-priv fn lift(scene: ui.Scene<Msg>, node: ui.Id, height: f32, now: f32) -> Option<f32> {
-    let .Some(r) = scene.rect_of(node.child("sheet")) else { return .None }
-    let free = r.y + r.h + now
-    let want = std.num.max<f32>(free - (height - 12.0), 0.0)
-    // Never past the top edge.
-    let most = std.num.max<f32>(r.y + now - 12.0, 0.0)
-    let by = std.num.min<f32>(want, most)
-    if std.f32.abs(by - now) > 0.5 { .Some(by) } else { .None }
 }

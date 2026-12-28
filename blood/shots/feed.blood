@@ -1,0 +1,21 @@
+/// Hands one input to the window the way the app's own loop does.
+namespace abb.shots
+
+pub fn feed(mut app: abb.app.App, mut w: ui.Scene<abb.app.Msg>, ev: ui.Input) needs { abb.contract.Engine, abb.mac.Desktop, ui.desktop.Host, std.sys.Stdio } {
+    let (drv, pump) = ui.engine.InputDriver.begin_input(mut w, ev, 0u64)
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                abb.app.draw(app, mut w.draft)
+                pump = drv.after_draw(mut w)
+            }
+            .On { msg } => {
+                let cmds = ui.dispatch_prepare(mut w)
+                abb.app.update(mut app, move msg, mut cmds)
+                ui.dispatch_commit(mut w, move cmds)
+                pump = .Draw
+            }
+        }
+    }
+}

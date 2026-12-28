@@ -20,13 +20,13 @@ pub fn refuse(mut s: App, move message: str) needs { std.sys.Stdio } {
 }
 
 pub fn close_menus(mut s: App) {
-    s.menu = ""
+    s.menu = .None
     if s.tip_state is .Pinned { s.tip_state = .Closed }
 }
 
 priv fn close_audio(mut s: App) -> bool {
     if s.audio_panel.is_none() && !s.selection_audio_open { return false }
-    if !s.menu.is_empty() { s.menu = ""; return true }
+    if s.menu.is_some() { s.menu = .None; return true }
     s.audio_panel = .None
     s.selection_audio_open = false
     s.audio_advanced = false
@@ -36,7 +36,7 @@ priv fn close_audio(mut s: App) -> bool {
 /// Escape closes the innermost open thing.
 priv fn escape(mut s: App) needs { abb.contract.Engine } {
     if s.prompts.len() > 0 { answer(mut s, false); return }
-    if !s.menu.is_empty() { s.menu = ""; return }
+    if s.menu.is_some() { s.menu = .None; return }
     if !(s.tip_state is .Closed) { s.tip_state = .Closed; return }
     if s.output.collision_review is .Some(review) {
         send(mut s, .CancelCollisionReview { review_id: review.review_id })
@@ -237,8 +237,9 @@ priv fn settle_bitrate(mut s: App, at: Box) needs { abb.contract.Engine, std.sys
     send(mut s, if at is .DefaultBitrate { .SetDefaultAudio { edit } } else { .SetTitleAudio { title_ids: e.title_ids.clone(), edit } })
 }
 
-priv fn tip(mut s: App, move name: str, event: TipEvent) {
-    let mine = s.tip == name
+priv fn tip(mut s: App, move t: Tip) {
+    let event = t.event
+    let mine = s.tip == t.key
     let now: TipState = if mine { s.tip_state } else { .Closed }
     let next: TipState = match event {
         .Hover(on) => match now { .Closed => if on { .Hovered } else { .Closed }, .Hovered => if on { .Hovered } else { .Closed }, .Pinned => .Pinned }
@@ -246,12 +247,16 @@ priv fn tip(mut s: App, move name: str, event: TipEvent) {
         .Dismiss => .Closed
     }
     if !mine && event is .Hover(false) { return }
-    s.tip = move name
+    if !mine || s.tip_state is .Closed { s.tip_anchor = Anchor { control: t.trigger } }
+    s.tip = t.key.clone()
+    s.tip_text = t.text.clone()
+    s.tip_width = t.width
     s.tip_state = next
 }
 
 /// Handles one message. `cmds` carries what only the window can do.
 pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.contract.Engine, abb.mac.Desktop, ui.desktop.Host, std.sys.Stdio } {
+    let back: Option<ui.Id> = if msg is .ClickedAway | .CloseMenus { .None } else if s.menu is .Some(m) { .Some(m.button) } else { .None }
     match move msg {
         .Nothing => {}
         .Woke => take_events(mut s, mut cmds)
@@ -262,10 +267,22 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.con
             send(mut s, move intent)
         }
         .Set(intent) => { close_menus(mut s); send_settings(mut s, intent) }
-        .Menu { key, list } => {
-            s.menu_node = list
-            s.menu_lift = 0.0
-            s.menu = if s.menu == key { "" } else { move key }
+        .Menu(m) => {
+            let trigger = m.trigger
+            if s.menu_open(m.key) { s.menu = .None } else {
+                s.menu_anchor = Anchor { control: trigger }
+                s.menu = .Some(move m)
+                // The rows exist only after the next frame has placed the menu.
+                cmds.after(std.time.millis(1), .FocusMenu)
+            }
+        }
+        .FocusMenu => { if s.menu is .Some(m) { cmds.focus(menu_item_id(m.selected ?? 0)); s.menu_row = m.selected ?? 0 } }
+        .StepMenu { down } => {
+            if s.menu is .Some(m) {
+                let last = m.labels.len() - 1
+                s.menu_row = if down { if s.menu_row < last { s.menu_row + 1 } else { 0u64 } } else if s.menu_row > 0 { s.menu_row - 1 } else { last }
+                cmds.focus(menu_item_id(s.menu_row))
+            }
         }
         .CloseMenus => close_menus(mut s)
         .ClickedAway => { if !close_audio(mut s) { close_menus(mut s) } }
@@ -313,25 +330,23 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.con
         }
         .ToggleExpanded(title_id) => toggle(mut s.expanded, move title_id)
 
-        .ToggleAudio { title_id, panel } => {
+        .ToggleAudio { title_id, trigger } => {
             if s.focused is .Some(at) && at is .TitleBitrate { settle_bitrate(mut s, at) }
-            s.panel_node = panel
-            s.panel_lift = 0.0
-            s.menu = ""
+            s.panel_anchor = Anchor { control: trigger }
+            s.menu = .None
             s.selection_audio_open = false
             s.audio_advanced = false
             let was = s.audio_panel is .Some(open) && open == title_id
             s.audio_panel = if was { .None } else { .Some(move title_id) }
         }
-        .ToggleSelectionAudio { panel } => {
-            s.panel_node = panel
-            s.panel_lift = 0.0
-            s.menu = ""
+        .ToggleSelectionAudio { trigger } => {
+            s.panel_anchor = Anchor { control: trigger }
+            s.menu = .None
             s.audio_panel = .None
             s.audio_advanced = false
             s.selection_audio_open = !s.selection_audio_open
         }
-        .ToggleAdvancedAudio => { s.menu = ""; s.audio_advanced = !s.audio_advanced }
+        .ToggleAdvancedAudio => { s.menu = .None; s.audio_advanced = !s.audio_advanced }
 
         .Choose(what) => { close_menus(mut s); choose(mut s, what) }
         .Reveal(path) => {
@@ -344,7 +359,7 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.con
         .RetryCover(address) => s.covers.forget(address)
 
         .ToggleAllTags => s.all_tags = !s.all_tags
-        .ToggleEncoder => { s.menu = ""; s.encoder_open = !s.encoder_open }
+        .ToggleEncoder => { s.menu = .None; s.encoder_open = !s.encoder_open }
         .ToggleQueue => s.queue_open = !s.queue_open
         .ToggleOperation(id) => toggle(mut s.open_operations, move id)
         .CancelWork { operation, child } => {
@@ -354,7 +369,7 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.con
             }
         }
 
-        .Tip { name, event } => tip(mut s, move name, event)
+        .Tip(t) => tip(mut s, move t)
         .DismissRefusal => s.refusal = .None
         .EndQuitReminder(serial) => { if serial == s.reminder_serial { s.quit_reminder = false } }
 
@@ -400,6 +415,7 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.con
         .CloseWindow => request_quit(mut s)
         .ShutdownSlow(serial) => shutdown_slow(mut s, serial)
     }
+    if back is .Some(id) && s.menu.is_none() { cmds.focus(id) }
     s.unsettled = 2
     after(mut s, mut cmds)
 }
