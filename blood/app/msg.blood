@@ -1,0 +1,96 @@
+/// Everything the window can ask for. The engine owns the real state; most messages carry one of
+/// its intents, and the rest change only what this window shows.
+namespace abb.app
+
+/// A text field that keeps its own draft while someone types in it.
+@derive(Copy, Eq, Show)
+pub enum Box {
+    Field(abb.contract.MetadataField)
+    CoverUrl
+    Template
+    LookupTitle
+    LookupAuthor
+    LibrarySearch
+    ReleaseAuthor
+    ReleaseTitle
+    IndexerUrl
+    IndexerKey
+    AuthReply
+}
+
+@derive(Copy, Eq, Show)
+pub enum Nav { Prev, Next, PageUp, PageDown, First, Last }
+
+@derive(Copy, Eq, Show)
+pub enum Pick { AudioFiles, AudioFolder, Cover, OutputFolder }
+
+/// What the row drag moves: a title in the list, or a file inside a grouped title.
+@derive(Eq, Show)
+pub enum Dragged {
+    Title { title_id: str }
+    Source { title_id: str, from: u64 }
+}
+
+/// Who an indexer or Audible action needs is up to the engine; this only names the window's part.
+pub enum Msg {
+    Nothing
+    /// The engine or the Mac bridge has events waiting.
+    Woke
+    /// One quiet turn, used to decode the next cover without holding up the window.
+    Idle
+    Do(abb.contract.SessionIntent)
+    Set(abb.contract.SettingsIntent)
+
+    Menu(str)
+    CloseMenus
+    Escape
+    Focus(ui.Id)
+
+    Typed { at: Box, text: str }
+    Entered(Box)
+    FocusedBox(Box)
+    LeftBox(Box)
+    Area(AreaMsg)
+
+    ClickRow { index: u64, mods: ui.Mods }
+    Navigate { to: Nav, extend: bool }
+    RemoveSelected
+    ToggleExpanded(str)
+    Drag { what: Dragged, event: ui.DragEvent }
+
+    ToggleAudio(str)
+    ToggleSelectionAudio
+    ToggleAdvancedAudio
+
+    Choose(Pick)
+    Reveal(str)
+    OpenUrl(str)
+    PasteCover
+    RetryCover(str)
+
+    ToggleAllTags
+    ToggleEncoder
+    ToggleQueue
+    ToggleOperation(str)
+    CancelWork { operation: abb.contract.OperationId, child: Option<str> }
+
+    Tip { name: str, event: TipEvent }
+    DismissRefusal
+    EndQuitReminder(u64)
+
+    OpenSettings
+    ToggleSettings
+    CloseSettings
+    ToggleIndexerHelp
+
+    OpenRemote(Option<abb.contract.AcquisitionLane>)
+    CloseRemote
+
+    /// The first or second button of the question on top.
+    Answer { yes: bool }
+    QuitPressed
+    ShutdownSlow(u64)
+}
+
+@derive(Copy, Eq, Show)
+pub enum TipEvent { Hover(bool), Click, Dismiss }

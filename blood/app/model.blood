@@ -1,0 +1,230 @@
+/// What the window knows: the engine's latest snapshots, and the view state no one else needs.
+namespace abb.app
+
+/// Text typed into a box that the engine has not echoed back yet.
+priv struct Draft {
+    at: Box
+    text: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum TipState { Closed, Hovered, Pinned }
+
+/// A question that stops the window until someone answers it.
+pub enum Question {
+    RemoveTitles(abb.contract.RemovalReview)
+    QuitWhileWorking(abb.contract.QuitConsent)
+    KeepWaiting
+    RetrySettings
+}
+
+pub struct Prompt {
+    pub question: Question
+    pub title: str
+    pub message: str
+    pub yes: str
+    pub no: str
+}
+
+pub struct RowDrag {
+    pub what: Dragged
+    pub label: str
+    pub x: f32
+    pub y: f32
+    /// The row under the pointer, once the frame's layout has been read.
+    pub over: Option<u64>
+    /// The pointer has left the spot it was pressed on.
+    pub moving: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum QuitPhase { Running, Asking, ShuttingDown, Exiting }
+
+pub struct App {
+    pub look: abb.mac.Look
+    pub titles: abb.contract.TitlesSnapshot
+    pub selection: abb.contract.SelectionSnapshot
+    pub metadata: abb.contract.MetadataSnapshot
+    pub lookup: abb.contract.LookupSnapshot
+    pub audio: abb.contract.AudioSnapshot
+    pub output: abb.contract.OutputSnapshot
+    pub remote: abb.contract.RemoteUiSnapshot
+    pub library: abb.contract.RemoteLibrarySnapshot
+    pub acquisition: abb.contract.RemoteAcquisitionSnapshot
+    pub settings: abb.contract.SettingsSnapshot
+    pub work: abb.contract.WorkOperationsSnapshot
+
+    pub covers: Covers = Covers {}
+    pub refusal: Option<str> = .None
+    pub quit_reminder: bool = false
+    pub reminder_serial: u64 = 0
+    pub quit: QuitPhase = .Running
+    pub shutdown_serial: u64 = 0
+    /// The engine was just asked to finish, so the patience timer starts over.
+    pub shutdown_asked: bool = false
+    pub prompts: Vec<Prompt> = []
+
+    /// The open menu's key, or empty.
+    pub menu: str = ""
+    pub tip: str = ""
+    pub tip_state: TipState = .Closed
+    pub expanded: Vec<str> = []
+    pub audio_panel: Option<str> = .None
+    pub selection_audio_open: bool = false
+    pub audio_advanced: bool = false
+    pub all_tags: bool = false
+    pub encoder_open: bool = false
+    pub queue_open: bool = false
+    pub open_operations: Vec<str> = []
+    pub settings_open: bool = false
+    pub indexer_help: bool = false
+    pub remote_open: bool = false
+    pub drag: Option<RowDrag> = .None
+    /// A Finder drag is over the window at this point.
+    pub file_drag: Option<(f32, f32)> = .None
+
+    pub places: Places = Places {}
+
+    pub focused: Option<Box> = .None
+    priv drafts: Vec<Draft> = []
+    pub description: Area = Area {}
+    pub claimed_preview: str = ""
+    pub next_ticket: u64 = 1
+    /// Edits sent and not yet answered. Drafts stay on screen until this is zero.
+    pub waiting: Vec<u64> = []
+    /// Commands for the window itself, carried out after the message that asked.
+    pub copy_out: Option<str> = .None
+    pub paste: Option<PasteInto> = .None
+}
+
+/// Where the last frame put the parts that take dropped files.
+@derive(Copy, Eq)
+pub struct Places {
+    pub left: Option<ui.Rect> = .None
+    pub cover: Option<ui.Rect> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum PasteInto { Cover, Description }
+
+/// `None` when the engine's first snapshot leaves a part out.
+pub fn App.new(look: abb.mac.Look, move first: abb.contract.SessionUpdate, move settings: abb.contract.SettingsSnapshot, move work: abb.contract.WorkOperationsSnapshot) -> Option<App> {
+    let titles = first.titles.clone()?
+    let selection = first.selection.clone()?
+    let metadata = first.metadata.clone()?
+    let lookup = first.lookup.clone()?
+    let audio = first.audio.clone()?
+    let output = first.output.clone()?
+    let remote = first.remote.clone()?
+    let library = first.remote_library.clone()?
+    let acquisition = first.remote_acquisition.clone()?
+    let app = App {
+        look
+        titles: move titles
+        selection: move selection
+        metadata: move metadata
+        lookup: move lookup
+        audio: move audio
+        output: move output
+        remote: move remote
+        library: move library
+        acquisition: move acquisition
+        settings: move settings
+        work: move work
+    }
+    app.description.show(field_text(app.metadata, .Description))
+    .Some(move app)
+}
+
+pub fn field_text(m: abb.contract.MetadataSnapshot, field: abb.contract.MetadataField) -> str {
+    for f in m.form.fields { if f.field == field { return f.value.clone() } }
+    ""
+}
+
+/// Takes the parts of `update` that are newer than what is shown.
+pub fn App.apply(mut s: App, update: abb.contract.SessionUpdate) {
+    if update.titles is .Some(next) && next.revision > s.titles.revision { s.titles = next.clone() }
+    if update.selection is .Some(next) && next.revision > s.selection.revision { s.selection = next.clone() }
+    if update.metadata is .Some(next) && next.revision > s.metadata.revision {
+        let rebound = next.binding != s.metadata.binding
+        s.metadata = next.clone()
+        if rebound {
+            s.drafts.retain({ d => !(d.at is .Field(_)) })
+            s.description.show(field_text(s.metadata, .Description))
+        } else if !s.description.focused {
+            s.description.show(field_text(s.metadata, .Description))
+        }
+    }
+    if update.lookup is .Some(next) && next.revision > s.lookup.revision {
+        let moved = next.open != s.lookup.open || next.queue_position != s.lookup.queue_position
+        s.lookup = next.clone()
+        if moved { s.drafts.retain({ d => !(d.at is .LookupTitle | .LookupAuthor) }) }
+    }
+    if update.audio is .Some(next) && next.revision > s.audio.revision { s.audio = next.clone() }
+    if update.output is .Some(next) && next.revision > s.output.revision { s.output = next.clone() }
+    if update.remote is .Some(next) && next.revision > s.remote.revision { s.remote = next.clone() }
+    if update.remote_library is .Some(next) && next.revision > s.library.revision { s.library = next.clone() }
+    if update.remote_acquisition is .Some(next) && next.revision > s.acquisition.revision { s.acquisition = next.clone() }
+}
+
+/// What a text box shows: the draft while it is being edited, otherwise the engine's value.
+pub fn App.shown(s: App, at: Box, engine: str) -> str {
+    for d in s.drafts { if d.at == at { return d.text.clone() } }
+    engine.clone()
+}
+
+pub fn App.draft(s: App, at: Box) -> str { s.shown(at, "") }
+
+pub fn App.keep_draft(mut s: App, at: Box, move text: str) {
+    for d in mut s.drafts {
+        if d.at == at {
+            d.text = move text
+            return
+        }
+    }
+    s.drafts.push(Draft { at, text: move text })
+}
+
+pub fn App.drop_draft(mut s: App, at: Box) { s.drafts.retain({ d => d.at != at }) }
+
+/// Boxes whose text the engine never sees until it is submitted keep it until then.
+priv fn local_only(at: Box) -> bool {
+    at is .CoverUrl | .LibrarySearch | .ReleaseAuthor | .ReleaseTitle | .IndexerKey | .AuthReply
+}
+
+/// Once every edit is answered, boxes that nobody is typing in go back to the engine's value.
+pub fn App.settle_drafts(mut s: App) {
+    if s.waiting.len() > 0 { return }
+    let focused = s.focused
+    s.drafts.retain({ d => local_only(d.at) || focused is .Some(f) && f == d.at })
+}
+
+pub fn App.is_selected(s: App, index: u64) -> bool {
+    for i in s.selection.selected_indices { if i == index { return true } }
+    false
+}
+
+pub fn App.selected_ids(s: App) -> Vec<str> {
+    let ids: Vec<str> = []
+    for i in s.selection.selected_indices {
+        if i < s.titles.titles.len() { ids.push(s.titles.titles[i].anchor.input_id.clone()) }
+    }
+    ids
+}
+
+pub fn App.has_expanded(s: App, title_id: str) -> bool { has(s.expanded, title_id) }
+
+pub fn has(list: Vec<str>, item: str) -> bool {
+    for x in list { if x == item { return true } }
+    false
+}
+
+pub fn toggle(mut list: Vec<str>, move item: str) {
+    if has(list, item) { list.retain({ x => x != item }) } else { list.push(move item) }
+}
+
+/// A dialog that belongs to the workspace is open, so its shortcuts are off.
+pub fn App.modal(s: App) -> bool {
+    s.settings_open || s.remote_open || s.lookup.open || s.prompts.len() > 0
+        || s.output.collision_review.is_some() || s.output.restart_prompt.is_some()
+}

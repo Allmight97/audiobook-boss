@@ -1,0 +1,159 @@
+/// Cover pictures. The engine hands over file bytes; this decodes them to the largest size the
+/// window draws, one per turn, and the window loop turns the pixels into GPU images.
+namespace abb.app
+
+priv const MAX_COVERS: u64 = 512
+/// The metadata panel's 180 point cover on a 2x display.
+priv const COVER_PIXELS: u32 = 368
+
+pub enum CoverState {
+    Loading
+    /// File bytes that still need decoding.
+    Coded(Vec<u8>)
+    /// Pixels that still need uploading.
+    Pixels(image.Image)
+    Ready { id: ui.ImageId, w: f32, h: f32 }
+    Absent
+    Failed
+}
+
+priv struct CoverSlot { address: str, state: CoverState, used: u64 }
+
+pub struct Covers {
+    priv slots: Vec<CoverSlot> = []
+    priv clock: u64 = 0
+    /// GPU images of evicted covers, for the window loop to release.
+    pub stale: Vec<ui.ImageId> = []
+}
+
+@derive(Copy, Eq)
+pub enum CoverLook { Loading, Ready { id: ui.ImageId, w: f32, h: f32 }, Absent, Failed }
+
+priv fn Covers.find(c: Covers, address: str) -> Option<u64> { c.slots.find_index({ s => s.address == address }) }
+
+pub fn Covers.look(c: Covers, address: str) -> CoverLook {
+    let .Some(i) = c.find(address) else { return .Loading }
+    match c.slots[i].state {
+        .Ready { id, w, h } => .Ready { id, w, h }
+        .Absent => .Absent
+        .Failed => .Failed
+        _ => .Loading
+    }
+}
+
+/// Marks a cover as wanted. True means the engine must be asked for it.
+pub fn Covers.want(mut c: Covers, address: str) -> bool {
+    c.clock += 1
+    if c.find(address) is .Some(i) {
+        c.slots[i].used = c.clock
+        return false
+    }
+    c.evict()
+    c.slots.push(CoverSlot { address: address.clone(), state: .Loading, used: c.clock })
+    true
+}
+
+priv fn Covers.evict(mut c: Covers) {
+    if c.slots.len() < MAX_COVERS { return }
+    let oldest: Option<u64> = .None
+    for i in 0..c.slots.len() {
+        if c.slots[i].state is .Loading { continue }
+        if oldest is .Some(o) && c.slots[o].used <= c.slots[i].used { continue }
+        oldest = .Some(i)
+    }
+    if oldest is .Some(i) { c.drop_at(i) }
+}
+
+priv fn Covers.drop_at(mut c: Covers, i: u64) {
+    if c.slots[i].state is .Ready { id, .. } { c.stale.push(id) }
+    c.slots[i] = CoverSlot { address: "", state: .Absent, used: 0 }
+    c.slots.retain({ s => !s.address.is_empty() })
+}
+
+pub fn Covers.forget(mut c: Covers, address: str) {
+    if c.find(address) is .Some(i) { c.drop_at(i) }
+}
+
+pub fn Covers.loaded(mut c: Covers, address: str, move bytes: Option<Vec<u8>>) {
+    let .Some(i) = c.find(address) else { return }
+    c.slots[i].state = match move bytes { .Some(b) => .Coded(move b), .None => .Absent }
+}
+
+pub fn Covers.failed(mut c: Covers, address: str) {
+    if c.find(address) is .Some(i) { c.slots[i].state = .Failed }
+}
+
+/// Covers keep their shape, so the longer side is what gets capped.
+priv fn shrunk(bytes: Vec<u8>) -> image.Image fails { image.Error } {
+    let full = image.decode(bytes.view_of(), image.Caps {})?
+    let short = std.num.min<u32>(full.w, full.h)
+    if short <= COVER_PIXELS { return move full }
+    let w = std.num.max<u32>((full.w.to_u64() * COVER_PIXELS.to_u64() / short.to_u64()).to_u32(), 1u32)
+    let h = std.num.max<u32>((full.h.to_u64() * COVER_PIXELS.to_u64() / short.to_u64()).to_u32(), 1u32)
+    image.resize(full, w, h)?
+}
+
+/// Decodes one waiting cover. True while more remain.
+pub fn Covers.decode_next(mut c: Covers) -> bool {
+    let done = false
+    for s in mut c.slots {
+        if s.state is .Coded(bytes) {
+            if done { return true }
+            let next: CoverState = match try shrunk(bytes) { .Ok(picture) => .Pixels(move picture), .Err(_) => .Failed }
+            s.state = move next
+            done = true
+        }
+    }
+    false
+}
+
+pub fn Covers.has_coded(c: Covers) -> bool {
+    for s in c.slots { if s.state is .Coded(_) { return true } }
+    false
+}
+
+/// Turns decoded pixels into images of this window. True when anything changed.
+pub fn Covers.upload(mut c: Covers, mut w: ui.Window) -> bool needs { ui.WindowHost } {
+    let changed = false
+    for i in 0..c.slots.len() {
+        let next: Option<CoverState> = if c.slots[i].state is .Pixels(p) {
+            let id = w.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64())
+            .Some(if id.is_none() { .Failed } else { .Ready { id, w: p.w.to_f32(), h: p.h.to_f32() } })
+        } else { .None }
+        if next is .None { continue }
+        c.slots[i].state = next ?? .Failed
+        changed = true
+    }
+    for id in c.stale { w.release_image(id) }
+    c.stale = []
+    changed
+}
+
+/// A picture filling a square, cropped rather than stretched, or a dashed stand-in.
+pub fn cover_square(mut v: ui.View<Msg>, p: Palette, key: str, look: CoverLook, name: str, side: f32, radius: f32, note: str) {
+    let size: ui.Sizing = .Fixed { pt: side }
+    if look is .Ready { id, w, h } {
+        let clip = v.style(ui.Style { radius, clip_children: true })
+        v.stack(key, ui.Box { w: size, h: size, style: clip }) { mut v =>
+            let scale = if w < h { side / w } else { side / h }
+            let (iw, ih) = (w * scale, h * scale)
+            let round = v.style(ui.Style { radius: if iw == ih { radius } else { 0.0 }, pad: ui.Insets.zero() })
+            let shift = v.style(ui.Style { pad: ui.Insets { left: (side - iw) * 0.5, top: (side - ih) * 0.5, right: 0.0, bottom: 0.0 } })
+            v.stack("shift", ui.Box { w: .Fixed { pt: iw }, h: .Fixed { pt: ih }, style: shift }) { mut v =>
+                v.image_styled("picture", ui.Size { w: iw, h: ih }, id, round)
+            }
+        }
+    } else {
+        v.stack(key, ui.Box { w: size, h: size }) { mut v =>
+            dashed(mut v, "edge", side, side, radius, 1.0, p.border_secondary, p.bg_drag_area)
+            let ink = v.style(ui.Style {
+                font: ui.Font.aligned(SMALL_TEXT, ui.FACE_REGULAR, .Center)
+                color: .Some(p.text_muted)
+            })
+            v.col("note", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.text_box("text", note, .Fill, .Hug, ink)
+            }
+        }
+    }
+    v.describe_image(name)
+}

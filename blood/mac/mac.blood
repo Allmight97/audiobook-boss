@@ -6,6 +6,7 @@ extern service Native {
     fn attach(name: [u8]) -> u32 = "abb_mac_attach"
     fn take(mut out: [u8]) -> u64 = "abb_mac_take"
     fn facts() -> u32 = "abb_mac_facts"
+    fn open(path: [u8]) -> u32 = "abb_mac_open"
 }
 
 /// Something macOS told the window. Positions are points from the top left of its content.
@@ -34,6 +35,8 @@ pub service Desktop {
     /// The oldest waiting event.
     fn next() -> Option<Event>
     fn look() -> Look
+    /// Opens a file in the app the system uses for it. `false` when nothing opened it.
+    fn open(path: str) -> bool
 }
 
 /// Reads one event as `abb_mac.m` writes it. `None` when the bytes are not one.
@@ -78,6 +81,7 @@ pub layer Live: Desktop needs { Native } {
             buf = Vec.filled(n, 0u8)
         }
     }
+    fn open(path: str) -> bool { Native.open(std.bytes.of_str(path)) == 1u32 }
     fn look() -> Look {
         let bits = Native.facts()
         Look { dark: (bits & 1u32) != 0u32, reduce_motion: (bits & 2u32) != 0u32 }

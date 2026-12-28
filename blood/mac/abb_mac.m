@@ -196,3 +196,8 @@ uint32_t abb_mac_facts(void) {
     uint32_t still = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 2u : 0u;
     return dark | still;
 }
+
+uint32_t abb_mac_open(const uint8_t *path, uint64_t path_len) {
+    NSString *file = [[NSString alloc] initWithBytes:path length:path_len encoding:NSUTF8StringEncoding];
+    return file && [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:file]];
+}
