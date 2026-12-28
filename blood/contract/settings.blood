@@ -1,0 +1,115 @@
+/// Saved settings. Names follow the Rust engine.
+namespace abb.contract
+
+@derive(Copy, Eq, Show)
+pub enum AcquisitionLane {
+    Audible
+    Indexer
+}
+
+@derive(Copy, Eq, Show)
+pub enum ConcurrencyPreference {
+    Auto
+    Fixed(u64)
+}
+
+@derive(Copy, Eq, Show)
+pub enum StartupBehavior {
+    RememberLastState
+    PinnedDefaults
+}
+
+@derive(Eq, Show)
+pub struct SettingsSnapshot {
+    pub revision: u64 = 0
+    pub settings: AppSettings = AppSettings {}
+    pub status: SettingsStatus = .Current
+    pub concurrency: ConcurrencySnapshot = ConcurrencySnapshot {}
+    pub startup_defaults: PinnedDefaults = PinnedDefaults {}
+    pub recovery: Option<SettingsRecovery> = .None
+    pub keep_awake_warning: Option<str> = .None
+}
+
+@derive(Eq, Show)
+pub struct PinnedDefaults {
+    pub max_concurrent_jobs: ConcurrencyPreference = .Auto
+    pub encoder_defaults: EncoderDefaults = EncoderDefaults {}
+    pub output_defaults: OutputDefaults = OutputDefaults {}
+}
+
+@derive(Eq, Show)
+pub struct AppSettings {
+    pub keep_awake_while_working: bool = false
+    pub press_quit_twice: bool = false
+    pub max_concurrent_jobs: ConcurrencyPreference = .Auto
+    pub encoder_defaults: EncoderDefaults = EncoderDefaults {}
+    pub output_defaults: OutputDefaults = OutputDefaults {}
+    pub startup_behavior: StartupBehavior = .RememberLastState
+    pub pinned_defaults: Option<PinnedDefaults> = .None
+    pub default_acquisition_lane: AcquisitionLane = .Audible
+    pub aac_decoder: AacDecoder = .Auto
+    pub indexer_connection: IndexerConnection = IndexerConnection {}
+}
+
+@derive(Eq, Show)
+pub enum SettingsStatus {
+    Current
+    ReadFailed(AppErrorEnvelope)
+    SaveFailed(AppErrorEnvelope)
+    Recovered
+}
+
+@derive(Eq, Show)
+pub struct ConcurrencySnapshot {
+    pub preference: ConcurrencyPreference = .Auto
+    pub effective: u64 = 0
+    pub capabilities: MaxConcurrentJobsCapabilities = MaxConcurrentJobsCapabilities {}
+}
+
+@derive(Eq, Show)
+pub struct SettingsRecovery {
+    pub reset: Vec<SettingsUnit> = []
+    pub set_aside_as: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub struct EncoderDefaults {
+    pub format: AudiobookFormat = .M4b
+    pub intent: AudioIntent = .Auto
+    pub settings: EncoderSettings = EncoderSettings {}
+    pub sample_rate: SampleRateConfig = .Auto
+}
+
+@derive(Eq, Show)
+pub struct OutputDefaults {
+    pub output_directory: Option<str> = .None
+    pub output_naming: OutputNamingConfig = OutputNamingConfig {}
+}
+
+@derive(Eq, Show)
+pub struct IndexerConnection {
+    pub base_url: Option<str> = .None
+    pub category_ids: Vec<u32> = []
+}
+
+@derive(Eq, Show)
+pub struct MaxConcurrentJobsCapabilities {
+    pub auto_effective: u64 = 0
+    pub fixed_min: u64 = 0
+    pub fixed_max: u64 = 0
+    pub fixed_options: Vec<u64> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum SettingsUnit {
+    KeepAwake
+    PressQuitTwice
+    JobLimit
+    AcquisitionLane
+    AacDecoder
+    IndexerConnection
+    EncoderDefaults
+    OutputDefaults
+    StartupBehavior
+    PinnedDefaults
+}

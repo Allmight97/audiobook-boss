@@ -1,0 +1,178 @@
+/// Output names, collisions and submission. Names follow the Rust engine.
+namespace abb.contract
+
+@derive(Copy, Eq, Show)
+pub enum CollisionPolicy {
+    Fail
+    ReplaceExisting
+    RenameNew
+    SkipExisting
+}
+
+@derive(Copy, Eq, Show)
+pub enum NamingPreset {
+    AbsDefault
+    CustomTemplate
+}
+
+@derive(Eq, Show)
+pub struct OutputSnapshot {
+    pub revision: u64 = 0
+    pub directory: Option<str> = .None
+    pub preset: NamingPreset = .AbsDefault
+    pub include_year: bool = false
+    pub template: str = ""
+    pub naming: OutputNamingConfig = OutputNamingConfig {}
+    pub preview: OutputPreview = .NoDirectory
+    pub submission: Option<SubmissionStatus> = .None
+    pub can_submit: bool = false
+    pub collision_review: Option<CollisionReview> = .None
+    pub restart_offers: Vec<RestartOffer> = []
+    pub restart_prompt: Option<RestartOffer> = .None
+    pub preview_run: Option<PreviewSnapshot> = .None
+}
+
+@derive(Eq, Show)
+pub struct OutputNamingConfig {
+    pub preset: NamingPreset = .AbsDefault
+    pub include_year: bool = false
+    pub custom_template: Option<str> = .None
+}
+
+@derive(Eq, Show)
+pub enum OutputPreview {
+    NoDirectory
+    NoTitle
+    Path { path: str }
+    Unavailable { message: str }
+}
+
+@derive(Eq, Show)
+pub enum SubmissionStatus {
+    Preparing { preview: bool }
+    Refused { reason: SubmitRefusal }
+    ReviewRequired
+    Blocked { message: str }
+    Failed { error: AppErrorEnvelope }
+    Submitted { operation_id: OperationId, title: str, left_out: u64 }
+    Previewing
+    PreviewFinished { result: ProcessCommandResult }
+    Cancelled
+    FinishedBeforeRestart { outputs: OutputEdits }
+}
+
+@derive(Eq, Show)
+pub struct CollisionReview {
+    pub review_id: u64 = 0
+    pub outputs: Vec<PlannedOutput> = []
+    pub choices: CollisionChoices = CollisionChoices {}
+}
+
+@derive(Eq, Show)
+pub struct RestartOffer {
+    pub title_id: str = ""
+    pub operation_id: OperationId = OperationId {}
+    pub revision: u64 = 0
+    pub from: str = ""
+    pub to: str = ""
+}
+
+@derive(Eq, Show)
+pub struct PreviewSnapshot {
+    pub operation: OperationSnapshot = OperationSnapshot {}
+    pub open_ready: bool = false
+    pub cover: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub struct OutputEdits {
+    pub updated: u64 = 0
+    pub elsewhere: u64 = 0
+    pub restart_offered: u64 = 0
+    pub failed: u64 = 0
+}
+
+@derive(Eq, Show)
+pub enum SubmitRefusal {
+    NoTitles
+    NoValidTitles
+    NoOutputDirectory
+    InvalidSource
+    AudioChoiceRequired
+    ChapterReview { message: str }
+    DraftInvalid { message: str }
+    NoTarget
+    SaveInProgress
+    Busy
+    MissingTitle { title_id: str, label: str }
+    SourceRemoved
+    Closing
+    RestartStale
+}
+
+@derive(Eq, Show)
+pub struct PlannedOutput {
+    pub input_index: u64 = 0
+    pub input_path: str = ""
+    pub kind: OutputKind = .Final
+    pub requested_path: str = ""
+    pub resolved_path: str = ""
+    pub collision: Option<OutputCollisionInfo> = .None
+    pub review: Option<OutputReviewRequirement> = .None
+    pub action: PlannedOutputAction = .Write
+}
+
+@derive(Copy, Eq, Show)
+pub struct CollisionChoices {
+    pub replace: ChoiceAvailability = .Available
+    pub rename: ChoiceAvailability = .Available
+}
+
+@derive(Copy, Eq, Show)
+pub enum OutputKind {
+    Final
+    Preview
+}
+
+@derive(Eq, Show)
+pub struct OutputCollisionInfo {
+    pub kind: OutputCollisionKind = .ExistingFile
+    pub conflicting_path: Option<str> = .None
+    pub detail: Option<str> = .None
+}
+
+@derive(Eq, Show)
+pub struct OutputReviewRequirement {
+    pub can_proceed: bool = false
+    pub message: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum PlannedOutputAction {
+    Write
+    ReplaceExisting
+    RenameNew
+    SkipExisting
+    ReviewRequired
+}
+
+@derive(Copy, Eq, Show)
+pub enum ChoiceAvailability {
+    Available
+    Refused { reason: RenameRefusal }
+}
+
+@derive(Copy, Eq, Show)
+pub enum OutputCollisionKind {
+    ExistingFile
+    BatchDuplicate
+    SourceDestinationOverlap
+    CanonicalPathOverlap
+    CaseInsensitiveMatch
+}
+
+@derive(Copy, Eq, Show)
+pub enum RenameRefusal {
+    TooLong
+    Exhausted
+}

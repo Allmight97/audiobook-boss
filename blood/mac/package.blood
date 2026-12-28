@@ -1,0 +1,19 @@
+/// `abb.mac`: the macOS window features BloodUI v0.0.25 has no API for: files dropped on the
+/// window, files opened from Finder, system light or dark, reduced motion, and the About menu.
+Package {
+    name: "abb.mac"
+    caps: []
+    ffi: Ffi {
+        symbols: ["abb_mac_*"]
+        common: Link { include_dirs: ["."] }
+        macos: Link {
+            c_sources: ["abb_mac.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
+            frameworks: ["AppKit", "Foundation"]
+        }
+        linux: Link {
+            c_sources: ["abb_mac_stub.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-Werror"]
+        }
+    }
+}

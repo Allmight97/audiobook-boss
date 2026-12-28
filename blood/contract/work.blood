@@ -1,0 +1,204 @@
+/// Exports and saves in progress. Names follow the Rust engine.
+namespace abb.contract
+
+@derive(Eq, Show)
+pub struct WorkOperationsSnapshot {
+    pub revision: u64 = 0
+    pub order: Vec<OperationId> = []
+    pub operations: Vec<OperationSnapshot> = []
+    pub concurrency_locked: bool = false
+}
+
+@derive(Eq, Show)
+pub struct WorkOperationsUpdate {
+    pub revision: u64 = 0
+    pub order: Vec<OperationId> = []
+    pub changed: Option<OperationSnapshot> = .None
+    pub concurrency_locked: bool = false
+}
+
+@derive(Eq, Show)
+pub struct OperationId {
+    pub id: str = ""
+}
+
+@derive(Eq, Show)
+pub struct OperationSnapshot {
+    pub operation_id: OperationId = OperationId {}
+    pub sequence: u64 = 0
+    pub revision: u64 = 0
+    pub kind: OperationKind = .ProcessingBatch
+    pub state: OperationState = .Accepted
+    pub title: str = ""
+    pub cancellable: bool = false
+    pub progress: ProgressSnapshot = ProgressSnapshot {}
+    pub children: Vec<ChildJobSnapshot> = []
+    pub counts: ChildCounts = ChildCounts {}
+    pub log_tail: Vec<OperationLogEntry> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum OperationKind {
+    ProcessingBatch
+    MetadataSave
+}
+
+@derive(Copy, Eq, Show)
+pub enum OperationState {
+    Accepted
+    Active { status: ActiveStatus, started_at_ms: Option<i64> }
+    Finished { status: FinishedStatus, started_at_ms: Option<i64>, finished_at_ms: i64, cancel_requested: bool }
+}
+
+@derive(Eq, Show)
+pub struct ProgressSnapshot {
+    pub stage: WorkProgressStage = .Pending
+    pub percentage: f32 = 0.0
+    pub message: str = ""
+    pub eta_seconds: Option<f64> = .None
+}
+
+@derive(Eq, Show)
+pub struct ChildJobSnapshot {
+    pub child_job_id: str = ""
+    pub operation_id: OperationId = OperationId {}
+    pub label: str = ""
+    pub status: ChildJobStatus
+    pub progress: ProgressSnapshot = ProgressSnapshot {}
+    pub source_path: Option<str> = .None
+    pub input_index: Option<u64> = .None
+    pub input_id: Option<str> = .None
+    pub source_input_ids: Vec<str> = []
+    pub job_id: Option<str> = .None
+    pub message: Option<str> = .None
+    pub supplemental_warning: Option<str> = .None
+    pub warnings: Vec<str> = []
+    pub output_update: Option<OutputUpdate> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub struct ChildCounts {
+    pub queued: u32 = 0
+    pub running: u32 = 0
+    pub completed: u32 = 0
+    pub skipped: u32 = 0
+    pub cancelled: u32 = 0
+    pub failed: u32 = 0
+}
+
+@derive(Eq, Show)
+pub struct OperationLogEntry {
+    pub message: str = ""
+    pub stage: Option<WorkProgressStage> = .None
+    pub child_job_id: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum ActiveStatus {
+    Running
+    Cancelling
+}
+
+@derive(Copy, Eq, Show)
+pub enum FinishedStatus {
+    Completed
+    Cancelled
+    Failed
+    Mixed
+}
+
+@derive(Copy, Eq, Show)
+pub enum WorkProgressStage {
+    Pending
+    Analyzing
+    Converting
+    Writing
+    Cleaning
+    Complete
+    Failed
+    Cancelled
+}
+
+@derive(Eq, Show)
+pub enum ChildJobStatus {
+    Queued { position: u32, of: u32, cancel: TitleCancel }
+    Running { started_at_ms: i64, cancel: TitleCancel }
+    Completed { end: ChildEnd, output_path: Option<str> }
+    Skipped(ChildEnd)
+    Cancelled(ChildEnd)
+    Failed(ChildEnd)
+}
+
+@derive(Eq, Show)
+pub struct OutputUpdate {
+    pub revision: u64 = 0
+    pub status: OutputUpdateStatus = .Waiting
+}
+
+@derive(Eq, Show)
+pub struct ProcessCommandResult {
+    pub summary: OperationResultSummary = OperationResultSummary {}
+    pub terminal_class: RunTerminalClass = .Empty
+    pub results: Vec<ProcessResultEntry> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum TitleCancel {
+    Unavailable
+    Offered
+    Requested
+}
+
+@derive(Copy, Eq, Show)
+pub struct ChildEnd {
+    pub started_at_ms: Option<i64> = .None
+    pub finished_at_ms: Option<i64> = .None
+    pub cancel_requested: bool = false
+}
+
+@derive(Eq, Show)
+pub enum OutputUpdateStatus {
+    Waiting
+    Applied
+    Failed { message: str }
+    NotApplied
+}
+
+@derive(Copy, Eq, Show)
+pub struct OperationResultSummary {
+    pub total: u64 = 0
+    pub succeeded: u64 = 0
+    pub skipped: u64 = 0
+    pub cancelled: u64 = 0
+    pub failed: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum RunTerminalClass {
+    Empty
+    Success
+    Skipped
+    Cancelled
+    Failed
+    Mixed
+}
+
+@derive(Eq, Show)
+pub struct ProcessResultEntry {
+    pub input_index: u64 = 0
+    pub status: ProcessResultStatus = .Success
+    pub message: str = ""
+    pub error: Option<AppErrorEnvelope> = .None
+    pub output_path: Option<str> = .None
+    pub job_id: Option<str> = .None
+    pub supplemental_warning: Option<str> = .None
+    pub warnings: Vec<str> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum ProcessResultStatus {
+    Success
+    Skipped
+    Cancelled
+    Failed
+}

@@ -1,0 +1,164 @@
+/// What the interface asks for and what the engine answers. Names follow the Rust engine.
+namespace abb.contract
+
+/// Not `Show`: it can carry a provider key, which must never reach a log.
+@derive(Eq)
+pub enum SessionIntent {
+    Remote { intent: RemoteUiIntent }
+    Import { paths: Vec<str> }
+    SelectFile { title_id: str, modifiers: SelectionModifiers }
+    SelectAll
+    ClearSelection
+    RemoveTitles { title_ids: Vec<str> }
+    ConfirmRemoval(RemovalReview)
+    ClearAll
+    MoveFile { title_id: str, direction: MoveDirection }
+    ReorderFiles { title_id: str, to: u64 }
+    ToggleSort
+    RestoreImportOrder
+    GroupSelected
+    Ungroup { title_id: str }
+    ReorderSources { title_id: str, from: u64, to: u64 }
+    ChooseCue { input_id: str, choice: CueChoice }
+    Submit
+    Preview
+    ChooseCollisionPolicy { review_id: u64, policy: CollisionPolicy }
+    CancelCollisionReview { review_id: u64 }
+    RestartTitle { title_id: str, revision: u64 }
+    KeepTitleLocation { title_id: str, revision: u64 }
+    CancelPreview { run_id: str, child_job_id: Option<str> }
+    TakePreviewOutput { run_id: str }
+    SetOutputDirectory { directory: str }
+    SetNamingPreset { preset: NamingPreset }
+    SetIncludeYear { include_year: bool }
+    SetNamingTemplate { template: str }
+    SetDefaultAudio { edit: AudioEdit }
+    SetTitleAudio { title_ids: Vec<str>, edit: AudioEdit }
+    ApplyDefaultAudio { title_ids: Vec<str> }
+    SetField { binding: u64, field: MetadataField, value: str }
+    SetFieldAction { binding: u64, field: MetadataField, action: FieldAction }
+    EditCover { binding: u64, edit: CoverEdit }
+    Save
+    LookupOpen
+    LookupClose
+    LookupSearch
+    LookupApply { index: u64, revision: u64 }
+    LookupSkip
+    LookupSetTitleQuery { value: str }
+    LookupSetAuthorQuery { value: str }
+    LookupSetSource { source: LookupSource }
+    LookupSetApplyMode { mode: LookupApplyMode }
+    LookupSetReplaceCover { replace: bool }
+}
+
+@derive(Copy, Eq, Show)
+pub enum SettingsIntent {
+    SetDefaultAcquisitionLane { lane: AcquisitionLane }
+    SetConcurrency { preference: ConcurrencyPreference }
+    SetKeepAwake { enabled: bool }
+    SetPressQuitTwice { enabled: bool }
+    SetAacDecoder { decoder: AacDecoder }
+    SetStartupBehavior { behavior: StartupBehavior }
+    PinCurrentDefaults
+    Retry
+    Reset
+}
+
+@derive(Eq, Show)
+pub struct SessionReply {
+    pub outcome: SessionOutcome
+    pub update: SessionUpdate = SessionUpdate {}
+}
+
+@derive(Eq, Show)
+pub struct SettingsReply {
+    pub outcome: SettingsOutcome = .Applied
+    pub snapshot: SettingsSnapshot = SettingsSnapshot {}
+}
+
+@derive(Copy, Eq, Show)
+pub enum QuitPress {
+    Proceed
+    PressAgain
+}
+
+@derive(Copy, Eq, Show)
+pub struct RunningWork {
+    pub exports: u64 = 0
+    pub waiting_writes: u64 = 0
+    pub acquisitions: u64 = 0
+    pub consent: QuitConsent
+}
+
+@derive(Eq, Show)
+pub enum ShutdownOutcome {
+    Settled
+    SettingsUnsaved { error: AppErrorEnvelope }
+}
+
+/// Not `Show`: it can carry a provider key, which must never reach a log.
+@derive(Eq)
+pub enum RemoteUiIntent {
+    StartAuth
+    CompleteAuth { response_url_handoff_path: Option<str> }
+    Disconnect
+    RefreshLibrary
+    SelectLane { lane: ProviderId }
+    ToggleTitle { title_id: str }
+    ClearTitles
+    TogglePdf { title_id: str }
+    AcquireSelected
+    SavePdf { title_id: str }
+    CancelAcquisition { job_id: str }
+    SearchReleases { author: str, title: str }
+    SelectRelease { key: str, multi: bool }
+    GrabSelected
+    GrabRelease { key: str }
+    LoadConnection
+    EditConnection { base_url: Option<str>, category_ids: Option<Vec<u32>>, api_key: Option<str> }
+    SaveConnection
+    TestConnection
+}
+
+@derive(Eq, Show)
+pub enum CoverEdit {
+    File(str)
+    Drop(Vec<str>)
+    Url(str)
+    Paste(str)
+    Clear
+}
+
+@derive(Eq, Show)
+pub struct SessionUpdate {
+    pub revision: u64 = 0
+    pub titles: Option<TitlesSnapshot> = .None
+    pub selection: Option<SelectionSnapshot> = .None
+    pub metadata: Option<MetadataSnapshot> = .None
+    pub lookup: Option<LookupSnapshot> = .None
+    pub audio: Option<AudioSnapshot> = .None
+    pub output: Option<OutputSnapshot> = .None
+    pub remote: Option<RemoteUiSnapshot> = .None
+    pub remote_library: Option<RemoteLibrarySnapshot> = .None
+    pub remote_acquisition: Option<RemoteAcquisitionSnapshot> = .None
+}
+
+@derive(Eq, Show)
+pub enum SessionOutcome {
+    ReviewRemoval(RemovalReview)
+    Applied
+    RemoteSaved
+    RemoteAuthStarted { authorization: RemoteAuthStartResponse }
+    Rejected { error: AppErrorEnvelope }
+    DraftRejected { message: Option<str> }
+    CoverLoadFailed
+    PreviewOutput { path: Option<str> }
+    Superseded
+    EditLost
+}
+
+@derive(Eq, Show)
+pub enum SettingsOutcome {
+    Applied
+    Rejected { error: AppErrorEnvelope }
+}

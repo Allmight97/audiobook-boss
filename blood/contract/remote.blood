@@ -1,0 +1,278 @@
+/// Audible and indexer sources. Names follow the Rust engine.
+namespace abb.contract
+
+@derive(Eq, Show)
+pub struct RemoteUiSnapshot {
+    pub revision: u64 = 0
+    pub lane: ProviderId = .Audible
+    pub providers: Vec<RemoteSourceProviderCapabilities> = []
+    pub account: Option<RemoteSourceAccountState> = .None
+    pub account_status: RemoteDraftStatus = .Idle
+    pub selected_title_ids: Vec<str> = []
+    pub include_pdf_by_title_id: Map<str, bool> = Map.new()
+    pub indexer: IndexerWorkSnapshot = IndexerWorkSnapshot {}
+    pub connection: IndexerDraftSnapshot = IndexerDraftSnapshot {}
+    pub busy: bool = false
+    pub audible_message: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum ProviderId {
+    Audible
+    Indexer
+}
+
+@derive(Eq, Show)
+pub struct RemoteSourceProviderCapabilities {
+    pub provider_id: ProviderId = .Audible
+    pub label: str = ""
+}
+
+@derive(Eq, Show)
+pub struct RemoteSourceAccountState {
+    pub provider_id: ProviderId = .Audible
+    pub status: RemoteAccountStatus = .Connected
+    pub message: Option<str> = .None
+}
+
+@derive(Eq, Show)
+pub enum RemoteDraftStatus {
+    Idle
+    Running
+    Succeeded
+    Failed { error: AppErrorEnvelope }
+}
+
+@derive(Eq, Show)
+pub struct IndexerWorkSnapshot {
+    pub releases: Vec<RemoteRelease> = []
+    pub selected_release_keys: Vec<str> = []
+    pub can_grab_selection: bool = false
+    pub release_grabs: Map<str, ReleaseGrabSnapshot> = Map.new()
+    pub searching: bool = false
+    pub message: str = ""
+}
+
+@derive(Eq, Show)
+pub struct IndexerDraftSnapshot {
+    pub base_url: str = ""
+    pub uses_http: bool = false
+    pub category_ids: Vec<u32> = []
+    pub category_options: Vec<IndexerCategoryOption> = []
+    pub api_key_configured: bool = false
+    pub api_key_entered: bool = false
+    pub save: RemoteDraftStatus = .Idle
+    pub test_status: ConnectionTest = .Idle
+    pub draft_error: Option<AppErrorEnvelope> = .None
+    pub empty_categories_refused: bool = false
+}
+
+@derive(Eq, Show)
+pub struct RemoteLibrarySnapshot {
+    pub revision: u64 = 0
+    pub titles: Vec<RemoteTitle> = []
+    pub diagnostics: Vec<RemoteSourceDiagnostic> = []
+}
+
+@derive(Eq, Show)
+pub struct RemoteAcquisitionSnapshot {
+    pub revision: u64 = 0
+    pub acquiring: bool = false
+    pub job: Option<AcquisitionSnapshot> = .None
+}
+
+@derive(Eq, Show)
+pub struct RemoteAuthStartResponse {
+    pub authorization_url: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum RemoteAccountStatus {
+    Connected
+    NeedsAuth
+    Error
+}
+
+@derive(Eq, Show)
+pub struct RemoteRelease {
+    pub key: str = ""
+    pub guid: str = ""
+    pub indexer_id: i64 = 0
+    pub title: str = ""
+    pub indexer: str = ""
+    pub detail_url: Option<str> = .None
+    pub size_bytes: u64 = 0
+    pub protocol: RemoteReleaseProtocol = .Usenet
+    pub seeders: Option<u32> = .None
+    pub categories: Vec<RemoteReleaseCategory> = []
+}
+
+@derive(Eq, Show)
+pub struct ReleaseGrabSnapshot {
+    pub status: ReleaseGrabStatus = .Queued
+    pub message: str = ""
+}
+
+@derive(Eq, Show)
+pub struct IndexerCategoryOption {
+    pub id: u32 = 0
+    pub label: str = ""
+    pub recommended: bool = false
+}
+
+@derive(Eq, Show)
+pub enum ConnectionTest {
+    Idle
+    Running
+    Answered { ok: bool, message: str }
+    Failed { error: AppErrorEnvelope }
+}
+
+@derive(Eq, Show)
+pub struct RemoteTitle {
+    pub title_id: str = ""
+    pub title: str = ""
+    pub authors: Vec<str> = []
+    pub narrators: Vec<str> = []
+    pub cover: Option<str> = .None
+    pub supplemental_pdf_available: bool = false
+    pub availability: RemoteTitleAvailability = RemoteTitleAvailability {}
+}
+
+@derive(Eq, Show)
+pub struct RemoteSourceDiagnostic {
+    pub kind: RemoteAcquisitionFailureKind = .AuthRequired
+    pub title_id: Option<str> = .None
+    pub message: str = ""
+}
+
+@derive(Eq, Show)
+pub struct AcquisitionSnapshot {
+    pub job: AcquisitionJob = AcquisitionJob {}
+    pub state: AcquisitionJobState = .Running
+}
+
+@derive(Copy, Eq, Show)
+pub enum RemoteReleaseProtocol {
+    Usenet
+    Torrent
+    Unknown
+}
+
+@derive(Eq, Show)
+pub struct RemoteReleaseCategory {
+    pub id: u32 = 0
+    pub name: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum ReleaseGrabStatus {
+    Queued
+    Sending
+    Sent
+    Error
+}
+
+@derive(Eq, Show)
+pub struct RemoteTitleAvailability {
+    pub status: RemoteTitleAvailabilityStatus = .Available
+    pub acquirable: bool = false
+    pub label: str = ""
+    pub detail: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum RemoteAcquisitionFailureKind {
+    AuthRequired
+    ProviderPrivateProtocolFailed
+    LicenseDenied
+    ProtectedUnsupported
+    DownloadFailed
+    MaterializationFailed
+    ProtectedSourcePurgeFailed
+    ValidationFailed
+    SupplementalPdfFailed
+    SupplementalPdfUnavailable
+    ReleaseSearchFailed
+    ReleaseGrabFailed
+    Cancelled
+}
+
+@derive(Eq, Show)
+pub struct AcquisitionJob {
+    pub job_id: str = ""
+    pub progress: AcquisitionProgress = AcquisitionProgress {}
+    pub diagnostics: Vec<RemoteSourceDiagnostic> = []
+}
+
+@derive(Eq, Show)
+pub enum AcquisitionJobState {
+    Running
+    HandingOver
+    Done { ending: JobEnding }
+}
+
+@derive(Copy, Eq, Show)
+pub enum RemoteTitleAvailabilityStatus {
+    Available
+    CatalogOnly
+    Revoked
+    ProviderUnavailable
+}
+
+@derive(Eq, Show)
+pub struct AcquisitionProgress {
+    pub stage: AcquisitionStage = .License
+    pub percentage: f32 = 0.0
+    pub message: str = ""
+    pub bytes_downloaded: Option<u64> = .None
+    pub bytes_total: Option<u64> = .None
+    pub current_title_id: Option<str> = .None
+    pub position: Option<ItemPosition> = .None
+}
+
+@derive(Eq, Show)
+pub enum JobEnding {
+    Handoff { handoff: AcquisitionHandoff }
+    Failed
+    Cancelled
+}
+
+@derive(Copy, Eq, Show)
+pub enum AcquisitionStage {
+    License
+    Download
+    Decryption
+    Validation
+    ImportHandoff
+}
+
+@derive(Copy, Eq, Show)
+pub struct ItemPosition {
+    pub index: u32 = 0
+    pub total: u32 = 0
+}
+
+@derive(Eq, Show)
+pub enum AcquisitionHandoff {
+    Titles(TitlesHandoff)
+    Pdf(PdfHandoff)
+}
+
+@derive(Eq, Show)
+pub enum TitlesHandoff {
+    Imported { count: u64 }
+    Removed { reason: HandoffRefusal }
+}
+
+@derive(Eq, Show)
+pub enum PdfHandoff {
+    Saved { path: str }
+    NotSaved { error: AppErrorEnvelope }
+}
+
+@derive(Eq, Show)
+pub enum HandoffRefusal {
+    ImportFailed { error: AppErrorEnvelope }
+    NothingAdded
+}

@@ -1,0 +1,157 @@
+/// The list of titles and its selection. Names follow the Rust engine.
+namespace abb.contract
+
+@derive(Copy, Eq, Show)
+pub struct SelectionModifiers {
+    pub multi: bool = false
+    pub range: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum MoveDirection {
+    Up
+    Down
+}
+
+@derive(Copy, Eq, Show)
+pub enum CueChoice {
+    ConfirmHundredths
+    Ignore
+}
+
+@derive(Eq, Show)
+pub struct TitlesSnapshot {
+    pub revision: u64 = 0
+    pub titles: Vec<TitleSnapshot> = []
+    pub total_size_bytes: f64 = 0.0
+    pub preview_length: PreviewLength = PreviewLength {}
+    pub sort_direction: SortDirection = .None
+    pub order_locked: bool = false
+    pub notice: Option<InputNotice> = .None
+    pub order_differs_from_import: bool = false
+}
+
+@derive(Eq, Show)
+pub struct SelectionSnapshot {
+    pub revision: u64 = 0
+    pub selected_indices: Vec<u64> = []
+    pub selected_anchor: Option<u64> = .None
+    pub selected_lead: Option<u64> = .None
+    pub can_group: bool = false
+}
+
+@derive(Eq, Show)
+pub struct TitleSnapshot {
+    pub anchor: AudioFile
+    pub sources: Vec<SourceSnapshot> = []
+    pub totals: TitleTotals = TitleTotals {}
+}
+
+@derive(Copy, Eq, Show)
+pub struct PreviewLength {
+    pub shortest_seconds: u32 = 0
+    pub longest_seconds: u32 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum SortDirection {
+    None
+    Ascending
+    Descending
+}
+
+@derive(Eq, Show)
+pub enum InputNotice {
+    OrderLocked
+    NoSupportedFiles { formats_text: str }
+    DuplicatesOnly
+    SkippedPaths { skipped: Vec<SkippedImportPath> }
+    AnalysisFailed { error: AppErrorEnvelope }
+}
+
+@derive(Eq, Show)
+pub struct AudioFile {
+    pub input_id: str = ""
+    pub path: str = ""
+    pub label: str = ""
+    pub artist: Option<str> = .None
+    pub tag_title: Option<str> = .None
+    pub status: AudioStatus
+}
+
+@derive(Eq, Show)
+pub struct SourceSnapshot {
+    pub file: AudioFile
+    pub companions: Vec<str> = []
+}
+
+@derive(Copy, Eq, Show)
+pub struct TitleTotals {
+    pub chapter_count: u64 = 0
+    pub duration_seconds: f64 = 0.0
+    pub size_bytes: f64 = 0.0
+}
+
+@derive(Eq, Show)
+pub struct SkippedImportPath {
+    pub path: str = ""
+    pub reason: str = ""
+}
+
+@derive(Eq, Show)
+pub enum AudioStatus {
+    Ready(ProbedAudio)
+    Failed { error: str }
+    RemovedFinished
+}
+
+@derive(Eq, Show)
+pub struct ProbedAudio {
+    pub size: f64 = 0.0
+    pub duration: f64 = 0.0
+    pub format: str = ""
+    pub bitrate: Option<u32> = .None
+    pub sample_rate: Option<u32> = .None
+    pub channels: Option<u32> = .None
+    pub codec_label: Option<str> = .None
+    pub preservation: AudioPreservation
+    pub join_problem: Option<str> = .None
+    pub selected_decoder: SourceDecoder = .Default
+    pub aac_decoder: AacDecoder = .Auto
+    pub chapters: Vec<ChapterSpec> = []
+    pub chapter_plan: ChapterPlan = ChapterPlan {}
+    pub cue_source: Option<CueSource> = .None
+    pub has_cover: bool = false
+    pub cover: Option<str> = .None
+}
+
+@derive(Eq, Show)
+pub struct ChapterPlan {
+    pub chapters: Vec<ChapterSpec> = []
+    pub from_cue: bool = false
+    pub source_fingerprint: str = ""
+}
+
+@derive(Eq, Show)
+pub struct CueSource {
+    pub file_name: str = ""
+    pub status: CueStatus = .Ready
+    pub message: str = ""
+    pub actions: Vec<CueChoice> = []
+}
+
+@derive(Eq, Show)
+pub struct ChapterSpec {
+    pub title: Option<str> = .None
+    pub start_ms: i64 = 0
+    pub end_ms: i64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum CueStatus {
+    Ready
+    NeedsConfirmation
+    Invalid
+    Ignored
+    EmbeddedPreferred
+}

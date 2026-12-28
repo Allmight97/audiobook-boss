@@ -1,0 +1,86 @@
+namespace abb.probe
+
+@derive(Copy, Eq)
+enum Msg { Woke, Quit }
+
+struct State {
+    fd: Option<i32> = .None
+    attached: bool = false
+    look: abb.mac.Look = abb.mac.Look {}
+    hover: str = "no drag"
+    lines: Vec<str> = []
+    name: str = ""
+}
+
+fn note(mut s: State, move line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(line)
+    s.lines.push(move line)
+}
+
+fn take_all(mut s: State) needs { abb.mac.Desktop, std.sys.Stdio } {
+    while abb.mac.Desktop.next() is .Some(event) {
+        match event {
+            .Opened { paths } => { for p in paths { note(mut s, "opened ${p}") } }
+            .DragOver { x, y } => s.hover = "over ${x.to_i64()},${y.to_i64()}"
+            .DragLeft => { s.hover = "no drag"; note(mut s, "drag left") }
+            .Dropped { x, y, paths } => {
+                s.hover = "no drag"
+                for p in paths { note(mut s, "dropped ${p} at ${x.to_i64()},${y.to_i64()}") }
+            }
+            .LookChanged => {
+                s.look = abb.mac.Desktop.look()
+                note(mut s, "look dark=${s.look.dark} reduce_motion=${s.look.reduce_motion}")
+            }
+        }
+    }
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = if s.look.dark { ui.Theme.dark() } else { ui.Theme.light() }
+    let root = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text), pad: ui.Insets.all(24.0) })
+    v.col("root", ui.Box { h: .Fill, gap: 8.0, style: root }) { mut v =>
+        v.text("attached", "drops and menu installed: ${s.attached}", ui.StyleId.none())
+        v.text("look", "dark ${s.look.dark}, reduce motion ${s.look.reduce_motion}", ui.StyleId.none())
+        v.text("hover", s.hover, ui.StyleId.none())
+        v.button("quit", "Quit", .Quit)
+        for i in 0..s.lines.len() { v.text("line${i}", s.lines[i], ui.StyleId.none()) }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, abb.mac.Native, abb.mac.Live } {
+        let s = State { fd: abb.mac.Desktop.prepare() }
+        note(mut s, "prepared ${s.fd.is_some()}")
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        let running = true
+        while running {
+            running = r.next(
+                mut s,
+                { s, mut sh =>
+                    sh.window_with(ui.app.MAIN, "ABB probe", ui.app.WindowSpec {
+                        kind: .Standard { initial_size: ui.app.Size.new(720.0, 480.0) }
+                        theme: if s.look.dark { .Dark } else { .Light }
+                    })
+                    if s.fd is .Some(fd) { sh.fd(fd, .Woke) }
+                },
+                { _w, s, mut v => draw(s, mut v) },
+                { mut s, move msg, mut cmds =>
+                    match msg {
+                        .Woke => take_all(mut s)
+                        .Quit => cmds.quit()
+                    }
+                },
+            )
+            if !s.attached && r.is_open(ui.app.MAIN) {
+                s.attached = abb.mac.Desktop.attach("ABB probe")
+                s.look = abb.mac.Desktop.look()
+                note(mut s, "attached ${s.attached}, dark=${s.look.dark} reduce_motion=${s.look.reduce_motion}")
+                take_all(mut s)
+                r.invalidate_all()
+                if !s.attached && std.os.target_os() != 1u8 { running = false }
+            }
+        }
+        0u8
+    }
+}

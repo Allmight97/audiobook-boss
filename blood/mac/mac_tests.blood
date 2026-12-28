@@ -1,0 +1,18 @@
+namespace abb.mac
+
+test "a drop keeps its place and every path, including spaces and accents" {
+    let b: Vec<u8> = [4u8, 0u8, 0u8, 0x20u8, 0x41u8, 0u8, 0u8, 0xa0u8, 0x40u8]
+    for c in std.bytes.of_str("/a b/Café.m4b") { b.push(c) }
+    b.push(0u8)
+    for c in std.bytes.of_str("/c") { b.push(c) }
+    assert read_event(b) == .Some(.Dropped { x: 10.0, y: 5.0, paths: ["/a b/Café.m4b", "/c"] })
+}
+
+test "opened files carry no place, and damaged events are refused" {
+    let b: Vec<u8> = [1u8]
+    for c in std.bytes.of_str("/x.mp3") { b.push(c) }
+    assert read_event(b) == .Some(.Opened { paths: ["/x.mp3"] })
+    assert read_event([]) is .None
+    assert read_event([2u8, 0u8]) is .None
+    assert read_event([9u8]) is .None
+}

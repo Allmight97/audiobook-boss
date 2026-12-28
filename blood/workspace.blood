@@ -1,1 +1,1 @@
-Workspace { members: ["mp4tag", "core", "files", "files/pictures", "media", "remote"] }
+Workspace { members: ["mp4tag", "core", "files", "files/pictures", "media", "remote", "contract", "mac", "probe"] }

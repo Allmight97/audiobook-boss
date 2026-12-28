@@ -1,0 +1,37 @@
+/// Errors the engine reports. Names follow the Rust engine.
+namespace abb.contract
+
+@derive(Eq, Show)
+pub struct AppErrorEnvelope {
+    pub code: AppErrorCode = .FileValidationFailed
+    pub category: AppErrorCategory = .Validation
+    pub message: str = ""
+    pub detail: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum AppErrorCode {
+    FileValidationFailed
+    InvalidInput
+    StaleIntent
+    IoError
+    FfmpegError
+    TempDirectoryCreationFailed
+    ResourceCleanupFailed
+    SecureStorageFailed
+    InternalError
+    ImageProcessingError
+    ProcessingCancelled
+}
+
+@derive(Copy, Eq, Show)
+pub enum AppErrorCategory {
+    Validation
+    Conflict
+    Cancellation
+    Toolchain
+    Processing
+    Resource
+    Io
+    Internal
+}

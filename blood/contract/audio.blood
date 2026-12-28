@@ -1,0 +1,324 @@
+/// Encoder choices, limits and plans. Names follow the Rust engine.
+namespace abb.contract
+
+@derive(Copy, Eq, Show)
+pub enum AudioEdit {
+    Format(AudiobookFormat)
+    Intent(AudioIntent)
+    Encoder(EncoderType)
+    FaacProfile(FaacProfile)
+    RateControl(FaacRateControl)
+    Quality(u16)
+    NativeSpeed(u8)
+    Bitrate(u16)
+    SampleRate(SampleRateConfig)
+    Channels(ChannelConfig)
+}
+
+@derive(Copy, Eq, Show)
+pub enum AacDecoder {
+    Auto
+    Faad
+}
+
+@derive(Copy, Eq, Show)
+pub enum AudiobookFormat {
+    M4b
+    M4aOpus
+    MkaOpus
+}
+
+@derive(Copy, Eq, Show)
+pub enum AudioIntent {
+    Auto
+    Preserve
+    Encode
+}
+
+@derive(Copy, Eq, Show)
+pub enum EncoderType {
+    Auto
+    AacAt
+    NativeAac
+    Faac
+    Opus
+}
+
+@derive(Copy, Eq, Show)
+pub enum FaacProfile {
+    Auto
+    AacLc
+    HeAacV1
+}
+
+@derive(Copy, Eq, Show)
+pub enum FaacRateControl {
+    Abr
+    Vbr
+}
+
+@derive(Copy, Eq, Show)
+pub enum SampleRateConfig {
+    Auto
+    Explicit(u32)
+}
+
+@derive(Copy, Eq, Show)
+pub enum ChannelConfig {
+    Auto
+    Mono
+    Stereo
+}
+
+@derive(Eq, Show)
+pub struct AudioSnapshot {
+    pub revision: u64 = 0
+    pub capabilities: Option<EncoderSettingsCapabilities> = .None
+    pub defaults: AudioChoiceView
+    pub titles: Map<str, TitleAudio> = Map.new()
+    pub selection: Option<SelectionAudio> = .None
+    pub refusal: Option<AudioRefusal> = .None
+}
+
+@derive(Eq, Show)
+pub struct EncoderSettingsCapabilities {
+    pub availability: EncoderAvailability = EncoderAvailability {}
+    pub encoder_types: Vec<EncoderType> = []
+    pub encoder_configurations: Vec<EncoderConfigurationCapability> = []
+    pub native_speed_max: u8 = 0
+    pub faac_quality_presets: Vec<u16> = []
+    pub faac_quality_default: u16 = 0
+    pub sample_rate_auto: bool = false
+    pub explicit_sample_rates: Vec<u32> = []
+    pub channel_options: Vec<ChannelConfig> = []
+}
+
+@derive(Eq, Show)
+pub struct AudioChoiceView {
+    pub choice: AudioChoice = AudioChoice {}
+    pub facts: AudioChoiceFacts = AudioChoiceFacts {}
+    pub request: TitleAudioRequest
+}
+
+@derive(Eq, Show)
+pub struct TitleAudio {
+    pub choice: AudioChoice = AudioChoice {}
+    pub facts: AudioChoiceFacts = AudioChoiceFacts {}
+    pub request: TitleAudioRequest
+    pub plan: TitlePlan = .Pending
+    pub estimate: Option<SizeEstimate> = .None
+    pub auto_sample_rate: AutoReading = AutoReading {}
+    pub auto_channels: AutoReading = AutoReading {}
+}
+
+@derive(Eq, Show)
+pub struct SelectionAudio {
+    pub choice: AudioChoice = AudioChoice {}
+    pub facts: AudioChoiceFacts = AudioChoiceFacts {}
+    pub mixed: Vec<AudioField> = []
+    pub auto_sample_rate: AutoReading = AutoReading {}
+    pub auto_channels: AutoReading = AutoReading {}
+}
+
+@derive(Eq, Show)
+pub enum AudioRefusal {
+    Locked
+    NotAccepted { title_ids: Vec<str>, labels: Vec<str> }
+}
+
+@derive(Copy, Eq, Show)
+pub struct EncoderSettings {
+    pub encoder_type: EncoderType = .Auto
+    pub bitrate_kbps: u16 = 0
+    pub bitrate_mode: BitrateMode = .Cbr
+    pub channels: ChannelConfig = .Auto
+    pub native_aac_speed: u8 = 0
+    pub faac_profile: FaacProfile = .Auto
+}
+
+@derive(Copy, Eq, Show)
+pub struct EncoderAvailability {
+    pub aac_at_available: bool = false
+    pub native_aac_available: bool = false
+    pub auto_encoder: EncoderType = .Auto
+}
+
+@derive(Eq, Show)
+pub struct EncoderConfigurationCapability {
+    pub encoder_type: EncoderType = .Auto
+    pub bitrate_kbps_min: u16 = 0
+    pub bitrate_kbps_max: u16 = 0
+    pub allowed_modes: Vec<BitrateModeKind> = []
+    pub default_mode: BitrateMode = .Cbr
+    pub explicit_sample_rates: Vec<u32> = []
+    pub faac_profiles: Vec<FaacProfileCapability> = []
+}
+
+@derive(Copy, Eq, Show)
+pub struct AudioChoice {
+    pub format: AudiobookFormat = .M4b
+    pub intent: AudioIntent = .Auto
+    pub encoder: EncoderType = .Auto
+    pub aac_bitrate_kbps: u16 = 0
+    pub opus_bitrate_kbps: u16 = 0
+    pub saved_mode: BitrateMode = .Cbr
+    pub faac_profile: FaacProfile = .Auto
+    pub faac_rate_control: FaacRateControl = .Abr
+    pub faac_quality: u16 = 0
+    pub native_speed: u8 = 0
+    pub channels: ChannelConfig = .Auto
+    pub sample_rate: SampleRateConfig = .Auto
+}
+
+@derive(Eq, Show)
+pub struct AudioChoiceFacts {
+    pub format_options: Vec<FormatOption> = []
+    pub codec_family: CodecFamily = .Aac
+    pub intent_options: Vec<AudioIntent> = []
+    pub channel_options: Vec<ChannelConfig> = []
+    pub effective_encoder: EncoderType = .Auto
+    pub encoder_options: Vec<EncoderOption> = []
+    pub encoder_locked: bool = false
+    pub downmix_warning: bool = false
+    pub bitrate_mode: BitrateMode = .Cbr
+    pub bitrate_kbps: u16 = 0
+    pub bitrate_kbps_min: u16 = 0
+    pub bitrate_kbps_max: u16 = 0
+    pub allowed_modes: Vec<BitrateModeKind> = []
+    pub faac_profiles: Vec<FaacProfile> = []
+    pub native_speed_options: Vec<u8> = []
+    pub allowed_sample_rates: Vec<u32> = []
+    pub sample_rate_supported: bool = false
+    pub estimate_kbps: Option<u16> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub struct TitleAudioRequest {
+    pub output: OutputAudio
+    pub intent: AudioIntent = .Auto
+    pub sample_rate: SampleRateConfig = .Auto
+}
+
+@derive(Eq, Show)
+pub enum TitlePlan {
+    Pending
+    Resolved { plan: TitleAudioPlan }
+    Failed { message: str, field: Option<AudioPlanField> }
+    ChoiceRequired
+}
+
+@derive(Copy, Eq, Show)
+pub enum SizeEstimate {
+    Bytes { bytes: u64 }
+    VariesWithAudio
+}
+
+@derive(Eq, Show)
+pub struct AutoReading {
+    pub outcome: AutoOutcome = .Unresolved
+    pub problem: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum BitrateMode {
+    Cbr
+    Cvbr
+    Abr
+    Vbr(u16)
+    VbrTarget
+}
+
+@derive(Copy, Eq, Show)
+pub enum BitrateModeKind {
+    Cbr
+    Cvbr
+    Abr
+    Vbr
+}
+
+@derive(Eq, Show)
+pub struct FaacProfileCapability {
+    pub profile: FaacProfile = .Auto
+    pub explicit_sample_rates: Vec<u32> = []
+}
+
+@derive(Copy, Eq, Show)
+pub struct FormatOption {
+    pub format: AudiobookFormat = .M4b
+    pub codec_family: CodecFamily = .Aac
+}
+
+@derive(Copy, Eq, Show)
+pub enum CodecFamily {
+    Aac
+    Opus
+}
+
+@derive(Copy, Eq, Show)
+pub struct EncoderOption {
+    pub encoder: EncoderType = .Auto
+    pub available: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum OutputAudio {
+    M4b { settings: EncoderSettings }
+    M4aOpus { settings: EncoderSettings }
+    MkaOpus { settings: EncoderSettings }
+}
+
+@derive(Eq, Show)
+pub struct TitleAudioPlan {
+    pub format: AudiobookFormat = .M4b
+    pub handling: AudioHandling
+    pub sample_rate: u32 = 0
+    pub channels: u8 = 0
+    pub source_codec: str = ""
+    pub reason: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum AudioPlanField {
+    SampleRate
+    Channels
+}
+
+@derive(Copy, Eq, Show)
+pub enum AutoOutcome {
+    Unresolved
+    Value { value: u32 }
+    Differs
+}
+
+@derive(Copy, Eq, Show)
+pub enum AudioHandling {
+    Encode { settings: EncoderSettings }
+    Preserve
+}
+
+@derive(Copy, Eq, Show)
+pub enum AudioPreservation {
+    Copyable(CodecFamily)
+    NotCopyable(Option<CodecFamily>)
+}
+
+@derive(Eq, Show)
+pub enum SourceDecoder {
+    Default
+    Named(str)
+    Faad
+}
+
+@derive(Copy, Eq, Show)
+pub enum AudioField {
+    Format
+    Intent
+    Encoder
+    FaacProfile
+    RateControl
+    Quality
+    NativeSpeed
+    Bitrate
+    SampleRate
+    Channels
+}
