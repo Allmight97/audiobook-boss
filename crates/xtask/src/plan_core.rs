@@ -30,6 +30,7 @@ pub const NO_LANE_RULES: &[(&str, &str)] = &[
     (".github/FUNDING.yml", "GitHub sponsor button"),
     (".github/dependabot.yml", "Dependabot configuration"),
     ("site/**", "deployed by pages.yml"),
+    ("blood/**", "Blood port experiment, tested by blood test"),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

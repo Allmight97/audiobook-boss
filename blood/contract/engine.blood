@@ -1,0 +1,61 @@
+/// The engine as the interface sees it. Slow work never blocks a call: it answers later as an
+/// `EngineEvent`, and `wake_fd` becomes readable when one is waiting.
+namespace abb.contract
+
+/// Titles the person asked to remove that hold unsaved edits. `token` belongs to the engine.
+@derive(Copy, Eq, Show)
+pub struct RemovalReview {
+    pub token: u64
+    pub count: u64
+    pub edited: u64
+}
+
+/// The running work a quit would stop, as the person last saw it. `token` belongs to the engine.
+@derive(Copy, Eq, Show)
+pub struct QuitConsent { pub token: u64 = 0 }
+
+/// Marks an answer with the call it belongs to. The interface chooses the number.
+@derive(Copy, Eq, Show)
+pub struct Ticket { pub id: u64 = 0 }
+
+@derive(Eq, Show)
+pub enum EngineEvent {
+    WorkOperations(WorkOperationsUpdate)
+    Session(SessionUpdate)
+    Settings(SettingsSnapshot)
+    QuitPressAgain { window_ms: u32 }
+    SessionAnswered { ticket: Ticket, reply: SessionReply }
+    SettingsAnswered { ticket: Ticket, reply: SettingsReply }
+    /// `bytes` is `.None` when the cover no longer exists.
+    CoverLoaded { address: str, bytes: Option<Vec<u8>> }
+    CoverFailed { address: str, error: AppErrorEnvelope }
+    /// Files opened from Finder that were not imported.
+    OpenedFilesRefused { error: AppErrorEnvelope }
+    ShutDown { outcome: ShutdownOutcome }
+}
+
+pub service Engine {
+    /// Readable while events wait. The interface watches it and then calls `next_event`.
+    fn wake_fd() -> Option<i32>
+    fn next_event() -> Option<EngineEvent>
+
+    /// Always answered once with `SessionAnswered`, in the order the engine finishes them.
+    fn begin_session(ticket: Ticket, move intent: SessionIntent)
+    /// Always answered once with `SettingsAnswered`.
+    fn begin_settings(ticket: Ticket, move intent: SettingsIntent)
+    /// Every part of the session, for the first frame.
+    fn session_snapshot() -> SessionUpdate
+    fn settings_snapshot() -> SettingsSnapshot
+    fn list_work_operations() -> WorkOperationsSnapshot
+    fn cancel_work_operation(operation_id: OperationId, child_job_id: Option<str>) -> OperationSnapshot fails { AppErrorEnvelope }
+    /// Answered with `CoverLoaded` or `CoverFailed`.
+    fn load_cover(address: str)
+    /// Answered with `OpenedFilesRefused` only when they are not imported.
+    fn open_audio_files(paths: Vec<str>)
+
+    fn quit_pressed() -> QuitPress
+    /// Stops new work when nothing the person has not seen is running. `.None` when it closed.
+    fn close_for_quit(consent: QuitConsent) -> Option<RunningWork>
+    /// Finishes saves and stops work. Answered with `ShutDown`.
+    fn begin_shutdown()
+}

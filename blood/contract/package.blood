@@ -1,0 +1,3 @@
+/// `abb.contract`: the types that pass between ABB's interface and its engine, and the `Engine`
+/// service the interface calls. It has no behaviour of its own.
+Package { name: "abb.contract", caps: [] }

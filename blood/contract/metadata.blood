@@ -1,0 +1,120 @@
+/// The metadata form, cover and tag preview. Names follow the Rust engine.
+namespace abb.contract
+
+@derive(Copy, Eq, Show)
+pub enum MetadataField {
+    Title
+    Date
+    Author
+    Narrator
+    Series
+    SeriesPart
+    Subseries
+    SubseriesPart
+    Genre
+    Description
+}
+
+@derive(Copy, Eq, Show)
+pub enum FieldAction {
+    Keep
+    Blank
+}
+
+@derive(Eq, Show)
+pub struct MetadataSnapshot {
+    pub revision: u64 = 0
+    pub binding: u64 = 0
+    pub form: MetadataFormSnapshot = MetadataFormSnapshot {}
+    pub cover: CoverSnapshot = CoverSnapshot {}
+    pub tags: TagPreview = TagPreview {}
+    pub save_in_progress: bool = false
+    pub status: Option<MetadataStatus> = .None
+    pub has_pending_edits: bool = false
+}
+
+@derive(Eq, Show)
+pub struct MetadataFormSnapshot {
+    pub mode: FormMode = .Single
+    pub selection_count: u64 = 0
+    pub fields: Vec<FieldSnapshot> = []
+    pub series_part_warning: Option<SeriesPartWarning> = .None
+    pub subseries_part_warning: Option<SubseriesPartWarning> = .None
+    pub validation_message: Option<str> = .None
+}
+
+@derive(Eq, Show)
+pub struct CoverSnapshot {
+    pub image: Option<str> = .None
+    pub custom: bool = false
+    pub loading: bool = false
+    pub notice: Option<CoverNotice> = .None
+    pub notice_serial: u64 = 0
+}
+
+@derive(Eq, Show)
+pub struct TagPreview {
+    pub title: str = ""
+    pub album: str = ""
+    pub artist: str = ""
+    pub album_artist: str = ""
+    pub composer: str = ""
+    pub series: str = ""
+    pub series_part: str = ""
+    pub subseries: str = ""
+    pub subseries_part: str = ""
+    pub album_sort: str = ""
+    pub year: str = ""
+    pub genre: str = ""
+}
+
+@derive(Eq, Show)
+pub enum MetadataStatus {
+    DraftInvalid { message: str }
+    SaveAlreadyInProgress
+    PreparingSave
+    SaveInvalid
+    NoPendingChanges
+    GroupedEditsKept
+    SaveComplete { succeeded: u64, failed: u64, cancelled: u64, waiting: u64, held: u64, outputs: OutputEdits }
+    TagReadFailed { label: str, more: u64 }
+    SaveFailed { error: AppErrorEnvelope }
+    DeferredWritesFinished { written: u64, failed: u64 }
+}
+
+@derive(Copy, Eq, Show)
+pub enum FormMode {
+    Single
+    Multi
+}
+
+@derive(Eq, Show)
+pub struct FieldSnapshot {
+    pub field: MetadataField = .Title
+    pub value: str = ""
+    pub action: FieldAction = .Keep
+    pub dirty: bool = false
+    pub mixed: bool = false
+}
+
+@derive(Eq, Show)
+pub enum SeriesPartWarning {
+    Invalid { message: str }
+    MatchesSubseriesPart
+    MissingBookNumber
+}
+
+@derive(Eq, Show)
+pub enum SubseriesPartWarning {
+    Invalid { message: str }
+    MissingNumber
+}
+
+@derive(Eq, Show)
+pub enum CoverNotice {
+    UrlRequired
+    NotAnImageUrl
+    LoadedFromUrl
+    NoTitleForCover
+    LoadFailed { error: AppErrorEnvelope }
+}

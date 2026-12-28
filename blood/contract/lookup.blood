@@ -1,0 +1,88 @@
+/// Online metadata lookup. Names follow the Rust engine.
+namespace abb.contract
+
+@derive(Copy, Eq, Show)
+pub enum LookupSource {
+    Auto
+    Audnexus
+    Openlibrary
+}
+
+@derive(Copy, Eq, Show)
+pub enum LookupApplyMode {
+    Current
+    Queue
+}
+
+@derive(Eq, Show)
+pub struct LookupSnapshot {
+    pub revision: u64 = 0
+    pub open: bool = false
+    pub title_query: str = ""
+    pub author_query: str = ""
+    pub source: LookupSource = .Auto
+    pub apply_mode: LookupApplyMode = .Current
+    pub replace_cover: bool = false
+    pub status: Option<LookupStatus> = .None
+    pub queue_position: Option<LookupQueuePosition> = .None
+    pub results: Vec<OnlineMetadataResult> = []
+    pub is_queue_mode: bool = false
+    pub has_searched: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum LookupStatus {
+    NoValidTitle
+    QueryRequired { after: Option<QueueStep> }
+    Searching
+    Found { count: u64, partial: bool, after: Option<QueueStep> }
+    SearchFailed { after: Option<QueueStep> }
+    SearchSuperseded
+    NoTitleQueued
+    Applying
+    ApplySuperseded
+    ApplyRejected
+    Applied { cover_failed: bool }
+    QueueComplete { cover_failed: bool }
+    NextTitleRejected { cover_failed: bool }
+}
+
+@derive(Eq, Show)
+pub struct LookupQueuePosition {
+    pub index: u64 = 0
+    pub total: u64 = 0
+    pub path: str = ""
+    pub label: str = ""
+}
+
+@derive(Eq, Show)
+pub struct OnlineMetadataResult {
+    pub source: MetadataSource = .Audnexus
+    pub source_id: str = ""
+    pub title: str = ""
+    pub authors: Vec<str> = []
+    pub narrators: Vec<str> = []
+    pub series: Option<str> = .None
+    pub series_part: Option<str> = .None
+    pub subseries: Option<str> = .None
+    pub subseries_part: Option<str> = .None
+    pub description: Option<str> = .None
+    pub published_date: Option<str> = .None
+    pub duration_seconds: Option<u32> = .None
+    pub cover_url: Option<str> = .None
+    pub cover: Option<str> = .None
+    pub audible_only: Option<bool> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum QueueStep {
+    Applied
+    AppliedWithoutCover
+    Skipped
+}
+
+@derive(Copy, Eq, Show)
+pub enum MetadataSource {
+    Audnexus
+    Openlibrary
+}
