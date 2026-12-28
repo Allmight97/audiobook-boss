@@ -236,14 +236,12 @@ impl RemoteAcquisitionLifecycle {
         work: types::AcquisitionWork,
     ) -> Result<String> {
         let mut jobs = self.locked_jobs();
-        let job_id = uuid::Uuid::new_v4().to_string();
-        let job_dir = self.staging.create_job_dir(&job_id)?;
         if jobs.values().any(|job| !job.state.is_done()) {
-            self.staging.purge_session(&job_id)?;
             return Err(AppError::InvalidInput(
                 "An Audible acquisition is still running or handing off its files.".into(),
             ));
         }
+        let job_id = uuid::Uuid::new_v4().to_string();
         let mut job = Job::from(Registered::new(&job_id, &work));
         let spawned_job_id = job_id.clone();
         let tasks = runtime.inner.tasks.clone();
@@ -252,7 +250,7 @@ impl RemoteAcquisitionLifecycle {
                 runtime
                     .inner
                     .lifecycle
-                    .run_acquisition_job(runtime.clone(), work, spawned_job_id, job_dir)
+                    .run_acquisition_job(runtime.clone(), work, spawned_job_id)
                     .await;
             })
             .abort_handle();
@@ -266,9 +264,35 @@ impl RemoteAcquisitionLifecycle {
         runtime: RemoteSourceRuntime,
         work: types::AcquisitionWork,
         job_id: String,
-        job_dir: PathBuf,
     ) {
         let _active_work = runtime.inner.power.begin();
+        let staging = self.staging.clone();
+        let dir_job_id = job_id.clone();
+        let job_dir_result = runtime
+            .inner
+            .tasks
+            .spawn_blocking(move || staging.create_job_dir(&dir_job_id))
+            .await
+            .map_err(|error| AppError::General(format!("Staging task failed: {error}")))
+            .and_then(|res| res);
+        let job_dir = match job_dir_result {
+            Ok(dir) => dir,
+            Err(error) => {
+                self.remove_acquisition_task(&job_id);
+                if self.job_is_cancelled(&job_id) {
+                    self.finish_cancelled(&job_id).await;
+                } else {
+                    self.apply_outcome(
+                        &job_id,
+                        AcquisitionOutcome::failed(
+                            types::RemoteAcquisitionFailureKind::ProviderPrivateProtocolFailed,
+                            error.to_string(),
+                        ),
+                    );
+                }
+                return;
+            }
+        };
         let result = (self.acquire)(AcquireRequest {
             runtime: runtime.clone(),
             work,

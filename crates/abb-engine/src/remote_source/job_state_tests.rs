@@ -165,3 +165,136 @@ fn a_running_or_settled_job_refuses_a_handoff() {
     let mut settled = removed("job-2", HandoffRefusal::NothingAdded, Vec::new());
     assert!(!settled.handoff_done(late()));
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum AbstractJobPhase {
+    Running,
+    Validated,
+    Imported,
+    Removed,
+    Failed,
+    Cancelled,
+}
+
+fn abstract_phase(job: &Registered) -> AbstractJobPhase {
+    let snap = job.snapshot();
+    match snap.state {
+        AcquisitionJobState::Running => AbstractJobPhase::Running,
+        AcquisitionJobState::HandingOver => AbstractJobPhase::Validated,
+        AcquisitionJobState::Done {
+            ending:
+                JobEnding::Handoff {
+                    handoff: AcquisitionHandoff::Titles(TitlesHandoff::Imported { .. }),
+                },
+        } => AbstractJobPhase::Imported,
+        AcquisitionJobState::Done {
+            ending: JobEnding::Handoff { .. },
+        } => AbstractJobPhase::Removed,
+        AcquisitionJobState::Done {
+            ending: JobEnding::Failed,
+        } => AbstractJobPhase::Failed,
+        AcquisitionJobState::Done {
+            ending: JobEnding::Cancelled,
+        } => AbstractJobPhase::Cancelled,
+    }
+}
+
+fn registered_transitions(job: &Registered, phase: AbstractJobPhase) -> Vec<Registered> {
+    let mut after_cancel = job.clone();
+    let cancel_ok = after_cancel.cancel();
+    assert_eq!(cancel_ok, phase == AbstractJobPhase::Running);
+    if matches!(
+        phase,
+        AbstractJobPhase::Validated | AbstractJobPhase::Imported
+    ) {
+        assert!(!cancel_ok, "validated or imported job must refuse cancel");
+        assert_eq!(abstract_phase(&after_cancel), phase);
+    }
+
+    let mut after_finish_ok = job.clone();
+    assert_eq!(
+        after_finish_ok.finish(one_file(Vec::new())),
+        phase == AbstractJobPhase::Running
+    );
+
+    let mut after_finish_fail = job.clone();
+    assert_eq!(
+        after_finish_fail.finish(AcquisitionOutcome::failed(
+            RemoteAcquisitionFailureKind::ProviderPrivateProtocolFailed,
+            "boom".to_string(),
+        )),
+        phase == AbstractJobPhase::Running
+    );
+
+    let mut after_import = job.clone();
+    assert_eq!(
+        after_import.handoff_done(AcquisitionHandoff::Titles(TitlesHandoff::Imported {
+            count: 1,
+        })),
+        phase == AbstractJobPhase::Validated
+    );
+
+    let mut after_refused = job.clone();
+    assert_eq!(
+        after_refused.handoff_done(AcquisitionHandoff::Titles(TitlesHandoff::Removed {
+            reason: HandoffRefusal::NothingAdded,
+        },)),
+        phase == AbstractJobPhase::Validated
+    );
+
+    let mut after_purge = job.clone();
+    after_purge.request_purge();
+
+    vec![
+        after_cancel,
+        after_finish_ok,
+        after_finish_fail,
+        after_import,
+        after_refused,
+        after_purge,
+    ]
+}
+
+#[test]
+fn bfs_model_proves_registered_job_handoff_and_cancel_invariants() {
+    use std::collections::{HashSet, VecDeque};
+
+    let init = titles_job("job-bfs");
+    let mut visited = HashSet::new();
+    let mut queue = VecDeque::new();
+    visited.insert((abstract_phase(&init), init.purge_pending()));
+    queue.push_back(init);
+
+    let mut transitions = 0usize;
+    while let Some(job) = queue.pop_front() {
+        let phase = abstract_phase(&job);
+        let expected_holds = matches!(
+            phase,
+            AbstractJobPhase::Validated | AbstractJobPhase::Imported
+        );
+        assert_eq!(job.holds_staged_files(), expected_holds, "{phase:?}");
+        assert_eq!(job.is_running(), phase == AbstractJobPhase::Running);
+        assert_eq!(job.awaits_handoff(), phase == AbstractJobPhase::Validated);
+        assert_eq!(
+            job.is_done(),
+            matches!(
+                phase,
+                AbstractJobPhase::Imported
+                    | AbstractJobPhase::Removed
+                    | AbstractJobPhase::Failed
+                    | AbstractJobPhase::Cancelled
+            )
+        );
+
+        for next in registered_transitions(&job, phase) {
+            transitions += 1;
+            let key = (abstract_phase(&next), next.purge_pending());
+            if visited.insert(key) {
+                queue.push_back(next);
+            }
+        }
+    }
+
+    assert_eq!(visited.len(), 12);
+    assert_eq!(transitions, 72);
+}
