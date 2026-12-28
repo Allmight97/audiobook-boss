@@ -37,7 +37,7 @@ tempfile = "3"
 tokio = { version = "1.53.3", features = ["macros", "rt", "test-util"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-accesskit_macos = "0.26.3"
+accesskit_macos = "0.27.3"
 objc2 = "0.6.4"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSResponder"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSDictionary", "NSString"] }
