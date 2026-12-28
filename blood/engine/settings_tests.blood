@@ -125,8 +125,9 @@ test "the job limit stays while work runs" {
             let id = abb.files.with_output_lock("$folder/Alpha.m4b") { => try {
                 let id = core.export("$root/exports")?
                 expect(core.work_list().concurrency_locked)
+                let limit = abb.jobs.JobSlots.limit()
                 let refused = core.set(.SetConcurrency { preference: .Fixed(1) })
-                expect(refused.outcome is .Rejected { .. } && refused.snapshot.concurrency.effective == 2, "$refused")
+                expect(refused.outcome is .Rejected { .. } && refused.snapshot.concurrency.effective == limit && abb.jobs.JobSlots.limit() == limit, "$refused")
                 id
             } }?
             expect(core.wait_for(id) is .Completed)

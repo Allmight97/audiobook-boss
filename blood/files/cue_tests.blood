@@ -33,8 +33,10 @@ test "a sheet of the same name gives an MP3 its chapters" {
             assert !plan.from_cue && plan.chapters == [chapter("Own", 0, 2000)]
             assert cue is .Some(c) && c.status == .EmbeddedPreferred && c.status.actions().is_empty()
         }
+        // A Mac disk usually ignores case, so there the second sheet is the first one, written again.
+        let before = std.sys.Fs.list(dir.path())?.len()
         put(dir.join("two.CUE")?, "again")?
-        assert seen(two).starts_with("- Invalid Multiple same-stem")
+        if std.sys.Fs.list(dir.path())?.len() > before { assert seen(two).starts_with("- Invalid Multiple same-stem") }
     }
 }
 

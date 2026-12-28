@@ -11,6 +11,8 @@ native="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(dirname "${native}")/build"
 patch="${native}/patches/mov-chapter-start.patch"
 jobs="${JOBS:-2}"
+MACOSX_DEPLOYMENT_TARGET="$(sed -n 's|.*<key>LSMinimumSystemVersion</key><string>\(.*\)</string>.*|\1|p' "${native}/../../desktop/Info.plist")"
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:?no LSMinimumSystemVersion in Info.plist}"
 cc="${CC:-cc}"
 
 host="$(uname -sm)"
@@ -33,6 +35,7 @@ sha256_of() {
 identity="$({
 	cat "${BASH_SOURCE[0]}" "${patch}"
 	"${cc}" --version
+	printf '%s\n' "${MACOSX_DEPLOYMENT_TARGET}"
 } | git hash-object --stdin)"
 if [[ "${1:-}" != --force && -f "${root}/identity" && "$(cat "${root}/identity")" == "${identity}" ]]; then
 	printf 'abb.media native libraries are up to date\n'
