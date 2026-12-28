@@ -134,6 +134,12 @@ pub fn info_tip(mut v: ui.View<Msg>, p: Palette, s: App, key: str, name: str, te
     } }
 }
 
+priv fn body_text_strong(mut v: ui.View<Msg>, p: Palette, key: str, text: str) {
+    let strong = ink(mut v, BODY_TEXT, ui.FACE_SEMIBOLD, p.text_primary)
+    v.text_box(key, text, .Fill, .Hug, strong)
+}
+
+/// A line break ends a paragraph, and the first of several is a heading.
 priv fn tip_card(mut v: ui.View<Msg>, p: Palette, text: str) {
     let card = v.style(ui.Style {
         pad: ui.Insets.all(10.0)
@@ -146,8 +152,10 @@ priv fn tip_card(mut v: ui.View<Msg>, p: Palette, text: str) {
         shadow_alpha: 0.14
     })
     v.col("sheet", ui.Box { style: card, gap: 4.0 }) { mut v =>
-        let body = ink(mut v, SMALL_TEXT, ui.FACE_REGULAR, p.text_secondary)
-        v.text_box("text", text, .Fill, .Hug, body)
+        let parts = text.split("\n")
+        for i in 0..parts.len() {
+            if i == 0 && parts.len() > 1 { body_text_strong(mut v, p, "about", parts[0]) } else { muted(mut v, p, "part-${i}", parts[i]) }
+        }
     }
 }
 
@@ -156,6 +164,13 @@ pub struct DialogLook {
     pub width: f32 = 560.0
     /// Draws a line under the title, as dialogs with a button beside it do.
     pub ruled: bool = false
+    /// Space between the parts of the body.
+    pub gap: f32 = 8.0
+    pub pad: f32 = 16.0
+    /// The dialog has buttons at the bottom.
+    pub footed: bool = true
+    /// Space between the title, body and buttons.
+    pub spread: f32 = 10.0
 }
 
 /// A window-blocking sheet: title, scrolling body, then buttons.
@@ -167,7 +182,7 @@ pub fn dialog(mut v: ui.View<Msg>, p: Palette, key: str, title: str, look: Dialo
         v.describe_dialog()
         v.key(.Escape, ui.Mods {}, .Escape)
         let sheet = v.style(ui.Style {
-            pad: ui.Insets.all(16.0)
+            pad: ui.Insets.all(look.pad)
             radius: 10.0
             border_w: 1.0
             border: .Some(p.border_primary)
@@ -176,7 +191,7 @@ pub fn dialog(mut v: ui.View<Msg>, p: Palette, key: str, title: str, look: Dialo
             shadow_dy: 8.0
             shadow_alpha: 0.22
         })
-        v.col("sheet", ui.Box { w: .Fixed { pt: width }, max_h: vh * 0.85, gap: 10.0, style: sheet }) { mut v =>
+        v.col("sheet", ui.Box { w: .Fixed { pt: width }, max_h: vh * 0.85, gap: look.spread, style: sheet }) { mut v =>
             v.row("top", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                 heading(mut v, p, "title", title)
                 v.space()
@@ -184,9 +199,10 @@ pub fn dialog(mut v: ui.View<Msg>, p: Palette, key: str, title: str, look: Dialo
             }
             if look.ruled { rule(mut v, p, "rule") }
             v.scroll("body", ui.Box { max_h: vh * 0.85 - 110.0 }) { mut v =>
-                v.col("inner", ui.Box { gap: 8.0 }) { mut v => body(mut v, width - 34.0) }
+                let room = width - look.pad * 2.0 - SCROLL_GUTTER
+                v.col("inner", ui.Box { w: .Fixed { pt: room }, gap: look.gap }) { mut v => body(mut v, room) }
             }
-            v.col("bottom", ui.Box {}) { mut v => footer(mut v, width - 34.0) }
+            if look.footed { v.col("bottom", ui.Box {}) { mut v => footer(mut v, width - look.pad * 2.0) } }
         }
         v.on_input { move e => match e.kind { .Down { .. } => .Send(.CloseMenus), _ => .Pass } }
     }

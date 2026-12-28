@@ -25,10 +25,10 @@ pub layer StillEngine: abb.contract.Engine {
 }
 
 /// A plain magenta picture, the cover the Rust screenshots use.
-priv fn magenta() -> Vec<u8> {
+priv fn magenta() -> Vec<u8> needs { std.sys.Stdio } {
     let px: Vec<u8> = []
     for _ in 0..(64 * 64) { for b in [220u8, 40u8, 180u8, 255u8] { px.push(b) } }
-    try { image.png_encode(image.Image { w: 64u32, h: 64u32, pixels: move px })? } catch { _ => [] }
+    try { image.png_encode(image.Image { w: 64u32, h: 64u32, pixels: move px })? } catch { _ => { std.sys.Stdio.eprintln("the demo cover could not be made"); [] } }
 }
 
 /// Settles layout, popup positions and pictures the way the window loop does, then draws.
@@ -48,6 +48,12 @@ priv fn stage(mut app: abb.app.App, scene: str) {
     match scene {
         "all_tags" => app.all_tags = true
         "encoder" => app.encoder_open = true
+        "lookup" => open_lookup(mut app)
+        "settings" | "settings_end" => open_settings(mut app)
+        "indexer_help" => { open_settings(mut app); app.tip = "indexer-help"; app.tip_state = .Pinned }
+        "remote" => open_remote(mut app)
+        "library" => open_library(mut app, 1500)
+        "releases" => open_releases(mut app)
         _ => {}
     }
 }
@@ -59,7 +65,7 @@ priv fn shoot(out: str, dark: bool, scene: str) -> u8 needs { ui.WindowHost, std
         return 2
     }
     defer sh.close()
-    let loaded = scene != "full"
+    let loaded = !(scene == "full" || scene == "remote" || scene == "settings")
     let .Some(app) = abb.app.App.new(abb.mac.Look { dark }, session(loaded), settings(), if scene == "work_history" { finished_work(20) } else { finished_work(0) }) else {
         std.sys.Stdio.eprintln("the demo session is missing a part")
         return 3

@@ -182,19 +182,16 @@ pub fn drag_ghost(mut v: ui.View<Msg>, p: Palette, s: App) {
     let layer = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: d.x + 8.0, top: d.y + 8.0, right: 0.0, bottom: 0.0 } })
     v.row("ghost", ui.Box { w: .Hug, h: .Hug, style: layer }) { mut v =>
         v.decorative()
-        let tag = v.style(ui.Style {
-            font: ui.Font.sized(14.0, ui.FACE_REGULAR)
+        pill(mut v, "label", d.label, ui.Font.sized(14.0, ui.FACE_REGULAR), p.text_primary, ui.Style {
             pad: ui.Insets.xy(10.0, 6.0)
             radius: 6.0
             border_w: 1.0
             border: .Some(p.border_focus)
             bg: .Some(p.bg_panel)
-            color: .Some(p.text_primary)
             shadow_blur: 8.0
             shadow_dy: 3.0
             shadow_alpha: 0.14
         })
-        v.text_box("label", d.label, .Hug, .Hug, tag)
     }
 }
 

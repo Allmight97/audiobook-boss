@@ -2,7 +2,7 @@
 namespace abb.app
 
 priv const GAP: f32 = 12.0
-priv const SCROLL_GUTTER: f32 = 12.0
+pub const SCROLL_GUTTER: f32 = 12.0
 
 priv fn main_id() -> ui.Id { ui.key("root").child("main") }
 pub fn left_id() -> ui.Id { main_id().child("left") }
@@ -11,6 +11,9 @@ pub fn titles_id() -> ui.Id { left_id().child("top").child("titles") }
 pub fn title_row_id(at: u64) -> ui.Id { titles_id().child("scroll").child("rows").child("title").index(at) }
 pub fn source_row_id(title: u64, at: u64) -> ui.Id { title_row_id(title).child("card").child("sources").child("tree").child("list").child("source").index(at) }
 pub fn cover_id() -> ui.Id { main_id().child("right").child("scroll").child("panels").child("metadata").child("body").child("cover-column").child("cover") }
+
+/// The description box, whose caret an input method needs to find.
+pub fn description_id() -> ui.Id { main_id().child("right").child("scroll").child("panels").child("metadata").child("body").child("form").child("description").child("box") }
 
 pub fn draw(s: App, mut v: ui.View<Msg>) {
     let p = palette(s.look)
@@ -44,6 +47,9 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
         } else if s.output.restart_prompt is .Some(offer) {
             restart_dialog(mut v, p, offer)
         }
+        lookup_dialog(mut v, p, s)
+        settings_dialog(mut v, p, s)
+        remote_dialog(mut v, p, s)
         prompt_dialog(mut v, p, s)
         quit_reminder(mut v, p, s)
     }
@@ -73,6 +79,13 @@ pub fn measure(mut s: App, scene: ui.Scene<Msg>, height: f32) -> bool {
     if (s.audio_panel.is_some() || s.selection_audio_open) && lift(scene, s.panel_node, height, s.panel_lift) is .Some(by) {
         s.panel_lift = by
         changed = true
+    }
+    if s.remote_open {
+        let first = (std.num.max<f32>(scene.scroll_of(title_list_id()), 0.0) / TITLE_PITCH).to_u64()
+        if first != s.remote_view.first {
+            s.remote_view.first = first
+            changed = true
+        }
     }
     if s.drag is .Some(d) && d.moving {
         let over = row_under(s, scene, d)

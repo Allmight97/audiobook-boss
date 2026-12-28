@@ -1,0 +1,232 @@
+/// The "Find Metadata Online" dialog.
+namespace abb.app
+
+priv const RESULTS_MAX_H: f32 = 420.0
+priv const RESULT_COVER: f32 = 56.0
+
+@derive(Copy, Eq, Show)
+pub enum StatusTone { Info, Success, Error }
+
+@derive(Eq, Show)
+pub struct StatusLine { pub text: str, pub tone: StatusTone = .Error }
+
+priv fn after_step(step: Option<abb.contract.QueueStep>) -> str {
+    let .Some(done) = step else { return "" }
+    match done {
+        .Applied => "Metadata applied. "
+        .AppliedWithoutCover => "Metadata applied, but cover art failed to load. "
+        .Skipped => "Skipped. "
+    }
+}
+
+priv fn found(count: u64, partial: bool, after: Option<abb.contract.QueueStep>) -> StatusLine {
+    let rest = if partial { " Some lookup data was unavailable; showing available results." } else { "" }
+    let tone: StatusTone = if after is .Some(step) && step is .AppliedWithoutCover { .Error } else if partial { .Info } else { .Success }
+    StatusLine { text: "${after_step(after)}Found ${count} results.${rest}", tone }
+}
+
+pub fn lookup_status(status: Option<abb.contract.LookupStatus>) -> StatusLine {
+    let .Some(now) = status else { return StatusLine { text: "", tone: .Info } }
+    match now {
+        .NoValidTitle => StatusLine { text: "Select a valid file to search metadata." }
+        .QueryRequired { after } => StatusLine { text: "${after_step(after)}Enter a title, author, or ASIN to search." }
+        .Searching => StatusLine { text: "Searching metadata sources…", tone: .Info }
+        .Found { count, partial, after } => found(count, partial, after)
+        .SearchFailed { after } => StatusLine { text: "${after_step(after)}Search failed. Check your query and try again." }
+        .SearchSuperseded => StatusLine { text: "Search stopped because it changed. Search again." }
+        .NoTitleQueued => StatusLine { text: "Select at least one file before applying metadata." }
+        .Applying => StatusLine { text: "Applying metadata…", tone: .Info }
+        .ApplySuperseded => StatusLine { text: "Apply stopped because the search changed. Apply again." }
+        .ApplyRejected => StatusLine { text: "Could not apply metadata to the selected file. Review pending edits and try again." }
+        .Applied { cover_failed } => if cover_failed {
+            StatusLine { text: "Metadata applied to form, but cover art failed to load." }
+        } else {
+            StatusLine { text: "Metadata applied to form.", tone: .Success }
+        }
+        .QueueComplete { cover_failed } => if cover_failed {
+            StatusLine { text: "Queue complete, but cover art failed to load." }
+        } else {
+            StatusLine { text: "Queue complete.", tone: .Success }
+        }
+        .NextTitleRejected { cover_failed } => {
+            let lead = if cover_failed { "Cover art failed to load. " } else { "" }
+            StatusLine { text: "${lead}Could not select the next file. Review pending metadata edits and try again." }
+        }
+    }
+}
+
+pub fn queue_context(position: Option<abb.contract.LookupQueuePosition>) -> str {
+    if position is .Some(at) { "File ${at.index + 1} of ${at.total}: ${at.label}" } else { "No files selected." }
+}
+
+priv fn present(text: Option<str>) -> Option<str> {
+    if text is .Some(t) && !t.is_empty() { .Some(t.clone()) } else { .None }
+}
+
+pub fn duration_hours(seconds: Option<u32>) -> str {
+    if seconds is .Some(s) && s > 0u32 { "${(s.to_u64() + 1800) / 3600}h" } else { "—" }
+}
+
+priv fn series_entry(mut parts: Vec<str>, name: str, series: Option<str>, part: Option<str>) {
+    let .Some(called) = present(series) else { return }
+    parts.push(if present(part) is .Some(number) { "${name}: ${called} #${number}" } else { "${name}: ${called}" })
+}
+
+pub fn series_summary(r: abb.contract.OnlineMetadataResult) -> str {
+    let parts: Vec<str> = []
+    series_entry(mut parts, "Series", r.series, r.series_part)
+    series_entry(mut parts, "Sub-series", r.subseries, r.subseries_part)
+    if parts.len() == 0 { "Series: —" } else { std.text.join(parts, " • ") }
+}
+
+priv fn people(name: str, items: Vec<str>) -> str {
+    if items.len() == 0 { "${name}: —" } else { "${name}: ${std.text.join(items, ", ")}" }
+}
+
+priv fn result_source(r: abb.contract.OnlineMetadataResult) -> str {
+    match r.source {
+        .Openlibrary => "OpenLibrary"
+        .Audnexus => if r.audible_only is .Some(only) && only { "Audible-only" } else { "Audnexus" }
+    }
+}
+
+pub fn lookup_dialog(mut v: ui.View<Msg>, p: Palette, s: App) {
+    if !s.lookup.open { return }
+    dialog(mut v, p, "lookup", "Find Metadata Online", DialogLook { width: 760.0, ruled: true, footed: false }, { mut v =>
+        button(mut v, p, "close", "Close", ButtonLook {}, .Do(.LookupClose))
+    }, { mut v, _ =>
+        v.row("query", ui.Box { gap: 8.0 }) { mut v =>
+            named_box(mut v, p, "title", "Title") { mut v =>
+                text_box(mut v, p, s, .LookupTitle, "box", "Lookup title or ASIN", "Book title or ASIN (e.g., B01234ABCD)", s.lookup.title_query, true)
+            }
+            named_box(mut v, p, "author", "Author") { mut v =>
+                text_box(mut v, p, s, .LookupAuthor, "box", "Lookup author", "Author", s.lookup.author_query, true)
+            }
+        }
+        lookup_controls(mut v, p, s)
+        let status = lookup_status(s.lookup.status)
+        v.col("summary", ui.Box { gap: 2.0 }) { mut v =>
+            muted(mut v, p, "file", queue_context(s.lookup.queue_position))
+            if !status.text.is_empty() {
+                let words = ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, match status.tone { .Error => p.text_error, .Success => p.text_success, .Info => p.text_secondary })
+                v.text_box("status", status.text, .Fill, .Hug, words)
+                v.describe_live_polite()
+            }
+        }
+        results(mut v, p, s)
+    }, { mut _v, _ => })
+}
+
+/// A grey label above a control that fills its share of the row.
+pub fn named_box(mut v: ui.View<Msg>, p: Palette, key: str, name: str, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { gap: 3.0 }) { mut v =>
+        muted(mut v, p, "name", name)
+        body(mut v)
+    }
+}
+
+priv fn lookup_controls(mut v: ui.View<Msg>, p: Palette, s: App) {
+    let sources: [abb.contract.LookupSource; 3] = [.Auto, .Audnexus, .Openlibrary]
+    let source_names = ["Auto (All Sources)", "Audnexus", "OpenLibrary"]
+    let source = match s.lookup.source { .Auto => 0u64, .Audnexus => 1u64, .Openlibrary => 2u64 }
+    let queue = s.lookup.is_queue_mode
+    let modes: Vec<str> = if queue { ["Apply to current file", "Apply & next in queue"] } else { ["Apply to file"] }
+    let mode: u64 = if queue && s.lookup.apply_mode is .Queue { 1 } else { 0 }
+    v.row("controls", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        dropdown(mut v, p, "lookup-source", "Lookup source", source_names[source], source_names, .Some(source), s.menu_open("lookup-source"), true, false) { i => .Do(.LookupSetSource { source: sources[i] }) }
+        dropdown(mut v, p, "lookup-apply", "Apply mode", modes[mode], modes, .Some(mode), s.menu_open("lookup-apply"), true, false) { i => .Do(.LookupSetApplyMode { mode: if i == 1 { .Queue } else { .Current } }) }
+        checkbox(mut v, p, "replace", "Replace cover art", s.lookup.replace_cover, true, .Do(.LookupSetReplaceCover { replace: !s.lookup.replace_cover }))
+        v.space()
+        v.row("go", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+            button(mut v, p, "skip", "Skip", ButtonLook { enabled: queue }, if queue { .Do(.LookupSkip) } else { .Nothing })
+            button(mut v, p, "search", "Search", ButtonLook { tone: .Primary }, .Do(.LookupSearch))
+        }
+    }
+}
+
+priv fn card_style(p: Palette, pad: ui.Insets) -> ui.Style {
+    ui.Style { pad, radius: 6.0, border_w: 1.0, border: .Some(p.border_primary) }
+}
+
+priv fn results(mut v: ui.View<Msg>, p: Palette, s: App) {
+    let none = s.lookup.has_searched && s.lookup.results.len() == 0
+    if !none && s.lookup.results.len() == 0 { return }
+    v.scroll("results", ui.Box { max_h: RESULTS_MAX_H }) { mut v =>
+        let gutter = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: SCROLL_GUTTER, bottom: 0.0 } })
+        v.col("list", ui.Box { gap: 8.0, style: gutter }) { mut v =>
+            if none { no_results(mut v, p) }
+            for i in 0..s.lookup.results.len() { result_card(mut v, p, s, i) }
+        }
+    }
+}
+
+priv fn no_results(mut v: ui.View<Msg>, p: Palette) {
+    let card = v.style(card_style(p, ui.Insets.all(13.0)))
+    v.col("none", ui.Box { style: card, gap: 6.0 }) { mut v =>
+        muted(mut v, p, "what", "No online matches found.")
+        let words = ink(mut v, SMALL_TEXT, ui.FACE_REGULAR, p.text_secondary)
+        v.text_box("why", "Older CD-era or rare audiobook editions may not be indexed. Use manual entry to finish metadata for this file.", .Fill, .Hug, words)
+        button(mut v, p, "manual", "Use Manual Entry", ButtonLook {}, .Do(.LookupClose))
+    }
+}
+
+priv fn result_card(mut v: ui.View<Msg>, p: Palette, s: App, i: u64) {
+    let r = s.lookup.results[i]
+    let card = v.style(card_style(p, ui.Insets.xy(11.0, 9.0)))
+    v.row_at("result", i, ui.Box { style: card, gap: 10.0 }) { mut v =>
+        result_cover(mut v, p, s, r, i)
+        v.col("facts", ui.Box { gap: 2.0 }) { mut v =>
+            let strong = ink(mut v, 13.5, ui.FACE_SEMIBOLD, p.text_primary)
+            v.text_box("title", r.title, .Fill, .Hug, strong)
+            let words = ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_secondary)
+            v.text_box("author", people("Author", r.authors), .Fill, .Hug, words)
+            v.text_box("narrator", people("Narrator", r.narrators), .Fill, .Hug, words)
+            v.text_box("series", series_summary(r), .Fill, .Hug, words)
+            v.text_box("length", "Publication ${present(r.published_date) ?? "—"} • Length: ${duration_hours(r.duration_seconds)}", .Fill, .Hug, words)
+            pill(mut v, "source", result_source(r), ui.Font.sized(11.0, ui.FACE_REGULAR), if r.source is .Openlibrary { p.text_muted } else { p.text_secondary }, ui.Style { pad: ui.Insets.xy(8.0, 2.0), corners: .Capsule, border_w: 1.0, border: .Some(p.border_secondary) })
+        }
+        button_named(mut v, p, "use", "Use Metadata", "Use Metadata from result ${i + 1}: ${r.title}", ButtonLook { compact: true }, .Do(.LookupApply { index: i, revision: s.lookup.revision }))
+    }
+}
+
+priv fn result_cover(mut v: ui.View<Msg>, p: Palette, s: App, r: abb.contract.OnlineMetadataResult, i: u64) {
+    if r.cover is .Some(address) && s.covers.look(address) is .Failed {
+        v.col("cover", ui.Box { w: .Fixed { pt: RESULT_COVER }, gap: 2.0, align: .Center }) { mut v =>
+            muted_line(mut v, p, "none", "No cover")
+            button_named(mut v, p, "retry", "Retry", "Retry cover for result ${i + 1}: ${r.title}", ButtonLook { compact: true, width: RESULT_COVER }, .RetryCover(address.clone()))
+        }
+    } else {
+        thumb(mut v, p, s, "cover", r.cover, r.title, RESULT_COVER)
+    }
+}
+
+test "lookup status words match the Rust app's" {
+    let cases: Vec<(abb.contract.LookupStatus, str, StatusTone)> = [
+        (.Found { count: 3, partial: false, after: .None }, "Found 3 results.", .Success),
+        (.Found { count: 2, partial: true, after: .None }, "Found 2 results. Some lookup data was unavailable; showing available results.", .Info),
+        (.Found { count: 2, partial: false, after: .Some(.Applied) }, "Metadata applied. Found 2 results.", .Success),
+        (.Found { count: 2, partial: false, after: .Some(.AppliedWithoutCover) }, "Metadata applied, but cover art failed to load. Found 2 results.", .Error),
+        (.SearchFailed { after: .Some(.Skipped) }, "Skipped. Search failed. Check your query and try again.", .Error),
+        (.Applied { cover_failed: true }, "Metadata applied to form, but cover art failed to load.", .Error),
+        (.NextTitleRejected { cover_failed: true }, "Cover art failed to load. Could not select the next file. Review pending metadata edits and try again.", .Error),
+    ]
+    for (status, words, tone) in cases {
+        let shown = lookup_status(.Some(status))
+        assert shown.text == words
+        assert shown.tone == tone
+    }
+}
+
+test "lookup lengths, queue place and series read like the Rust app's" {
+    assert duration_hours(.None) == "—"
+    assert duration_hours(.Some(0u32)) == "—"
+    assert duration_hours(.Some(3600u32)) == "1h"
+    assert duration_hours(.Some(5400u32)) == "2h"
+    assert duration_hours(.Some(75600u32)) == "21h"
+    assert queue_context(.Some(abb.contract.LookupQueuePosition { index: 1, total: 3, path: "/books/second.m4b", label: "Second Book" })) == "File 2 of 3: Second Book"
+    let r = abb.contract.OnlineMetadataResult { series: .Some("Dune Chronicles"), series_part: .Some("1") }
+    assert series_summary(r) == "Series: Dune Chronicles #1"
+    r.subseries = .Some("Arrakis")
+    r.subseries_part = .Some("2")
+    assert series_summary(r) == "Series: Dune Chronicles #1 • Sub-series: Arrakis #2"
+}

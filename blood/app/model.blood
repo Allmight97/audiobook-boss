@@ -87,8 +87,13 @@ pub struct App {
     pub queue_open: bool = false
     pub open_operations: Vec<str> = []
     pub settings_open: bool = false
-    pub indexer_help: bool = false
+    /// Asking whether to reset every setting; `reset_serial` tells the newest question's timer.
+    pub reset_asked: bool = false
+    pub reset_serial: u64 = 0
+    /// The whole provider key is selected.
+    pub secret_all: bool = false
     pub remote_open: bool = false
+    pub remote_view: RemoteView = RemoteView {}
     pub drag: Option<RowDrag> = .None
     /// A Finder drag is over the window at this point.
     pub file_drag: Option<(f32, f32)> = .None
@@ -105,6 +110,8 @@ pub struct App {
     /// Commands for the window itself, carried out after the message that asked.
     pub copy_out: Option<str> = .None
     pub paste: Option<PasteInto> = .None
+    /// Turns the loop must take without waiting, so it can read the layout a change led to.
+    pub unsettled: u8 = 0
 }
 
 /// Where the last frame put the parts that take dropped files.
@@ -115,7 +122,7 @@ pub struct Places {
 }
 
 @derive(Copy, Eq, Show)
-pub enum PasteInto { Cover, Description }
+pub enum PasteInto { Cover, Description, Secret }
 
 /// `None` when the engine's first snapshot leaves a part out.
 pub fn App.new(look: abb.mac.Look, move first: abb.contract.SessionUpdate, move settings: abb.contract.SettingsSnapshot, move work: abb.contract.WorkOperationsSnapshot) -> Option<App> {
@@ -202,12 +209,13 @@ pub fn App.drop_draft(mut s: App, at: Box) { s.drafts.retain({ d => d.at != at }
 
 /// Boxes whose text the engine never sees until it is submitted keep it until then.
 priv fn local_only(at: Box) -> bool {
-    at is .CoverUrl | .LibrarySearch | .ReleaseAuthor | .ReleaseTitle | .IndexerKey | .AuthReply
+    at is .CoverUrl | .LibrarySearch | .ReleaseAuthor | .ReleaseTitle | .ReleaseFilter | .IndexerKey | .AuthReply
 }
 
 /// Once every edit is answered, boxes that nobody is typing in go back to the engine's value.
 pub fn App.settle_drafts(mut s: App) {
     if s.waiting.len() > 0 { return }
+    if !s.remote.connection.api_key_entered { s.drop_draft(.IndexerKey) }
     let focused = s.focused
     s.drafts.retain({ d => local_only(d.at) || focused is .Some(f) && f == d.at })
 }

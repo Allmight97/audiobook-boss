@@ -46,7 +46,7 @@ priv fn escape(mut s: App) needs { abb.contract.Engine } {
         send(mut s, .KeepTitleLocation { title_id: offer.title_id.clone(), revision: offer.revision })
         return
     }
-    if s.settings_open { s.settings_open = false; return }
+    if s.settings_open { close_settings(mut s); return }
     if s.lookup.open { send(mut s, .LookupClose); return }
     if s.remote_open { s.remote_open = false; return }
     if close_audio(mut s) { return }
@@ -63,6 +63,31 @@ priv fn select_row(mut s: App, index: u64, modifiers: abb.contract.SelectionModi
     send(mut s, .SelectFile { title_id: move title_id, modifiers })
 }
 
+priv fn search_releases(mut s: App) needs { abb.contract.Engine } {
+    if s.remote.busy { return }
+    let (author, title) = (s.draft(.ReleaseAuthor), s.draft(.ReleaseTitle))
+    s.remote_view.detail_errors = Map.new()
+    send(mut s, .Remote { intent: .SearchReleases { author: move author, title: move title } })
+}
+
+priv fn open_settings(mut s: App) needs { abb.contract.Engine } {
+    s.remote_open = false
+    s.settings_open = true
+    send(mut s, .Remote { intent: .LoadConnection })
+}
+
+priv fn close_settings(mut s: App) {
+    s.settings_open = false
+    s.reset_asked = false
+    s.tip_state = .Closed
+}
+
+priv fn edit_secret(mut s: App, change: SecretMsg) needs { abb.contract.Engine } {
+    let next = secret_edit(s.draft(.IndexerKey), s.secret_all, change)
+    s.secret_all = change is .SelectAll
+    if !s.secret_all { typed(mut s, .IndexerKey, move next) }
+}
+
 priv fn entered(mut s: App, at: Box) needs { abb.contract.Engine, std.sys.Stdio } {
     match at {
         .CoverUrl => {
@@ -71,8 +96,7 @@ priv fn entered(mut s: App, at: Box) needs { abb.contract.Engine, std.sys.Stdio 
         }
         .LookupTitle | .LookupAuthor => send(mut s, .LookupSearch)
         .ReleaseAuthor | .ReleaseTitle => {
-            let (author, title) = (s.draft(.ReleaseAuthor), s.draft(.ReleaseTitle))
-            send(mut s, .Remote { intent: .SearchReleases { author: move author, title: move title } })
+            search_releases(mut s)
         }
         .DefaultBitrate | .TitleBitrate => settle_bitrate(mut s, at)
         _ => {}
@@ -89,7 +113,7 @@ priv fn typed(mut s: App, at: Box, move text: str) needs { abb.contract.Engine }
         .LookupAuthor => send(mut s, .LookupSetAuthorQuery { value: text.clone() })
         .IndexerUrl => send(mut s, .Remote { intent: .EditConnection { base_url: .Some(text.clone()), category_ids: .None, api_key: .None } })
         .IndexerKey => send(mut s, .Remote { intent: .EditConnection { base_url: .None, category_ids: .None, api_key: .Some(text.clone()) } })
-        .CoverUrl | .LibrarySearch | .ReleaseAuthor | .ReleaseTitle | .AuthReply | .DefaultBitrate | .TitleBitrate => {}
+        .CoverUrl | .LibrarySearch | .ReleaseAuthor | .ReleaseTitle | .ReleaseFilter | .AuthReply | .DefaultBitrate | .TitleBitrate => {}
     }
     s.keep_draft(at, move text)
 }
@@ -133,6 +157,7 @@ pub fn pasted(mut s: App, into: PasteInto, text: Option<str>) needs { abb.contra
                 refuse(mut s, "Clipboard does not contain a cover URL or image path.")
             }
         }
+        .Secret => { if text is .Some(t) { edit_secret(mut s, .Insert(t.clone())) } }
         .Description => {
             if text is .Some(t) {
                 s.description.insert(t.replace("\r\n", "\n"), false)
@@ -231,7 +256,11 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.con
         .Nothing => {}
         .Woke => take_events(mut s, mut cmds)
         .Idle => { let _ = s.covers.decode_next() }
-        .Do(intent) => { close_menus(mut s); send(mut s, move intent) }
+        .Do(intent) => {
+            close_menus(mut s)
+            if intent is .Remote { .. } { s.remote_view.audible_error = "" }
+            send(mut s, move intent)
+        }
         .Set(intent) => { close_menus(mut s); send_settings(mut s, intent) }
         .Menu { key, list } => {
             s.menu_node = list
@@ -324,18 +353,49 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.con
         .DismissRefusal => s.refusal = .None
         .EndQuitReminder(serial) => { if serial == s.reminder_serial { s.quit_reminder = false } }
 
-        .OpenSettings => { close_menus(mut s); s.settings_open = true }
-        .ToggleSettings => { close_menus(mut s); s.settings_open = !s.settings_open }
-        .CloseSettings => { close_menus(mut s); s.settings_open = false }
-        .ToggleIndexerHelp => s.indexer_help = !s.indexer_help
+        .OpenSettings => { close_menus(mut s); open_settings(mut s) }
+        .ToggleSettings => { close_menus(mut s); if s.settings_open { close_settings(mut s) } else { open_settings(mut s) } }
+        .CloseSettings => { close_menus(mut s); close_settings(mut s) }
+        .AskReset => {
+            s.reset_asked = true
+            s.reset_serial += 1
+            cmds.after(std.time.seconds(4), .EndResetAsk(s.reset_serial))
+        }
+        .AnswerReset { yes } => {
+            s.reset_asked = false
+            if yes { send_settings(mut s, .Reset) }
+        }
+        .EndResetAsk(serial) => { if serial == s.reset_serial { s.reset_asked = false } }
+        .Secret(change) => edit_secret(mut s, change)
+        .PasteSecret => s.paste = .Some(.Secret)
 
         .OpenRemote(lane) => { close_menus(mut s); open_remote(mut s, lane) }
         .CloseRemote => { close_menus(mut s); s.remote_open = false }
+        .CompleteAuth => {
+            let reply = s.draft(.AuthReply).trim()
+            s.remote_view.audible_error = ""
+            send(mut s, .Remote { intent: .CompleteAuth { response_url_handoff_path: if reply.is_empty() { .None } else { .Some(reply.clone()) } } })
+        }
+        .SearchReleases => search_releases(mut s)
+        .SortReleases(order) => { close_menus(mut s); s.remote_view.sort = order }
+        .FilterTitles { pdf_only, hide_unavailable } => {
+            s.remote_view.pdf_only = pdf_only
+            s.remote_view.hide_unavailable = hide_unavailable
+        }
+        .OpenRelease { key, url } => {
+            let _ = s.remote_view.detail_errors.remove(key)
+            if (try ui.desktop.open_url(url)).is_err() {
+                s.remote_view.detail_errors.insert(key.clone(), "Could not open the source page.")
+                refuse(mut s, "Could not open the source page.")
+            }
+        }
 
         .Answer { yes } => answer(mut s, yes)
         .QuitPressed => quit_pressed(mut s)
+        .CloseWindow => request_quit(mut s)
         .ShutdownSlow(serial) => shutdown_slow(mut s, serial)
     }
+    s.unsettled = 2
     after(mut s, mut cmds)
 }
 
@@ -363,7 +423,12 @@ priv fn want_covers(mut s: App) needs { abb.contract.Engine } {
     if s.metadata.cover.image is .Some(c) { wanted.push(c.clone()) }
     if s.output.preview_run is .Some(run) && run.cover is .Some(c) { wanted.push(c.clone()) }
     if s.lookup.open { for r in s.lookup.results { if r.cover is .Some(c) { wanted.push(c.clone()) } } }
-    if s.remote_open { for t in s.library.titles { if t.cover is .Some(c) { wanted.push(c.clone()) } } }
+    if bar_cover(s).0 is .Some(c) { wanted.push(c.clone()) }
+    if s.remote_open && s.remote.lane is .Audible {
+        let shown = visible_titles(s.library.titles, title_filter(s))
+        let (from, to) = title_window(s.remote_view.first, shown.len())
+        for i in from..to { if s.library.titles[shown[i]].cover is .Some(c) { wanted.push(c.clone()) } }
+    }
     for address in wanted { want(mut s, address) }
 }
 

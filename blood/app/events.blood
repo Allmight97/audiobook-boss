@@ -34,7 +34,8 @@ priv fn settled(mut s: App, reply: abb.contract.SessionReply) needs { abb.mac.De
         }
         .RemoteAuthStarted { authorization } => {
             if (try ui.desktop.open_url(authorization.authorization_url)).is_err() {
-                refuse(mut s, "The sign-in page could not be opened.")
+                s.remote_view.audible_error = "Could not open Audible sign-in page."
+                refuse(mut s, "Could not open Audible sign-in page.")
             }
         }
         _ => {}
@@ -98,6 +99,7 @@ pub fn take_events(mut s: App, mut cmds: ui.Cmds<Msg>) needs { abb.contract.Engi
                 dropped(mut s, x, y, paths.clone())
             }
             .LookChanged => s.look = abb.mac.Desktop.look()
+            .QuitChosen => quit_pressed(mut s)
         }
     }
 }

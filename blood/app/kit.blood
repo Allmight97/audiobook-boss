@@ -170,14 +170,16 @@ pub fn body_text(mut v: ui.View<Msg>, p: Palette, key: str, text: str) {
 }
 
 pub fn chip(mut v: ui.View<Msg>, p: Palette, key: str, text: str) {
-    let style = v.style(ui.Style {
-        font: centered(SMALL_TEXT, ui.FACE_SEMIBOLD)
-        pad: ui.Insets.xy(8.0, 2.0)
-        corners: .Capsule
-        bg: .Some(p.bg_input)
-        color: .Some(p.text_secondary)
-    })
-    v.text_box(key, text, .Hug, .Hug, style)
+    pill(mut v, key, text, ui.Font.sized(SMALL_TEXT, ui.FACE_SEMIBOLD), p.text_secondary, ui.Style { pad: ui.Insets.xy(8.0, 2.0), corners: .Capsule, bg: .Some(p.bg_input) })
+}
+
+/// One line in a frame, since BloodUI's text draws no background or border of its own.
+pub fn pill(mut v: ui.View<Msg>, key: str, text: str, face: ui.Font, color: ui.Color, frame: ui.Style) {
+    let style = v.style(frame)
+    v.row(key, ui.Box { w: .Hug, h: .Hug, style }) { mut v =>
+        let words = v.style(ui.Style { font: face, color: .Some(color) })
+        v.text_box("text", text, .Hug, .Hug, words)
+    }
 }
 
 /// `fraction` is 0 to 1.
@@ -213,18 +215,17 @@ pub fn checkbox(mut v: ui.View<Msg>, p: Palette, key: str, text: str, checked: b
         v.row("mark", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
             v.decorative()
             let square = v.style(ui.Style {
-                font: centered(11.0, ui.FACE_BOLD)
                 radius: 4.0
                 border_w: 1.0
                 bg: .Some(if checked { p.button_fill } else { p.bg_input })
                 border: .Some(if checked { p.button_fill } else { p.border_secondary })
-                color: .Some(p.text_inverse)
                 opacity: if enabled { 1.0 } else { 0.4 }
             })
-            if checked {
-                v.text_box("box", "✓", .Fixed { pt: 15.0 }, .Fixed { pt: 15.0 }, square)
-            } else {
-                v.rect("box", ui.Box { w: .Fixed { pt: 15.0 }, h: .Fixed { pt: 15.0 }, style: square })
+            v.row("box", ui.Box { w: .Fixed { pt: 15.0 }, h: .Fixed { pt: 15.0 }, align: .Center, style: square }) { mut v =>
+                if checked {
+                    let tick = v.style(ui.Style { font: centered(11.0, ui.FACE_BOLD), color: .Some(p.text_inverse) })
+                    v.text_box("tick", "✓", .Fill, .Hug, tick)
+                }
             }
         }
     }

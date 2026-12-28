@@ -49,19 +49,16 @@ pub fn quit_reminder(mut v: ui.View<Msg>, p: Palette, s: App) {
     if !s.quit_reminder { return }
     let layer = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: 0.0, top: 16.0, right: 0.0, bottom: 0.0 } })
     v.row("quit-reminder", ui.Box { w: .Fixed { pt: v.width() }, justify: .Center, style: layer }) { mut v =>
-        let tag = v.style(ui.Style {
-            font: ui.Font.sized(14.0, ui.FACE_REGULAR)
+        pill(mut v, "text", "Press ${quit_shortcut()} again to quit", ui.Font.sized(14.0, ui.FACE_REGULAR), p.text_primary, ui.Style {
             pad: ui.Insets.xy(18.0, 10.0)
             radius: 6.0
             border_w: 1.0
             border: .Some(p.border_primary)
             bg: .Some(p.bg_panel)
-            color: .Some(p.text_primary)
             shadow_blur: 8.0
             shadow_dy: 3.0
             shadow_alpha: 0.14
         })
-        v.text_box("text", "Press ${quit_shortcut()} again to quit", .Hug, .Hug, tag)
         v.describe_live_polite()
     }
 }

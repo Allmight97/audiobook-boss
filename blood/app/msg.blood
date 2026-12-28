@@ -13,6 +13,7 @@ pub enum Box {
     LibrarySearch
     ReleaseAuthor
     ReleaseTitle
+    ReleaseFilter
     /// The bitrate in the audio defaults, and in the open audio popover.
     DefaultBitrate
     TitleBitrate
@@ -90,14 +91,25 @@ pub enum Msg {
     OpenSettings
     ToggleSettings
     CloseSettings
-    ToggleIndexerHelp
+    AskReset
+    AnswerReset { yes: bool }
+    EndResetAsk(u64)
+    Secret(SecretMsg)
+    PasteSecret
 
     OpenRemote(Option<abb.contract.AcquisitionLane>)
     CloseRemote
+    CompleteAuth
+    SearchReleases
+    SortReleases(ReleaseSort)
+    FilterTitles { pdf_only: bool, hide_unavailable: bool }
+    OpenRelease { key: str, url: str }
 
     /// The first or second button of the question on top.
     Answer { yes: bool }
     QuitPressed
+    /// The window's close button, or the system logging out.
+    CloseWindow
     ShutdownSlow(u64)
 }
 

@@ -1,0 +1,222 @@
+/// The "App Settings" dialog.
+namespace abb.app
+
+priv const FORM_LABEL: f32 = 84.0
+
+priv fn section(mut v: ui.View<Msg>, p: Palette, key: str, title: str, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { gap: 6.0 }) { mut v =>
+        heading(mut v, p, "title", title)
+        body(mut v)
+    }
+}
+
+/// One of a set of choices, with a round mark.
+priv fn radio(mut v: ui.View<Msg>, p: Palette, key: str, text: str, chosen: bool, enabled: bool, intent: abb.contract.SettingsIntent) {
+    v.stack(key, ui.Box { w: .Hug, h: .Fixed { pt: 18.0 } }) { mut v =>
+        let id = v.scope_id().child("hit")
+        let hit = v.style(ui.Style {
+            font: ui.Font.sized(BODY_TEXT, ui.FACE_REGULAR)
+            pad: ui.Insets { left: 20.0, top: 0.0, right: 0.0, bottom: 0.0 }
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(ui.Color.clear())
+            pressed_bg: .Some(ui.Color.clear())
+            color: .Some(p.text_primary)
+            opacity: if enabled { 1.0 } else { 0.5 }
+            focus_for: id
+        })
+        v.button_box("hit", text, .Hug, .Fill, hit, if enabled { .Set(intent) } else { .Nothing })
+        v.describe_radio(chosen)
+        if !enabled { v.describe(ui.DISABLED, "") }
+        v.row("mark", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            let ring = v.style(ui.Style { corners: .Capsule, border_w: 1.0, border: .Some(if chosen { p.button_fill } else { p.border_secondary }), opacity: if enabled { 1.0 } else { 0.5 } })
+            v.row("ring", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, align: .Center, justify: .Center, style: ring }) { mut v =>
+                if chosen {
+                    let dot = v.style(ui.Style { corners: .Capsule, bg: .Some(p.button_fill) })
+                    v.rect("dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: dot })
+                }
+            }
+        }
+    }
+}
+
+pub fn settings_dialog(mut v: ui.View<Msg>, p: Palette, s: App) {
+    if !s.settings_open { return }
+    let now = s.settings.settings.clone()
+    dialog(mut v, p, "settings", "App Settings", DialogLook { gap: 12.0 }, { mut _v => }, { mut v, width =>
+        settings_notice(mut v, p, s)
+        section(mut v, p, "audio", "Audio defaults") { mut v =>
+            muted(mut v, p, "about", "Used for newly imported titles. Existing titles keep their settings.")
+            if s.audio.refusal is .Some(r) { alert(mut v, p, "refusal", audio_refusal_text(r)) }
+            let d = s.audio.defaults.clone()
+            audio_rows(mut v, p, s, AudioEditor { prefix: "settings-audio", choice: d.choice, facts: d.facts.clone(), quiet: true })
+        }
+        rule(mut v, p, "after-audio")
+        section(mut v, p, "power", "Power") { mut v =>
+            checkbox(mut v, p, "awake", "Keep computer awake while working", now.keep_awake_while_working, true, .Set(.SetKeepAwake { enabled: !now.keep_awake_while_working }))
+            muted(mut v, p, "about", "During encoding, Audible acquisition, Indexer handoff, and metadata saves. The display can sleep normally; ABB being open and idle does not keep the computer awake.")
+        }
+        rule(mut v, p, "after-power")
+        section(mut v, p, "quitting", "Quitting") { mut v =>
+            let keys = quit_shortcut()
+            checkbox(mut v, p, "twice", "Press ${keys} twice to quit", now.press_quit_twice, true, .Set(.SetPressQuitTwice { enabled: !now.press_quit_twice }))
+            muted(mut v, p, "about", "The first press shows a reminder, so a stray ${keys} does not close ABB. If work is running, ABB asks before it quits.")
+        }
+        rule(mut v, p, "after-quitting")
+        section(mut v, p, "decoding", "Decoding") { mut v =>
+            muted(mut v, p, "about", "Which decoder reads AAC audio (M4B, M4A, AAC) when titles are imported, previewed, and exported. FAAD3 is a new decoder bundled for testing. It reads AAC-LC and HE-AAC; other AAC kinds, such as xHE-AAC, still use Auto. A file FAAD3 should read but cannot fails instead of switching decoders. Titles already in the list keep the facts read when they were imported.")
+            v.col("choices", ui.Box { gap: 4.0 }) { mut v =>
+                radio(mut v, p, "auto", "Auto (FFmpeg)", now.aac_decoder is .Auto, true, .SetAacDecoder { decoder: .Auto })
+                radio(mut v, p, "faad", "FAAD3 (bundled)", now.aac_decoder is .Faad, true, .SetAacDecoder { decoder: .Faad })
+            }
+        }
+        rule(mut v, p, "after-decoding")
+        section(mut v, p, "import", "Import") { mut v =>
+            muted(mut v, p, "about", "Choose which source the Import button opens by default. Use the caret to pick the other source any time.")
+            v.col("choices", ui.Box { gap: 4.0 }) { mut v =>
+                radio(mut v, p, "audible", "Audible", now.default_acquisition_lane is .Audible, true, .SetDefaultAcquisitionLane { lane: .Audible })
+                radio(mut v, p, "indexer", "Indexer", now.default_acquisition_lane is .Indexer, true, .SetDefaultAcquisitionLane { lane: .Indexer })
+            }
+        }
+        rule(mut v, p, "after-import")
+        indexer_settings(mut v, p, s, width)
+        rule(mut v, p, "after-indexer")
+        startup_settings(mut v, p, now)
+        rule(mut v, p, "after-startup")
+        section(mut v, p, "reset", "Reset") { mut v =>
+            if !s.reset_asked {
+                button(mut v, p, "ask", "Reset all settings to defaults", ButtonLook {}, .AskReset)
+            } else {
+                v.row("confirm", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    muted_line(mut v, p, "prompt", "Reset all settings?")
+                    button(mut v, p, "yes", "Reset", ButtonLook { tone: .Danger }, .AnswerReset { yes: true })
+                    button(mut v, p, "no", "Cancel", ButtonLook {}, .AnswerReset { yes: false })
+                }
+            }
+        }
+    }, { mut v, _ =>
+        v.row("buttons", ui.Box { justify: .End }) { mut v => button(mut v, p, "close", "Close", ButtonLook {}, .CloseSettings) }
+    })
+}
+
+/// Red words that say what went wrong, spoken as they appear.
+pub fn alert(mut v: ui.View<Msg>, p: Palette, key: str, text: str) {
+    let red = ink(mut v, BODY_TEXT, ui.FACE_REGULAR, p.text_error)
+    v.text_box(key, text, .Fill, .Hug, red)
+    v.describe_live_polite()
+}
+
+priv fn form_row(mut v: ui.View<Msg>, p: Palette, key: str, name: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        let words = line_ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_muted)
+        v.text_box("name", name, .Fixed { pt: FORM_LABEL }, .Hug, words)
+        body(mut v)
+    }
+}
+
+pub fn toggled_categories(selected: Vec<u32>, id: u32) -> Vec<u32> {
+    if selected.any({ x => x == id }) { return [x for x in selected if x != id] }
+    let next = selected.clone()
+    next.push(id)
+    next
+}
+
+priv fn indexer_settings(mut v: ui.View<Msg>, p: Palette, s: App, width: f32) {
+    let c = s.remote.connection.clone()
+    let saving = c.save is .Running
+    let testing = c.test_status is .Running
+    v.col("connection", ui.Box { gap: 6.0 }) { mut v =>
+        v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            heading(mut v, p, "title", "Indexer connection")
+            info_tip(mut v, p, s, "indexer-help", "About the indexer connection", "Use HTTPS when available\nHTTPS encrypts your API key, searches, and results and verifies the server’s identity.\nEnable HTTPS on Prowlarr or your reverse proxy using a certificate trusted by this device. Enter its matching HTTPS address here, then choose Test.\nHTTP remains available if you accept an unencrypted connection.", 360.0)
+        }
+        muted(mut v, p, "about", "Your API key is stored in your operating system’s credential store.")
+        form_row(mut v, p, "url", "URL") { mut v => text_box(mut v, p, s, .IndexerUrl, "box", "Indexer URL", "https://prowlarr.example.com", c.base_url, true) }
+        if c.uses_http {
+            alert(mut v, p, "http", "HTTP is unencrypted. Your API key, searches, and results could be read or modified by someone able to intercept this connection.")
+        } else {
+            muted(mut v, p, "https", "HTTPS recommended.")
+        }
+        form_row(mut v, p, "categories", "Categories") { mut v => categories(mut v, p, c, width - FORM_LABEL - 8.0) }
+        form_row(mut v, p, "key", "API key") { mut v => secret_box(mut v, p, s, "box", "Indexer API key", "Enter API key") }
+        if c.api_key_configured { muted(mut v, p, "configured", "An API key is configured. Enter a new key only to replace it.") }
+        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+            button(mut v, p, "save", if saving { "Saving…" } else { "Save" }, ButtonLook { tone: .Primary, enabled: !saving }, if saving { .Nothing } else { .Do(.Remote { intent: .SaveConnection }) })
+            button(mut v, p, "test", if testing { "Testing…" } else { "Test" }, ButtonLook { enabled: !testing }, if testing { .Nothing } else { .Do(.Remote { intent: .TestConnection }) })
+        }
+        if c.draft_error is .Some(e) { alert(mut v, p, "draft-error", e.message) }
+        if c.save is .Failed { error } { alert(mut v, p, "save-error", error.message) }
+        match c.test_status {
+            .Answered { ok, message } => if ok {
+                let words = ink(mut v, BODY_TEXT, ui.FACE_REGULAR, p.text_secondary)
+                v.text_box("test-result", message, .Fill, .Hug, words)
+                v.describe_live_polite()
+            } else {
+                alert(mut v, p, "test-result", message)
+            }
+            .Failed { error } => alert(mut v, p, "test-result", error.message)
+            _ => {}
+        }
+    }
+}
+
+priv fn categories(mut v: ui.View<Msg>, p: Palette, c: abb.contract.IndexerDraftSnapshot, width: f32) {
+    v.col("picker", ui.Box { gap: 4.0 }) { mut v =>
+        let widths: Vec<f32> = [v.measure_text(o.label, ui.Font.sized(BODY_TEXT, ui.FACE_REGULAR)) + 23.0 for o in c.category_options]
+        flow(mut v, "options", width, 12.0, false, widths) { mut v, i =>
+            let o = c.category_options[i]
+            let edit = abb.contract.RemoteUiIntent.EditConnection { base_url: .None, category_ids: .Some(toggled_categories(c.category_ids, o.id)), api_key: .None }
+            checkbox(mut v, p, "category-${o.id}", o.label, c.category_ids.any({ x => x == o.id }), true, .Do(.Remote { intent: move edit }))
+        }
+        if c.empty_categories_refused {
+            let advice: str = ""
+            for o in c.category_options { if o.recommended && advice.is_empty() { advice = " ${o.label} is recommended." } }
+            alert(mut v, p, "required", "One category is required.${advice}")
+        }
+    }
+}
+
+priv fn summary_row(mut v: ui.View<Msg>, p: Palette, key: str, name: str, value: str) {
+    v.row(key, ui.Box { gap: 8.0 }) { mut v =>
+        let words = line_ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_muted)
+        v.text_box("name", name, .Fixed { pt: 140.0 }, .Hug, words)
+        muted(mut v, p, "value", value)
+    }
+}
+
+priv fn startup_settings(mut v: ui.View<Msg>, p: Palette, now: abb.contract.AppSettings) {
+    section(mut v, p, "startup", "Startup settings") { mut v =>
+        muted(mut v, p, "about", "The encoder, output, and job controls save as you change them. This chooses what the app restores on launch.")
+        let pinned = now.pinned_defaults.is_some()
+        v.col("choices", ui.Box { gap: 4.0 }) { mut v =>
+            radio(mut v, p, "last", "Remember my last settings", now.startup_behavior is .RememberLastState, true, .SetStartupBehavior { behavior: .RememberLastState })
+            radio(mut v, p, "pinned", if pinned { "Use my pinned defaults" } else { "Use my pinned defaults (pin defaults first)" }, now.startup_behavior is .PinnedDefaults, pinned, .SetStartupBehavior { behavior: .PinnedDefaults })
+        }
+        button(mut v, p, "pin", "Use current settings as defaults", ButtonLook {}, .Set(.PinCurrentDefaults))
+        v.col("summary", ui.Box { gap: 4.0 }) { mut v =>
+            if now.pinned_defaults is .Some(d) {
+                summary_row(mut v, p, "jobs", "Pinned max jobs", match d.max_concurrent_jobs { .Auto => "Auto", .Fixed(n) => "Fixed (${n})" })
+                summary_row(mut v, p, "encoder", "Pinned encoder", encoder_defaults_text(d.encoder_defaults))
+                summary_row(mut v, p, "folder", "Pinned output folder", d.output_defaults.output_directory.clone() ?? "Not set")
+            } else {
+                summary_row(mut v, p, "none", "Pinned defaults", "Not pinned yet")
+            }
+        }
+    }
+}
+
+pub fn encoder_defaults_text(d: abb.contract.EncoderDefaults) -> str {
+    let lead = "${format_label(d.format)} • ${intent_label(d.intent)}"
+    if d.intent is .Preserve { return lead }
+    let mode = match d.settings.bitrate_mode { .Cbr => "CBR", .Cvbr => "CVBR", .Abr => "ABR", .VbrTarget => "VBR", .Vbr(q) => "VBR ${q}" }
+    "${lead} • ${encoder_label(d.settings.encoder_type)} • ${d.settings.bitrate_kbps} kbps • ${mode}"
+}
+
+test "indexer categories toggle and pinned encoders read like the Rust app's" {
+    assert toggled_categories([3030u32, 3040u32], 3030u32) == [3040u32]
+    assert toggled_categories([3030u32], 3040u32) == [3030u32, 3040u32]
+    let d = abb.contract.EncoderDefaults { intent: .Encode, settings: abb.contract.EncoderSettings { encoder_type: .Faac, bitrate_kbps: 64, bitrate_mode: .Vbr(100) } }
+    assert encoder_defaults_text(d) == "M4B • ${intent_label(.Encode)} • FAAC • 64 kbps • VBR 100"
+    d.intent = .Preserve
+    assert encoder_defaults_text(d) == "M4B • ${intent_label(.Preserve)}"
+}

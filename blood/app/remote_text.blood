@@ -1,0 +1,146 @@
+/// The words, filters and order the "Acquire Audiobooks" dialog uses.
+namespace abb.app
+
+@derive(Copy, Eq, Show)
+pub enum ReleaseSort { Seeders, Size }
+
+@derive(Eq)
+pub struct TitleFilter {
+    pub query: str = ""
+    pub pdf_only: bool = false
+    pub hide_unavailable: bool = false
+}
+
+pub fn visible_titles(titles: Vec<abb.contract.RemoteTitle>, filter: TitleFilter) -> Vec<u64> {
+    let wanted = std.text.lower(filter.query.trim())
+    let found: Vec<u64> = []
+    for i in 0..titles.len() {
+        let t = titles[i]
+        if filter.pdf_only && !t.supplemental_pdf_available || filter.hide_unavailable && !t.availability.acquirable { continue }
+        if !wanted.is_empty() && !std.text.lower("${t.title} ${std.text.join(t.authors, " ")} ${std.text.join(t.narrators, " ")}").contains(wanted) { continue }
+        found.push(i)
+    }
+    found
+}
+
+/// `hidden` counts the chosen titles that the filter leaves out.
+pub fn selected_summary(count: u64, hidden: u64) -> str {
+    if count == 0 { return "0 selected" }
+    let lead = "${plural(count, "title", "titles")} selected"
+    if hidden == 0 { lead } else { "${lead} (${plural(hidden, "title", "titles")} hidden by filter)" }
+}
+
+pub fn protocol_label(protocol: abb.contract.RemoteReleaseProtocol) -> str {
+    match protocol { .Usenet => "nzb", .Torrent => "torrent", .Unknown => "unknown" }
+}
+
+priv fn release_words(r: abb.contract.RemoteRelease) -> str {
+    let words: Vec<str> = [r.title.clone(), r.indexer.clone(), if r.protocol is .Usenet { "usenet nzb" } else { protocol_label(r.protocol) }]
+    for c in r.categories { words.push(c.name.clone()) }
+    std.text.lower(std.text.join(words, " "))
+}
+
+priv fn release_order(a: abb.contract.RemoteRelease, b: abb.contract.RemoteRelease, by: ReleaseSort) -> std.Ordering {
+    if by is .Size && a.size_bytes != b.size_bytes { return b.size_bytes.cmp(a.size_bytes) }
+    let (x, y) = (a.seeders ?? 0u32, b.seeders ?? 0u32)
+    if x != y { return y.cmp(x) }
+    let folded = std.text.lower(a.title).cmp(std.text.lower(b.title))
+    if !(folded is .Equal) { return folded }
+    let plain = a.title.cmp(b.title)
+    if plain is .Equal { a.guid.cmp(b.guid) } else { plain }
+}
+
+pub fn visible_releases(releases: Vec<abb.contract.RemoteRelease>, query: str, by: ReleaseSort) -> Vec<u64> {
+    let wanted = std.text.lower(query.trim())
+    let found: Vec<u64> = [i for i in 0..releases.len() if wanted.is_empty() || release_words(releases[i]).contains(wanted)]
+    found.sort_by({ a, b => release_order(releases[a], releases[b], by) })
+    found
+}
+
+priv const MIB: f64 = 1048576.0
+
+pub fn release_size(bytes: u64) -> str {
+    if bytes == 0 { return "Unknown size" }
+    let mb = bytes.to_f64() / MIB
+    if mb >= 1024.0 { "${std.text.fmt_f64_fixed(mb / 1024.0, 1)} GB" } else { "${std.text.fmt_f64_fixed(mb, 1)} MB" }
+}
+
+pub fn progress_bytes(done: Option<u64>, total: Option<u64>) -> Option<str> {
+    let got = done?.to_f64() / MIB
+    let so_far = std.text.fmt_f64_fixed(got, 1)
+    if total is .Some(all) && all > 0 { .Some("${so_far} / ${std.text.fmt_f64_fixed(all.to_f64() / MIB, 1)} MB") } else { .Some("${so_far} MB downloaded") }
+}
+
+/// `title` is empty when the job names one that is not in the library list.
+pub fn progress_title(now: abb.contract.AcquisitionProgress, title: str) -> str {
+    let parts: Vec<str> = []
+    if now.position is .Some(at) { parts.push("${at.index}/${at.total}") }
+    if !title.is_empty() { parts.push(title.clone()) } else if now.current_title_id.is_some() { parts.push("Selected title") }
+    if parts.len() == 0 { return now.message.clone() }
+    let end = now.message.len
+    while end > 0 && now.message.byte(end - 1) == 46u8 { end -= 1 }
+    "${now.message[0..end]}: ${std.text.join(parts, " - ")}"
+}
+
+pub fn grab_label(status: Option<abb.contract.ReleaseGrabStatus>) -> str {
+    let .Some(now) = status else { return "Grab" }
+    match now { .Queued => "Queued", .Sending => "Sending…", .Sent => "✓ Sent", .Error => "Retry" }
+}
+
+pub fn multi_select_hint() -> str { "${if std.os.macos() { "Cmd" } else { "Ctrl" }}+Click to select multiple releases." }
+
+pub fn is_connected(remote: abb.contract.RemoteUiSnapshot) -> bool { remote.account is .Some(a) && a.status is .Connected }
+
+/// What the dialog says under its controls. `trouble` is this window's own error, or empty.
+pub fn remote_status(remote: abb.contract.RemoteUiSnapshot, acquisition: abb.contract.RemoteAcquisitionSnapshot, trouble: str) -> str {
+    if remote.lane is .Indexer { return remote.indexer.message.clone() }
+    if !trouble.is_empty() { return trouble.clone() }
+    if acquisition.job is .Some(job) && !(job.state is .Done { .. }) { return job.job.progress.message.clone() }
+    remote.audible_message.clone()
+}
+
+priv fn sample_title(id: str, title: str, author: str, narrator: str, pdf: bool, ok: bool) -> abb.contract.RemoteTitle {
+    abb.contract.RemoteTitle { title_id: id.clone(), title: title.clone(), authors: [author.clone()], narrators: [narrator.clone()], supplemental_pdf_available: pdf, availability: abb.contract.RemoteTitleAvailability { acquirable: ok } }
+}
+
+test "library titles filter by words, PDF and availability" {
+    let titles: Vec<abb.contract.RemoteTitle> = [
+        sample_title("1", "Dune", "Frank Herbert", "Scott Brick", true, true)
+        sample_title("2", "Project Hail Mary", "Andy Weir", "Ray Porter", false, true)
+        sample_title("3", "Old Catalog", "Frank Herbert", "Reader", true, false)
+    ]
+    assert visible_titles(titles, TitleFilter { query: "porter" }) == [1u64]
+    assert visible_titles(titles, TitleFilter { pdf_only: true }) == [0u64, 2u64]
+    assert visible_titles(titles, TitleFilter { query: "HERBERT ", hide_unavailable: true }) == [0u64]
+    assert selected_summary(0, 0) == "0 selected"
+    assert selected_summary(1, 0) == "1 title selected"
+    assert selected_summary(2, 1) == "2 titles selected (1 title hidden by filter)"
+}
+
+priv fn sample_release(key: str, title: str, protocol: abb.contract.RemoteReleaseProtocol, size_mb: u64, seeders: Option<u32>) -> abb.contract.RemoteRelease {
+    abb.contract.RemoteRelease { key: key.clone(), guid: "guid-${key}", title: title.clone(), size_bytes: size_mb * 1048576, protocol, seeders, categories: [abb.contract.RemoteReleaseCategory { id: 3030u32, name: "Audio" }] }
+}
+
+test "releases filter by protocol words and sort by seeders or size" {
+    let releases: Vec<abb.contract.RemoteRelease> = [
+        sample_release("a", "Dune M4B", .Torrent, 400, .Some(12u32))
+        sample_release("b", "Dune MP3", .Usenet, 1500, .None)
+        sample_release("c", "Foundation", .Torrent, 200, .Some(40u32))
+    ]
+    assert visible_releases(releases, "", .Seeders) == [2u64, 0u64, 1u64]
+    assert visible_releases(releases, "", .Size) == [1u64, 0u64, 2u64]
+    assert visible_releases(releases, "nzb", .Seeders) == [1u64]
+}
+
+test "sizes and progress read like the Rust app's" {
+    let mb: u64 = 1048576
+    assert release_size(0) == "Unknown size"
+    assert release_size(512 * mb) == "512.0 MB"
+    assert release_size(1536 * mb) == "1.5 GB"
+    assert progress_bytes(.Some(10 * mb), .Some(20 * mb)) == .Some("10.0 / 20.0 MB")
+    assert progress_bytes(.Some(10 * mb), .None) == .Some("10.0 MB downloaded")
+    assert progress_bytes(.None, .Some(20 * mb)) == .None
+    let now = abb.contract.AcquisitionProgress { message: "Downloading audiobook.", position: .Some(abb.contract.ItemPosition { index: 1u32, total: 2u32 }), current_title_id: .Some("t") }
+    assert progress_title(now, "Dune") == "Downloading audiobook: 1/2 - Dune"
+    assert progress_title(abb.contract.AcquisitionProgress { message: "Downloading audiobook." }, "") == "Downloading audiobook."
+}
