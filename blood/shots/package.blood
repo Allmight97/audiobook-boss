@@ -2,6 +2,7 @@
 Package {
     name: "abb.shots"
     entry: "abb.shots.main"
+    ffi: Ffi { symbols: ["pipe", "write"] }
     deps: [
         Dep { name: "abb.app", allow_ffi: true }
         Dep { name: "abb.contract" }

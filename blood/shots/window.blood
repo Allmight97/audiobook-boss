@@ -1,11 +1,19 @@
 /// The real window over the demo books, for trying it by hand without the real engine.
 namespace abb.shots
 
+priv fn wake_pipe() -> std.sys.PipePair needs { std.sys.ProcSys } {
+    let fds = std.sys.PipePair { read: -1, write: -1 }
+    try { let _ = std.sys.ProcSys.pipe(mut fds)? } catch { _ => {} }
+    fds
+}
+
 /// Shows the demo books, prints which kind of request the window made, and closes when asked.
-priv layer DemoEngine: abb.contract.Engine needs { std.sys.Stdio } {
+priv layer DemoEngine: abb.contract.Engine needs { std.sys.Stdio, std.sys.ProcSys, std.os.Libc } {
+    /// The window sleeps until this becomes readable, as it does with the real engine.
+    let wake: std.sys.PipePair = wake_pipe()
     let closing: std.sync.Shared<std.sync.Mutex<bool>> = std.sync.Shared.new_mutex<bool>(false)
 
-    fn wake_fd() -> Option<i32> { .None }
+    fn wake_fd() -> Option<i32> { if wake.read >= 0 { .Some(wake.read) } else { .None } }
     fn next_event() -> Option<abb.contract.EngineEvent> {
         let closed = std.sync.Shared.with_mutex<bool, bool>(closing) { mut c => std.mem.replace(mut c, false) }
         if closed { .Some(.ShutDown { outcome: .Settled }) } else { .None }
@@ -25,7 +33,8 @@ priv layer DemoEngine: abb.contract.Engine needs { std.sys.Stdio } {
     fn begin_shutdown() {
         std.sys.Stdio.eprintln("shutting down")
         std.sync.Shared.with_mutex<bool, ()>(closing) { mut c => { c = true } }
+        try { let _ = std.os.Libc.write(wake.write, std.bytes.of_str("!"))? } catch { _ => std.sys.Stdio.eprintln("the window could not be woken") }
     }
 }
 
-priv bundle Demo = { abb.mac.Native, abb.mac.Live, ui.desktop.Host.Live, DemoEngine }
+priv bundle Demo = { std.sys.ProcSys, std.os.Libc, abb.mac.Native, abb.mac.Live, ui.desktop.Host.Live, DemoEngine }
