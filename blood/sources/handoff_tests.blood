@@ -1,0 +1,102 @@
+namespace abb.sources
+
+const PDF_TEXT: str = "%PDF-1.7\ncompanion"
+
+priv fn two_titles() -> Vec<AcquiredTitle> { acquired_titles([file("B1", "one"), file("B2", "two"), file("B1", "three")], [pdf("B2")]) }
+
+test "files and PDFs come together by title, in order" {
+    let titles = two_titles()
+    assert titles.map({ title => title.title_id.clone() }) == ["B1", "B2"]
+    assert titles[0].files.len() == 2 && titles[0].pdfs.is_empty() && titles[1].files.len() == 1 && titles[1].pdfs.len() == 1
+}
+
+test "a title that cannot be read leaves with its files, and the rest go in" {
+    let .Ok(sorted) = (try sort_titles(two_titles(), [.None, .Some(unreadable_title("B2", "broken"))])) else { assert false; return }
+    assert sorted.accepted.len() == 1 && sorted.accepted[0].title_id == "B1"
+    assert sorted.leftovers == ["/staged/two.m4b", "/staged/B2.pdf"]
+    assert sorted.diagnostics.len() == 1 && sorted.diagnostics[0].kind is .ValidationFailed && sorted.diagnostics[0].title_id == .Some("B2")
+    assert sorted.diagnostics[0].message == unreadable_title("B2", "broken").message() && sorted.diagnostics[0].message.contains("Title 'B2' could not be imported: broken")
+}
+
+test "when no title can be read, the first reason stands for all" {
+    let .Err(outcome) = (try sort_titles(two_titles(), [.Some(incomplete_title("B1")), .Some(unreadable_title("B2", "broken"))])) else { assert false; return }
+    assert outcome.handoff is .Titles(titles) && titles is .Removed { reason } && reason is .ImportFailed { error } && error.message == incomplete_title("B1").message()
+    let job = AcquiredJob { job_id: "job-1", content: .Titles { files: [file("B1")], pdfs: [pdf("B1")] } }
+    assert leftovers_of(job, outcome) == ["/staged/book.m4b", "/staged/B1.pdf"]
+    assert leftovers_of(job, HandoffOutcome { handoff: .Titles(.Imported { count: 1 }) }).is_empty()
+}
+
+priv fn defaults(folder: str, template: str = "") -> abb.contract.OutputDefaults {
+    let output = abb.contract.OutputDefaults { output_directory: .Some(folder.clone()) }
+    if !template.is_empty() {
+        output.output_naming.preset = .CustomTemplate
+        output.output_naming.custom_template = .Some(template.clone())
+    }
+    output
+}
+
+priv fn book_two() -> abb.remote.TitleNames { abb.remote.TitleNames { title: .Some("Book Two"), authors: ["Ann Author"], series: .Some("Saga"), series_part: .Some("2"), release_date: .Some("2021-05-04") } }
+
+priv fn staged_pdf(path: str, text: str = PDF_TEXT) -> abb.remote.StagedPdf { abb.remote.StagedPdf { path: path.clone(), size_bytes: text.len(), sha256: abb.core.sha256_hex(std.bytes.of_str(text)) } }
+
+test "a PDF goes where its audiobook would, under a free name" {
+    provide { Disk, abb.files.Writers.Live, abb.files.OutputFolders.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (cache, out, staged) = (dir.join("cache")?, dir.join("out")?, dir.join("staged.pdf")?)
+        std.sys.Fs.make_dir_all(cache)?
+        std.sys.Fs.make_dir_all(out)?
+        std.sys.write_text(staged, PDF_TEXT)?
+        let book = "Ann Author/Saga/Book 2 - Book Two/Book 2 - Book Two - Supplemental PDF"
+        for (template, name) in [("", "$book.pdf"), ("", "$book (2).pdf"), ("{series}/{year} - {title}", "Saga/2021 - Book Two - Supplemental PDF.pdf")] {
+            let expected = std.path.join(std.sys.Fs.resolve(out)?, name)
+            let outcome = save_pdf(cache, defaults(out, template), staged_pdf(staged), book_two())
+            assert outcome.handoff is .Pdf(saved) && saved is .Saved { path } && std.sys.Fs.resolve(path)? == expected
+            assert std.sys.Fs.read_text(expected)? == PDF_TEXT
+        }
+    }
+}
+
+test "a PDF that cannot be saved leaves nothing behind" {
+    provide { Disk, abb.files.Writers.Live, abb.files.OutputFolders.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (cache, out, staged) = (dir.join("cache")?, dir.join("out")?, dir.join("staged.pdf")?)
+        std.sys.Fs.make_dir_all(cache)?
+        std.sys.Fs.make_dir_all(out)?
+        std.sys.write_text(staged, PDF_TEXT)?
+        for (folder, text, reason) in [
+            (" ", PDF_TEXT, "Choose an output folder, then save the Supplemental PDF again. Nothing was saved.")
+            ("$out/missing", PDF_TEXT, "Output directory does not exist: ")
+            (staged.clone(), PDF_TEXT, "Output path is not a directory: ")
+            (out.clone(), "%PDF-1.7\ncompanioN", "hash changed")
+        ] {
+            let outcome = save_pdf(cache, defaults(folder), staged_pdf(staged, text), book_two())
+            assert outcome.handoff is .Pdf(saved) && saved is .NotSaved { error } && error.message.contains(reason)
+        }
+        assert std.sys.Fs.list(out)?.is_empty()
+    }
+}
+
+test "no log line names a book, a key or a sign-in" {
+    let keys = keyring([(SIGN_IN_ENTRY, FAKE_SIGN_IN)], "writes")
+    defer std.sync.Shared.release_mutex(move keys)
+    let lines = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move lines)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()), abb.files.Writers.Live, abb.files.OutputFolders.Live } {
+        provide { std.Log.Told(lines.share()) } {
+            let d = desk()
+            let _ = begun(mut d, edit("https://indexer.test", "secret-key"))
+            assert run(mut d, .SaveConnection) is .Rejected { .. }
+            let .Slow(.FindKey(work)) = begun(mut d, .LoadConnection) else { assert false; return }
+            let _ = begun(mut d, edit_key("secret-key"))
+            let _ = begun(mut d, .SaveConnection)
+            let _ = finish_key_search(mut d.s, work, .Err(locked()))
+            assert save_rejection() is .Err(_)
+            assert save_pdf("/cache", defaults("/missing"), staged_pdf("/staged.pdf"), book_two()).handoff is .Pdf(saved) && saved is .NotSaved { .. }
+        }
+    }
+    let told = std.sync.Shared.with_mutex(lines, { mut lines => std.text.join(lines, "\n") })
+    assert told.contains("Supplemental PDF save failed") && told.contains("Failed to persist Audible sign-in rejection")
+    for word in ["secret", "Ann Author", "Book Two", "fake-", "RSA"] { assert !told.contains(word) }
+}

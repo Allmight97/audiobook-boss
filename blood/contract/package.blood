@@ -1,3 +1,7 @@
 /// `abb.contract`: the types that pass between ABB's interface and its engine, and the `Engine`
-/// service the interface calls. It has no behaviour of its own.
-Package { name: "abb.contract", caps: [] }
+/// service the interface calls. Its one function turns a failure into what the interface shows.
+Package {
+    name: "abb.contract"
+    deps: [Dep { name: "abb.core", caps: [] }]
+    caps: []
+}

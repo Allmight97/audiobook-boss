@@ -1,0 +1,139 @@
+/// How many titles are worked on at once, across every batch, preview and save.
+namespace abb.jobs
+
+pub const MIN_CONCURRENT_JOBS: u64 = 1
+pub const MAX_CONCURRENT_JOBS: u64 = 16
+
+/// One instance serves the whole program. The limit cannot change while anything runs.
+pub shareable service JobSlots {
+    fn limit() -> u64;
+    /// Sets how many titles run at once, brought into the allowed range, and answers it.
+    fn set_limit(limit: u64) -> u64 fails { abb.core.AppError };
+    /// Keeps the limit as it is until `release`, for a run or a save.
+    fn hold();
+    fn release();
+    /// Whether anything keeps the limit as it is.
+    fn locked() -> bool;
+    /// Joins the queue for a slot. `leave` ends both the waiting and the work.
+    fn enter() -> u64;
+    /// Whether the turn of `ticket` has come. Once it has, it holds a slot.
+    fn try_start(ticket: u64) -> bool;
+    fn leave(ticket: u64);
+    /// Takes an idle slot for a job that is running already, unless a title waits for it.
+    fn try_spare() -> bool;
+    fn give_spare();
+}
+
+priv struct SlotState { limit: u64, holds: u64 = 0, spare: u64 = 0, waiting: Vec<u64> = [], running: Vec<u64> = [], next: u64 = 1 }
+
+priv fn SlotState.is_locked(s: SlotState) -> bool { s.holds > 0 || !s.waiting.is_empty() || !s.running.is_empty() }
+priv fn SlotState.taken(s: SlotState) -> u64 { s.running.len() + s.spare }
+
+pub layer JobSlots.Live(limit: u64): JobSlots {
+    let state: std.sync.Shared<std.sync.Mutex<SlotState>> = new_slots(limit)
+
+    fn limit() -> u64 { state.with_mutex({ mut s => s.limit }) }
+
+    fn set_limit(limit: u64) -> u64 fails { abb.core.AppError } {
+        state.with_mutex({ mut s =>
+            if s.is_locked() { fail abb.core.invalid_input("Cannot change max concurrency while jobs are active") }
+            s.limit = in_range(limit)
+            s.limit
+        })
+    }
+
+    fn hold() { state.with_mutex({ mut s => { s.holds += 1 } }) }
+    fn release() { state.with_mutex({ mut s => { if s.holds > 0 { s.holds -= 1 } } }) }
+    fn locked() -> bool { state.with_mutex({ mut s => s.is_locked() }) }
+
+    fn enter() -> u64 {
+        state.with_mutex({ mut s =>
+            let ticket = s.next
+            s.next += 1
+            s.waiting.push(ticket)
+            ticket
+        })
+    }
+
+    fn try_start(ticket: u64) -> bool {
+        state.with_mutex({ mut s =>
+            if s.waiting.is_empty() || s.waiting[0] != ticket || s.taken() >= s.limit { return false }
+            s.waiting.retain({ t => t != ticket })
+            s.running.push(ticket)
+            true
+        })
+    }
+
+    fn leave(ticket: u64) {
+        state.with_mutex({ mut s => {
+            s.waiting.retain({ t => t != ticket })
+            s.running.retain({ t => t != ticket })
+        } })
+    }
+
+    fn try_spare() -> bool {
+        state.with_mutex({ mut s =>
+            if s.taken() + s.waiting.len() >= s.limit { return false }
+            s.spare += 1
+            true
+        })
+    }
+
+    fn give_spare() { state.with_mutex({ mut s => { if s.spare > 0 { s.spare -= 1 } } }) }
+}
+
+priv fn new_slots(limit: u64) -> std.sync.Shared<std.sync.Mutex<SlotState>> { std.sync.Shared.new_mutex(SlotState { limit: in_range(limit) }) }
+
+/// Lends the slots no title uses to a title that is encoded in parts.
+pub layer abb.media.SpareCores.Slots: abb.media.SpareCores needs { JobSlots } {
+    fn limit() -> u64 { JobSlots.limit() }
+    fn try_take() -> bool { JobSlots.try_spare() }
+    fn give_back() { JobSlots.give_spare() }
+}
+
+priv fn in_range(limit: u64) -> u64 { std.num.min(std.num.max(limit, MIN_CONCURRENT_JOBS), MAX_CONCURRENT_JOBS) }
+
+/// macOS's count of fast cores.
+shareable extern service MacCores {
+    @target(os: "macos")
+    fn sysctl(name: std.ffi.CStr, @ptr mut out: [u8], @ptr mut size: [u8], new: u64, new_size: u64) -> i32 = "sysctlbyname";
+}
+
+/// How many titles to run at once unless the user says otherwise: as many as there are fast
+/// cores, which elsewhere than on a Mac are taken to be half of all.
+pub fn default_limit() -> u64 needs { std.os.Libc, MacCores } { in_range(fast_cores() ?? std.os.cpu_count() / 2) }
+
+priv fn fast_cores() -> Option<u64> needs { MacCores } {
+    if !(std.os.target() is .MacOs) { return .None }
+    let count: Vec<u8> = [0, 0, 0, 0]
+    let size: Vec<u8> = [4, 0, 0, 0, 0, 0, 0, 0]
+    if MacCores.sysctl(c"hw.perflevel0.physicalcpu", mut count, mut size, 0, 0) != 0 { return .None }
+    let cores = count[0].to_u64() + count[1].to_u64() * 256
+    if cores == 0 { .None } else { .Some(cores) }
+}
+
+/// What the settings offer.
+pub fn concurrency_capabilities() -> abb.contract.MaxConcurrentJobsCapabilities needs { std.os.Libc, MacCores } {
+    abb.contract.MaxConcurrentJobsCapabilities {
+        auto_effective: default_limit()
+        fixed_min: MIN_CONCURRENT_JOBS
+        fixed_max: MAX_CONCURRENT_JOBS
+        fixed_options: [n for n in MIN_CONCURRENT_JOBS..=MAX_CONCURRENT_JOBS]
+    }
+}
+
+const TURN_CHECK_NS: i64 = 10_000_000
+
+/// Waits until `title` has a slot and answers its ticket, for `JobSlots.leave`. Fails when the
+/// title is cancelled first.
+priv fn wait_for_slot(title: u64) -> u64 needs { JobSlots, Watch, std.sys.Clock } fails { abb.core.AppError } {
+    if Watch.is_cancelled(title) { fail abb.core.cancelled() }
+    let ticket = JobSlots.enter()
+    errdefer JobSlots.leave(ticket)
+    while !JobSlots.try_start(ticket) {
+        if Watch.is_cancelled(title) { fail abb.core.cancelled() }
+        std.sys.Clock.sleep(std.time.Duration { ns: TURN_CHECK_NS })
+    }
+    if Watch.is_cancelled(title) { fail abb.core.cancelled() }
+    ticket
+}

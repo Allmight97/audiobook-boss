@@ -1,0 +1,308 @@
+/// From the button to a planned batch: what may be exported or previewed, which collisions the
+/// user has to decide on, and when the list is free again.
+namespace abb.session
+
+/// A batch on its way. `Plan` steps give `request` to `abb.jobs.plan_batch`.
+pub struct Draft {
+    pub request: abb.jobs.BatchRequest
+    /// Names the batch in the work list.
+    pub title: str
+    /// Titles that could not be exported.
+    pub left_out: u64
+    priv sources: Vec<str>
+    /// The collisions the user was shown. Any other needs another review.
+    priv reviewed: Option<Vec<str>> = .None
+}
+
+struct PendingReview { view: abb.contract.CollisionReview, draft: Draft }
+
+enum Submission {
+    Idle
+    Preparing(Draft)
+    AwaitingReview(PendingReview)
+    Previewing(Draft)
+}
+
+fn Submission.in_progress(sub: Submission) -> bool { !(sub is .Idle) }
+
+fn Submission.sources(sub: Submission) -> Vec<str> {
+    match sub {
+        .Idle => []
+        .Preparing(draft) | .Previewing(draft) => draft.sources.clone()
+        .AwaitingReview(review) => review.draft.sources.clone()
+    }
+}
+
+fn Submission.review(sub: Submission) -> Option<abb.contract.CollisionReview> { if sub is .AwaitingReview(r) { .Some(r.view.clone()) } else { .None } }
+
+/// The list stays as it was sent for as long as a submission is under way.
+pub fn State.list_locked(s: State) -> bool { s.submitting.in_progress() }
+
+fn State.enter(mut s: State, move next: Submission) {
+    s.submitting = next
+    s.list.set_locked(s.submitting.in_progress())
+}
+
+/// The export that is being planned or reviewed, for the question asked before quitting.
+pub fn State.export_in_preparation(s: State) -> Option<str> {
+    let draft = match s.submitting {
+        .Preparing(d) => d.clone()
+        .AwaitingReview(r) => r.draft.clone()
+        .Idle | .Previewing(_) => return .None
+    }
+    if draft.request.preview { .None } else { .Some(draft.request.operation_id) }
+}
+
+fn State.refuse_submission(mut s: State, move reason: abb.contract.SubmitRefusal) needs { std.Log } {
+    std.Log.info("submit_refused reason=${refusal_name(reason)}")
+    s.submission = .Some(.Refused { reason })
+}
+
+/// ABB closed before the submission could start.
+pub fn State.refuse_closing(mut s: State) needs { std.Log } { s.refuse_submission(.Closing) }
+
+/// Without the names and messages that a refusal carries.
+priv fn refusal_name(reason: abb.contract.SubmitRefusal) -> str {
+    match reason {
+        .NoTitles => "noTitles"
+        .NoValidTitles => "noValidTitles"
+        .NoOutputDirectory => "noOutputDirectory"
+        .InvalidSource => "invalidSource"
+        .AudioChoiceRequired => "audioChoiceRequired"
+        .ChapterReview { .. } => "chapterReview"
+        .DraftInvalid { .. } => "draftInvalid"
+        .NoTarget => "noTarget"
+        .SaveInProgress => "saveInProgress"
+        .Busy => "busy"
+        .MissingTitle { .. } => "missingTitle"
+        .SourceRemoved => "sourceRemoved"
+        .Closing => "closing"
+        .RestartStale => "restartStale"
+    }
+}
+
+/// `only` is a title exported again on its own.
+fn State.begin_submission(mut s: State, preview: bool, only: Option<str>, at: Surroundings) -> Option<Draft> needs { std.Log } {
+    s.preview.end_finished()
+    let draft = s.build_draft(preview, only, at) catch {
+        reason => {
+            s.refuse_submission(reason)
+            return .None
+        }
+    }
+    s.preview.begin(draft)
+    s.enter(.Preparing(draft.clone()))
+    s.submission = .Some(.Preparing { preview })
+    .Some(draft)
+}
+
+priv fn State.build_draft(mut s: State, preview: bool, only: Option<str>, at: Surroundings) -> Draft fails { abb.contract.SubmitRefusal } {
+    if s.submitting.in_progress() { fail .Busy }
+    if s.writes.is_writing() { fail .SaveInProgress }
+    if !s.list.titles.is_empty() && s.stage_form() is .Err(reason) { fail reason }
+    let titles = [t.clone() for t in s.list.titles if only.is_none() || only == .Some(t.id().to_owned())]
+    if titles.is_empty() { fail .NoTitles }
+    // A joined title would silently lack a part; a lone one that failed is only left out.
+    for t in titles { if t.is_grouped() && (t.sources.any { source => source.file.status is .Failed { .. } }) { fail .InvalidSource } }
+    let valid = [t.clone() for t in titles if t.is_submittable()]
+    if valid.is_empty() { fail .NoValidTitles }
+    if (valid.any { t => t.choice_required }) { fail .AudioChoiceRequired }
+    if !preview { for t in valid { if !s.has_title(t.file()) { fail .MissingTitle { title_id: t.id().to_owned(), label: t.file().label.clone() } } } }
+    let .Some(output_dir) = s.output.directory.clone() else { fail .NoOutputDirectory }
+    for t in valid { check_cues(t.sources) catch { e => fail .ChapterReview { message: e.reason.clone() } } }
+    let sources: Vec<str> = []
+    for t in valid { for source in t.sources { sources.push(source.file.path.clone()) } }
+    let removing = s.staged.removing_paths()
+    if (sources.any { path => removing.contains(path) }) { fail .SourceRemoved }
+
+    let batch: Vec<abb.jobs.BatchTitle> = []
+    for t in valid { batch.push(batch_title(t, s.audio.title_view(t.request()).request, s.tags.pending_patch(t.path()))) }
+    let first = valid[0].file().label.clone()
+    if batch[0].edit is .Some(edit) && edit.title is .Some(.Set(named)) && abb.core.has_text(.Some(named.clone())) { first = abb.core.trim(named).to_owned() }
+    Draft {
+        request: abb.jobs.BatchRequest {
+            operation_id: at.operation_id.clone(), titles: batch, preview, output_dir, naming: s.output.naming(), decoder: at.decoder
+        }
+        title: if valid.len() == 1 { first } else { "$first + ${valid.len() - 1} more" }
+        left_out: titles.len() - valid.len()
+        sources
+    }
+}
+
+/// Whether the export will have a title, by the newest that is known of the file.
+priv fn State.has_title(s: State, file: abb.contract.AudioFile) -> bool {
+    if s.tags.pending(file.path) is .Some(pending) && pending.patch.title is .Some(op) {
+        return if op is .Set(title) { abb.core.has_text(.Some(title.clone())) } else { false }
+    }
+    if !s.tags.is_read(file.path) { return abb.core.has_text(file.tag_title) }
+    if s.tags.effective(file.path) is .Some(tags) { abb.core.has_text(tags.title) } else { false }
+}
+
+/// Ends a `Plan` step.
+pub fn State.finish_planning(mut s: State, move draft: Draft, move planned: Result<abb.jobs.BatchPlan, abb.core.AppError>) -> Step needs { std.sys.Clock, std.Log } {
+    let plan = match move planned {
+        .Ok(plan) => plan
+        .Err(e) => return s.finish_submission(draft, failed_submission(e))
+    }
+    if draft.request.preview && s.preview_cancelled(draft.request.operation_id, .None) { return s.finish_submission(draft, .Cancelled) }
+    let to_review = false
+    for output in plan.outputs {
+        let .Some(review) = output.review else { continue }
+        if !review.can_proceed { return s.finish_submission(draft, .Blocked { message: review.message.clone() }) }
+        to_review = true
+    }
+    let collided = [output.clone() for output in plan.outputs if output.collision.is_some()]
+    let news = if draft.reviewed is .Some(known) { collision_names(collided).any { name => !known.contains(name) } } else { false }
+    if news || (to_review && draft.request.policy.is_none()) {
+        s.await_review(move draft, collided, plan.choices)
+        return .Done(.Applied)
+    }
+    draft.request = draft.request.approved(plan)
+    if draft.request.preview { .Preview { draft, plan } } else { .Export { draft, plan } }
+}
+
+/// A failure as the form shows it. A run that was stopped did not fail.
+pub fn failed_submission(e: abb.core.AppError) -> abb.contract.SubmissionStatus {
+    if e.is_cancelled() { return .Cancelled }
+    if e.code is .Closing { return .Refused { reason: .Closing } }
+    .Failed { error: abb.contract.envelope(e) }
+}
+
+/// What makes a collision the same one, in any order.
+fn collision_names(outputs: Vec<abb.contract.PlannedOutput>) -> Vec<str> {
+    let out = ["${o.requested_path}|${c.kind}|${c.conflicting_path.clone() ?? ""}" for o in outputs if o.collision is .Some(c)]
+    out.sort()
+    out
+}
+
+fn State.await_review(mut s: State, move draft: Draft, outputs: Vec<abb.contract.PlannedOutput>, choices: abb.contract.CollisionChoices) {
+    draft.request.policy = .None
+    draft.reviewed = .Some(collision_names(outputs))
+    s.review_serial += 1
+    s.submission = .Some(.ReviewRequired)
+    s.enter(.AwaitingReview(PendingReview { view: abb.contract.CollisionReview { review_id: s.review_serial, outputs: outputs.clone(), choices }, draft }))
+}
+
+/// Takes the draft out of its review, if that is still the one on screen.
+priv fn State.leave_review(mut s: State, review_id: u64) -> Option<Draft> {
+    if s.submitting.clone() is .AwaitingReview(review) && review.view.review_id == review_id {
+        s.enter(.Preparing(review.draft.clone()))
+        return .Some(review.draft.clone())
+    }
+    .None
+}
+
+fn State.choose_policy(mut s: State, review_id: u64, policy: abb.contract.CollisionPolicy) -> Step {
+    let .Some(draft) = s.leave_review(review_id) else { return .Done(.Superseded) }
+    draft.request.policy = .Some(policy)
+    s.submission = .Some(.Preparing { preview: draft.request.preview })
+    .Plan(draft)
+}
+
+fn State.cancel_review(mut s: State, review_id: u64) -> Step needs { std.sys.Clock, std.Log } {
+    let .Some(draft) = s.leave_review(review_id) else { return .Done(.Superseded) }
+    s.finish_submission(draft, .Cancelled)
+}
+
+/// Takes back whichever review is open, as when ABB closes.
+pub fn State.cancel_open_review(mut s: State) needs { std.sys.Clock, std.Log } { if s.submitting.review() is .Some(view) { let _ = s.cancel_review(view.review_id) } }
+
+/// The list is free again. Every draft ends here, once.
+pub fn State.finish_submission(mut s: State, draft: Draft, status: abb.contract.SubmissionStatus) -> Step needs { std.sys.Clock, std.Log } {
+    s.preview.finish(draft, status)
+    s.enter(.Idle)
+    s.submission = .Some(status.clone())
+    .Done(.Applied)
+}
+
+/// The export was accepted: its titles are linked to their outputs. The user may have saved
+/// while it was planned, so offer the edits this answers before ending the submission.
+pub fn State.link_exports(mut s: State, draft: Draft) -> Vec<OutputEdit> {
+    let ids: Vec<str> = []
+    for i in 0..draft.request.titles.len() {
+        let t = draft.request.titles[i].clone()
+        s.exports.link(t.input_id, OutputRef { operation_id: draft.request.operation_id.clone(), index: i }, t.sources[t.anchor].file.path)
+        ids.push(t.input_id.clone())
+    }
+    s.output_edits(.Some(ids))
+}
+
+/// Ends an accepted export.
+pub fn State.finish_export_submission(mut s: State, draft: Draft) -> Step needs { std.sys.Clock, std.Log } {
+    s.finish_submission(draft, .Submitted {
+        operation_id: abb.contract.OperationId { id: draft.request.operation_id.clone() }, title: draft.title.clone(), left_out: draft.left_out
+    })
+}
+
+/// Ends the offers that `output_edits` made, and counts what came of them.
+pub fn State.record_output_edits(mut s: State, replies: Vec<(OutputEdit, EditReply)>) -> abb.contract.OutputEdits {
+    let counts = abb.contract.OutputEdits {}
+    let destination = s.output.destination()
+    for (edit, reply) in replies {
+        if !s.exports.accepts_reply(edit) { continue }
+        match reply {
+            .Unchanged => s.exports.withdraw(edit.title_id)
+            .Superseded => {}
+            .Updated { elsewhere } => {
+                s.exports.withdraw(edit.title_id)
+                counts.updated += 1
+                if elsewhere { counts.elsewhere += 1 }
+            }
+            .Moves { from, to } => { if s.exports.offer(edit, from, to, destination) { counts.restart_offered += 1 } }
+            .NoOutput => s.exports.unlink(edit.title_id)
+            .Failed => { counts.failed += 1 }
+        }
+    }
+    counts
+}
+
+/// Export a title again under its new name, after stopping it where it is.
+fn State.begin_restart(mut s: State, title_id: str, revision: u64, at: Surroundings) -> Step needs { std.Log } {
+    let .Some(output) = s.exports.offered(title_id, revision, s.output.destination()) else {
+        s.preview.end_finished()
+        s.refuse_submission(.RestartStale)
+        return .Done(.Applied)
+    }
+    s.exports.mark_answered(title_id, revision)
+    let .Some(draft) = s.begin_submission(false, .Some(title_id.clone()), at) else { return .Done(.Applied) }
+    s.exports.withdraw(title_id)
+    .StopTitle { draft, output }
+}
+
+/// What to do once the title's old export has stopped.
+pub enum Stopped {
+    Step(Step)
+    /// It finished first, so its output is updated instead. Offer these, then end the submission
+    /// with `.FinishedBeforeRestart`.
+    Update(Vec<OutputEdit>)
+}
+
+pub fn State.finish_stop(mut s: State, draft: Draft, published: bool) -> Stopped {
+    if !published { return .Step(.Plan(draft.clone())) }
+    .Update(s.output_edits(.Some([t.input_id.clone() for t in draft.request.titles])))
+}
+
+/// The user keeps an output where it is although its title's name changed.
+pub struct KeepLocation { pub title_id: str, pub revision: u64, pub output: OutputRef }
+
+fn State.begin_keep_location(mut s: State, title_id: str, revision: u64) -> Step needs { std.Log } {
+    let .Some(output) = s.exports.offered(title_id, revision, s.output.destination()) else {
+        s.refuse_submission(.RestartStale)
+        return .Done(.Superseded)
+    }
+    s.exports.mark_answered(title_id, revision)
+    s.keeping_locations += 1
+    .KeepLocation(KeepLocation { title_id: title_id.clone(), revision, output })
+}
+
+/// Ends [[KeepLocation]]; must follow it, whatever happened. `.Err` when the output refused.
+pub fn State.finish_keep_location(mut s: State, work: KeepLocation, result: Result<abb.jobs.TagWrite, abb.core.AppError>) -> Step {
+    s.keeping_locations -= 1
+    match result {
+        .Err(e) => .Done(.Rejected { error: abb.contract.envelope(e) })
+        .Ok(write) => {
+            s.exports.decline(work.title_id, work.revision)
+            if write is .Failed(message) { .Done(.Rejected { error: abb.contract.envelope(abb.core.failed(message.clone())) }) } else { .Done(.Applied) }
+        }
+    }
+}

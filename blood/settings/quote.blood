@@ -1,0 +1,55 @@
+/// Text as a TOML string, in the quotes Rust's `toml` picks: the plainest that need no escape.
+namespace abb.settings
+
+priv fn quoted(text: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    let (quotes, apostrophes) = (longest_run(bytes, '"'), longest_run(bytes, '\''))
+    let (lines, slashes, controls) = (false, false, false)
+    for b in bytes {
+        if b == '\n' { lines = true } else if b == '\\' { slashes = true } else if (b < ' ' && b != '\t') || b == 127 { controls = true }
+    }
+    let plain = !controls && !slashes
+    // A tab is written as an escape, though the choice of quotes ignores it.
+    if plain && quotes == 0 && !lines { return "\"${escaped(bytes, 0, false)}\"" }
+    if !controls && apostrophes == 0 && !lines { return "'$text'" }
+    if plain && quotes <= 2 { return long_text("\"\"\"", lines, escaped(bytes, 2, true)) }
+    if !controls && apostrophes <= 2 { return long_text("'''", lines, text) }
+    if lines { long_text("\"\"\"", true, escaped(bytes, 2, true)) } else { "\"${escaped(bytes, 0, false)}\"" }
+}
+
+/// The reader drops a line break right after the opening quotes, so one is added for it.
+priv fn long_text(marks: str, lines: bool, inner: str) -> str { "$marks${if lines { "\n" } else { "" }}$inner$marks" }
+
+priv fn longest_run(bytes: [u8], of: u8) -> u64 {
+    let (longest, run): (u64, u64) = (0, 0)
+    for b in bytes {
+        run = if b == of { run + 1 } else { 0 }
+        longest = std.num.max(longest, run)
+    }
+    longest
+}
+
+/// `quotes`: how many quotation marks may stand together as they are.
+priv fn escaped(bytes: [u8], quotes: u64, keep_lines: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    let run: u64 = 0
+    for b in bytes {
+        run = if b == '"' { run + 1 } else { 0 }
+        match b {
+            '"' if run > quotes => {
+                out.push_str("\\\"")
+                run = 0
+            }
+            '\\' => out.push_str("\\\\")
+            '\t' => out.push_str("\\t")
+            '\r' => out.push_str("\\r")
+            8 => out.push_str("\\b")
+            12 => out.push_str("\\f")
+            '\n' if !keep_lines => out.push_str("\\n")
+            '\n' => out.push_byte(b)
+            _ if b < ' ' || b == 127 => out.push_str("\\u00${std.text.ascii_upper_str(std.enc.hex_str([b]))}")
+            _ => out.push_byte(b)
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}

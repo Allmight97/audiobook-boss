@@ -1,0 +1,112 @@
+/// The slow part of signing in and out and of loading the library.
+namespace abb.sources
+
+/// Amazon's answer is waited for this long.
+const REGISTRATION_LIMIT_NS: u64 = 60_000_000_000
+
+/// Not `Show`: the address Amazon ended on carries a code that signs in.
+pub struct SignInWork {
+    /// The address itself, or a file that holds it.
+    priv given: Option<str>
+    priv pending: abb.remote.PendingSignIn
+}
+
+pub enum SignInAnswer {
+    SignedIn(abb.remote.AccountState)
+    /// What was given was not Amazon's answer, so the sign-in still waits for it.
+    TryAgain { pending: abb.remote.PendingSignIn, error: abb.core.AppError }
+    /// Amazon takes an answer only once, so a new sign-in is needed.
+    Failed(abb.core.AppError)
+}
+
+pub fn complete_sign_in(move work: SignInWork) -> SignInAnswer needs { abb.remote.Bridge, abb.remote.Vault, abb.remote.Cancel, std.sys.Fs, std.sys.Clock, std.Log } {
+    let SignInWork { given, pending } = move work
+    let address = read_response_url(given) catch { error => return .TryAgain { pending, error } }
+    try { .SignedIn(register(pending, address)?) } catch { error => .Failed(error) }
+}
+
+priv fn register(pending: abb.remote.PendingSignIn, address: str) -> abb.remote.AccountState needs { abb.remote.Bridge, abb.remote.Vault, abb.remote.Cancel, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    refuse_when_closing()?
+    let started = std.sys.Clock.now()
+    let auth = abb.remote.finish_sign_in(pending, address) catch { error => {
+        refuse_when_closing()?
+        fail if std.sys.Clock.now() - started >= REGISTRATION_LIMIT_NS { abb.core.failed("Amazon did not finish the sign-in in time. Connect again.") } else { error }
+    } }
+    refuse_when_closing()?
+    abb.remote.save_auth(auth)?
+}
+
+/// The address Amazon ended on. No error repeats any of it.
+priv fn read_response_url(given: Option<str>) -> str needs { abb.remote.Bridge, std.sys.Fs } fails { abb.core.AppError } {
+    let path = abb.core.trim(given ?? "").to_owned()
+    if path.is_empty() { fail abb.core.invalid_input("Paste the address Amazon opened after sign-in.") }
+    let address = if path.starts_with("https://") || path.starts_with("http://") { path } else { read_handoff_file(path)? }
+    abb.remote.check_response_url(address)?
+    address
+}
+
+priv fn read_handoff_file(file: str) -> str needs { std.sys.Fs } fails { abb.core.AppError } {
+    let found = std.sys.Fs.lstat(file) catch { e => fail abb.core.AppError.from_io(e) }
+    if found.kind is .Symlink { fail abb.core.invalid_input("Audible auth handoff path must not be a symlink.") }
+    let text = std.sys.Fs.read_text(file) catch {
+        std.sys.IoError { kind, path } => fail abb.core.AppError.from_io(std.sys.io(kind, path))
+        std.Malformed { .. } => fail abb.core.AppError.new(.IoError, "stream did not contain valid UTF-8")
+    }
+    let address = abb.core.trim(text).to_owned()
+    if address.is_empty() { fail abb.core.invalid_input("Audible auth handoff file was empty.") }
+    address
+}
+
+pub enum LibraryAnswer {
+    Loaded(Vec<abb.remote.RemoteTitle>)
+    SignInRejected
+    Failed(abb.core.AppError)
+}
+
+pub fn load_library() -> LibraryAnswer needs { abb.remote.Bridge, abb.remote.Vault, abb.remote.Cancel, std.sys.Clock, std.Log } {
+    try {
+        refuse_when_closing()?
+        let auth = abb.remote.stored_auth()?
+        refuse_when_closing()?
+        .Loaded(abb.remote.load_library(auth)?)
+    } catch {
+        abb.remote.AudibleFailure.AuthRejected => .SignInRejected
+        abb.remote.AudibleFailure.Failed(error) => .Failed(if abb.remote.Cancel.requested() { abb.core.closing() } else { error })
+        abb.core.AppError { code, reason } => .Failed(abb.core.AppError.new(code, reason))
+    }
+}
+
+/// Keeps in the keyring that Audible refused the sign-in, so that a restart does not forget it.
+pub fn save_rejection() -> Result<(), abb.core.AppError> needs { abb.remote.Vault, abb.remote.Cancel, std.Log } {
+    let saved = try {
+        refuse_when_closing()?
+        abb.remote.mark_sign_in_rejected()?
+    }
+    if saved is .Err(e) { std.Log.error("Failed to persist Audible sign-in rejection: ${e.message()}") }
+    saved
+}
+
+pub struct SignOutWork {
+    priv staging_root: str
+    /// Folders of downloads whose files nobody has.
+    priv folders: Vec<str>
+}
+
+pub struct SignOutAnswer {
+    priv signed_out: bool
+    priv account: Result<abb.remote.AccountState, abb.core.AppError>
+    priv cleanup: Option<abb.core.AppError>
+}
+
+/// Goes through with it even when ABB is closing: the person was told that it began.
+pub fn sign_out(work: SignOutWork) -> SignOutAnswer needs { abb.remote.Vault, std.sys.Fs, std.Log } {
+    if (try abb.remote.sign_out()) is .Err(e) { return SignOutAnswer { signed_out: false, account: .Err(e.clone()), cleanup: .None } }
+    let cleanup: Option<abb.core.AppError> = .None
+    for folder in work.folders {
+        remove_staged(work.staging_root, folder) catch { e => {
+            std.Log.warn("remote_source logout cleanup failed job_id=${std.path.file_name(folder) ?? ""} error=${e.message()}")
+            cleanup = .Some(e)
+        } }
+    }
+    SignOutAnswer { signed_out: true, account: try abb.remote.account_state(), cleanup }
+}

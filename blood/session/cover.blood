@@ -1,0 +1,187 @@
+/// The cover the form shows, the user's changes to it, and the addresses of the covers in the
+/// list.
+namespace abb.session
+
+pub struct CoverView {
+    /// The user chose this cover and has not saved it.
+    custom: bool = false
+    loading: bool = false
+    notice: Option<abb.contract.CoverNotice> = .None
+    /// Tells a repeated notice from the one before.
+    notice_serial: u64 = 0
+    displayed: Option<Vec<u8>> = .None
+    image_revision: u64 = 0
+    /// Names the latest load. An older one that ends no longer counts.
+    request: u64 = 0
+}
+
+/// How often the cover inside each file was replaced.
+pub struct SourceCovers {
+    written: u64 = 0
+    published: u64 = 0
+    revisions: Map<str, u64> = Map.new()
+}
+
+fn SourceCovers.record_write(mut c: SourceCovers, path: str) {
+    c.written += 1
+    c.revisions.insert(path.clone(), c.written)
+}
+
+fn SourceCovers.address(c: SourceCovers, path: str) -> str { audio_cover(path, c.revisions.get_cloned(path) ?? 0) }
+
+fn SourceCovers.publish(mut c: SourceCovers, mut titles: abb.contract.TitlesSnapshot) {
+    c.published = c.written
+    for t in mut titles.titles {
+        c.fill(mut t.anchor)
+        for s in mut t.sources { c.fill(mut s.file) }
+    }
+}
+
+priv fn SourceCovers.fill(c: SourceCovers, mut file: abb.contract.AudioFile) {
+    if file.status.clone() is .Ready(facts) {
+        facts.cover = .Some(c.address(file.path))
+        file.status = .Ready(facts)
+    }
+}
+
+fn CoverView.set_notice(mut c: CoverView, move notice: abb.contract.CoverNotice) {
+    c.notice = .Some(notice)
+    c.notice_serial += 1
+}
+
+/// Another title is shown: only what the interface compares with stays.
+fn CoverView.rebind(mut c: CoverView) {
+    c.custom = false
+    c.loading = false
+    c.notice = .None
+}
+
+fn State.ready_selected(s: State) -> Vec<u64> { [i for i in s.list.selected_indices() if is_ready(s.list.titles[i].file())] }
+
+/// The one title a new cover would go to.
+fn State.cover_owner(s: State) -> Option<str> {
+    let ready = s.ready_selected()
+    if ready.len() == 1 { .Some(s.list.titles[ready[0]].path().to_owned()) } else { .None }
+}
+
+/// Whose cover to show: the selected title's, one that all selected titles share, or the first
+/// title's when none is selected.
+priv fn State.cover_shown_path(s: State) -> Option<str> {
+    let ready = s.ready_selected()
+    if ready.is_empty() {
+        for t in s.list.titles { if is_ready(t.file()) { return .Some(t.path().to_owned()) } }
+        return .None
+    }
+    let first = s.list.titles[ready[0]].path().to_owned()
+    for i in ready[1..] { if !same_cover(s.tags.effective_cover(first), s.tags.effective_cover(s.list.titles[i].path())) { return .None } }
+    .Some(first)
+}
+
+priv fn same_cover(a: Option<view Vec<u8>>, b: Option<view Vec<u8>>) -> bool {
+    if a is .Some(x) && b is .Some(y) { return x == y }
+    a.is_none() && b.is_none()
+}
+
+fn State.refresh_cover(mut s: State) {
+    let next: Option<Vec<u8>> = .None
+    if s.cover_shown_path() is .Some(path) && s.tags.effective_cover(path) is .Some(bytes) {
+        if s.cover.displayed is .Some(shown) && shown == bytes { return }
+        next = .Some(bytes.to_owned())
+    }
+    if next.is_none() && s.cover.displayed.is_none() { return }
+    s.cover.displayed = next
+    s.cover.image_revision += 1
+}
+
+/// The file whose cover the form needs, once its tags are read.
+fn State.cover_read_target(s: State) -> Option<str> {
+    let ready = s.ready_selected()
+    if !ready.is_empty() { return .Some(s.list.titles[ready[0]].path().to_owned()) }
+    for t in s.list.titles { if is_ready(t.file()) { return .Some(t.path().to_owned()) } }
+    .None
+}
+
+fn State.cover_read(mut s: State) -> Option<ReadTicket> {
+    let .Some(path) = s.cover_read_target() else { return .None }
+    let edited = if s.tags.pending(path) is .Some(p) { p.patch.cover_art.is_some() } else { false }
+    if edited || s.tags.effective_cover(path).is_some() || s.tags.is_read(path) || s.tags.is_reading(path) { return .None }
+    s.tags.begin_read(path)
+}
+
+/// The picture behind a session cover address, `.None` once another one is shown.
+pub fn State.shown_cover(s: State, revision: u64) -> Option<Vec<u8>> { if s.cover.image_revision == revision { s.cover.displayed.clone() } else { .None } }
+
+pub fn State.offers_cover(s: State, url: str) -> bool { s.lookup.offers_cover(url) }
+
+pub fn State.lists_source(s: State, path: str) -> bool { s.list.titles.any { t => t.sources.any { source => source.file.path == path } } }
+
+@derive(Eq)
+pub enum CoverSource { File(str), Url(str) }
+
+/// A cover to load, with `abb.remote.read_cover_file` or `download_cover`. `finish_cover` takes the result.
+pub struct CoverLoad { pub source: CoverSource, priv binding: u64, priv request: u64 }
+
+fn State.edit_cover(mut s: State, binding: u64, edit: abb.contract.CoverEdit) -> Step needs { abb.remote.Bridge } {
+    if s.binding != binding { return .Done(.EditLost) }
+    let source: CoverSource = match edit {
+        .Clear => {
+            s.clear_cover()
+            return .Done(.Applied)
+        }
+        .Drop(paths) => .File(abb.remote.dropped_cover_path(paths) ?? return .Done(.Applied))
+        .File(path) => .File(path.clone())
+        .Url(url) => .Url(abb.core.trim(url).to_owned())
+        .Paste(text) => {
+            let pasted = abb.core.trim(text).to_owned()
+            if pasted.starts_with("/") { .File(pasted) } else { .Url(pasted) }
+        }
+    }
+    if source is .Url(url) {
+        if url.is_empty() { s.cover.set_notice(.UrlRequired) } else if !is_web_address(url) { s.cover.set_notice(.NotAnImageUrl) }
+        if !is_web_address(url) { return .Done(.CoverLoadFailed) }
+        s.cover.loading = true
+        s.cover.notice = .None
+    }
+    s.cover.request += 1
+    .LoadCover(CoverLoad { source, binding, request: s.cover.request })
+}
+
+priv fn is_web_address(text: str) -> bool needs { abb.remote.Bridge } {
+    if abb.remote.parse_link(text) is .Some(link) { link.is_web() } else { false }
+}
+
+fn State.clear_cover(mut s: State) {
+    if s.cover_owner() is .Some(owner) { s.tags.stage(owner, abb.core.Patch { cover_art: .Some(.Clear) }) }
+    s.cover.rebind()
+    s.cover.request += 1
+}
+
+/// Answers whether there was one title to take the cover.
+fn State.apply_cover(mut s: State, move bytes: Vec<u8>) -> bool {
+    let .Some(owner) = s.cover_owner() else { return false }
+    s.tags.stage(owner, abb.core.Patch { cover_art: .Some(.Set(bytes)) })
+    s.cover.custom = true
+    true
+}
+
+/// Ends [[CoverLoad]].
+pub fn State.finish_cover(mut s: State, load: CoverLoad, move result: Result<Vec<u8>, abb.core.AppError>) -> Step needs { std.Log } {
+    if s.binding != load.binding { return .Done(.EditLost) }
+    if s.cover.request != load.request { return .Done(.Superseded) }
+    s.cover.loading = false
+    match move result {
+        .Ok(bytes) => {
+            if !s.apply_cover(move bytes) {
+                s.cover.set_notice(.NoTitleForCover)
+                return .Done(.CoverLoadFailed)
+            }
+            if load.source is .Url(_) { s.cover.set_notice(.LoadedFromUrl) }
+            .Done(.Applied)
+        }
+        .Err(e) => {
+            std.Log.error("Failed to load cover art: ${e.message()}")
+            s.cover.set_notice(.LoadFailed { error: abb.contract.envelope(e) })
+            .Done(.CoverLoadFailed)
+        }
+    }
+}

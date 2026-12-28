@@ -1,0 +1,51 @@
+/// Taking titles off the list. Unsaved edits go with them, so the user is asked first unless a
+/// waiting write has them already.
+namespace abb.session
+
+enum Removal { All, Titles(Vec<str>) }
+
+/// What the user was asked about. The removal goes ahead only if it still is the same.
+@derive(Eq)
+priv struct RemovalFacts { titles_changes: u64, title_ids: Vec<str>, edited: u64, edits: Vec<u64> }
+
+priv struct AskedRemoval { token: u64, request: Removal, facts: RemovalFacts }
+
+priv fn State.removal_facts(s: State, request: Removal) -> RemovalFacts {
+    let facts = RemovalFacts { titles_changes: s.list.titles_changes, title_ids: [], edited: 0, edits: [] }
+    for t in s.list.titles {
+        let id = t.id().to_owned()
+        if request is .Titles(ids) && !ids.contains(id) { continue }
+        facts.title_ids.push(id)
+        let before = facts.edits.len()
+        for source in t.sources {
+            let path = source.file.path.clone()
+            if s.tags.pending(path) is .Some(p) && !s.writes.accepted(path, p.revision) { facts.edits.push(p.revision) }
+        }
+        if facts.edits.len() > before { facts.edited += 1 }
+    }
+    facts
+}
+
+fn State.begin_removal(mut s: State, move request: Removal) -> Step {
+    if s.gate() is .Some(block) { return .Done(block.outcome()) }
+    let facts = s.removal_facts(request)
+    if facts.edits.is_empty() { return s.remove_titles(request, facts) }
+    s.removal_serial += 1
+    let review = abb.contract.RemovalReview { token: s.removal_serial, count: facts.title_ids.len(), edited: facts.edited }
+    s.asked_removal = .Some(AskedRemoval { token: s.removal_serial, request, facts })
+    .Done(.ReviewRemoval(review))
+}
+
+fn State.confirm_removal(mut s: State, review: abb.contract.RemovalReview) -> Step {
+    if s.gate() is .Some(block) { return .Done(block.outcome()) }
+    if std.mem.take(mut s.asked_removal) is .Some(asked) && asked.token == review.token {
+        let facts = s.removal_facts(asked.request)
+        if facts == asked.facts { return s.remove_titles(asked.request, facts) }
+    }
+    .Done(.DraftRejected { message: .Some("The titles or edits changed. Review them and try removing again.") })
+}
+
+priv fn State.remove_titles(mut s: State, request: Removal, facts: RemovalFacts) -> Step {
+    if request is .All { let _ = s.list.clear_all() } else { for id in facts.title_ids { s.list.remove(id) } }
+    .Read(s.rebind())
+}

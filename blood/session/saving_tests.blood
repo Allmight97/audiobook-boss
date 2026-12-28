@@ -1,0 +1,323 @@
+/// Saves, and what becomes of edits whose file is busy or whose write fails.
+namespace abb.session
+
+priv fn genre_of(p: Option<abb.core.Patch>) -> Option<abb.core.PatchOp<str>> { if p is .Some(patch) { patch.genre.clone() } else { .None } }
+
+test "a failed write keeps the edit and the next save retries it" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.type_into(.Genre, "Mystery")
+        let _ = desk.save([], ["alpha"])
+        assert !desk.metadata().save_in_progress
+        assert desk.pending("alpha") == .Some(genre_patch())
+        assert desk.written.is_empty() && desk.metadata().has_pending_edits
+        let _ = desk.save([], [])
+        assert desk.written == [(book_path("alpha"), genre_patch())]
+        assert desk.pending("alpha").is_none()
+    }
+}
+
+test "an invalid edit blocks the save and stages nothing" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.type_into(.Date, "soon")
+        assert desk.save([], []).is_none()
+        assert desk.metadata().status == .Some(.SaveInvalid)
+        assert desk.pending("alpha").is_none()
+        assert desk.metadata().form.validation_message.is_some()
+    }
+}
+
+test "a save of a file in use waits until every export is done with it" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.type_into(.Genre, "Mystery")
+        let work = desk.save(["alpha"], []).get()?
+        assert (work.immediate.len(), work.waiting, work.held) == (0, 1, 0)
+        assert desk.state.waiting_writes() == [book_path("alpha")]
+        desk.free_files(["alpha"])
+        assert desk.on_disk("alpha").genre == .Some("Fantasy")
+        desk.free_files([])
+        assert desk.on_disk("alpha").genre == .Some("Mystery")
+        assert desk.metadata().status == .Some(.DeferredWritesFinished { written: 1, failed: 0 })
+        assert !desk.metadata().has_pending_edits
+        assert desk.state.waiting_writes().is_empty()
+        assert desk.state.next_deferred(Set.new()) is .End
+    }
+}
+
+test "a save of a download writes no file and keeps the edit" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.temporary_root = "/books"
+        desk.type_into(.Genre, "Mystery")
+        let work = desk.save(["alpha"], []).get()?
+        assert (work.immediate.len(), work.waiting, work.held) == (0, 0, 1)
+        desk.free_files([])
+        assert desk.written.is_empty()
+        assert desk.pending("alpha") == .Some(genre_patch())
+        assert desk.state.waiting_writes().is_empty()
+    }
+}
+
+test "a later save joins the edit that waits" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.type_into(.Genre, "Mystery")
+        let _ = desk.save(["alpha"], [])
+        desk.type_into(.Author, "Edited Author")
+        let _ = desk.save(["alpha"], [])
+        assert desk.state.waiting_writes() == [book_path("alpha")]
+        desk.free_files([])
+        assert desk.on_disk("alpha").genre == .Some("Mystery")
+        assert desk.on_disk("alpha").artist == .Some("Edited Author")
+        assert !desk.metadata().has_pending_edits
+    }
+}
+
+/// Takes alpha off the list and imports it again.
+fn Desk.bring_back_alpha(mut d: Desk) needs { std.Log } {
+    d.remove("alpha")
+    d.import([Book { name: "alpha" }])
+    assert d.select([0])
+}
+
+test "a later save keeps the waiting edit of a title that left and returned" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.type_into(.Genre, "Mystery")
+        let _ = desk.save(["alpha"], [])
+        desk.bring_back_alpha()
+        desk.type_into(.Author, "Edited Author")
+        let _ = desk.save(["alpha"], [])
+        desk.free_files([])
+        assert desk.on_disk("alpha").genre == .Some("Mystery")
+        assert desk.on_disk("alpha").artist == .Some("Edited Author")
+    }
+}
+
+test "a save on a freed file joins the write still waiting there" {
+    provide { Quiet } {
+        for fails in [false, true] {
+            let desk = alpha_desk()
+            desk.type_into(.Genre, "Mystery")
+            let _ = desk.save(["alpha"], [])
+            desk.bring_back_alpha()
+            desk.type_into(.Author, "Edited Author")
+            let work = desk.save([], []).get()?
+            assert (work.immediate.len(), work.waiting) == (0, 1)
+            let taken = desk.begin_deferred([])
+            desk.end_deferred(taken, if fails { ["alpha"] } else { [] })
+            if fails { assert desk.save([], []).is_some() }
+            assert desk.on_disk("alpha").genre == .Some("Mystery")
+            assert desk.on_disk("alpha").artist == .Some("Edited Author")
+        }
+    }
+}
+
+test "a save never writes a file alongside a waiting write that runs" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.type_into(.Genre, "Mystery")
+        let _ = desk.save(["alpha"], [])
+        let running = desk.begin_deferred([])
+        assert running.len() == 1
+        for author in ["First", "Second"] {
+            desk.type_into(.Author, author)
+            let work = desk.save([], []).get()?
+            assert (work.immediate.len(), work.waiting) == (0, 1)
+            assert desk.begin_deferred([]).is_empty()
+        }
+        desk.end_deferred(running, [])
+        desk.free_files([])
+        assert desk.on_disk("alpha").genre == .Some("Mystery")
+        assert desk.on_disk("alpha").artist == .Some("Second")
+        assert desk.state.waiting_writes().is_empty()
+    }
+}
+
+test "a waiting write for a removed title reaches it when it returns" {
+    provide { Quiet } {
+        for fails in [false, true] {
+            let desk = alpha_desk()
+            desk.type_into(.Genre, "Mystery")
+            let _ = desk.save(["alpha"], [])
+            desk.remove("alpha")
+            assert desk.state.waiting_writes() == [book_path("alpha")]
+            desk.import([Book { name: "alpha" }])
+            assert desk.select([0])
+            assert desk.shown(.Genre) == "Fantasy"
+            let taken = desk.begin_deferred([])
+            desk.end_deferred(taken, if fails { ["alpha"] } else { [] })
+            assert desk.shown(.Genre) == "Mystery"
+            assert desk.pending("alpha").is_some() == fails
+            assert desk.metadata().status == .Some(if fails { .DeferredWritesFinished { written: 0, failed: 1 } } else { .DeferredWritesFinished { written: 1, failed: 0 } })
+        }
+    }
+}
+
+test "a failed waiting write can be retried after its title returns" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.type_into(.Genre, "Mystery")
+        let _ = desk.save(["alpha"], [])
+        desk.remove("alpha")
+        let taken = desk.begin_deferred([])
+        desk.end_deferred(taken, ["alpha"])
+        assert desk.state.waiting_writes().is_empty()
+        desk.import([Book { name: "alpha" }])
+        assert desk.select([0])
+        assert desk.shown(.Genre) == "Mystery"
+        let _ = desk.save([], [])
+        assert desk.on_disk("alpha").genre == .Some("Mystery")
+    }
+}
+
+test "a failed waiting write hands its edit to the newer write on the same file" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.type_into(.Genre, "Mystery")
+        let _ = desk.save(["alpha"], [])
+        let running = desk.begin_deferred([])
+        desk.bring_back_alpha()
+        desk.type_into(.Author, "Second")
+        let _ = desk.save([], [])
+        desk.end_deferred(running, ["alpha"])
+        let next = desk.begin_deferred([])
+        assert next.len() == 1
+        assert next[0].patch.genre == .Some(.Set("Mystery"))
+        assert next[0].patch.artist == .Some(.Set("Second"))
+        desk.end_deferred(next, [])
+        assert desk.on_disk("alpha").genre == .Some("Mystery")
+        assert desk.on_disk("alpha").artist == .Some("Second")
+    }
+}
+
+test "a newer write of the same field outlives the older one that failed" {
+    provide { Quiet } {
+        for newer_fails in [false, true] {
+            let desk = alpha_desk()
+            desk.type_into(.Genre, "Mystery")
+            let _ = desk.save(["alpha"], [])
+            let running = desk.begin_deferred([])
+            desk.type_into(.Genre, "Horror")
+            let _ = desk.save([], [])
+            desk.end_deferred(running, ["alpha"])
+            if newer_fails { desk.remove("alpha") }
+            let next = desk.begin_deferred([])
+            desk.end_deferred(next, if newer_fails { ["alpha"] } else { [] })
+            if newer_fails {
+                desk.import([Book { name: "alpha" }])
+                assert desk.select([0])
+                assert genre_of(desk.pending("alpha")) == .Some(.Set("Horror"))
+            } else {
+                assert desk.on_disk("alpha").genre == .Some("Horror")
+                assert desk.pending("alpha").is_none()
+            }
+            assert desk.shown(.Genre) == "Horror"
+        }
+    }
+}
+
+test "a failed write keeps the retry saved with no edit between" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.type_into(.Genre, "Mystery")
+        let _ = desk.save(["alpha"], [])
+        let running = desk.begin_deferred([])
+        assert desk.save([], []).is_some()
+        desk.remove("alpha")
+        desk.end_deferred(running, ["alpha"])
+        let retry = desk.begin_deferred([])
+        desk.end_deferred(retry, ["alpha"])
+        desk.import([Book { name: "alpha" }])
+        assert desk.select([0])
+        assert desk.shown(.Genre) == "Mystery"
+    }
+}
+
+test "a save with nothing to write never ends the one that runs after it" {
+    provide { Quiet } {
+        let desk = two_books([0])
+        desk.type_into(.Genre, "Mystery")
+        let waiting = desk.begin_save(["alpha"]).get()?
+        assert waiting.immediate.is_empty()
+        assert desk.select([1])
+        desk.type_into(.Genre, "Thriller")
+        let running = desk.begin_save(["alpha"]).get()?
+        assert running.immediate.len() == 1
+        let _ = desk.state.finish_save(waiting, abb.contract.OutputEdits {}, .Ok(SaveResult {}))
+        assert desk.metadata().save_in_progress
+        let _ = desk.state.finish_save(running, abb.contract.OutputEdits {}, .Err(write_failed()))
+        assert !desk.metadata().save_in_progress
+    }
+}
+
+test "a write that ends after the list was emptied still ends the save" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.type_into(.Genre, "Mystery")
+        let work = desk.begin_save([]).get()?
+        assert desk.metadata().save_in_progress
+        desk.state.reset_metadata()
+        let _ = desk.state.finish_save(work, abb.contract.OutputEdits {}, .Err(write_failed()))
+        assert !desk.metadata().save_in_progress
+        assert desk.metadata().status == .None
+    }
+}
+
+test "a waiting write names the listed title and carries the new size" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.type_into(.Title, "Written Title")
+        let _ = desk.begin_save(["alpha"])
+        let taken = desk.begin_deferred([])
+        let rewrite = Rewrite { before: "before", after: "after", after_bytes: 4242 }
+        desk.state.finish_deferred([WriteOutcome { item: item.clone(), written: true, rewrite: .Some(rewrite.clone()) } for item in taken])
+        let file = desk.state.list.titles[0].file().to_owned()
+        assert file.label == "Written Title"
+        assert file.status is .Ready(facts) && facts.size == 4242.0
+    }
+}
+
+test "a save that could not start ends as failed and frees the files" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.type_into(.Genre, "Mystery")
+        let work = desk.begin_save([]).get()?
+        let _ = desk.state.finish_save(work, abb.contract.OutputEdits {}, .Err(write_failed()))
+        assert !desk.metadata().save_in_progress
+        assert desk.metadata().status == .Some(.SaveFailed { error: abb.contract.envelope(write_failed()) })
+        assert desk.pending("alpha") == .Some(genre_patch())
+    }
+}
+
+test "a save that leaves nothing to report says why" {
+    provide { Quiet } {
+        for grouped in [true, false] {
+            let desk = alpha_desk()
+            let work = SaveWork { epoch: desk.state.epoch, immediate: [], waiting: 0, held: 0, outputs: [], grouped }
+            let _ = desk.state.finish_save(work, abb.contract.OutputEdits {}, .Ok(SaveResult {}))
+            assert desk.metadata().status == .Some(if grouped { .GroupedEditsKept } else { .NoPendingChanges })
+        }
+    }
+}
+
+test "one writer takes what waits, and gives the claim back" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.type_into(.Genre, "Mystery")
+        let _ = desk.save(["alpha"], [])
+        assert desk.state.claim_deferred_writer()
+        assert !desk.state.claim_deferred_writer()
+        assert desk.state.next_deferred(paths(["alpha"])) is .Wait
+        desk.free_files([])
+        assert desk.state.next_deferred(Set.new()) is .End
+        assert desk.state.claim_deferred_writer()
+    }
+}
+
+test "a folder is only inside another by whole names" {
+    let cases = [("/t/a.m4b", "/t", true), ("/t/a.m4b", "/t/", true), ("/tmp/a.m4b", "/t", false), ("/t", "/t", true), ("/a", "", false)]
+    for (path, folder, inside) in cases { assert is_inside(path, folder) == inside }
+}

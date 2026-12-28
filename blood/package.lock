@@ -42,6 +42,15 @@ Lock {
       path: "pkg/motion"
     }
     LockedDep {
+      name: "toml"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.25"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:8544f6e7adf1b4ea304352f605ac062907ce7dd3cbe77fc09ad2acaf732c179c"
+      path: "pkg/toml"
+    }
+    LockedDep {
       name: "ui"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

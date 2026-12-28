@@ -1,0 +1,92 @@
+/// What is known of a file's tags: read, typed, and saved.
+namespace abb.session
+
+const FILE: str = "/books/a.m4b"
+
+priv fn author_edit() -> abb.core.Patch { abb.core.Patch { artist: .Some(.Set("Edited Author")) } }
+priv fn title_edit() -> abb.core.Patch { abb.core.Patch { title: .Some(.Set("NMR 64k")) } }
+priv fn author_clear() -> abb.core.Patch { abb.core.Patch { artist: .Some(.Clear) } }
+priv fn some_tags(title: str, artist: Option<str>) -> abb.core.Metadata { abb.core.Metadata { title: .Some(title.clone()), artist: artist.clone() } }
+
+fn TagCache.read_as(mut cache: TagCache, tags: abb.core.Metadata) -> bool { if cache.begin_read(FILE) is .Some(ticket) { cache.complete_read(ticket, tags) } else { false } }
+fn TagCache.save_all(mut cache: TagCache) { if cache.pending(FILE) is .Some(p) { let (patch, revision) = (p.patch.clone(), p.revision)
+    cache.commit_saved(FILE, patch, revision) } }
+
+test "an explicit clear is kept unless a read proves it changes nothing" {
+    let cache = TagCache {}
+    cache.stage(FILE, author_clear())
+    assert cache.pending_patch(FILE) == .Some(author_clear())
+    cache.clear()
+    assert cache.read_as(some_tags("Known coverless book", .None))
+    cache.stage(FILE, author_clear())
+    assert cache.pending_patch(FILE).is_none()
+}
+
+test "an edit staged while a save ran keeps the whole pending patch" {
+    let cache = TagCache {}
+    assert cache.read_as(some_tags("Old", .Some("Source Author")))
+    cache.stage(FILE, author_edit())
+    let revision = if cache.pending(FILE) is .Some(p) { p.revision } else { 0 }
+    cache.stage(FILE, title_edit())
+    cache.commit_saved(FILE, author_edit(), revision)
+    let expected = author_edit()
+    expected.merge(title_edit())
+    assert cache.pending_patch(FILE) == .Some(expected)
+    assert cache.effective(FILE) == .Some(some_tags("NMR 64k", .Some("Edited Author")))
+}
+
+test "saved values without a read are partial knowledge" {
+    let cache = TagCache {}
+    let patch = author_edit()
+    patch.cover_art = .Some(.Set([9, 9, 9]))
+    cache.stage(FILE, patch)
+    cache.save_all()
+    assert cache.effective(FILE) == .Some(abb.core.Metadata { artist: .Some("Edited Author"), cover_art: .Some([9, 9, 9]) })
+    assert !cache.is_read(FILE)
+    cache.stage(FILE, author_clear())
+    assert cache.pending_patch(FILE) == .Some(author_clear())
+}
+
+test "a first read after an unread save adds unknown tags and keeps newer edits" {
+    let cache = TagCache {}
+    cache.stage(FILE, author_edit())
+    cache.save_all()
+    cache.stage(FILE, title_edit())
+    let read = some_tags("Old", .Some("Edited Author"))
+    read.genre = .Some("Fantasy")
+    assert cache.read_as(read)
+    assert cache.is_read(FILE)
+    read.title = .Some("NMR 64k")
+    assert cache.effective(FILE) == .Some(read)
+}
+
+test "a read begun before a save cannot replace the saved value" {
+    let cache = TagCache {}
+    let ticket = cache.begin_read(FILE)
+    cache.stage(FILE, author_edit())
+    cache.save_all()
+    assert ticket is .Some(t) && !cache.complete_read(t, some_tags("Old", .Some("Source Author")))
+    assert cache.effective(FILE) is .Some(tags) && tags.artist == .Some("Edited Author")
+}
+
+test "a late read cannot revive a removed or reset file, and a new import reads again" {
+    for reset in [false, true] {
+        let cache = TagCache {}
+        let ticket = cache.begin_read(FILE)
+        if reset { cache.clear() } else { cache.retain_paths(Set.new()) }
+        assert ticket is .Some(t) && !cache.complete_read(t, some_tags("Removed", .None))
+        assert cache.effective(FILE).is_none()
+        assert !cache.is_read(FILE)
+        assert cache.read_as(some_tags("Reimported", .None))
+        assert cache.effective(FILE) == .Some(some_tags("Reimported", .None))
+    }
+}
+
+test "a read without tags is complete and is not repeated" {
+    let cache = TagCache {}
+    assert cache.read_as(abb.core.Metadata {})
+    assert cache.is_read(FILE)
+    assert cache.begin_read(FILE).is_none()
+    cache.stage(FILE, author_clear())
+    assert cache.pending_patch(FILE).is_none()
+}

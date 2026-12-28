@@ -1,0 +1,72 @@
+/// Where finished audiobooks go and how they are named.
+namespace abb.session
+
+pub const DEFAULT_CUSTOM_TEMPLATE: str = "{author}/{title}"
+
+@derive(Eq)
+pub struct OutputPlace {
+    pub directory: Option<str> = .None
+    preset: abb.contract.NamingPreset = .AbsDefault
+    include_year: bool = false
+    template: str = ""
+}
+
+fn place_from_defaults(defaults: abb.contract.OutputDefaults) -> OutputPlace {
+    let place = OutputPlace {
+        preset: defaults.output_naming.preset
+        include_year: defaults.output_naming.include_year
+        template: defaults.output_naming.custom_template.clone() ?? ""
+    }
+    place.set_directory(defaults.output_directory.clone() ?? "")
+    place
+}
+
+fn OutputPlace.set_directory(mut place: OutputPlace, move directory: str) {
+    place.directory = if abb.core.trim(directory).is_empty() { .None } else { .Some(directory) }
+}
+
+/// The naming that exports use; an empty template stands for the default one.
+pub fn OutputPlace.naming(place: OutputPlace) -> abb.contract.OutputNamingConfig {
+    let custom = place.preset is .CustomTemplate
+    let template = if abb.core.trim(place.template).is_empty() { DEFAULT_CUSTOM_TEMPLATE.clone() } else { place.template.clone() }
+    abb.contract.OutputNamingConfig { preset: place.preset, include_year: place.include_year, custom_template: if custom { .Some(template) } else { .None } }
+}
+
+/// What the settings remember. The template is kept even while another preset is chosen.
+fn OutputPlace.defaults(place: OutputPlace) -> abb.contract.OutputDefaults {
+    abb.contract.OutputDefaults {
+        output_directory: place.directory.clone()
+        output_naming: abb.contract.OutputNamingConfig {
+            preset: place.preset
+            include_year: place.include_year
+            custom_template: if place.template.is_empty() { .None } else { .Some(place.template.clone()) }
+        }
+    }
+}
+
+priv fn core_naming(naming: abb.contract.OutputNamingConfig) -> abb.core.Naming {
+    abb.core.Naming {
+        preset: if naming.preset is .CustomTemplate { .CustomTemplate } else { .AbsDefault }
+        include_year: naming.include_year
+        custom_template: naming.custom_template.clone()
+    }
+}
+
+/// The title whose output path the form shows as an example.
+struct NamedTitle { tags: abb.core.Metadata, source: str, format: abb.contract.AudiobookFormat }
+
+fn OutputPlace.preview(place: OutputPlace, title: Option<NamedTitle>) -> abb.contract.OutputPreview {
+    let .Some(directory) = place.directory else { return .NoDirectory }
+    let .Some(named) = title else { return .NoTitle }
+    let path = abb.core.build_output_path(directory, named.tags.naming_fields(), core_naming(place.naming()), .Some(named.source.clone()), media_format(named.format).extension()) catch {
+        e => return .Unavailable { message: e.reason.clone() }
+    }
+    .Path { path }
+}
+
+/// Where a title would go as the settings on screen stand; an offer to move an output holds only
+/// for the one it was made under.
+@derive(Eq)
+struct Destination { directory: Option<str>, naming: abb.contract.OutputNamingConfig }
+
+fn OutputPlace.destination(place: OutputPlace) -> Destination { Destination { directory: place.directory.clone(), naming: place.naming() } }

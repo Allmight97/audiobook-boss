@@ -1,0 +1,85 @@
+/// How runs are summed up, logged and cleaned up after.
+namespace abb.jobs
+
+priv shareable service Lines { fn add(line: str); fn all() -> Vec<str>; }
+priv layer Lines.Live: Lines {
+    let lines: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex([])
+    fn add(line: str) { lines.with_mutex({ mut l => { l.push(line.clone()) } }) }
+    fn all() -> Vec<str> { lines.with_mutex({ mut l => l.clone() }) }
+}
+priv layer std.Log.JobRecords: std.Log needs { std.Log, Lines } {
+    fn emit(level: std.log.Level, target: str, ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) { Lines.add(msg) }
+    fn enabled(level: std.log.Level, target: str) -> bool { true }
+    ..
+}
+
+test "a run's class follows from how its titles ended" {
+    let cases: Vec<(Vec<abb.contract.ProcessResultStatus>, abb.contract.RunTerminalClass)> = [
+        ([], .Empty), ([.Success], .Success), ([.Skipped], .Skipped), ([.Failed], .Failed), ([.Cancelled], .Cancelled)
+        ([.Success, .Skipped], .Mixed), ([.Cancelled, .Failed], .Mixed), ([.Success, .Failed, .Skipped], .Mixed)
+    ]
+    for (statuses, class) in cases { assert classify(summarize(statuses)) == class }
+    let s = summarize([.Success, .Skipped, .Cancelled, .Failed, .Failed])
+    assert s.total == 5 && s.succeeded == 1 && s.skipped == 1 && s.cancelled == 1 && s.failed == 2
+}
+
+priv fn skipping(action: abb.core.OutputAction) -> Option<str> {
+    skip_message(abb.core.OutputPlan { kind: .Final, requested_path: "/a/B.m4b", resolved_path: "/a/B.m4b", rename: .Unneeded, choices: abb.core.CollisionChoices {}, collision: .None, action })
+}
+
+test "only a skip or an open question keeps a title from being written" {
+    assert (skipping(.SkipExisting) ?? "").contains("Skipped existing output")
+    assert (skipping(.ReviewRequired) ?? "").contains("selected collision policy does not allow overwriting")
+    assert skipping(.Write).is_none() && skipping(.RenameNew).is_none() && skipping(.ReplaceExisting).is_none()
+}
+
+test "the job records keep their form and never hold a tag's value" {
+    let names = JobNames { operation_id: "operation-012", job_id: "job-123", title: 4 }
+    provide { std.Log.Null, Lines.Live, std.Log.JobRecords } {
+        log_job_started(names)
+        log_job_ended(names, .None, 321)
+        log_job_ended(names, .Some(abb.core.cancelled()), 654)
+        log_job_ended(names, .Some(abb.core.invalid_input("bad")), 7)
+        let start = "operation_id=operation-012 job_id=job-123 input_index=4 kind=processing_batch"
+        assert Lines.all() == [
+            "processing_job event=started $start status=running"
+            "processing_job event=terminal $start status=success elapsed_ms=321"
+            "processing_job event=terminal $start status=cancelled elapsed_ms=654"
+            "processing_job event=terminal $start status=failed elapsed_ms=7 code=invalid_input category=validation"
+        ]
+    }
+}
+
+test "the startup sweep clears old workspaces and follows no link" {
+    provide { std.sys.Host, std.Log.Null } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        sweep_abandoned_work(dir.path())
+        let root = workspace_root(dir.path())
+        std.sys.Fs.make_dir_all("$root/.abb-processing-old/deep")?
+        std.sys.Fs.write("$root/.abb-processing-old/deep/f", b"x".to_vec())?
+        sweep_abandoned_work(dir.path())
+        assert names_in(root).is_empty()
+        let kept = std.path.join(dir.path(), "kept")
+        std.sys.Fs.make_dir_all("$kept/book")?
+        std.sys.Fs.symlink(kept, "$root/.abb-processing-link")?
+        sweep_abandoned_work(dir.path())
+        assert exists("$kept/book")
+        std.sys.Fs.remove("$root/.abb-processing-link")?
+        std.sys.Fs.remove_tree(root)?
+        std.sys.Fs.symlink(kept, root)?
+        sweep_abandoned_work(dir.path())
+        assert exists("$kept/book")
+    }
+}
+
+test "a workspace is never shared" {
+    provide { std.sys.Host, std.Log.Null } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let folder = open_workspace(dir.path(), "id")?
+        let .Err(e) = try open_workspace(dir.path(), "id") else { fail abb.core.failed("it was shared") }
+        assert e.message().contains("processing session workspace")
+        assert close_workspace(folder) && close_workspace(folder) && !exists(folder)
+    }
+}

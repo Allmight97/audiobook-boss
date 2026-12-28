@@ -1,0 +1,300 @@
+/// The indexer lane: the connection being edited, and searching for releases and sending them on.
+namespace abb.sources
+
+const RECOMMENDED_CATEGORY: u32 = 3030
+const AUDIO_CATEGORY: u32 = 3000
+const SENDING: str = "Sending to downloader via Indexer…"
+
+/// Not `Show`: it holds the API key being typed.
+priv struct IndexerLane {
+    api_key: Option<str> = .None
+    url_refusal: Option<abb.contract.AppErrorEnvelope> = .None
+    key_refusal: Option<abb.contract.AppErrorEnvelope> = .None
+    /// Goes up with each edit, so that a slow answer about an older draft is known for what it is.
+    edits: u64 = 0
+    key_state: KeyState = .Unknown
+    /// Goes up when the saved connection changes, which outdates a search for its key.
+    saves: u64 = 0
+    test_request: u64 = 0
+    search_request: u64 = 0
+    grabbing: bool = false
+    resetting: bool = false
+    saved_category_ids: Vec<u32> = []
+}
+
+/// Whether ABB has asked the keyring about the saved connection's key.
+@derive(Copy, Eq)
+priv enum KeyState { Unknown, Asking, Known }
+
+/// Each of these claims the connection, so no search, grab, save or reset can overlap another.
+priv fn indexer_busy(s: Sources) -> bool { s.remote.indexer.searching || s.indexer.grabbing || s.remote.connection.save is .Running || s.indexer.resetting }
+
+priv fn busy_refusal(before: Option<str>) -> abb.core.AppError {
+    let when = if before is .Some(action) { " before $action" } else { "" }
+    abb.core.invalid_input("Wait for the current Indexer search, grab, or save to finish$when.")
+}
+
+priv fn refuse_busy_indexer(s: Sources, before: Option<str>) fails { abb.core.AppError } { if indexer_busy(s) { fail busy_refusal(before) } }
+
+priv fn check_indexer_free(s: Sources) fails { abb.core.AppError } {
+    if !(s.remote.lane is .Indexer) { fail busy_refusal(.None) }
+    refuse_busy_indexer(s, .None)?
+}
+
+priv fn uses_http(base_url: str) -> bool { std.text.ascii_lower_str(abb.core.trim(base_url).to_owned()).starts_with("http://") }
+
+/// The categories ABB knows, then the others that are saved or chosen, which stay on offer after
+/// they are unchecked.
+priv fn category_options(saved: Vec<u32>, chosen: Vec<u32>) -> Vec<abb.contract.IndexerCategoryOption> {
+    let ids: Vec<u32> = []
+    for id in saved { if !ids.contains(id) { ids.push(id) } }
+    for id in chosen { if !ids.contains(id) { ids.push(id) } }
+    ids.retain({ id => id != RECOMMENDED_CATEGORY && id != AUDIO_CATEGORY })
+    ids.sort()
+    let options: Vec<abb.contract.IndexerCategoryOption> = [
+        abb.contract.IndexerCategoryOption { id: RECOMMENDED_CATEGORY, label: "Audiobooks (3030)", recommended: true }
+        abb.contract.IndexerCategoryOption { id: AUDIO_CATEGORY, label: "Audio (3000)" }
+    ]
+    for id in ids { options.push(abb.contract.IndexerCategoryOption { id, label: "Category $id" }) }
+    options
+}
+
+/// Fills the draft with the saved connection and forgets the key that was typed.
+priv fn adopt_connection(mut s: Sources, connection: abb.contract.IndexerConnection) {
+    s.remote.connection.base_url = connection.base_url.clone() ?? ""
+    s.remote.connection.category_ids = connection.category_ids.clone()
+    s.remote.connection.api_key_entered = false
+    s.indexer.saved_category_ids = connection.category_ids.clone()
+    s.indexer.api_key = .None
+}
+
+/// Keeps what was typed even when it cannot be used, beside the reason.
+priv fn edit_connection(mut s: Sources, base_url: Option<str>, category_ids: Option<Vec<u32>>, api_key: Option<str>) needs { abb.remote.Bridge } fails { abb.core.AppError } {
+    let refused: Option<abb.core.AppError> = .None
+    if base_url is .Some(url) {
+        let checked = try abb.remote.normalize_base_url(url)
+        s.indexer.url_refusal = if checked is .Err(e) { .Some(abb.contract.envelope(e)) } else { .None }
+        if checked is .Err(e) { refused = .Some(e.clone()) }
+        s.remote.connection.base_url = url.clone()
+    }
+    if api_key is .Some(typed) {
+        let key = abb.core.trim(typed).to_owned()
+        let checked = try abb.remote.check_api_key(key)
+        s.indexer.key_refusal = if checked is .Err(e) { .Some(abb.contract.envelope(e)) } else { .None }
+        if checked is .Err(e) { refused = .Some(e.clone()) } else { s.indexer.api_key = if key.is_empty() { .None } else { .Some(key) } }
+    }
+    show_draft_refusal(mut s)
+    let none_chosen = category_ids is .Some(ids) && ids.all({ id => id == 0 })
+    s.remote.connection.empty_categories_refused = none_chosen
+    if category_ids is .Some(ids) && !none_chosen { s.remote.connection.category_ids = ids.clone() }
+    s.indexer.edits += 1
+    s.remote.connection.api_key_entered = s.indexer.api_key.is_some()
+    if !(s.remote.connection.save is .Running) { s.remote.connection.save = .Idle }
+    s.remote.connection.test_status = .Idle
+    if refused is .Some(e) { fail e.clone() }
+}
+
+priv fn show_draft_refusal(mut s: Sources) {
+    let key = s.indexer.key_refusal.clone()
+    s.remote.connection.draft_error = if key.is_some() { key } else { s.indexer.url_refusal.clone() }
+}
+
+priv fn check_draft(s: Sources) fails { abb.core.AppError } {
+    if s.remote.connection.draft_error.is_some() { fail abb.core.invalid_input("Correct the Indexer connection details before saving or testing.") }
+}
+
+priv fn begin_key_search(mut s: Sources, around: Around) -> Step {
+    if !(s.indexer.key_state is .Unknown) { return applied() }
+    s.indexer.key_state = .Asking
+    .Slow(.FindKey(KeyWork { save: s.indexer.saves, base_url: around.connection.base_url.clone() }))
+}
+
+pub fn finish_key_search(mut s: Sources, work: KeyWork, result: Result<bool, abb.core.AppError>) -> Step needs { std.Log } {
+    if s.indexer.key_state is .Asking { s.indexer.key_state = .Unknown }
+    if work.save == s.indexer.saves {
+        match result {
+            .Ok(found) => {
+                s.indexer.key_state = .Known
+                s.remote.connection.api_key_configured = found
+            }
+            // The save under way has its own ending to tell.
+            .Err(e) => if s.remote.connection.save is .Running { std.Log.warn("Indexer connection load failed during a save: ${e.message()}") } else {
+                s.remote.connection.save = .Failed { error: abb.contract.envelope(e) }
+            }
+        }
+        changed(mut s)
+    }
+    if result is .Err(e) { .Done(refusal(e)) } else { applied() }
+}
+
+priv fn begin_save(mut s: Sources, around: Around) -> Step needs { abb.remote.Bridge } fails { abb.core.AppError } {
+    check_draft(s)?
+    let draft = abb.remote.IndexerSettings { base_url: .Some(s.remote.connection.base_url.clone()), category_ids: s.remote.connection.category_ids.clone() }
+    let checked = abb.remote.checked_settings(draft)?
+    if s.indexer.api_key.is_some() && checked.base_url.is_none() { fail abb.core.invalid_input("Configure Indexer URL before saving an API key.") }
+    s.indexer.saves += 1
+    s.indexer.edits += 1
+    s.indexer.test_request += 1
+    s.remote.indexer = abb.contract.IndexerWorkSnapshot {}
+    s.remote.connection.test_status = .Idle
+    s.remote.connection.save = .Running
+    let connection = abb.contract.IndexerConnection { base_url: checked.base_url.clone(), category_ids: checked.category_ids.clone() }
+    .Slow(.SaveConnection(SaveWork { connection, previous: around.connection.clone(), edits: s.indexer.edits, api_key: s.indexer.api_key.clone() }))
+}
+
+pub fn finish_save(mut s: Sources, work: SaveWork, answer: SaveAnswer) -> Step {
+    let outcome: abb.contract.SessionOutcome = .RemoteSaved
+    match answer.key {
+        .Ok(configured) => {
+            let unedited = s.indexer.edits == work.edits
+            s.indexer.key_state = .Known
+            s.indexer.saved_category_ids = work.connection.category_ids.clone()
+            s.remote.connection.api_key_configured = configured
+            if unedited { adopt_connection(mut s, work.connection) }
+            s.remote.connection.save = if unedited { .Succeeded } else { .Idle }
+        }
+        .Err(e) => {
+            s.remote.connection.save = .Failed { error: abb.contract.envelope(e) }
+            outcome = refusal(e)
+        }
+    }
+    if answer.key_of_new_address is .Some(found) { s.remote.connection.api_key_configured = found }
+    changed(mut s)
+    if !(s.remote.lane is .Indexer) { return .Done(outcome) }
+    let saved = if answer.settings_saved { work.connection.clone() } else { work.previous.clone() }
+    .Slow(.ReadAccount(begin_account_read(mut s, saved, outcome)))
+}
+
+priv fn begin_test(mut s: Sources) -> Step fails { abb.core.AppError } {
+    check_draft(s)?
+    s.indexer.test_request += 1
+    s.remote.connection.test_status = .Running
+    .Slow(.TestConnection(TestWork {
+        request: s.indexer.test_request
+        edits: s.indexer.edits
+        base_url: abb.core.trim(s.remote.connection.base_url).to_owned()
+        api_key: s.indexer.api_key.clone()
+    }))
+}
+
+pub fn finish_test(mut s: Sources, work: TestWork, result: Result<abb.remote.ConnectionTest, abb.core.AppError>) -> Step {
+    if work.edits == s.indexer.edits && work.request == s.indexer.test_request {
+        s.remote.connection.test_status = match result {
+            .Ok(tried) => .Answered { ok: tried.ok, message: tried.message.clone() }
+            .Err(e) => .Failed { error: abb.contract.envelope(e) }
+        }
+        changed(mut s)
+    }
+    if result is .Err(e) { .Done(refusal(e)) } else { applied() }
+}
+
+/// Held while the settings are reset. It has to go back through `finish_reset`.
+pub linear struct ResetLease { priv held: bool }
+
+/// Refuses while the indexer is at work, since a reset would take its connection away.
+pub fn begin_reset(mut s: Sources) -> ResetLease fails { abb.core.AppError } {
+    refuse_busy_indexer(s, .Some("resetting settings"))?
+    s.indexer.resetting = true
+    changed(mut s)
+    ResetLease { held: true }
+}
+
+/// `connection` is the saved one after a reset that was applied, and nothing if it was not. Keys
+/// stay in the keyring under their address; ABB no longer asks for them.
+pub fn finish_reset(mut s: Sources, move lease: ResetLease, connection: Option<abb.contract.IndexerConnection>) -> Step {
+    let ResetLease { held: _ } = move lease
+    s.indexer.resetting = false
+    changed(mut s)
+    let .Some(saved) = connection else { return applied() }
+    adopt_connection(mut s, saved)
+    s.indexer.saves += 1
+    s.indexer.edits += 1
+    s.indexer.test_request += 1
+    s.indexer.url_refusal = .None
+    s.indexer.key_refusal = .None
+    s.remote.connection.api_key_configured = false
+    s.remote.connection.draft_error = .None
+    s.remote.connection.empty_categories_refused = false
+    s.remote.connection.save = .Idle
+    s.remote.connection.test_status = .Idle
+    s.remote.indexer = abb.contract.IndexerWorkSnapshot {}
+    if s.remote.lane is .Indexer { .Slow(.ReadAccount(begin_account_read(mut s, saved, .Applied))) } else { applied() }
+}
+
+priv fn begin_search(mut s: Sources, author: str, title: str, around: Around) -> Step fails { abb.core.AppError } {
+    check_indexer_free(s)?
+    if !abb.core.has_text(.Some(author.clone())) && !abb.core.has_text(.Some(title.clone())) { fail abb.core.invalid_input("Enter an author and/or title to search.") }
+    s.remote.indexer = abb.contract.IndexerWorkSnapshot { searching: true, message: "Searching Indexer releases." }
+    s.indexer.search_request += 1
+    .Slow(.Search(SearchWork { request: s.indexer.search_request, settings: remote_settings(around.connection), author: author.clone(), title: title.clone() }))
+}
+
+pub fn finish_search(mut s: Sources, work: SearchWork, result: Result<abb.remote.SearchResult, abb.core.AppError>) -> Step {
+    s.remote.indexer.searching = false
+    changed(mut s)
+    if work.request == s.indexer.search_request {
+        match result {
+            .Ok(found) => {
+                s.remote.indexer.releases = [contract_release(release) for release in found.releases]
+                s.remote.indexer.message = if found.diagnostics.is_empty() { "${found.releases.len()} releases found." } else { joined_messages(found.diagnostics) }
+            }
+            .Err(e) => s.remote.indexer.message = e.message()
+        }
+    }
+    if result is .Err(e) { .Done(refusal(e)) } else { applied() }
+}
+
+priv fn select_release(mut s: Sources, key: str, multi: bool) fails { abb.core.AppError } {
+    if !s.remote.indexer.releases.any({ release => release.key == key }) { fail abb.core.invalid_input("Search again before selecting this release.") }
+    let chosen = s.remote.indexer.selected_release_keys.contains(key)
+    if !multi { s.remote.indexer.selected_release_keys = [] }
+    if multi && chosen { s.remote.indexer.selected_release_keys.retain({ known => known != key }) } else { s.remote.indexer.selected_release_keys.push(key.clone()) }
+}
+
+priv fn was_sent(s: Sources, key: str) -> bool { s.remote.indexer.release_grabs.get_view(key) is .Some(grab) && grab.status is .Sent }
+
+/// Sends the chosen releases one after another, never one that already went.
+priv fn begin_grab(mut s: Sources, keys: Vec<str>, around: Around) -> Step fails { abb.core.AppError } {
+    check_indexer_free(s)?
+    let releases: Vec<abb.remote.Release> = []
+    for release in s.remote.indexer.releases {
+        // Prowlarr can list a release twice under one key.
+        if keys.contains(release.key) && !was_sent(s, release.key) && !releases.any({ known => known.key == release.key }) { releases.push(remote_release(release)) }
+    }
+    if releases.is_empty() { fail abb.core.invalid_input("Select unsent releases from the current search.") }
+    for release in releases { set_grab(mut s, release.key, .Queued, "Waiting to send.") }
+    s.indexer.grabbing = true
+    s.remote.indexer.message = SENDING.clone()
+    set_grab(mut s, releases[0].key, .Sending, SENDING)
+    .Slow(.SendRelease(SendWork { settings: remote_settings(around.connection), releases, at: 0, unconfirmed: 0 }))
+}
+
+priv fn set_grab(mut s: Sources, key: str, status: abb.contract.ReleaseGrabStatus, message: str) {
+    s.remote.indexer.release_grabs.insert(key.clone(), abb.contract.ReleaseGrabSnapshot { status, message: message.clone() })
+}
+
+/// Shows how one release went, then goes on with the next. A failure does not stop the others.
+pub fn finish_send(mut s: Sources, move work: SendWork, result: Result<abb.remote.GrabResult, abb.core.AppError>) -> Step {
+    let key = work.releases[work.at].key.clone()
+    match result {
+        .Ok(answer) => {
+            if answer.delivery is .Unconfirmed { work.unconfirmed += 1 }
+            set_grab(mut s, key, if answer.delivery is .Sent { .Sent } else { .Error }, if answer.diagnostics.is_empty() { answer.message } else { joined_messages(answer.diagnostics) })
+        }
+        .Err(e) => set_grab(mut s, key, .Error, e.message())
+    }
+    changed(mut s)
+    work.at += 1
+    if work.at < work.releases.len() {
+        set_grab(mut s, work.releases[work.at].key, .Sending, SENDING)
+        return .Slow(.SendRelease(work))
+    }
+    let count = work.releases.len()
+    let sent: u64 = 0
+    for release in work.releases { if was_sent(s, release.key) { sent += 1 } }
+    s.remote.indexer.message = if count == 1 {
+        if s.remote.indexer.release_grabs.get_view(key) is .Some(grab) { grab.message.clone() } else { "" }
+    } else { grab_batch_line(sent, count - sent - work.unconfirmed, work.unconfirmed) }
+    s.indexer.grabbing = false
+    applied()
+}

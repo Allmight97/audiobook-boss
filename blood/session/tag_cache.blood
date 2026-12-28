@@ -1,0 +1,168 @@
+/// The tags of each listed file: what was read or saved, and the user's edits on top.
+namespace abb.session
+
+/// Names one read. Its result counts only while nothing newer has made it stale.
+@derive(Eq)
+pub struct ReadTicket { pub path: str, priv token: u64 }
+
+/// The unsaved edit of one file. A save hands `revision` back, and an edit made while the save
+/// ran has a newer one.
+pub struct Pending { pub patch: abb.core.Patch, pub revision: u64 }
+
+@derive(Copy, Eq)
+priv enum ReadState { Unread, Reading(u64), Read }
+
+priv struct TagEntry {
+    /// The few names an import finds, shown until the file's tags are read.
+    imported: Option<abb.core.Metadata> = .None
+    known: Option<abb.core.Metadata> = .None
+    pending: Option<Pending> = .None
+    state: ReadState = .Unread
+}
+
+pub struct TagCache {
+    entries: Map<str, TagEntry> = Map.new()
+    next_token: u64 = 0
+    next_revision: u64 = 0
+}
+
+priv fn base_tags(entry: TagEntry) -> Option<view abb.core.Metadata> {
+    if entry.imported is .Some(m) { return .Some(m) }
+    if entry.known is .Some(m) { return .Some(m) }
+    .None
+}
+
+priv fn with_entry(mut cache: TagCache, path: str, change: (mut TagEntry) -> ()) {
+    let at = cache.entries.ensure(path.clone(), TagEntry {})
+    cache.entries.with_value_mut(at, change)
+}
+
+fn TagCache.note_imported(mut cache: TagCache, path: str, move text: abb.core.Metadata) {
+    with_entry(mut cache, path) { mut entry =>
+        if !(entry.state is .Read) && entry.known.is_none() { entry.imported = .Some(text.clone()) }
+    }
+}
+
+/// `.None` once the file's tags are known. A read still running is joined, not repeated.
+fn TagCache.begin_read(mut cache: TagCache, path: str) -> Option<ReadTicket> {
+    let fresh = cache.next_token + 1
+    let token: Option<u64> = .None
+    with_entry(mut cache, path) { mut entry =>
+        if entry.state is .Unread { entry.state = .Reading(fresh) }
+        if entry.state is .Reading(running) { token = .Some(running) }
+    }
+    cache.next_token = fresh
+    let .Some(token) = token else { return .None }
+    .Some(ReadTicket { path: path.clone(), token })
+}
+
+fn TagCache.complete_read(mut cache: TagCache, ticket: ReadTicket, read: abb.core.Metadata) -> bool {
+    let done = false
+    cache.entries.modify(ticket.path) { mut entry =>
+        if entry.state == ReadState.Reading(ticket.token) {
+            entry.state = .Read
+            entry.imported = .None
+            let known = std.mem.take(mut entry.known) ?? abb.core.Metadata {}
+            known.fill_from(read)
+            entry.known = .Some(known)
+            done = true
+        }
+    }
+    done
+}
+
+fn TagCache.read_failed(mut cache: TagCache, ticket: ReadTicket) {
+    let _ = cache.entries.modify(ticket.path) { mut entry =>
+        if entry.state == ReadState.Reading(ticket.token) { entry.state = .Unread }
+    }
+}
+
+fn TagCache.is_reading(cache: TagCache, path: str) -> bool {
+    if cache.entries.get_view(path) is .Some(entry) { entry.state is .Reading(_) } else { false }
+}
+
+fn TagCache.is_read(cache: TagCache, path: str) -> bool {
+    if cache.entries.get_view(path) is .Some(entry) { entry.state is .Read } else { false }
+}
+
+/// The tags as they would be after a save; `.None` when nothing is known of the file.
+fn TagCache.effective(cache: TagCache, path: str) -> Option<abb.core.Metadata> {
+    let .Some(entry) = cache.entries.get_view(path) else { return .None }
+    let base: Option<abb.core.Metadata> = if base_tags(entry) is .Some(m) { .Some(m.to_owned()) } else { .None }
+    if entry.pending is .Some(pending) { .Some(pending.patch.overlay(base ?? abb.core.Metadata {})) } else { base }
+}
+
+/// The cover alone, so that showing one does not copy every tag.
+fn TagCache.effective_cover(cache: TagCache, path: str) -> Option<view Vec<u8>> {
+    if cache.entries.get_view(path) is .Some(entry) { entry_cover(entry) } else { .None }
+}
+
+priv fn entry_cover(entry: TagEntry) -> Option<view Vec<u8>> {
+    if entry.pending is .Some(pending) && pending.patch.cover_art is .Some(op) {
+        if op is .Set(bytes) && !bytes.is_empty() { return .Some(bytes) }
+        return .None
+    }
+    if base_tags(entry) is .Some(m) { stored_cover(m) } else { .None }
+}
+
+priv fn stored_cover(m: abb.core.Metadata) -> Option<view Vec<u8>> {
+    if m.cover_art is .Some(bytes) && !bytes.is_empty() { .Some(bytes) } else { .None }
+}
+
+fn TagCache.album_sort(cache: TagCache, path: str) -> Option<str> {
+    let .Some(entry) = cache.entries.get_view(path) else { return .None }
+    if entry.pending is .Some(pending) && pending.patch.album_sort is .Some(op) {
+        return if op is .Set(value) { .Some(value.clone()) } else { .None }
+    }
+    if base_tags(entry) is .Some(m) { m.album_sort.clone() } else { .None }
+}
+
+/// Adds an edit to the file's unsaved ones. An edit that changes nothing is dropped, but only
+/// when the file's own tags were read and prove it.
+fn TagCache.stage(mut cache: TagCache, path: str, patch: abb.core.Patch) {
+    if !patch.is_actionable() { return }
+    if cache.is_read(path) {
+        let current = cache.effective(path) ?? abb.core.Metadata {}
+        if patch.overlay(current.clone()) == current { return }
+    }
+    cache.next_revision += 1
+    let revision = cache.next_revision
+    with_entry(mut cache, path) { mut entry =>
+        let merged = if entry.pending is .Some(p) { p.patch.clone() } else { abb.core.Patch {} }
+        merged.merge(patch)
+        entry.pending = .Some(Pending { patch: merged, revision })
+    }
+}
+
+fn TagCache.pending(cache: TagCache, path: str) -> Option<view Pending> {
+    if cache.entries.get_view(path) is .Some(entry) { entry_pending(entry) } else { .None }
+}
+
+priv fn entry_pending(entry: TagEntry) -> Option<view Pending> {
+    if entry.pending is .Some(p) { .Some(p) } else { .None }
+}
+
+fn TagCache.pending_patch(cache: TagCache, path: str) -> Option<abb.core.Patch> {
+    if cache.pending(path) is .Some(p) { .Some(p.patch.clone()) } else { .None }
+}
+
+fn TagCache.has_pending(cache: TagCache) -> bool {
+    for entry in cache.entries.values_view() { if entry.pending.is_some() { return true } }
+    false
+}
+
+/// `saved` is in the file now. A read that began before may have seen the old tags, so it no
+/// longer counts; an edit made since the save began stays unsaved.
+fn TagCache.commit_saved(mut cache: TagCache, path: str, saved: abb.core.Patch, revision: u64) {
+    with_entry(mut cache, path) { mut entry =>
+        if entry.state is .Reading(_) { entry.state = .Unread }
+        entry.known = .Some(saved.overlay(std.mem.take(mut entry.known) ?? abb.core.Metadata {}))
+        if std.mem.take(mut entry.imported) is .Some(m) { entry.imported = .Some(saved.overlay(m.clone())) }
+        let current = if entry.pending is .Some(p) { p.revision == revision } else { false }
+        if current { entry.pending = .None }
+    }
+}
+
+fn TagCache.retain_paths(mut cache: TagCache, live: Set<str>) { cache.entries.retain { path, _ => live.contains(path) } }
+
+fn TagCache.clear(mut cache: TagCache) { cache.entries.clear() }

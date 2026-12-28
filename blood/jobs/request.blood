@@ -1,0 +1,111 @@
+/// What a batch is asked to do, what was planned for it, and what it needs while it runs.
+/// Results are the contract's `ProcessCommandResult`.
+namespace abb.jobs
+
+/// One file of a title. The session keeps these three together from import to export.
+pub struct BatchSource {
+    /// The export reads the file again unless this is `Ready` and still true.
+    pub file: abb.contract.AudioFile
+    /// What the file's audio must share with its neighbours to be joined without encoding; the
+    /// contract's `join_problem` says why when there is none.
+    pub join: Option<abb.media.JoinShape> = .None
+    pub companions: Vec<abb.files.CompanionPdf> = []
+}
+
+pub struct BatchTitle {
+    pub input_id: str
+    /// Which of `sources` gives the title its tags and its name.
+    pub anchor: u64 = 0
+    /// In playing order.
+    pub sources: Vec<BatchSource>
+    pub audio: abb.contract.TitleAudioRequest
+    /// The user's unsaved edits.
+    pub edit: Option<abb.core.Patch> = .None
+}
+
+/// Several titles to export together, or to preview.
+pub struct BatchRequest {
+    pub operation_id: str
+    pub titles: Vec<BatchTitle>
+    pub preview: bool = false
+    pub output_dir: str
+    pub naming: abb.contract.OutputNamingConfig
+    /// `.None` until the user has answered a collision review; collisions then need one.
+    pub policy: Option<abb.contract.CollisionPolicy> = .None
+    /// The signature of the plan the user accepted, taken from `BatchPlan.signature`.
+    pub reviewed: Option<str> = .None
+    /// The setting at the time the batch was accepted; a later change does not reach it.
+    pub decoder: abb.contract.AacDecoder
+}
+
+/// What `plan_batch` settled. It goes back unchanged to `run_batch`.
+pub struct BatchPlan {
+    pub policy: abb.contract.CollisionPolicy
+    /// Changes when anything the user reviewed does.
+    pub signature: str
+    /// One per title, in order; the same holds for `audio` and `artwork`.
+    pub outputs: Vec<abb.contract.PlannedOutput>
+    pub choices: abb.contract.CollisionChoices
+    pub audio: Vec<abb.contract.TitleAudioPlan>
+    pub artwork: Vec<TitleArtwork>
+    priv titles: Vec<PlannedTitle>
+}
+
+/// Where the picture shown for a running title comes from.
+pub enum TitleArtwork {
+    None
+    Bytes(Vec<u8>)
+    /// The cover inside this audio file.
+    Source(str)
+}
+
+/// A title whose files were read and whose output has a name.
+struct PlannedTitle {
+    /// Real paths.
+    anchor: str
+    sources: Vec<abb.media.SourceAudio>
+    chapters: Vec<Vec<abb.core.Chapter>>
+    has_cover: Vec<bool>
+    audio: abb.media.AudioPlan
+    metadata: abb.files.MetadataOutcome
+    output: abb.core.OutputPlan
+    companions: Vec<abb.files.CompanionPdf>
+}
+
+/// One step of one title. A title ends with exactly one of the last four stages, except that a
+/// batch refused as a whole reports none.
+@derive(Eq, Show)
+pub struct TitleProgress {
+    pub title: u64
+    /// `.None` before the title has a slot.
+    pub job_id: Option<str> = .None
+    pub stage: abb.media.Stage
+    /// From 0 to 100.
+    pub percentage: f32
+    pub message: str
+    pub current_file: Option<str> = .None
+    pub eta_seconds: Option<f64> = .None
+}
+
+/// Everything of the machine that reading and exporting use, besides the program-wide services.
+pub bundle Studio = {
+    abb.media.Av, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log,
+    abb.files.Media, abb.files.Pictures, abb.files.Volume, abb.files.Writers, abb.files.Thumbnails,
+}
+
+/// A running batch's link to whoever started it. The engine implements it over its own state
+/// and lock; several titles call it at once. `title` is a position in `BatchRequest.titles`.
+pub shareable service Watch {
+    /// Whether the title, or the whole batch, should stop. Asked very often.
+    fn is_cancelled(title: u64) -> bool;
+    fn progress(update: TitleProgress);
+    /// `TitleOutput.begin_write`.
+    fn begin_tags(title: u64) -> Option<TagWork>;
+    /// `TitleOutput.finish_write`.
+    fn finish_tags(title: u64, revision: u64, done: TagWorkDone);
+    /// `TitleOutput.publish`. `identity` is `.None` when the file could not be looked at.
+    fn published(title: u64, path: str, identity: Option<abb.files.FileIdentity>);
+    /// `TitleOutput.end`. Called when a title of an export is over, published or not, and once more
+    /// for every title when the batch is; the second call changes nothing.
+    fn ended(title: u64);
+}

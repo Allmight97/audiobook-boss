@@ -1,0 +1,115 @@
+/// The metadata form: what it shows, and the edit it stands for.
+namespace abb.session
+
+priv fn tagged() -> abb.core.Metadata {
+    abb.core.Metadata { title: .Some("Title"), artist: .Some("Author"), date: .Some("2024-07"), series: .Some("Saga"), series_part: .Some("7/8"), cover_art: .Some([1, 2, 3]) }
+}
+
+priv fn every_field() -> abb.core.Metadata {
+    abb.core.Metadata {
+        title: .Some("Title"), date: .Some("2024-07"), artist: .Some("Author"), composer: .Some("Narrator"), series: .Some("Saga")
+        series_part: .Some("7"), subseries: .Some("Arc"), subseries_part: .Some("2"), genre: .Some("Fantasy"), description: .Some("About")
+    }
+}
+
+fn Form.value(form: Form, field: abb.contract.MetadataField) -> abb.contract.FieldSnapshot { form.snapshot().fields[field_index(field)].clone() }
+
+test "fresh tags replace the values that are not being edited" {
+    let form = empty_form()
+    form.type_into(.Author, "Typed while loading")
+    form.rehydrate(form_of_one(tagged()))
+    assert form.shown(.Author) == "Typed while loading"
+    assert form.shown(.Title) == "Title"
+    form.set_action(.Author, .Blank)
+    form.set_action(.Author, .Keep)
+    assert form.shown(.Author) == "Author"
+}
+
+test "several titles show a value only where they agree" {
+    let form = form_of_many([tagged(), abb.core.Metadata { artist: .Some("Other"), series: .Some(" Saga ") }], 2)
+    assert form.snapshot().selection_count == 2
+    assert form.value(.Author).mixed && form.value(.Author).value == ""
+    assert !form.value(.Series).mixed && form.value(.Series).value == "Saga"
+}
+
+test "series warnings follow the values on screen" {
+    let form = empty_form()
+    assert form.snapshot().series_part_warning.is_none()
+    form.type_into(.Series, "Saga")
+    assert form.snapshot().series_part_warning is .Some(.MissingBookNumber)
+    form.type_into(.SeriesPart, "2")
+    form.type_into(.Subseries, "Arc")
+    assert form.snapshot().subseries_part_warning is .Some(.MissingNumber)
+    form.type_into(.SubseriesPart, "2")
+    assert form.snapshot().series_part_warning is .Some(.MatchesSubseriesPart)
+    assert form.snapshot().subseries_part_warning.is_none()
+    assert form.snapshot().validation_message.is_none()
+}
+
+test "typed text replaces an earlier blank, and keeping a typed field changes nothing" {
+    let form = form_of_one(tagged())
+    form.set_action(.Author, .Blank)
+    form.type_into(.Author, "Typed")
+    assert form.patch().artist == .Some(.Set("Typed"))
+    form.set_action(.Author, .Keep)
+    assert form.patch().artist == .Some(.Set("Typed"))
+}
+
+test "spaces typed for several titles blank the field and stay on screen" {
+    let form = form_of_many([tagged(), abb.core.Metadata { artist: .Some("Other") }], 2)
+    form.type_into(.Author, "  ")
+    assert form.value(.Author).value == "  " && form.value(.Author).action is .Blank
+    assert form.patch().artist == .Some(.Clear)
+}
+
+/// The album follows the title.
+priv fn only(field: abb.contract.MetadataField, op: abb.core.PatchOp<str>) -> abb.core.Patch {
+    let patch = abb.core.Patch {}
+    set_field_op(mut patch, field, op.clone())
+    if field is .Title { patch.album = .Some(op.clone()) }
+    patch
+}
+
+test "each field shows its own stored value and edits only its own tag" {
+    let expected: Vec<str> = ["Title", "2024-07", "Author", "Narrator", "Saga", "7", "Arc", "2", "Fantasy", "About"]
+    let all: Vec<abb.contract.MetadataField> = [.Title, .Date, .Author, .Narrator, .Series, .SeriesPart, .Subseries, .SubseriesPart, .Genre, .Description]
+    for i in 0..all.len() {
+        let field = all[i]
+        assert form_of_one(every_field()).value(field).value == expected[i]
+        let typed = form_of_one(every_field())
+        typed.type_into(field, "  New value  ")
+        assert typed.patch() == only(field, .Set("New value"))
+        let emptied = form_of_one(every_field())
+        emptied.type_into(field, "   ")
+        assert emptied.patch() == only(field, .Clear)
+        let blanked = form_of_one(every_field())
+        blanked.set_action(field, .Blank)
+        assert blanked.patch() == only(field, .Clear)
+    }
+    assert form_of_one(every_field()).patch() == abb.core.Patch {}
+}
+
+test "a date of spaces shows empty and other stored text keeps its spaces" {
+    let single = form_of_one(abb.core.Metadata { date: .Some("  "), title: .Some(" Title ") })
+    assert single.value(.Date).value == "" && single.value(.Title).value == " Title "
+    let dated = abb.core.Metadata { date: .Some(" 2024 "), title: .Some(" Title ") }
+    let many = form_of_many([dated.clone(), dated], 2)
+    assert many.value(.Date).value == " 2024 " && many.value(.Title).value == "Title"
+}
+
+test "a lookup fills every field it names and trims only the date" {
+    let form = empty_form()
+    form.apply_lookup(abb.core.Metadata { date: .Some(" 2020 "), artist: .Some(" Name "), genre: .Some("Mystery") })
+    assert form.value(.Date).value == "2020" && form.value(.Author).value == " Name " && form.value(.Genre).value == "Mystery"
+    assert form.value(.Genre).dirty && !form.value(.Title).dirty
+}
+
+test "the form reads back as metadata without its empty fields" {
+    let form = form_of_one(every_field())
+    form.type_into(.Series, "  ")
+    form.type_into(.Genre, " Mystery ")
+    let expected = every_field()
+    expected.series = .None
+    expected.genre = .Some("Mystery")
+    assert form.metadata() == expected
+}

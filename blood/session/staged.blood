@@ -1,0 +1,104 @@
+/// Downloads in ABB's own folder. Each is deleted once every title made from it was exported or
+/// taken off the list, and nothing uses its files.
+namespace abb.session
+
+const RETRY_MS: i64 = 30_000
+const MAX_RETRY_MS: i64 = 600_000
+
+@derive(Copy, Eq)
+priv enum StagedRemoval { Idle, Removing, RetryAt(i64) }
+
+priv struct StagedTitle { paths: Vec<str>, finished: bool = false }
+
+priv struct StagedJob {
+    /// By input id.
+    titles: Map<str, StagedTitle> = Map.new()
+    /// Files that no title uses.
+    leftovers: Vec<str> = []
+    removal: StagedRemoval = .Idle
+    last_delay_ms: Option<i64> = .None
+}
+
+pub struct StagedDownloads { jobs: Map<str, StagedJob> = Map.new() }
+
+priv fn with_job(mut d: StagedDownloads, job_id: str, change: (mut StagedJob) -> ()) {
+    let at = d.jobs.ensure(job_id.clone(), StagedJob {})
+    d.jobs.with_value_mut(at, change)
+}
+
+fn StagedDownloads.register(mut d: StagedDownloads, job_id: str, input_id: str, paths: Vec<str>) {
+    with_job(mut d, job_id) { mut job => job.titles.insert(input_id.clone(), StagedTitle { paths: paths.clone() }) }
+}
+
+fn StagedDownloads.register_leftovers(mut d: StagedDownloads, job_id: str, paths: Vec<str>) {
+    with_job(mut d, job_id) { mut job => job.leftovers.append_move(paths.clone()) }
+}
+
+/// A title whose companion files did not all reach the output still needs its download.
+fn StagedDownloads.finish_export(mut d: StagedDownloads, children: Vec<abb.contract.ChildJobSnapshot>) {
+    let done: Set<str> = Set.new()
+    for child in children {
+        if child.status is .Completed { .. } && child.supplemental_warning.is_none() { for id in child.source_input_ids { done.insert(id.clone()) } }
+    }
+    d.finish { id => done.contains(id) }
+}
+
+fn StagedDownloads.finish_unlisted(mut d: StagedDownloads, listed: Set<str>) { d.finish { id => !listed.contains(id) } }
+
+priv fn StagedDownloads.finish(mut d: StagedDownloads, is_done: (str) -> bool) {
+    d.jobs.for_each_mut { _, mut job => job.titles.for_each_mut { id, mut title => if is_done(id) { title.finished = true } } }
+}
+
+/// Deletable downloads: every title is finished, and no file of theirs is in use.
+fn StagedDownloads.removable(d: StagedDownloads, in_use: Set<str>, now_ms: i64) -> Vec<str> {
+    let out: Vec<str> = []
+    d.jobs.for_each { id, job =>
+        let due = match job.removal {
+            .Idle => true
+            .Removing => false
+            .RetryAt(at) => now_ms >= at
+        }
+        let unfinished = job.titles.values_view().any { title => !title.finished }
+        if due && !unfinished && !(job_paths(job).any { path => in_use.contains(path) }) { out.push(id.clone()) }
+    }
+    out
+}
+
+priv fn job_paths(job: StagedJob) -> Vec<str> {
+    let out = job.leftovers.clone()
+    for title in job.titles.values_view() { out.append_move(title.paths.clone()) }
+    out
+}
+
+fn StagedDownloads.paths(d: StagedDownloads, job_id: str) -> Vec<str> { if d.jobs.get_view(job_id) is .Some(job) { job_paths(job) } else { [] } }
+
+fn StagedDownloads.begin_removal(mut d: StagedDownloads, job_id: str) { let _ = d.jobs.modify(job_id) { mut job => job.removal = .Removing } }
+
+fn StagedDownloads.removing_paths(d: StagedDownloads) -> Vec<str> {
+    let out: Vec<str> = []
+    for job in d.jobs.values_view() { if job.removal is .Removing { out.append_move(job_paths(job)) } }
+    out
+}
+
+fn StagedDownloads.removed(mut d: StagedDownloads, job_id: str) { let _ = d.jobs.shift_remove(job_id) }
+
+/// Waits longer after each failure. Answers the delay when it is not the one of the last failure,
+/// so that a folder that stays locked fills no log.
+fn StagedDownloads.removal_failed(mut d: StagedDownloads, job_id: str, now_ms: i64) -> Option<i64> {
+    let news: Option<i64> = .None
+    let _ = d.jobs.modify(job_id) { mut job =>
+        let delay = if job.last_delay_ms is .Some(last) { std.num.min(last * 2, MAX_RETRY_MS) } else { RETRY_MS }
+        job.removal = .RetryAt(now_ms + delay)
+        if job.last_delay_ms != .Some(delay) { news = .Some(delay) }
+        job.last_delay_ms = .Some(delay)
+    }
+    news
+}
+
+fn StagedDownloads.next_retry_ms(d: StagedDownloads) -> Option<i64> {
+    let first: Option<i64> = .None
+    for job in d.jobs.values_view() { if job.removal is .RetryAt(at) { first = .Some(std.num.min(first ?? at, at)) } }
+    first
+}
+
+fn StagedDownloads.is_empty(d: StagedDownloads) -> bool { d.jobs.is_empty() }

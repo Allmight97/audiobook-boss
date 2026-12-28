@@ -1,0 +1,117 @@
+/// Writes edits into the user's files, one after the other. Knows nothing of the session.
+namespace abb.session
+
+/// What a save did to a file, so that the list can tell its own change from someone else's.
+@derive(Eq, Show)
+pub struct Rewrite {
+    /// The file's fingerprint before and after.
+    pub before: str
+    pub after: str
+    pub after_bytes: u64
+}
+
+pub struct WriteOutcome {
+    pub item: SaveItem
+    pub written: bool
+    /// `.None` when the file could not be looked at before or after.
+    pub rewrite: Option<Rewrite> = .None
+}
+
+/// A step of one file; `index` is its place in the save. The last message of a file is also what
+/// the work list keeps for it.
+@derive(Eq, Show)
+pub struct SaveProgress {
+    pub index: u64
+    pub path: str
+    pub stage: abb.contract.WorkProgressStage
+    pub percentage: f32
+    pub message: str
+}
+
+/// A running save's link to whoever started it.
+pub shareable service SaveWatch {
+    fn is_cancelled() -> bool;
+    fn progress(update: SaveProgress);
+}
+
+pub struct SaveResult {
+    pub outcomes: Vec<WriteOutcome> = []
+    /// One per item, in order.
+    pub results: Vec<abb.contract.ProcessResultEntry> = []
+    pub summary: abb.contract.OperationResultSummary = abb.contract.OperationResultSummary {}
+}
+
+/// Saves every item. One that fails or is cancelled does not stop the others from being reported.
+pub fn save_items(items: Vec<SaveItem>) -> SaveResult
+    needs { std.sys.Fs, std.sys.Clock, std.Log, abb.files.Media, abb.files.Volume, abb.files.Writers, SaveWatch }
+    fails { abb.core.AppError }
+{
+    if items.is_empty() { fail abb.core.invalid_input("No metadata changes to save") }
+    let out = SaveResult {}
+    let total = items.len()
+    out.summary.total = total
+    for i in 0..total {
+        let item = items[i].clone()
+        let name = abb.core.path_for_display(item.path)
+        let entry = abb.contract.ProcessResultEntry { input_index: i, message: "Saved metadata: $name", output_path: .None }
+        let outcome = WriteOutcome { item: item.clone(), written: false }
+        if SaveWatch.is_cancelled() {
+            entry.status = .Cancelled
+            entry.message = "Metadata save cancelled. ${i + 1}/$total"
+            out.summary.cancelled += 1
+        } else {
+            SaveWatch.progress(SaveProgress { index: i, path: item.path.clone(), stage: .Writing, percentage: 0.0, message: "Saving metadata ${i + 1}/$total: $name" })
+            match try save_item(item.path, item.patch) {
+                .Ok(rewrite) => {
+                    outcome.written = true
+                    outcome.rewrite = rewrite.clone()
+                    out.summary.succeeded += 1
+                }
+                .Err(e) => {
+                    std.Log.error("Failed metadata save: $name: ${e.message()}")
+                    entry.status = .Failed
+                    entry.message = e.message()
+                    out.summary.failed += 1
+                }
+            }
+        }
+        let (stage, percentage): (abb.contract.WorkProgressStage, f32) = match entry.status {
+            .Cancelled => (.Cancelled, 0.0)
+            .Failed => (.Failed, 100.0)
+            .Success | .Skipped => (.Complete, 100.0)
+        }
+        SaveWatch.progress(SaveProgress { index: i, path: item.path.clone(), stage, percentage, message: entry.message.clone() })
+        out.results.push(entry)
+        out.outcomes.push(outcome)
+    }
+    out
+}
+
+priv fn save_item(path: str, patch: abb.core.Patch) -> Option<Rewrite>
+    needs { std.sys.Fs, std.sys.Clock, std.Log, abb.files.Media, abb.files.Volume, abb.files.Writers }
+    fails { abb.core.AppError }
+{
+    let real = abb.media.check_audio_path(path)?
+    abb.files.with_output_lock(real) { =>
+        let before = fingerprint_now(real)
+        abb.files.save_edit(real, patch)?
+        let after = fingerprint_now(real)
+        if before is .Some(old) && after is .Some(new) { .Some(Rewrite { before: old.0.clone(), after: new.0.clone(), after_bytes: new.1 }) } else { .None }
+    }?
+}
+
+priv fn fingerprint_now(path: str) -> Option<(str, u64)> needs { std.sys.Fs, std.Log } {
+    let .Ok(stat) = try std.sys.Fs.stat(path) else {
+        std.Log.warn("metadata_save step=fingerprint status=unavailable")
+        return .None
+    }
+    .Some((abb.media.source_fingerprint(stat), stat.len))
+}
+
+/// The tags of one listed file, for a [[Reads]] ticket.
+pub fn read_tags(path: str) -> abb.core.Metadata
+    needs { std.sys.Fs, std.sys.Clock, std.Log, abb.files.Media }
+    fails { abb.core.AppError }
+{
+    abb.files.read_metadata(abb.media.check_audio_path(path)?)?
+}

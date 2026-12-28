@@ -1,0 +1,118 @@
+namespace abb.sources
+
+const WARNING: str = "Sign-in won't be remembered after a restart."
+
+priv fn note(message: str) -> abb.contract.RemoteSourceDiagnostic { abb.contract.RemoteSourceDiagnostic { kind: .ValidationFailed, message: message.clone() } }
+
+priv fn failing(message: str) -> abb.contract.RemoteDraftStatus { .Failed { error: envelope_of(message) } }
+
+priv fn envelope_of(message: str) -> abb.contract.AppErrorEnvelope {
+    let e = abb.contract.envelope(abb.core.invalid_input(""))
+    e.message = message.clone()
+    e
+}
+
+priv fn ended(move ending: abb.contract.JobEnding, move diagnostics: Vec<abb.contract.RemoteSourceDiagnostic> = []) -> abb.contract.AcquisitionSnapshot {
+    abb.contract.AcquisitionSnapshot { job: abb.contract.AcquisitionJob { job_id: "ended", diagnostics }, state: .Done { ending } }
+}
+
+priv fn imported(count: u64) -> abb.contract.JobEnding { .Handoff { handoff: .Titles(.Imported { count }) } }
+
+priv fn removed(move reason: abb.contract.HandoffRefusal) -> abb.contract.JobEnding { .Handoff { handoff: .Titles(.Removed { reason }) } }
+
+priv fn show_ended(mut s: Sources, move shown: abb.contract.AcquisitionSnapshot) {
+    s.downloads.push(Download { shown })
+    show_download(mut s, s.downloads.len() - 1)
+}
+
+priv fn connected(lane: abb.contract.ProviderId, message: str) -> Option<abb.contract.RemoteSourceAccountState> {
+    .Some(abb.contract.RemoteSourceAccountState { provider_id: lane, status: .Connected, message: .Some(message.clone()) })
+}
+
+test "how a download ended is told in one line" {
+    let explained: Vec<abb.contract.RemoteSourceDiagnostic> = [note(" Token expired. "), note("Token expired."), note("  "), note("Retrying.")]
+    assert ending_line(ended(.Failed, explained)) == .Some("Token expired. Retrying.")
+    assert ending_line(ended(imported(2))) == .Some("2 acquired titles imported.")
+    assert ending_line(ended(imported(1), [note("One title failed."), note("One title failed.")])) == .Some("1 acquired title imported. One title failed.")
+    assert ending_line(ended(removed(.NothingAdded), [note("One title failed.")])) == .Some("Acquired titles were not added to the input session. Staged remote files were removed. One title failed.")
+    assert ending_line(ended(removed(.ImportFailed { error: envelope_of("The disk is full.") }))) == .Some("The disk is full. Staged remote files were removed.")
+    assert ending_line(ended(removed(.ImportFailed { error: envelope_of("One failed.") }), [note("One failed.")])) == .Some("One failed. Staged remote files were removed.")
+    assert ending_line(ended(.Handoff { handoff: .Pdf(.Saved { path: "/b.pdf" }) })) == .Some("Supplemental PDF saved to /b.pdf.")
+    assert ending_line(ended(.Handoff { handoff: .Pdf(.NotSaved { error: envelope_of("No room.") }) })) == .Some("No room.")
+}
+
+test "the line of a download gives way to what is newer, and does not come back" {
+    provide { Machine } {
+        let d = desk()
+        let .Slow(.LoadLibrary { request }) = begun(mut d, .RefreshLibrary) else { assert false; return }
+        let _ = finish_library(mut d.s, request, .Failed(abb.core.failed("Down.")))
+        show_ended(mut d.s, ended(imported(2)))
+        assert seen(d).audible_message == "2 acquired titles imported."
+        let .Slow(.LoadLibrary { request }) = begun(mut d, .RefreshLibrary) else { assert false; return }
+        let _ = finish_library(mut d.s, request, .Failed(abb.core.failed("Down.")))
+        show_download(mut d.s, 0)
+        assert seen(d).audible_message.contains("Down.")
+        d.s.audible.ending_line = .Some("Old.")
+        let _ = begun(mut d, .StartAuth)
+        assert seen(d).audible_message == PENDING_LINE
+        d.s.audible.ending_line = .Some("Old.")
+        let _ = begun(mut d, .CompleteAuth { response_url_handoff_path: .None })
+        assert seen(d).audible_message == "Completing Audible connection."
+    }
+}
+
+test "a failed sign-in or account comes first, until a library loads" {
+    let d = desk()
+    show_ended(mut d.s, ended(imported(2)))
+    d.s.remote.account_status = failing("Account read failed.")
+    assert seen(d).audible_message == "Account read failed."
+    d.s.audible.sign_in = .Failed(envelope_of("Sign-in failed."))
+    assert seen(d).audible_message == "Sign-in failed."
+    let .Slow(.LoadLibrary { request }) = begin_library(mut d.s) else { assert false; return }
+    let _ = finish_library(mut d.s, request, .Failed(abb.core.failed("Down.")))
+    assert seen(d).audible_message == "Sign-in failed." && seen(d).account_status is .Failed { .. }
+    offer(mut d, [])
+    assert seen(d).audible_message == "0 Audible titles loaded." && d.s.audible.sign_in is .Idle && seen(d).account_status is .Idle
+}
+
+test "the quiet Audible lines keep their order and the account's note" {
+    let d = desk()
+    d.s.remote.account = connected(.Audible, WARNING)
+    assert seen(d).audible_message == WARNING
+    d.s.audible.library_status = .Succeeded
+    assert seen(d).audible_message == "0 Audible titles loaded. $WARNING"
+    d.s.library.diagnostics = [note("Some titles are hidden.")]
+    assert seen(d).audible_message == "Some titles are hidden. $WARNING"
+    show_ended(mut d.s, ended(imported(2)))
+    assert seen(d).audible_message == "2 acquired titles imported. $WARNING"
+    let _ = begin_library(mut d.s)
+    assert seen(d).audible_message == "Loading Audible library."
+    d.s.remote.account_status = .Running
+    assert seen(d).audible_message == "Updating connection."
+    d.s.audible.sign_in = .Completing
+    assert seen(d).audible_message == "Completing Audible connection."
+}
+
+test "an account that is not connected speaks only when nothing else does" {
+    let d = desk()
+    d.s.remote.account = .Some(abb.contract.RemoteSourceAccountState { provider_id: .Audible, status: .NeedsAuth, message: .Some("Connect Audible.") })
+    assert seen(d).audible_message == "Connect Audible."
+    d.s.audible.library_status = .Succeeded
+    assert seen(d).audible_message == "0 Audible titles loaded."
+}
+
+test "the indexer line carries its account's failure and note" {
+    let d = desk()
+    d.s.remote.lane = .Indexer
+    d.s.remote.account = connected(.Indexer, WARNING)
+    d.s.remote.indexer.message = "Indexer ready"
+    assert seen(d).indexer.message == "Indexer ready $WARNING"
+    d.s.remote.account_status = failing("Account read failed.")
+    assert seen(d).indexer.message == "Account read failed. $WARNING"
+}
+
+test "a batch counts failed and unconfirmed releases apart" {
+    assert grab_batch_line(2, 0, 0) == "2 releases sent."
+    assert grab_batch_line(1, 1, 2) == "1 releases sent. 1 failed; retry their rows. 2 not confirmed; check your downloader before you retry."
+    assert grab_batch_line(0, 0, 2) == "0 releases sent. 2 not confirmed; check your downloader before you retry."
+}

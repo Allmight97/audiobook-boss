@@ -1,0 +1,81 @@
+/// What stands between a person and quitting: the second press, and the work it would stop.
+namespace abb.work
+
+/// How long the first press of Quit counts.
+pub const QUIT_WINDOW_NS: u64 = 3_000_000_000
+
+/// How many lists of running work a person can still agree to.
+const LISTS_KEPT: u64 = 32
+
+/// Everything that quitting now would stop, by name.
+@derive(Eq)
+pub struct Stopping {
+    /// [[unfinished_exports]], and the one the session is preparing.
+    pub exports: Vec<str> = []
+    /// Files with changes that wait to be written.
+    pub waiting_writes: Vec<str> = []
+    pub acquisitions: Vec<str> = []
+}
+
+pub struct Quitting {
+    priv first_press_ns: Option<u64> = .None
+    /// What the person was shown under each token. Token 0 is the empty list.
+    priv shown: Vec<(u64, Set<(u8, str)>)> = []
+    priv last_token: u64 = 0
+}
+
+pub fn Quitting.new() -> Quitting { Quitting {} }
+
+priv fn names(s: Stopping) -> Set<(u8, str)> {
+    let out: Set<(u8, str)> = Set.new()
+    for id in s.exports { out.insert((0, id.clone())) }
+    for path in s.waiting_writes { out.insert((1, path.clone())) }
+    for id in s.acquisitions { out.insert((2, id.clone())) }
+    out
+}
+
+priv fn how_many(all: Set<(u8, str)>, kind: u8) -> u64 {
+    let n: u64 = 0
+    for (k, _) in all.items_view() { if k == kind { n += 1 } }
+    n
+}
+
+/// Counts what is running, with a token for a person's agreement to stop exactly that.
+pub fn running_work(mut q: Quitting, now: Stopping) -> abb.contract.RunningWork {
+    let all = names(now)
+    abb.contract.RunningWork {
+        exports: how_many(all, 0)
+        waiting_writes: how_many(all, 1)
+        acquisitions: how_many(all, 2)
+        consent: abb.contract.QuitConsent { token: q.token_for(all) }
+    }
+}
+
+priv fn Quitting.token_for(mut q: Quitting, all: Set<(u8, str)>) -> u64 {
+    if all.is_empty() { return 0 }
+    for (token, seen) in q.shown { if seen == all { return token } }
+    q.last_token += 1
+    q.shown.push((q.last_token, all.clone()))
+    if q.shown.len() > LISTS_KEPT { q.shown = q.shown[1..].to_vec() }
+    q.last_token
+}
+
+/// `.None` when all that runs now was on the list the person agreed to, so the engine may close.
+/// Otherwise what to ask about instead. A token too old to be known agrees to nothing.
+pub fn unseen_work(mut q: Quitting, consent: abb.contract.QuitConsent, now: Stopping) -> Option<abb.contract.RunningWork> {
+    let agreed: Set<(u8, str)> = Set.new()
+    for (token, seen) in q.shown { if token == consent.token { agreed = seen.clone() } }
+    if names(now).is_subset(agreed) { .None } else { .Some(running_work(mut q, now)) }
+}
+
+/// A press of Quit. `press_twice` is the person's setting; with work running one press is enough,
+/// since the question about that work follows. After `.PressAgain` the engine sends its event.
+pub fn quit_pressed(mut q: Quitting, now_ns: u64, press_twice: bool, now: Stopping) -> abb.contract.QuitPress {
+    let confirmed = q.first_press_ns is .Some(first) && now_ns <= first + QUIT_WINDOW_NS
+    if confirmed || !press_twice || !names(now).is_empty() {
+        q.first_press_ns = .None
+        return .Proceed
+    }
+    q.first_press_ns = .Some(now_ns)
+    .PressAgain
+}

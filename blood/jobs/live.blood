@@ -1,0 +1,29 @@
+/// The real machine behind this package, and what a program does with it once at its start.
+namespace abb.jobs
+
+/// Everything the package needs that the whole program must share: provide it once, around the
+/// engine, with `JobSlots.Live(limit)` beside it. Nothing may provide a second `Writers`,
+/// `OutputFolders` or `JobSlots`, or titles stop seeing each other's files.
+pub bundle Live = {
+    abb.media.Av, abb.files.VolumeSys, abb.files.Volume.System, abb.files.Pictures.Live, abb.files.Media.Ffmpeg,
+    abb.files.Writers.Live, abb.files.OutputFolders.Live, abb.files.Thumbnails.Live,
+    SleepHold.System, KeepAwake.Live,
+}
+
+/// Clears away what a crash left of earlier runs. Call it once at the start, before any batch;
+/// the program must already hold its own lock, so that no other running copy uses the folder.
+pub fn sweep_abandoned_work(cache_dir: str) needs { std.sys.Fs, std.Log } {
+    abb.files.remove_abandoned_folders(cache_dir) catch { e => std.Log.warn("output_folder_records status=sweep_failed err=${e.message()}") }
+    sweep_workspaces(cache_dir) catch { e => std.Log.warn("processing_workspace status=sweep_failed err=${e.message()}") }
+}
+
+priv fn sweep_workspaces(cache_dir: str) needs { std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    let root = abb.files.OwnedRoot { path: workspace_root(cache_dir), label: "processing workspace" }
+    if !abb.files.target_exists(root.path) { return }
+    root.ensure_not_symlink(root.path)?
+    let entries = std.sys.Fs.list(root.path) catch { e => fail abb.core.AppError.from_io(e) }
+    for entry in entries {
+        std.Log.info("media_cleanup reason=startup_sweep session_dir=${entry.name}")
+        root.remove_child(std.path.join(root.path, entry.name))?
+    }
+}

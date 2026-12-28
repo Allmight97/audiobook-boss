@@ -1,0 +1,121 @@
+/// From a finished download to the title list, or to a PDF beside its audiobook.
+namespace abb.sources
+
+/// One acquired title. It is imported whole or not at all.
+pub struct AcquiredTitle {
+    pub title_id: str
+    pub files: Vec<abb.remote.AcquiredFile> = []
+    pub pdfs: Vec<abb.remote.AcquiredPdf> = []
+}
+
+/// The titles of a download, in the order they came.
+pub fn acquired_titles(files: Vec<abb.remote.AcquiredFile>, pdfs: Vec<abb.remote.AcquiredPdf>) -> Vec<AcquiredTitle> {
+    let titles: Vec<AcquiredTitle> = []
+    for file in files {
+        if titles.find_index({ title => title.title_id == file.title_id }) is .Some(i) { titles[i].files.push(file.clone()) } else {
+            titles.push(AcquiredTitle { title_id: file.title_id.clone(), files: [file.clone()], pdfs: [pdf.clone() for pdf in pdfs if pdf.title_id == file.title_id] })
+        }
+    }
+    titles
+}
+
+/// Why a title cannot be imported: a file of it was skipped or could not be read.
+pub fn unreadable_title(title_id: str, reason: str) -> abb.core.AppError { abb.core.invalid_file("Title '$title_id' could not be imported: $reason") }
+
+/// Why a title cannot be imported: fewer files were found than were downloaded.
+pub fn incomplete_title(title_id: str) -> abb.core.AppError { abb.core.invalid_file("Title '$title_id' is missing one or more expected audio parts.") }
+
+pub struct SortedTitles {
+    pub accepted: Vec<AcquiredTitle>
+    /// Files of refused titles. The list keeps them only until it removes the download.
+    pub leftovers: Vec<str>
+    pub diagnostics: Vec<abb.contract.RemoteSourceDiagnostic>
+}
+
+/// Takes out the titles that could not be read. `refusals` has an entry for each title, in order.
+/// If none is left, the first reason stands for the whole download.
+pub fn sort_titles(titles: Vec<AcquiredTitle>, refusals: Vec<Option<abb.core.AppError>>) -> SortedTitles fails { HandoffOutcome } {
+    let sorted = SortedTitles { accepted: [], leftovers: [], diagnostics: [] }
+    let first: Option<abb.core.AppError> = .None
+    for i in 0..titles.len() {
+        let .Some(error) = refusals[i].clone() else {
+            sorted.accepted.push(titles[i].clone())
+            continue
+        }
+        sorted.leftovers.append_move(paths_of(titles[i]))
+        sorted.diagnostics.push(abb.contract.RemoteSourceDiagnostic { kind: .ValidationFailed, title_id: .Some(titles[i].title_id.clone()), message: error.message() })
+        if first.is_none() { first = .Some(error) }
+    }
+    if sorted.accepted.is_empty() { fail not_imported(first ?? abb.core.invalid_input("Acquired titles could not be imported.")) }
+    sorted
+}
+
+priv fn paths_of(title: AcquiredTitle) -> Vec<str> {
+    let paths = [file.path.clone() for file in title.files]
+    for pdf in title.pdfs { paths.push(pdf.path.clone()) }
+    paths
+}
+
+pub fn not_imported(error: abb.core.AppError) -> HandoffOutcome { HandoffOutcome { handoff: .Titles(.Removed { reason: .ImportFailed { error: abb.contract.envelope(error) } }) } }
+
+/// The answer for a download ABB closed on before it could be handed over.
+pub fn handoff_when_closing(job: AcquiredJob) -> HandoffOutcome {
+    HandoffOutcome { handoff: match job.content {
+        .Titles { .. } => .Titles(.Removed { reason: .NothingAdded })
+        .Pdf { .. } => .Pdf(.NotSaved { error: abb.contract.envelope(abb.core.failed("ABB was closing, so the Supplemental PDF was not saved.")) })
+    } }
+}
+
+/// Files of the download no title uses, which leave with it.
+pub fn leftovers_of(job: AcquiredJob, outcome: HandoffOutcome) -> Vec<str> {
+    match job.content {
+        .Pdf { pdf, .. } => [pdf.path.clone()]
+        .Titles { files, pdfs } => {
+            if !(outcome.handoff is .Titles(titles) && titles is .Removed { .. }) { return [] }
+            let paths = [file.path.clone() for file in files]
+            for pdf in pdfs { paths.push(pdf.path.clone()) }
+            paths
+        }
+    }
+}
+
+/// Saves a PDF where its audiobook would go, under the next free name. A failure leaves no folder
+/// behind. `output` is what the session names books by now.
+pub fn save_pdf(cache_dir: str, output: abb.contract.OutputDefaults, pdf: abb.remote.StagedPdf, names: abb.remote.TitleNames) -> HandoffOutcome needs { std.sys.Fs, std.sys.Clock, abb.files.Writers, abb.files.OutputFolders, std.Log } {
+    let saved: abb.contract.PdfHandoff = try {
+        let (root, path) = pdf_destination(output, names)?
+        let expected = abb.files.CompanionPdf { path: pdf.path.clone(), size_bytes: pdf.size_bytes, sha256: pdf.sha256.clone() }
+        .Saved { path: abb.files.publish_pdf_alone(cache_dir, root, pdf.path, path, .Some(expected))? }
+    } catch { e => {
+        // The reason can name the book, which a log must not.
+        std.Log.warn("Supplemental PDF save failed: ${e.code}")
+        .NotSaved { error: abb.contract.envelope(e) }
+    } }
+    HandoffOutcome { handoff: .Pdf(saved) }
+}
+
+priv fn pdf_destination(output: abb.contract.OutputDefaults, names: abb.remote.TitleNames) -> (str, str) needs { std.sys.Fs } fails { abb.core.AppError } {
+    let root = output.output_directory.clone() ?? ""
+    if !abb.core.has_text(.Some(root.clone())) { fail abb.core.invalid_input("Choose an output folder, then save the Supplemental PDF again. Nothing was saved.") }
+    let kind = (try { std.sys.Fs.stat(std.sys.Fs.resolve(root)?)?.kind }).ok()
+    if kind.is_none() { fail abb.core.invalid_file("Output directory does not exist: ${abb.core.path_for_display(root)}") }
+    if kind != .Some(.Dir) { fail abb.core.invalid_file("Output path is not a directory: ${abb.core.path_for_display(root)}") }
+    let fields = abb.core.NamingFields {
+        title: names.title.clone()
+        artist: if names.authors.is_empty() { .None } else { .Some(std.text.join(names.authors, ", ")) }
+        series: names.series.clone()
+        series_part: names.series_part.clone()
+        date: names.release_date.clone()
+    }
+    fields.drop_invalid_parts()
+    let custom = output.output_naming.preset is .CustomTemplate
+    let template = output.output_naming.custom_template.clone() ?? ""
+    let naming = abb.core.Naming {
+        preset: if custom { .CustomTemplate } else { .AbsDefault }
+        include_year: output.output_naming.include_year
+        custom_template: if !custom { .None } else if abb.core.has_text(.Some(template.clone())) { .Some(template) } else { .Some("{author}/{title}") }
+    }
+    let path = abb.core.supplemental_pdf_path(abb.core.build_output_path(root, fields, naming, .None, "pdf")?)
+    abb.core.check_output_name_lengths(path)?
+    (root, path)
+}

@@ -1,0 +1,214 @@
+/// The contract's types and those of the media, file and core packages, turned into each other.
+/// They are the same facts under the same names; only the packages differ.
+namespace abb.jobs
+
+pub fn media_format(format: abb.contract.AudiobookFormat) -> abb.media.AudiobookFormat {
+    match format { .M4b => .M4b, .M4aOpus => .M4aOpus, .MkaOpus => .MkaOpus }
+}
+
+pub fn contract_format(format: abb.media.AudiobookFormat) -> abb.contract.AudiobookFormat {
+    match format { .M4b => .M4b, .M4aOpus => .M4aOpus, .MkaOpus => .MkaOpus }
+}
+
+pub fn media_intent(intent: abb.contract.AudioIntent) -> abb.media.AudioIntent {
+    match intent { .Auto => .Auto, .Preserve => .Preserve, .Encode => .Encode }
+}
+
+pub fn media_family(family: abb.contract.CodecFamily) -> abb.media.CodecFamily { match family { .Aac => .Aac, .Opus => .Opus } }
+
+pub fn contract_family(family: abb.media.CodecFamily) -> abb.contract.CodecFamily { match family { .Aac => .Aac, .Opus => .Opus } }
+
+pub fn media_encoder(encoder: abb.contract.EncoderType) -> abb.media.EncoderType {
+    match encoder { .Auto => .Auto, .AacAt => .AacAt, .NativeAac => .NativeAac, .Faac => .Faac, .Opus => .Opus }
+}
+
+pub fn contract_encoder(encoder: abb.media.EncoderType) -> abb.contract.EncoderType {
+    match encoder { .Auto => .Auto, .AacAt => .AacAt, .NativeAac => .NativeAac, .Faac => .Faac, .Opus => .Opus }
+}
+
+pub fn media_mode(mode: abb.contract.BitrateMode) -> abb.media.BitrateMode {
+    match mode { .Cbr => .Cbr, .Cvbr => .Cvbr, .Abr => .Abr, .Vbr(quality) => .Vbr(quality), .VbrTarget => .VbrTarget }
+}
+
+pub fn contract_mode(mode: abb.media.BitrateMode) -> abb.contract.BitrateMode {
+    match mode { .Cbr => .Cbr, .Cvbr => .Cvbr, .Abr => .Abr, .Vbr(quality) => .Vbr(quality), .VbrTarget => .VbrTarget }
+}
+
+pub fn media_channels(channels: abb.contract.ChannelConfig) -> abb.media.ChannelConfig {
+    match channels { .Auto => .Auto, .Mono => .Mono, .Stereo => .Stereo }
+}
+
+pub fn contract_channels(channels: abb.media.ChannelConfig) -> abb.contract.ChannelConfig {
+    match channels { .Auto => .Auto, .Mono => .Mono, .Stereo => .Stereo }
+}
+
+pub fn media_profile(profile: abb.contract.FaacProfile) -> abb.media.FaacProfile {
+    match profile { .Auto => .Auto, .AacLc => .AacLc, .HeAacV1 => .HeAacV1 }
+}
+
+pub fn contract_profile(profile: abb.media.FaacProfile) -> abb.contract.FaacProfile {
+    match profile { .Auto => .Auto, .AacLc => .AacLc, .HeAacV1 => .HeAacV1 }
+}
+
+pub fn media_rate(rate: abb.contract.SampleRateConfig) -> abb.media.SampleRate {
+    match rate { .Auto => .Auto, .Explicit(hz) => .Explicit(hz) }
+}
+
+pub fn media_settings(s: abb.contract.EncoderSettings) -> abb.media.EncoderSettings {
+    abb.media.EncoderSettings {
+        encoder: media_encoder(s.encoder_type)
+        bitrate_kbps: s.bitrate_kbps
+        bitrate_mode: media_mode(s.bitrate_mode)
+        channels: media_channels(s.channels)
+        native_aac_speed: s.native_aac_speed
+        faac_profile: media_profile(s.faac_profile)
+    }
+}
+
+pub fn contract_settings(s: abb.media.EncoderSettings) -> abb.contract.EncoderSettings {
+    abb.contract.EncoderSettings {
+        encoder_type: contract_encoder(s.encoder)
+        bitrate_kbps: s.bitrate_kbps
+        bitrate_mode: contract_mode(s.bitrate_mode)
+        channels: contract_channels(s.channels)
+        native_aac_speed: s.native_aac_speed
+        faac_profile: contract_profile(s.faac_profile)
+    }
+}
+
+/// The format and the settings a request carries.
+pub fn request_parts(request: abb.contract.TitleAudioRequest) -> (abb.contract.AudiobookFormat, abb.contract.EncoderSettings) {
+    match request.output {
+        .M4b { settings } => (.M4b, settings)
+        .M4aOpus { settings } => (.M4aOpus, settings)
+        .MkaOpus { settings } => (.MkaOpus, settings)
+    }
+}
+
+pub fn audio_request(request: abb.contract.TitleAudioRequest) -> abb.media.AudioRequest {
+    let (format, settings) = request_parts(request)
+    abb.media.AudioRequest {
+        format: media_format(format), settings: media_settings(settings), intent: media_intent(request.intent), sample_rate: media_rate(request.sample_rate)
+    }
+}
+
+pub fn contract_audio_plan(plan: abb.media.AudioPlan) -> abb.contract.TitleAudioPlan {
+    abb.contract.TitleAudioPlan {
+        format: contract_format(plan.format)
+        handling: match plan.handling { .Preserve => .Preserve, .Encode(settings) => .Encode { settings: contract_settings(settings) } }
+        sample_rate: plan.sample_rate
+        channels: plan.channels.to_u8()
+        source_codec: plan.source_codec.clone()
+        reason: plan.reason.clone()
+    }
+}
+
+pub fn media_aac_decoder(decoder: abb.contract.AacDecoder) -> abb.media.AacDecoder { match decoder { .Auto => .Auto, .Faad => .Faad } }
+
+/// The contract names FFmpeg's decoders by their FFmpeg names, of which ABB picks only Apple's.
+pub fn media_source_decoder(decoder: abb.contract.SourceDecoder) -> abb.media.SourceDecoder {
+    match decoder { .Named(_) => .Apple, .Faad => .Faad, .Default => .Default }
+}
+
+pub fn contract_source_decoder(decoder: abb.media.SourceDecoder) -> abb.contract.SourceDecoder {
+    match decoder { .Apple => .Named(decoder.id()), .Faad => .Faad, .Default => .Default }
+}
+
+pub fn media_preservation(p: abb.contract.AudioPreservation) -> abb.media.Preservation {
+    match p {
+        .Copyable(family) => .Copyable(media_family(family))
+        .NotCopyable(family) => .NotCopyable(if family is .Some(f) { .Some(media_family(f)) } else { .None })
+    }
+}
+
+pub fn contract_preservation(p: abb.media.Preservation) -> abb.contract.AudioPreservation {
+    match p {
+        .Copyable(family) => .Copyable(contract_family(family))
+        .NotCopyable(family) => .NotCopyable(if family is .Some(f) { .Some(contract_family(f)) } else { .None })
+    }
+}
+
+pub fn contract_chapters(chapters: Vec<abb.core.Chapter>) -> Vec<abb.contract.ChapterSpec> {
+    [abb.contract.ChapterSpec { title: c.title.clone(), start_ms: c.start_ms, end_ms: c.end_ms } for c in chapters]
+}
+
+pub fn core_chapters(chapters: Vec<abb.contract.ChapterSpec>) -> Vec<abb.core.Chapter> {
+    [abb.core.Chapter { title: c.title.clone(), start_ms: c.start_ms, end_ms: c.end_ms } for c in chapters]
+}
+
+pub fn contract_cue_source(cue: abb.files.CueSource) -> abb.contract.CueSource {
+    abb.contract.CueSource {
+        file_name: cue.file_name.clone()
+        status: match cue.status {
+            .Ready => .Ready
+            .NeedsConfirmation => .NeedsConfirmation
+            .Invalid => .Invalid
+            .Ignored => .Ignored
+            .EmbeddedPreferred => .EmbeddedPreferred
+        }
+        message: cue.message.clone()
+        actions: [if a is .Ignore { abb.contract.CueChoice.Ignore } else { abb.contract.CueChoice.ConfirmHundredths } for a in cue.status.actions()]
+    }
+}
+
+pub fn core_naming(naming: abb.contract.OutputNamingConfig) -> abb.core.Naming {
+    abb.core.Naming {
+        preset: match naming.preset { .AbsDefault => .AbsDefault, .CustomTemplate => .CustomTemplate }
+        include_year: naming.include_year
+        custom_template: naming.custom_template.clone()
+    }
+}
+
+pub fn core_policy(policy: abb.contract.CollisionPolicy) -> abb.core.CollisionPolicy {
+    match policy { .Fail => .Fail, .ReplaceExisting => .ReplaceExisting, .RenameNew => .RenameNew, .SkipExisting => .SkipExisting }
+}
+
+pub fn contract_choices(choices: abb.core.CollisionChoices) -> abb.contract.CollisionChoices {
+    abb.contract.CollisionChoices { replace: availability(choices.replace), rename: availability(choices.rename) }
+}
+
+priv fn availability(refusal: Option<abb.core.RenameRefusal>) -> abb.contract.ChoiceAvailability {
+    match refusal {
+        .None => .Available
+        .Some(.TooLong) => .Refused { reason: .TooLong }
+        .Some(.Exhausted) => .Refused { reason: .Exhausted }
+    }
+}
+
+/// `input_index` and `input_path` name the title it is for.
+pub fn contract_output(plan: abb.core.OutputPlan, input_index: u64, input_path: str) -> abb.contract.PlannedOutput {
+    let collision: Option<abb.contract.OutputCollisionInfo> = .None
+    if plan.collision is .Some(c) {
+        collision = .Some(abb.contract.OutputCollisionInfo {
+            kind: match c.kind {
+                .ExistingFile => .ExistingFile
+                .BatchDuplicate => .BatchDuplicate
+                .SourceDestinationOverlap => .SourceDestinationOverlap
+                .CanonicalPathOverlap => .CanonicalPathOverlap
+                .CaseInsensitiveMatch => .CaseInsensitiveMatch
+            }
+            conflicting_path: .Some(c.path.clone())
+            detail: .Some(c.detail.clone())
+        })
+    }
+    let review: Option<abb.contract.OutputReviewRequirement> = .None
+    if plan.review_message() is .Some(message) {
+        review = .Some(abb.contract.OutputReviewRequirement { can_proceed: plan.verdict() is .Review, message })
+    }
+    abb.contract.PlannedOutput {
+        input_index
+        input_path: input_path.clone()
+        kind: match plan.kind { .Final => .Final, .Preview => .Preview }
+        requested_path: plan.requested_path.clone()
+        resolved_path: plan.resolved_path.clone()
+        collision
+        review
+        action: match plan.action {
+            .Write => .Write
+            .ReplaceExisting => .ReplaceExisting
+            .RenameNew => .RenameNew
+            .SkipExisting => .SkipExisting
+            .ReviewRequired => .ReviewRequired
+        }
+    }
+}

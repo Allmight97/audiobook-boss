@@ -1,0 +1,108 @@
+/// Writing edits into real files.
+namespace abb.session
+
+priv bundle Files = {
+    std.sys.Host, std.Log.Null, abb.media.Av, abb.files.Volume.Plain,
+    abb.files.Pictures.Live, abb.files.Media.Ffmpeg, abb.files.Writers.Live, SaveTold.Live, SaveWatch.Told,
+}
+
+shareable service SaveTold {
+    /// Cancels the save once it told `count` steps.
+    fn stop_after(count: u64);
+    fn told() -> Vec<SaveProgress>;
+    fn note(update: SaveProgress);
+    fn stopped() -> bool;
+}
+
+struct SaveNotes { told: Vec<SaveProgress> = [], stop_after: Option<u64> = .None }
+
+layer SaveTold.Live: SaveTold {
+    let notes: std.sync.Shared<std.sync.Mutex<SaveNotes>> = std.sync.Shared.new_mutex(SaveNotes {})
+    fn stop_after(count: u64) { notes.with_mutex({ mut n => { n.stop_after = .Some(count) } }) }
+    fn told() -> Vec<SaveProgress> { notes.with_mutex({ mut n => n.told.clone() }) }
+    fn note(update: SaveProgress) { notes.with_mutex({ mut n => n.told.push(update.clone()) }) }
+    fn stopped() -> bool { notes.with_mutex({ mut n => if n.stop_after is .Some(count) { n.told.len() >= count } else { false } }) }
+}
+
+layer SaveWatch.Told: SaveWatch needs { SaveTold } {
+    fn is_cancelled() -> bool { SaveTold.stopped() }
+    fn progress(update: SaveProgress) { SaveTold.note(update) }
+}
+
+priv fn title_item(path: str, title: str) -> SaveItem { SaveItem { path: path.clone(), patch: abb.core.Patch { title: .Some(.Set(title.clone())) }, revision: 1 } }
+
+/// About a second of silence: MPEG 1 Layer III frames, 128 kbps at 44.1 kHz.
+priv fn silent_mp3() -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _ in 0..40 {
+        for b in [0xFFu8, 0xFBu8, 0x90u8, 0x00u8] { out.push(b) }
+        for _ in 0..413 { out.push(0u8) }
+    }
+    out
+}
+
+test "each file of a save is written or reported, in order" {
+    provide { Files } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let book = std.path.join(dir.path(), "book.mp3")
+        std.sys.Fs.write(book, silent_mp3())?
+        let missing = std.path.join(dir.path(), "missing.mp3")
+        let result = save_items([title_item(missing, "A"), title_item(book, "Dune")])?
+        assert result.summary == abb.contract.OperationResultSummary { total: 2, succeeded: 1, failed: 1 }
+        assert result.results[0].status is .Failed && result.results[0].message.contains("missing.mp3")
+        assert result.results[1].status is .Success && result.results[1].input_index == 1
+        assert !result.outcomes[0].written && result.outcomes[1].written
+        assert [(n.index, n.stage) for n in SaveTold.told()] == [(0, .Writing), (0, .Failed), (1, .Writing), (1, .Complete)]
+        assert read_tags(book)?.title == .Some("Dune")
+        let after = std.sys.Fs.stat(book)?
+        assert result.outcomes[1].rewrite is .Some(rewrite) && rewrite.after_bytes == after.len && rewrite.before != rewrite.after
+        assert rewrite_after(result.outcomes[1]) == abb.media.source_fingerprint(after)
+    }
+}
+
+priv fn rewrite_after(outcome: WriteOutcome) -> str { if outcome.rewrite is .Some(rewrite) { rewrite.after.clone() } else { "" } }
+
+test "cancelling during a write finishes that file and cancels the rest" {
+    provide { Files } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let paths = [std.path.join(dir.path(), "$name.mp3") for name in ["a", "b"]]
+        for path in paths { std.sys.Fs.write(path, silent_mp3())? }
+        SaveTold.stop_after(1)
+        let result = save_items([title_item(path, "New") for path in paths])?
+        assert result.summary == abb.contract.OperationResultSummary { total: 2, succeeded: 1, cancelled: 1 }
+        assert [(n.index, n.stage) for n in SaveTold.told()] == [(0, .Writing), (0, .Complete), (1, .Cancelled)]
+        assert std.sys.Fs.read(paths[1])? == silent_mp3()
+    }
+}
+
+test "a save of nothing is refused" {
+    provide { Files } { assert (try save_items([])) is .Err(e) && e.message().contains("No metadata changes to save") }
+}
+
+test "a title is planned from what its import found, and a refusal names its setting" {
+    provide { Files } {
+        let facts = ready_audio()
+        facts.channels = .Some(2)
+        facts.sample_rate = .Some(44100)
+        assert plan_failure_of(facts).is_none()
+        let surround = facts.clone()
+        surround.channels = .Some(6)
+        assert plan_failure_of(surround) is .Some(why) && why.field == .Some(.Channels) && why.message.starts_with("'")
+        let unknown = facts.clone()
+        unknown.sample_rate = .None
+        assert plan_failure_of(unknown) is .Some(why) && why.field == .Some(.SampleRate)
+        unknown.cue_source = .Some(abb.contract.CueSource { file_name: "a.cue", status: .NeedsConfirmation, message: "", actions: [] })
+        assert plan_failure_of(unknown) is .Some(why) && why.field.is_none()
+    }
+}
+
+priv fn plan_failure_of(facts: abb.contract.ProbedAudio) -> Option<PlanFailure> needs { abb.media.Av } {
+    let set = WorkingSet {}
+    set.add_ready("alpha", facts)
+    set.set_audio_request("alpha", with_intent(.Encode))
+    let plans = Plans {}
+    let ticket = plans.refresh(set.titles)[0].clone()
+    if (try resolve_plan(ticket)) is .Err(why) { .Some(why.clone()) } else { .None }
+}

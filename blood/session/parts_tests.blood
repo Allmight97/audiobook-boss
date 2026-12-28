@@ -1,0 +1,120 @@
+/// The small rules behind the list, the lookup and the addresses of covers.
+namespace abb.session
+
+test "imports take turns, and one that failed or was given up lets the next go" {
+    let turns = ImportTurns {}
+    let first = turns.take()
+    let second = turns.take()
+    let third = turns.take()
+    assert turns.has_come(first) && !turns.has_come(second)
+    turns.end(second)
+    assert !turns.has_come(third)
+    turns.end(first)
+    assert turns.has_come(third)
+    turns.end(third)
+    assert turns.has_come(turns.take())
+}
+
+priv fn long_file(name: str, seconds: f64, size: f64, chapters: u64) -> abb.contract.AudioFile {
+    let read = read_file(name, .None)
+    let facts = ready_audio()
+    facts.duration = seconds
+    facts.size = size
+    for i in 0..chapters { facts.chapters.push(abb.contract.ChapterSpec { title: .Some("Chapter $i"), start_ms: i.to_i64(), end_ms: i.to_i64() + 1 }) }
+    facts.chapter_plan.chapters = facts.chapters.clone()
+    read.file.status = .Ready(facts)
+    read.file
+}
+
+priv fn failed_file(name: str) -> abb.contract.AudioFile { broken_file(name).file }
+
+priv fn gone_file(name: str) -> abb.contract.AudioFile {
+    let read = read_file(name, .None)
+    read.file.status = .RemovedFinished
+    read.file
+}
+
+priv fn title_of(files: Vec<abb.contract.AudioFile>) -> Title { Title { sources: [Source { file: f.clone(), request: m4b_request() } for f in files] } }
+
+test "a group shows the worst state of its sources" {
+    assert shown_status(title_of([long_file("a", 1.0, 1.0, 0), long_file("b", 1.0, 1.0, 0)])) is .Ready(_)
+    assert shown_status(title_of([long_file("a", 1.0, 1.0, 0), failed_file("b")])) == .Failed { error: "unreadable" }
+    assert shown_status(title_of([gone_file("a"), long_file("b", 1.0, 1.0, 0)])) is .RemovedFinished
+    assert shown_status(title_of([gone_file("a"), failed_file("b")])) == .Failed { error: "unreadable" }
+}
+
+test "a group of files without chapters counts one chapter for each" {
+    let (totals, _) = title_totals(title_of([long_file("a", 60.0, 10.0, 0), long_file("b", 90.0, 20.0, 0), long_file("c", 30.0, 5.0, 0)]))
+    assert totals.chapter_count == 3
+    assert totals.duration_seconds == 180.0
+    assert totals.size_bytes == 35.0
+}
+
+test "a chapter plan replaces the chapters in the file" {
+    let file = long_file("a", 60.0, 10.0, 5)
+    if file.status.clone() is .Ready(facts) {
+        facts.chapter_plan = abb.contract.ChapterPlan { chapters: [abb.contract.ChapterSpec { start_ms: 0, end_ms: 1 }], from_cue: true, source_fingerprint: "" }
+        file.status = .Ready(facts)
+    }
+    let (totals, _) = title_totals(title_of([file]))
+    assert totals.chapter_count == 1
+}
+
+test "the size of the list counts what can be read, and the preview length spans its titles" {
+    let set = WorkingSet { titles: [title_of([long_file("a", 1.0, 10.0, 0), long_file("b", 1.0, 20.0, 0)]), title_of([long_file("solo", 1.0, 5.0, 0)]), title_of([failed_file("broken")])] }
+    assert set.snapshot(0).total_size_bytes == 35.0
+    let many: Vec<abb.contract.AudioFile> = [long_file("part$i", 60.0, 1.0, 0) for i in 0..30]
+    let mixed = WorkingSet { titles: [title_of(many), title_of([long_file("single", 600.0, 1.0, 0)])] }
+    assert mixed.snapshot(0).preview_length == abb.contract.PreviewLength { shortest_seconds: 90, longest_seconds: 150 }
+    let standard = abb.contract.PreviewLength { shortest_seconds: 90, longest_seconds: 90 }
+    assert WorkingSet {}.snapshot(0).preview_length == standard
+    let with_broken = WorkingSet { titles: [title_of([long_file("good", 600.0, 1.0, 0)]), title_of([failed_file("broken")])] }
+    assert with_broken.snapshot(0).preview_length == standard
+}
+
+test "a refused naming template names its problem without an error prefix" {
+    for (template, problem) in [("{foo}", "{foo}"), ("../{title}", "traversal")] {
+        let place = OutputPlace { directory: .Some("/out"), preset: .CustomTemplate, template: template.clone() }
+        let shown = place.preview(.Some(NamedTitle { tags: abb.core.Metadata {}, source: "/books/a.m4b", format: .M4b }))
+        assert shown is .Unavailable { message } && message.contains(problem) && !message.starts_with("Invalid input") && !message.starts_with("File validation failed")
+    }
+}
+
+test "every offered cover address parses back to its request" {
+    let url = "https://covers.test/a b/c.jpg?x=1&y=ä"
+    let path = "/books/a b/100% (final) ä#1?x=y&z.m4b"
+    assert parse_cover_address(remote_cover(url))? == .Remote { url }
+    assert parse_cover_address(audio_cover(path, 41))? == .Audio { path }
+    assert parse_cover_address(session_cover(7))? == .Session { revision: 7 }
+    assert parse_cover_address(preview_cover("run/1 %"))? == .Preview { run_id: "run/1 %" }
+    assert parse_cover_address(export_cover_address("op/1 %", 3))? == .Export { operation_id: "op/1 %", index: 3 }
+    for address in ["elsewhere/0/x", "remote/0", "session/x/", "export/x/1", "remote"] { assert (try parse_cover_address(address)) is .Err(_) }
+}
+
+test "the title query prefers the book over a track name" {
+    let path = "/books/01 - Some_Book.part.m4b"
+    let cases: Vec<(Option<str>, Option<str>, str)> = [
+        (.Some(" Dune "), .Some("Other"), "Dune"), (.Some("Chapter 12"), .Some("Dune"), "Dune"), (.Some("disc3"), .Some("Dune"), "Dune")
+        (.Some("Chapter 12"), .None, "Chapter 12"), (.None, .Some("Dune"), "Dune"), (.Some("Chapterhouse"), .Some("Dune"), "Chapterhouse")
+        (.None, .None, "Some Book part")
+    ]
+    for (title, album, expected) in cases { assert title_query(.Some(abb.core.Metadata { title: title.clone(), album: album.clone() }), path) == expected }
+    assert title_query(.None, path) == "Some Book part"
+}
+
+test "the author query falls back from author to narrator" {
+    assert author_query(.Some(abb.core.Metadata { artist: .Some(" Frank Herbert "), composer: .Some("Narrator") })) == "Frank Herbert"
+    assert author_query(.Some(abb.core.Metadata { artist: .Some("  "), composer: .Some("Narrator") })) == "Narrator"
+    assert author_query(.None) == ""
+}
+
+test "a result supplies only the fields it has" {
+    let found = online_result("Dune")
+    found.authors = ["Frank Herbert", "Other"]
+    found.series = .Some("Dune Saga")
+    found.series_part = .Some("1")
+    found.published_date = .Some("1965")
+    assert result_metadata(found) == abb.core.Metadata {
+        title: .Some("Dune"), album: .Some("Dune"), artist: .Some("Frank Herbert, Other"), series: .Some("Dune Saga"), series_part: .Some("1"), date: .Some("1965")
+    }
+}

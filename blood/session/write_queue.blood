@@ -1,0 +1,122 @@
+/// Tag writes that must wait for a file in use, and which files are being written now.
+namespace abb.session
+
+/// One file's edit to write. `revision` tells which edit it was when it succeeds.
+pub struct SaveItem { pub path: str, pub patch: abb.core.Patch, pub revision: u64 }
+
+@derive(Copy, Eq, Show)
+priv enum WritePhase { Waiting, Writing, Failed }
+
+priv struct DeferredWrite { item: SaveItem, phase: WritePhase }
+
+pub struct WriteQueue {
+    /// Paths that a running save writes.
+    writing: Vec<str> = []
+    deferred: Vec<DeferredWrite> = []
+}
+
+struct Routing { immediate: Vec<SaveItem>, waiting: u64, held: u64 }
+
+/// Whether the queue will write this very edit, so that removing its title loses nothing.
+fn WriteQueue.accepted(q: WriteQueue, path: str, revision: u64) -> bool {
+    q.deferred.any { w => !(w.phase is .Failed) && w.item.path == path && w.item.revision == revision }
+}
+
+fn WriteQueue.save_running(q: WriteQueue) -> bool { !q.writing.is_empty() }
+
+fn WriteQueue.is_writing(q: WriteQueue) -> bool { q.save_running() || (q.deferred.any { w => w.phase is .Writing }) }
+
+/// Sorts a save's items: what can be written now, what waits for its file, and what is held back
+/// because a download keeps its tags until the export.
+fn WriteQueue.route(mut q: WriteQueue, move items: Vec<SaveItem>, in_use: Set<str>, temporary_root: str) -> Routing {
+    let out = Routing { immediate: [], waiting: 0, held: 0 }
+    for item in move items {
+        let path = item.path.clone()
+        let queued = q.writing.contains(path) || (q.deferred.any { w => !(w.phase is .Failed) && w.item.path == path })
+        if is_inside(path, temporary_root) {
+            out.held += 1
+        } else if in_use.contains(path) || queued {
+            out.waiting += 1
+            q.defer_write(move item)
+        } else {
+            q.deferred.retain { w => w.item.path != path }
+            out.immediate.push(move item)
+        }
+    }
+    for item in out.immediate { q.writing.push(item.path.clone()) }
+    out
+}
+
+priv fn is_inside(path: str, folder: str) -> bool {
+    if folder.is_empty() || !path.starts_with(folder) { return false }
+    folder.ends_with("/") || path.len() == folder.len() || path.byte(folder.len()) == '/'
+}
+
+/// A newer edit joins the one that still waits, and replaces one that failed.
+priv fn WriteQueue.defer_write(mut q: WriteQueue, move item: SaveItem) {
+    let path = item.path.clone()
+    let merged = item.patch.clone()
+    for w in q.deferred {
+        if w.phase is .Waiting && w.item.path == path {
+            merged = w.item.patch.clone()
+            merged.merge(item.patch)
+        }
+    }
+    item.patch = merged
+    q.deferred.retain { w => w.item.path != path || w.phase is .Writing }
+    q.deferred.push(DeferredWrite { item, phase: .Waiting })
+}
+
+fn WriteQueue.release(mut q: WriteQueue, paths: Vec<str>) {
+    for path in paths { if q.writing.find_index({ p => p == path }) is .Some(at) { let _ = q.writing.try_remove(at) } }
+}
+
+/// Claims every waiting write whose file is free.
+fn WriteQueue.take_ready(mut q: WriteQueue, in_use: Set<str>) -> Vec<SaveItem> {
+    let taken = in_use.clone()
+    for path in q.writing { taken.insert(path.clone()) }
+    for w in q.deferred { if w.phase is .Writing { taken.insert(w.item.path.clone()) } }
+    let ready: Vec<SaveItem> = []
+    for w in mut q.deferred {
+        if w.phase is .Waiting && !taken.contains(w.item.path) {
+            w.phase = .Writing
+            ready.push(w.item.clone())
+        }
+    }
+    ready
+}
+
+/// Ends a deferred write. An edit that failed is kept: it joins a newer one that waits for the
+/// same file, or stays in the queue as failed.
+fn WriteQueue.finish_write(mut q: WriteQueue, item: SaveItem, written: bool) {
+    if written {
+        q.deferred.retain { w => w.item.path != item.path || (w.item.revision != item.revision && !(w.phase is .Failed)) }
+        return
+    }
+    let newer_waits = false
+    for w in mut q.deferred {
+        if w.item.path != item.path { continue }
+        if w.phase is .Writing && w.item.revision == item.revision {
+            w.phase = .Failed
+        } else if w.phase is .Waiting {
+            let merged = item.patch.clone()
+            merged.merge(w.item.patch)
+            w.item.patch = merged
+            newer_waits = true
+        }
+    }
+    if newer_waits { q.deferred.retain { w => w.item.path != item.path || !(w.phase is .Failed) } }
+}
+
+fn WriteQueue.failed(q: WriteQueue) -> Vec<SaveItem> { [w.item.clone() for w in q.deferred if w.phase is .Failed] }
+
+fn WriteQueue.has_waiting(q: WriteQueue) -> bool { q.deferred.any { w => w.phase is .Waiting } }
+
+/// Files that a write is still owed to, for the question asked before quitting.
+fn WriteQueue.waiting_paths(q: WriteQueue) -> Vec<str> {
+    let paths: Set<str> = Set.new()
+    for w in q.deferred { if !(w.phase is .Failed) { paths.insert(w.item.path.clone()) } }
+    let out = [p.clone() for p in paths.items_view()]
+    out.sort()
+    out
+}

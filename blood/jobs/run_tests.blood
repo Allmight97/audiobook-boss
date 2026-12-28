@@ -1,0 +1,253 @@
+/// Whole runs on real files, from an import to what lies in the library afterwards.
+namespace abb.jobs
+
+/// Imports each file as a title of its own, named `A`, `B` and so on.
+priv fn titles_of(paths: Vec<str>, intent: abb.contract.AudioIntent) -> Vec<BatchTitle>
+    needs { abb.media.Av, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log, abb.files.Media, abb.files.Thumbnails }
+{
+    let read = picked(paths)
+    [title_of([read[i].clone()], named(["A", "B", "C"][i]), intent) for i in 0..read.len()]
+}
+
+priv fn write_wavs(dir: str, tenths: Vec<u32>) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for i in 0..tenths.len() {
+        out.push(std.path.join(dir, "$i.wav"))
+        std.sys.Fs.write(out[i], wav(1, tenths[i]))?
+    }
+    std.sys.Fs.make_dir_all(std.path.join(dir, "out"))?
+    out
+}
+
+/// No workspace is left behind.
+priv fn is_clean(cache: str) -> bool needs { std.sys.Fs } { names_in(workspace_root(cache)).is_empty() }
+
+test "an encoded title is published with its tags, and its progress ends once" {
+    provide { Machine, JobSlots.Live(2) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (out, cache) = (std.path.join(dir.path(), "out"), std.path.join(dir.path(), "cache"))
+        let titles = titles_of(write_wavs(dir.path(), [10])?, .Encode)
+        titles[0].edit = .Some(abb.core.Patch { title: text("A"), album: text("A"), artist: text("Author"), cover_art: .Some(.Set(jpeg())) })
+        let result = plan_and_run(batch(titles, out), cache)?
+        assert result.terminal_class is .Success && result.results[0].warnings.is_empty()
+        let path = "$out/Author/A/A.m4b"
+        assert result.results[0].output_path == .Some(path.clone()) && result.results[0].job_id.is_some()
+        let tags = abb.files.read_metadata(path)?
+        assert tags.title == .Some("A") && tags.artist == .Some("Author") && tags.cover_art == .Some(jpeg())
+        let notes = Story.notes()
+        let steps = [(n.stage, n.percentage) for n in notes if !(n.stage is .Converting)]
+        assert steps == [(abb.media.Stage.Analyzing, 0.0f32), (.Writing, 90.0), (.Writing, 95.0), (.Completed, 100.0)]
+        for i in 1..notes.len() { assert notes[i].percentage >= notes[i - 1].percentage }
+        assert Story.ends() == [0, 0] && !JobSlots.locked() && is_clean(cache)
+    }
+}
+
+test "copied titles get their own tags and leave their sources alone" {
+    provide { Machine, JobSlots.Live(2) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (out, cache) = (std.path.join(dir.path(), "out"), std.path.join(dir.path(), "cache"))
+        let first = plan_and_run(batch(titles_of(write_wavs(dir.path(), [10, 7])?, .Encode), out), cache)?
+        let made = [r.output_path.clone() ?? "" for r in first.results]
+        for path in made { abb.files.save_edit(path, abb.core.Patch { series: text("Saga"), series_part: text("2.5") })? }
+        let before = [std.sys.Fs.read(path)? for path in made]
+        let titles = titles_of(made, .Preserve)
+        for t in mut titles { t.edit = .Some(abb.core.Patch { title: text("New ${t.sources[0].file.tag_title ?? ""}"), cover_art: .Some(.Set(jpeg())) }) }
+        std.sys.Fs.make_dir_all("$out/2")?
+        let result = plan_and_run(batch(titles, "$out/2"), cache)?
+        assert result.terminal_class is .Success
+        for i in 0u64..2 {
+            let tags = abb.files.read_metadata(result.results[i].output_path.clone() ?? "")?
+            assert tags.title == .Some("New ${["A", "B"][i]}") && tags.cover_art == .Some(jpeg())
+            assert tags.series == .Some("Saga") && tags.album_sort is .Some(_)
+            assert std.sys.Fs.read(made[i])? == before[i]
+        }
+        assert is_clean(cache)
+    }
+}
+
+/// AAC whose length is a whole number of packets and that starts with none to skip. ABB's own
+/// exports are not like that, so they cannot be joined unchanged.
+priv fn write_whole_packets(from: str, to: str, title: str) needs { std.sys.Env, std.sys.Process } {
+    let set = std.sys.Env.var("ABB_FFMPEG") ?? ""
+    let tool = if set.is_empty() { std.path.join(std.sys.Env.var("HOME") ?? "/root", ".local/share/audiobook-boss/bin/ffmpeg") } else { set }
+    let cmd = std.sys.command(tool)
+    for arg in std.text.split("-loglevel error -y -i $from -metadata title=$title -c:a aac -b:a 48k $to.aac", " ") { std.sys.arg(mut cmd, arg) }
+    let encoded: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    let copy = std.sys.command(tool)
+    for arg in std.text.split("-loglevel error -y -i $to.aac -metadata title=$title -c copy $to", " ") { std.sys.arg(mut copy, arg) }
+    let copied: Option<std.sys.Output> = try std.sys.Process.run(copy)
+    assert encoded.is_some() && copied.is_some()
+}
+
+test "files are joined without encoding, with a chapter for each" {
+    provide { Machine, JobSlots.Live(1) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (out, cache) = (std.path.join(dir.path(), "out"), std.path.join(dir.path(), "cache"))
+        let paths: Vec<str> = []
+        let wavs = write_wavs(dir.path(), [20, 30])?
+        for i in 0..wavs.len() {
+            paths.push(std.path.join(dir.path(), "$i.m4a"))
+            write_whole_packets(wavs[i], paths[i], ["One", "Two"][i])
+        }
+        let request = batch([title_of(picked(paths), named("Whole"), .Preserve)], out)
+        let result = plan_and_run(request, cache)?
+        assert plan_batch(request)?.audio[0].handling is .Preserve
+        let facts = abb.media.probe(result.results[0].output_path.clone() ?? "", .Auto)?
+        assert facts.chapters.len() == 2; assert facts.chapters[0].title == .Some("0")
+        assert facts.chapters[1].start_ms > 1900 && facts.chapters[1].start_ms < 2300 && facts.duration > 4.9 && facts.duration < 5.4
+        assert is_clean(cache)
+    }
+}
+
+test "a cancelled title leaves nothing, not even its folders, and the others go on" {
+    provide { Machine, JobSlots.Live(1) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (out, cache) = (std.path.join(dir.path(), "out"), std.path.join(dir.path(), "cache"))
+        let titles = titles_of(write_wavs(dir.path(), [10, 10, 10])?, .Encode)
+        for t in mut titles { t.edit = .Some(abb.core.Patch { title: text(t.sources[0].file.label), artist: text("By ${t.sources[0].file.label}") }) }
+        Story.cancel(0, 0, "Writing metadata")
+        Story.cancel(2, 0, "Preparing")
+        let result = plan_and_run(batch(titles, out), cache)?
+        assert [r.status for r in result.results] == [abb.contract.ProcessResultStatus.Cancelled, .Success, .Cancelled]
+        assert result.terminal_class is .Mixed && names_in(out) == ["By 1.wav"] && is_clean(cache)
+        // The queued title ended while the first one still had the only slot.
+        let notes = Story.notes()
+        let cancelled = [n.title for n in notes if n.stage is .Cancelled]
+        assert cancelled.len() == 2 && !notes.any({ n => n.title == 2 && n.job_id.is_some() })
+    }
+}
+
+test "a batch whose every title was cancelled is a cancellation" {
+    provide { Machine, JobSlots.Live(2) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let titles = titles_of(write_wavs(dir.path(), [5, 5])?, .Encode)
+        Story.cancel(0, 0, "")
+        Story.cancel(1, 1, "")
+        let .Err(e) = try plan_and_run(batch(titles, std.path.join(dir.path(), "out")), dir.path()) else { fail abb.core.failed("it went on") }
+        assert e.is_cancelled() && Story.ends().len() == 4 && names_in(std.path.join(dir.path(), "out")).is_empty()
+    }
+}
+
+test "a changed PDF is a warning beside a finished book" {
+    provide { Machine, JobSlots.Live(1) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (out, pdf) = (std.path.join(dir.path(), "out"), std.path.join(dir.path(), "book.pdf"))
+        std.sys.Fs.write(pdf, b"%PDF-1.7\nBODY".to_vec())?
+        let titles = titles_of(write_wavs(dir.path(), [5, 5])?, .Encode)
+        for (i, body) in [(0u64, b"%PDF-1.7\nBODY"), (1, b"%PDF-1.7\nbody")] {
+            titles[i].sources[0].companions = [abb.files.CompanionPdf { path: pdf.clone(), size_bytes: 13, sha256: abb.core.sha256_hex(body) }]
+        }
+        let result = plan_and_run(batch(titles, out), dir.path())?
+        assert result.terminal_class is .Success && result.results[0].supplemental_warning.is_none() && names_in("$out/Author/A").len() == 2
+        let warning = result.results[1].supplemental_warning.clone() ?? ""
+        assert warning.contains("Audiobook output 'B.m4b' was created") && warning.contains("could not be committed") && warning.contains("hash changed")
+        assert names_in("$out/Author/B") == ["B.m4b"]
+    }
+}
+
+test "a file damaged after its import fails alone" {
+    provide { Machine, JobSlots.Live(2) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (out, cache) = (std.path.join(dir.path(), "out"), std.path.join(dir.path(), "cache"))
+        let paths = write_wavs(dir.path(), [5, 5])?
+        let request = batch(titles_of(paths, .Encode), out)
+        let plan = plan_batch(request)?
+        Story.begin(title_outputs(request, plan)?)
+        std.sys.Fs.write(paths[0], b"gone".to_vec())?
+        let result = run_batch(request, plan, cache)?
+        assert [r.status for r in result.results] == [abb.contract.ProcessResultStatus.Failed, .Success]
+        assert result.results[0].error is .Some(_) && result.results[0].job_id is .Some(_)
+        assert names_in("$out/Author") == ["B"] && is_clean(cache)
+    }
+}
+
+test "edits made during the export are in the published file" {
+    for when in ["Preparing", "Finalizing", "Processing complete"] {
+        provide { Machine, JobSlots.Live(1) } {
+            let dir = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let titles = titles_of(write_wavs(dir.path(), [5])?, .Encode)
+            let late = named("A")
+            late.genre = text("Mystery")
+            Story.edit_at(when, late)
+            let result = plan_and_run(batch(titles, std.path.join(dir.path(), "out")), dir.path())?
+            let tags = abb.files.read_metadata(result.results[0].output_path.clone() ?? "")?
+            // After the last step the engine writes, as it does for any finished output.
+            let in_time = when != "Processing complete"
+            assert (tags.genre == .Some("Mystery")) == in_time && tags.title == .Some("A")
+            let .Some(update) = Story.output_update(0) else { fail abb.core.failed("the edit is lost") }
+            assert if in_time { update.status is .Applied } else { update.status is .Waiting }
+            if !in_time {
+                let .Some(work) = Story.begin_write(0) else { fail abb.core.failed("there is no write") }
+                Story.finish_write(0, work.revision, save_published(work))
+                assert abb.files.read_metadata(result.results[0].output_path.clone() ?? "")?.genre == .Some("Mystery")
+                let foreign = save_published(work)
+                assert foreign.failure is .Some(_)
+            }
+        }
+    }
+}
+
+test "each answer to a collision does what it says, and an old answer does nothing" {
+    provide { Machine, JobSlots.Live(1) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (out, cache) = (std.path.join(dir.path(), "out"), std.path.join(dir.path(), "cache"))
+        let request = batch(titles_of(write_wavs(dir.path(), [5])?, .Encode), out)
+        let _ = plan_and_run(request, cache)?
+        let path = "$out/Author/A/A.m4b"
+        let first = std.sys.Fs.read(path)?
+        let plan = plan_batch(request)?
+        assert plan.outputs[0].review is .Some(_) && (try run_batch(request, plan, cache)).is_err()
+        for (policy, names, same) in [(abb.contract.CollisionPolicy.SkipExisting, 1u64, true), (.RenameNew, 2, true), (.ReplaceExisting, 2, false)] {
+            let answered = request.clone()
+            answered.policy = .Some(policy)
+            answered.titles[0].edit = .Some(abb.core.Patch { title: text("A"), album: text("A"), artist: text("Author"), genre: text("${policy}") })
+            let again = plan_batch(answered)?
+            answered = answered.approved(again)
+            Story.begin(title_outputs(answered, again)?)
+            let result = run_batch(answered, again, cache)?
+            assert result.terminal_class == if policy is .SkipExisting { abb.contract.RunTerminalClass.Skipped } else { .Success }
+            assert names_in("$out/Author/A").len() == names && (std.sys.Fs.read(path)? == first) == same
+        }
+        let stale = request.clone()
+        stale.policy = .Some(.ReplaceExisting)
+        stale.reviewed = .Some("another plan")
+        let before = std.sys.Fs.read(path)?
+        let .Err(e) = try run_batch(stale, plan_batch(stale)?, cache) else { fail abb.core.failed("an old answer was taken") }
+        assert e.message().contains("review") && std.sys.Fs.read(path)? == before
+    }
+}
+
+test "a plan that no longer holds does not make the library's folder again" {
+    provide { Machine, JobSlots.Live(1) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let out = std.path.join(dir.path(), "out")
+        let request = batch(titles_of(write_wavs(dir.path(), [5])?, .Encode), out)
+        request.reviewed = .Some("stale")
+        let plan = plan_batch(request)?
+        std.sys.Fs.remove_tree(out)?
+        assert (try run_batch(request, plan, dir.path())).is_err() && !exists(out)
+    }
+}
+
+test "a preview is a short file of its own beside the others" {
+    provide { Machine, JobSlots.Live(1) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let request = batch(titles_of(write_wavs(dir.path(), [1000])?, .Encode), std.path.join(dir.path(), "out"))
+        request.preview = true
+        let result = plan_and_run(request, dir.path())?
+        let path = result.results[0].output_path.clone() ?? ""
+        assert path.ends_with("A.preview.m4b") && Story.ends().is_empty()
+        assert abb.media.probe(path, .Auto)?.duration < 90.5
+    }
+}

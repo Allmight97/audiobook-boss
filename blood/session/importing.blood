@@ -1,0 +1,184 @@
+/// Files on their way into the list: what the user picked, and downloads. Imports fill the list
+/// one after the other, and a cleared list takes nothing that was picked before.
+namespace abb.session
+
+/// The imports that are not done, oldest first.
+pub struct ImportTurns { priv waiting: Vec<u64> = [], priv next: u64 = 0 }
+
+/// Every turn must be ended, also that of an import that failed.
+pub fn ImportTurns.take(mut turns: ImportTurns) -> u64 {
+    turns.next += 1
+    turns.waiting.push(turns.next)
+    turns.next
+}
+
+pub fn ImportTurns.has_come(turns: ImportTurns, turn: u64) -> bool { !turns.waiting.is_empty() && turns.waiting[0] == turn }
+
+pub fn ImportTurns.end(mut turns: ImportTurns, turn: u64) { turns.waiting.retain { t => t != turn } }
+
+/// Files to import once `imports.has_come(turn)`. Find them with `abb.media.find_audio`, pass
+/// what was found to `start_import`, and the files as `abb.jobs.inspect_files` reads them to
+/// `land_import`.
+pub struct Import { pub paths: Vec<str>, pub turn: u64, priv accepted_after: u64 }
+
+/// An import that is filling the list.
+pub struct ImportRun {
+    /// What to read, in order.
+    pub paths: Vec<str>
+    priv companions: Vec<abb.media.Companion>
+    priv skipped: Vec<abb.contract.SkippedImportPath>
+    priv accepted_after: u64
+    priv landed: u64 = 0
+    priv added: u64 = 0
+    priv started_empty: Option<bool> = .None
+}
+
+fn State.begin_import(mut s: State, move paths: Vec<str>) -> Step {
+    if s.list_locked() { return s.import_failed(.OrderLocked) }
+    .Import(s.accept_import(move paths))
+}
+
+/// Accepts files even while the list is locked, as for those opened from Finder; they land when
+/// it is free.
+pub fn State.accept_import(mut s: State, move paths: Vec<str>) -> Import { Import { paths, turn: s.imports.take(), accepted_after: s.list.clears } }
+
+/// Ends an import that cannot go on.
+pub fn State.import_failed(mut s: State, move notice: abb.contract.InputNotice) -> Step {
+    s.list.set_notice(move notice)
+    .Done(.Applied)
+}
+
+pub fn State.start_import(mut s: State, import: Import, found: abb.media.Found) -> Option<ImportRun> {
+    let skipped = [abb.contract.SkippedImportPath { path: path.clone(), reason: e.message() } for (path, e) in found.skipped]
+    if found.audio.is_empty() {
+        let _ = s.import_failed(if skipped.is_empty() { .NoSupportedFiles { formats_text: abb.media.import_formats_text() } } else { .SkippedPaths { skipped } })
+        return .None
+    }
+    .Some(ImportRun { paths: found.audio.clone(), companions: found.companions.clone(), skipped, accepted_after: import.accepted_after })
+}
+
+pub enum Landing {
+    /// A submission holds the list. Offer the same files again when it is free.
+    Locked
+    /// `finished`: nothing more will be taken.
+    Landed { finished: bool, reads: Reads }
+}
+
+/// Adds the next files of a run, as many as have been read.
+pub fn State.land_import(mut s: State, mut run: ImportRun, files: Vec<abb.jobs.ReadFile>) -> Landing {
+    if s.list_locked() { return .Locked }
+    let finished = s.fill_list(mut run, files)
+    s.note_names(files)
+    .Landed { finished, reads: s.rebind() }
+}
+
+priv fn State.fill_list(mut s: State, mut run: ImportRun, files: Vec<abb.jobs.ReadFile>) -> bool {
+    if s.list.clears != run.accepted_after { return true }
+    let started_empty = run.started_empty ?? s.list.titles.is_empty()
+    run.started_empty = .Some(started_empty)
+    run.landed += files.len()
+    run.added += s.list.append(files.clone(), s.audio.request())
+    s.attach_offered(run.companions)
+    if run.landed < run.paths.len() { return false }
+    s.list.finish_append(started_empty, run.added)
+    if !run.skipped.is_empty() { s.list.set_notice(.SkippedPaths { skipped: run.skipped.clone() }) }
+    true
+}
+
+/// Gives each listed file the PDFs found for it, unless it has some.
+priv fn State.attach_offered(mut s: State, companions: Vec<abb.media.Companion>) {
+    if companions.is_empty() { return }
+    let offers: Vec<(str, Vec<abb.files.CompanionPdf>)> = []
+    for t in s.list.titles {
+        for source in t.sources {
+            if !is_ready(source.file) || !source.companions.is_empty() { continue }
+            let pdfs = [abb.files.CompanionPdf { path: c.path.clone(), size_bytes: c.size_bytes, sha256: c.sha256.clone() } for c in companions if c.audio.contains(source.file.path)]
+            if !pdfs.is_empty() { offers.push((source.file.input_id.clone(), pdfs)) }
+        }
+    }
+    for (id, pdfs) in offers { s.list.attach_companions(id, pdfs.clone()) }
+}
+
+/// The form shows what the import read until the file's tags are read in full.
+priv fn State.note_names(mut s: State, files: Vec<abb.jobs.ReadFile>) {
+    for read in files { if read.tags is .Some(tags) { s.tags.note_imported(read.file.path, tags.clone()) } }
+}
+
+/// A download's title, all of whose files could be read.
+pub struct ArrivedTitle { pub files: Vec<abb.jobs.ReadFile>, pub companions: Vec<abb.files.CompanionPdf> }
+
+pub enum Arrival {
+    /// A submission holds the list. Offer the download again when it is free.
+    Locked
+    /// The list had every file already, so the download is not used.
+    NothingAdded
+    Listed { count: u64, reads: Reads }
+}
+
+/// Lists the titles of a download and watches over its files from now on. `leftovers` are files
+/// of the download that no title uses. A download waits for its turn like any import.
+pub fn State.list_download(mut s: State, job_id: str, titles: Vec<ArrivedTitle>, leftovers: Vec<str>) -> Arrival {
+    if s.list_locked() { return .Locked }
+    let before = s.list.source_paths()
+    let count: u64 = 0
+    for arrived in titles {
+        let _ = s.list.append(arrived.files.clone(), s.audio.request())
+        s.note_names(arrived.files)
+        for read in arrived.files {
+            let path = read.file.path.clone()
+            if before.contains(path) { continue }
+            let paths: Vec<str> = [path]
+            for pdf in arrived.companions { paths.push(pdf.path.clone()) }
+            s.staged.register(job_id, read.file.input_id, paths)
+            s.list.attach_companions(read.file.input_id, arrived.companions.clone())
+            count += 1
+        }
+    }
+    if count == 0 { return .NothingAdded }
+    if !leftovers.is_empty() { s.staged.register_leftovers(job_id, leftovers) }
+    .Listed { count, reads: s.rebind() }
+}
+
+/// Files of a download that nothing uses; it is deleted with them.
+pub fn State.keep_leftovers(mut s: State, job_id: str, paths: Vec<str>) { if !paths.is_empty() { s.staged.register_leftovers(job_id, paths) } }
+
+/// An export ended: the downloads it used up may be deleted.
+pub fn State.export_finished(mut s: State, operation: abb.contract.OperationSnapshot) { s.staged.finish_export(operation.children) }
+
+priv fn State.removable_downloads(s: State, in_use: Set<str>, now_ms: i64) -> Vec<str> {
+    if s.staged.is_empty() || s.writes.is_writing() { return [] }
+    s.staged.removable(s.busy(in_use), now_ms)
+}
+
+/// Whether a sweep should start; it is claimed then. It calls `next_sweep` until that is empty.
+fn State.claim_sweep(mut s: State, in_use: Set<str>, now_ms: i64) -> bool {
+    if s.sweeping || s.removable_downloads(in_use, now_ms).is_empty() { return false }
+    s.sweeping = true
+    true
+}
+
+pub struct SweepPart {
+    /// Downloads to delete now. Tell `finish_removal` about each.
+    pub jobs: Vec<str>
+    /// With no jobs, when a deletion that failed is due again. Then call `settle`.
+    pub retry_at_ms: Option<i64>
+}
+
+pub fn State.next_sweep(mut s: State, in_use: Set<str>, now_ms: i64) -> SweepPart {
+    let jobs = s.removable_downloads(in_use, now_ms)
+    for id in jobs { s.staged.begin_removal(id) }
+    if jobs.is_empty() { s.sweeping = false }
+    SweepPart { jobs, retry_at_ms: s.staged.next_retry_ms() }
+}
+
+/// A sweep that ends early gives its claim back.
+pub fn State.release_sweep(mut s: State) { s.sweeping = false }
+
+/// The titles stay in the list as finished rows. A failure is worth a warning only when it
+/// answers a new delay.
+pub fn State.finish_removal(mut s: State, job_id: str, removed: bool, now_ms: i64) -> (Reads, Option<i64>) {
+    if !removed { return (Reads { binding: s.binding, tickets: [] }, s.staged.removal_failed(job_id, now_ms)) }
+    s.list.sources_removed(s.staged.paths(job_id))
+    s.staged.removed(job_id)
+    (s.rebind(), .None)
+}

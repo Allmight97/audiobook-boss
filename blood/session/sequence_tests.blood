@@ -1,0 +1,208 @@
+/// Long random use of the session. Whatever the order of things: no edit is lost unseen, no file
+/// in use is written, and the interface can follow by the changed parts alone.
+namespace abb.session
+
+const VALUES: [str; 6] = ["", "A", "B", " 7 ", "1/2", "soon"]
+const TYPED: [abb.contract.MetadataField; 4] = [.Title, .Author, .SeriesPart, .Date]
+
+/// The parts as an interface has them that asks only for what changed.
+struct Mirror { seen: Option<u64> = .None, parts: abb.contract.SessionUpdate = abb.contract.SessionUpdate {} }
+
+fn Mirror.follow(mut m: Mirror, s: State) {
+    let news = s.update_since(m.seen)
+    m.seen = .Some(news.revision)
+    m.parts.revision = news.revision
+    if news.titles.is_some() { m.parts.titles = news.titles.clone() }
+    if news.selection.is_some() { m.parts.selection = news.selection.clone() }
+    if news.metadata.is_some() { m.parts.metadata = news.metadata.clone() }
+    if news.lookup.is_some() { m.parts.lookup = news.lookup.clone() }
+    if news.audio.is_some() { m.parts.audio = news.audio.clone() }
+    if news.output.is_some() { m.parts.output = news.output.clone() }
+}
+
+priv fn edited_fields(p: abb.core.Patch) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for (name, edited) in [("title", p.title.is_some()), ("artist", p.artist.is_some()), ("album", p.album.is_some()), ("date", p.date.is_some()), ("series_part", p.series_part.is_some()), ("cover", p.cover_art.is_some())] {
+        if edited { out.insert(name.clone()) }
+    }
+    out
+}
+
+/// Which fields of which file have an unsaved edit.
+fn Desk.unsaved(d: Desk, names: Vec<str>) -> Vec<Set<str>> { [edited_fields(d.pending(n) ?? abb.core.Patch {}) for n in names] }
+
+fn Desk.addresses(mut d: Desk) -> Map<str, Option<str>> {
+    d.settle()
+    let out: Map<str, Option<str>> = Map.new()
+    for t in d.state.parts.titles.titles { for s in t.sources { if s.file.status is .Ready(facts) { out.insert(s.file.path.clone(), facts.cover.clone()) } } }
+    out
+}
+
+struct BegunRead { ticket: ReadTicket, stale: bool }
+
+struct Run {
+    desk: Desk
+    names: Vec<str>
+    begun: Vec<BegunRead> = []
+}
+
+/// The names whose bit is set.
+fn Run.some_names(r: Run, mut rng: std.rand.Rng) -> Vec<str> {
+    let mask = rng.below(8)
+    [r.names[i].clone() for i in 0..3 if (mask >> i.to_u32()) & 1 == 1]
+}
+
+/// Reads of these files that have begun no longer tell what is in them.
+fn Run.make_stale(mut r: Run, paths: Vec<str>) { for read in mut r.begun { if paths.contains(read.ticket.path) { read.stale = true } } }
+
+fn Run.some_id(r: Run, mut rng: std.rand.Rng) -> str {
+    let ids = r.desk.ids()
+    if ids.is_empty() { "nobody" } else { ids[rng.below(ids.len())].clone() }
+}
+
+@derive(Copy, Eq)
+struct Allowed { losing: bool = false, writing: bool = false }
+
+/// One random step. Answers what it may do to edits and files.
+fn Run.step(mut r: Run, mut rng: std.rand.Rng) -> Allowed needs { Quiet } {
+    let field = TYPED[rng.below(4)]
+    match rng.below(18) {
+        0 | 1 | 2 => {
+            let name = r.names[rng.below(3)].clone()
+            if rng.below(2) == 0 && !r.desk.disk.contains(book_path(name)) {
+                r.desk.disk.insert(book_path(name), abb.core.Metadata { title: .Some("On disk") })
+            }
+            r.desk.import([Book { name }])
+            return Allowed { writing: true }
+        }
+        3 | 4 => {
+            let _ = r.desk.select([i for i in 0..r.desk.ids().len() if rng.below(2) == 0])
+        }
+        5 => {
+            let id = r.some_id(mut rng)
+            let gone: Vec<str> = []
+            for t in r.desk.state.list.titles { if t.id() == id { for s in t.sources { gone.push(s.file.path.clone()) } } }
+            if r.desk.change({ mut list => list.remove(id) }) { r.make_stale(gone) }
+            return Allowed { losing: true }
+        }
+        6 => { let _ = r.desk.change({ mut list => { let _ = list.group_selected() } }) }
+        7 => {
+            let id = r.some_id(mut rng)
+            let _ = r.desk.change({ mut list => { let _ = list.ungroup(id) } })
+        }
+        8 | 9 => r.desk.type_into(field, VALUES[rng.below(6)])
+        10 => r.desk.act(field, if rng.below(2) == 0 { .Blank } else { .Keep })
+        11 => { let _ = r.desk.gate() }
+        12 => r.desk.set_cover(rng.below(3).to_u8() + 1)
+        13 => {
+            r.desk.state.clear_cover()
+            r.desk.settle()
+        }
+        14 => {
+            let reading = r.some_names(mut rng)
+            let failing = r.some_names(mut rng)
+            let before = r.desk.written.len()
+            if r.desk.save(reading, failing) is .Some(work) { for item in work.immediate { assert !paths(reading).contains(item.path) } }
+            r.check_writes(before, reading)
+            for path in r.desk.state.waiting_writes() { assert !path.starts_with("/books/staged/") }
+            return Allowed { losing: true, writing: true }
+        }
+        15 => {
+            let reading = r.some_names(mut rng)
+            let failing = r.some_names(mut rng)
+            let before = r.desk.written.len()
+            let taken = r.desk.begin_deferred(reading)
+            r.desk.end_deferred(taken, failing)
+            r.check_writes(before, reading)
+            return Allowed { losing: true, writing: true }
+        }
+        16 => {
+            let path = book_path(r.names[rng.below(3)])
+            if r.desk.state.lists_source(path) && r.desk.state.tags.begin_read(path) is .Some(ticket) { r.begun.push(BegunRead { ticket, stale: false }) }
+        }
+        _ => r.land_reads()
+    }
+    Allowed {}
+}
+
+fn Run.check_writes(mut r: Run, before: u64, reading: Vec<str>) {
+    let wrote = [path.clone() for (path, _) in r.desk.written[before..]]
+    for path in wrote { assert !paths(reading).contains(path) }
+    r.make_stale(wrote)
+}
+
+fn Run.land_reads(mut r: Run) needs { std.Log } {
+    for read in std.mem.take(mut r.begun) {
+        let path = read.ticket.path.clone()
+        let known = r.desk.state.tags.effective(path)
+        let found = if read.stale { abb.core.Metadata { title: .Some("Stale"), artist: .Some("Stale") } } else { r.desk.disk.get_cloned(path) ?? abb.core.Metadata {} }
+        r.desk.state.finish_reads(r.desk.state.binding, [TagRead { ticket: read.ticket.clone(), result: .Ok(found) }])
+        if read.stale { assert r.desk.state.tags.effective(path) == known }
+    }
+    r.desk.settle()
+}
+
+/// What is known of a file is its tags with the unsaved edits over them.
+priv fn check_known_tags(d: Desk, names: Vec<str>) {
+    for name in names {
+        let .Some(known) = d.state.tags.effective(book_path(name)) else { continue }
+        assert d.state.lists_source(book_path(name))
+        let actual = (d.pending(name) ?? abb.core.Patch {}).overlay(d.on_disk(name))
+        for (shown, real) in [(known.title.clone(), actual.title.clone()), (known.artist.clone(), actual.artist.clone()), (known.genre.clone(), actual.genre.clone()), (known.date.clone(), actual.date.clone())] {
+            if shown.is_some() { assert shown == real }
+        }
+    }
+}
+
+priv fn check_form(mut d: Desk) {
+    let ready = d.state.ready_selected()
+    let form = d.metadata().form
+    if d.state.list.chosen().len() != 1 || ready.is_empty() || (form.fields.any { f => f.dirty }) { return }
+    let known = d.state.tags.effective(d.state.list.titles[ready[0]].path()) ?? abb.core.Metadata {}
+    for (field, value) in [(abb.contract.MetadataField.Title, known.title.clone()), (abb.contract.MetadataField.Author, known.artist.clone()), (abb.contract.MetadataField.SeriesPart, known.series_part.clone())] {
+        assert abb.core.trim(d.shown(field)) == abb.core.trim(value.clone() ?? "")
+    }
+}
+
+test "any sequence keeps edits, reads and writes truthful" (seed: u64) {
+    provide { Quiet } {
+        let rng = std.rand.seeded(seed)
+        for _ in 0..25 {
+            let names = [(if rng.below(2) == 0 { "staged/$n" } else { n.clone() }) for n in ["a", "b", "c"]]
+            let r = Run { desk: open_desk([], []), names: names.clone() }
+            let mirror = Mirror {}
+            mirror.follow(r.desk.state)
+            for _ in 0..rng.below(50) {
+                let covers = r.desk.addresses()
+                let written = r.desk.written.len()
+                let unsaved = r.desk.unsaved(names)
+                let disk = [r.desk.disk.get_cloned(book_path(n)) for n in names]
+                let allowed = r.step(mut rng)
+
+                let new_covers: Set<str> = Set.new()
+                for (path, patch) in r.desk.written[written..] { if patch.cover_art.is_some() { new_covers.insert(path.clone()) } }
+                r.desk.addresses().for_each { path, address => if covers.get_cloned(path) is .Some(before) { assert (before != address) == new_covers.contains(path) } }
+
+                if !allowed.losing {
+                    let now = r.desk.unsaved(names)
+                    for i in 0..3 { for field in unsaved[i].items_view() { assert now[i].contains(field) } }
+                }
+                if !allowed.writing { for i in 0..3 { assert r.desk.disk.get_cloned(book_path(names[i])) == disk[i] } }
+                check_known_tags(r.desk, names)
+                check_form(mut r.desk)
+                mirror.follow(r.desk.state)
+                assert mirror.parts == r.desk.state.snapshot()
+            }
+            r.desk.free_files([])
+            let _ = r.desk.save([], [])
+            if r.desk.metadata().status is .Some(.SaveInvalid) { continue }
+            let held = 0u64
+            for t in r.desk.state.list.titles {
+                if t.is_grouped() || r.desk.state.tags.pending(t.path()).is_none() { continue }
+                assert t.path().starts_with("/books/staged/")
+                held += 1
+            }
+            if r.desk.metadata().status is .Some(.SaveComplete { held: told, .. }) { assert told == held } else { assert held == 0 }
+        }
+    }
+}

@@ -1,0 +1,54 @@
+/// The folders downloads are kept in until their titles are exported or removed.
+namespace abb.sources
+
+/// Makes ABB's folder for downloads, and returns where each of them gets its own.
+pub fn open_staging(cache_dir: str) -> str needs { std.sys.Fs } fails { abb.core.AppError } {
+    try {
+        let root = std.path.join(cache_dir, "remote-source")
+        std.sys.Fs.make_dir_all(root)?
+        std.path.join(std.sys.Fs.resolve(root)?, "sessions")
+    } catch { e => fail abb.core.AppError.from_io(e) }
+}
+
+priv fn staged_folder(staging_root: str, job_id: str) -> str { std.path.join(staging_root, job_id) }
+
+/// Removes whatever an earlier run of ABB left. Only for the start, when nothing uses it.
+pub fn remove_abandoned(staging_root: str) needs { std.sys.Fs } fails { abb.core.AppError } { owned(staging_root).remove_root()? }
+
+/// Removes one download's files. The title list asks for it when no title needs them;
+/// `forget_download` follows.
+pub fn remove_download(staging_root: str, job_id: str) needs { std.sys.Fs } fails { abb.core.AppError } { remove_staged(staging_root, staged_folder(staging_root, job_id))? }
+
+priv fn remove_staged(staging_root: str, folder: str) needs { std.sys.Fs } fails { abb.core.AppError } { owned(staging_root).remove_child(folder)? }
+
+priv fn owned(staging_root: str) -> abb.files.OwnedRoot { abb.files.OwnedRoot { path: staging_root.clone(), label: "remote-source staging" } }
+
+priv fn make_folder(folder: str) needs { std.sys.Fs } fails { abb.core.AppError } {
+    try {
+        let root = std.path.parent(folder)?
+        std.sys.Fs.make_dir_all(root)?
+        if std.sys.Fs.lstat(root)?.kind is .Symlink {
+            fail abb.core.invalid_file("ABB's download staging folder is a symlink, so ABB will not download into it. Remove the link and try again.")
+        }
+        std.sys.Fs.make_dir_all(folder)?
+    } catch {
+        std.sys.IoError { kind, path } => fail abb.core.AppError.from_io(std.sys.io(kind, path))
+        NotFound {} => fail abb.core.failed("The download staging folder has no parent.")
+        _ => ?
+    }
+}
+
+/// Waits between tries, for a file another program holds for a moment.
+const PURGE_WAITS_MS: [i64; 2] = [100, 400]
+
+/// Removes a download nobody will use. What will not go is left for the next start.
+pub fn purge_folder(folder: str) needs { std.sys.Fs, std.sys.Clock, std.Log } {
+    let root = std.path.parent(folder) ?? folder
+    let result = try remove_staged(root, folder)
+    for wait in PURGE_WAITS_MS {
+        if result.is_ok() { return }
+        std.sys.Clock.sleep(std.time.millis(wait))
+        result = try remove_staged(root, folder)
+    }
+    if result is .Err(e) { std.Log.warn("remote_source acquisition job_id=${std.path.file_name(folder) ?? ""} cancelled_session_cleanup_failed=${e.message()}") }
+}

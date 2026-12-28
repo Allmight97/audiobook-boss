@@ -1,0 +1,218 @@
+/// The metadata form for one title or several: what each field shows, what the user changed,
+/// and the edit that follows from it.
+namespace abb.session
+
+const FIELDS: [abb.contract.MetadataField; 10] = [
+    .Title, .Date, .Author, .Narrator, .Series, .SeriesPart, .Subseries, .SubseriesPart, .Genre, .Description
+]
+
+priv fn field_index(field: abb.contract.MetadataField) -> u64 {
+    match field {
+        .Title => 0
+        .Date => 1
+        .Author => 2
+        .Narrator => 3
+        .Series => 4
+        .SeriesPart => 5
+        .Subseries => 6
+        .SubseriesPart => 7
+        .Genre => 8
+        .Description => 9
+    }
+}
+
+fn field_tag(m: abb.core.Metadata, field: abb.contract.MetadataField) -> Option<str> {
+    match field {
+        .Title => m.title.clone()
+        .Date => m.date.clone()
+        .Author => m.artist.clone()
+        .Narrator => m.composer.clone()
+        .Series => m.series.clone()
+        .SeriesPart => m.series_part.clone()
+        .Subseries => m.subseries.clone()
+        .SubseriesPart => m.subseries_part.clone()
+        .Genre => m.genre.clone()
+        .Description => m.description.clone()
+    }
+}
+
+fn set_field_op(mut p: abb.core.Patch, field: abb.contract.MetadataField, move op: abb.core.PatchOp<str>) {
+    match field {
+        .Title => { p.title = .Some(op) }
+        .Date => { p.date = .Some(op) }
+        .Author => { p.artist = .Some(op) }
+        .Narrator => { p.composer = .Some(op) }
+        .Series => { p.series = .Some(op) }
+        .SeriesPart => { p.series_part = .Some(op) }
+        .Subseries => { p.subseries = .Some(op) }
+        .SubseriesPart => { p.subseries_part = .Some(op) }
+        .Genre => { p.genre = .Some(op) }
+        .Description => { p.description = .Some(op) }
+    }
+}
+
+@derive(Eq)
+priv enum FieldEdit { Unchanged, Typed(str), Blanked }
+
+@derive(Eq)
+priv struct FieldState {
+    /// What the titles have in common; `.None` when they differ.
+    shared: Option<str> = .Some("")
+    edit: FieldEdit = .Unchanged
+}
+
+@derive(Eq)
+pub struct Form {
+    priv mode: abb.contract.FormMode = .Single
+    priv count: u64 = 0
+    /// In the order of `FIELDS`.
+    priv fields: Vec<FieldState>
+}
+
+fn empty_form() -> Form { form_of_one(abb.core.Metadata {}) }
+
+/// A stored date of nothing but spaces shows as none.
+priv fn stored_value(m: abb.core.Metadata, field: abb.contract.MetadataField) -> str {
+    let value = field_tag(m, field) ?? ""
+    if field is .Date && abb.core.trim(value).is_empty() { "" } else { value }
+}
+
+fn form_of_one(m: abb.core.Metadata) -> Form { Form { fields: [FieldState { shared: .Some(stored_value(m, f)) } for f in FIELDS] } }
+
+fn form_of_many(titles: Vec<abb.core.Metadata>, count: u64) -> Form {
+    let fields: Vec<FieldState> = []
+    for field in FIELDS {
+        let shared: Option<str> = .None
+        let mixed = false
+        for m in titles {
+            let stored = stored_value(m, field)
+            let value = if field is .Date { stored } else { abb.core.trim(stored).to_owned() }
+            mixed = mixed || (shared.is_some() && shared != .Some(value.clone()))
+            shared = .Some(value)
+        }
+        fields.push(FieldState { shared: if mixed { .None } else { .Some(shared ?? "") } })
+    }
+    Form { mode: .Multi, count, fields }
+}
+
+priv fn shown_value(state: FieldState) -> str {
+    match state.edit {
+        .Unchanged => state.shared.clone() ?? ""
+        .Typed(value) => value.clone()
+        .Blanked => ""
+    }
+}
+
+/// Spaces typed over several titles blank the field in all of them, and the form says so.
+priv fn shown_action(state: FieldState, mode: abb.contract.FormMode) -> abb.contract.FieldAction {
+    match state.edit {
+        .Unchanged => .Keep
+        .Typed(value) => if mode is .Multi && abb.core.trim(value).is_empty() { .Blank } else { .Keep }
+        .Blanked => .Blank
+    }
+}
+
+/// What the field shows, without the spaces around it.
+fn Form.shown(form: Form, field: abb.contract.MetadataField) -> str { abb.core.trim(shown_value(form.fields[field_index(field)])).to_owned() }
+
+fn Form.is_dirty(form: Form) -> bool { form.fields.any { f => !(f.edit is .Unchanged) } }
+
+fn Form.type_into(mut form: Form, field: abb.contract.MetadataField, move value: str) { form.fields[field_index(field)].edit = .Typed(value) }
+
+fn Form.set_action(mut form: Form, field: abb.contract.MetadataField, action: abb.contract.FieldAction) {
+    let i = field_index(field)
+    if shown_action(form.fields[i], form.mode) == action { return }
+    form.fields[i].edit = if action is .Blank { .Blanked } else { .Unchanged }
+}
+
+/// Types in every field that `found` has a value for.
+fn Form.apply_lookup(mut form: Form, found: abb.core.Metadata) {
+    for field in FIELDS {
+        let .Some(value) = field_tag(found, field) else { continue }
+        form.type_into(field, if field is .Date { abb.core.trim(value).to_owned() } else { value })
+    }
+}
+
+/// The values on screen, as tags.
+fn Form.metadata(form: Form) -> abb.core.Metadata {
+    let patch = abb.core.Patch {}
+    for field in FIELDS {
+        let value = form.shown(field)
+        if !value.is_empty() { set_field_op(mut patch, field, .Set(value)) }
+    }
+    patch.overlay(abb.core.Metadata {})
+}
+
+/// The edits are staged, so what they show becomes what the form compares with.
+fn Form.settle_edits(mut form: Form) {
+    for f in mut form.fields {
+        if !(f.edit is .Unchanged) {
+            f.shared = .Some(shown_value(f))
+            f.edit = .Unchanged
+        }
+    }
+}
+
+/// Takes the values of `fresh` but keeps what the user is editing.
+fn Form.rehydrate(mut form: Form, move fresh: Form) {
+    for i in 0..form.fields.len() { if !(form.fields[i].edit is .Unchanged) { fresh.fields[i].edit = form.fields[i].edit.clone() } }
+    form = fresh
+}
+
+/// The user's changes as an edit. A new title also names the album, which players show.
+fn Form.patch(form: Form) -> abb.core.Patch {
+    let patch = abb.core.Patch {}
+    for field in FIELDS {
+        if form.fields[field_index(field)].edit is .Unchanged { continue }
+        let value = form.shown(field)
+        let op: abb.core.PatchOp<str> = if value.is_empty() { .Clear } else { .Set(value) }
+        if field is .Title { patch.album = .Some(op.clone()) }
+        set_field_op(mut patch, field, op)
+    }
+    patch
+}
+
+fn Form.snapshot(form: Form) -> abb.contract.MetadataFormSnapshot {
+    let shown = abb.core.Patch {}
+    let checked: [abb.contract.MetadataField; 3] = [.Date, .SeriesPart, .SubseriesPart]
+    for field in checked {
+        let value = form.shown(field)
+        if !value.is_empty() { set_field_op(mut shown, field, .Set(value)) }
+    }
+    let errors = shown.validate().errors
+    let fields: Vec<abb.contract.FieldSnapshot> = []
+    for i in 0..form.fields.len() {
+        let f = form.fields[i].clone()
+        fields.push(abb.contract.FieldSnapshot {
+            field: FIELDS[i], value: shown_value(f), action: shown_action(f, form.mode), dirty: !(f.edit is .Unchanged), mixed: f.shared.is_none()
+        })
+    }
+    abb.contract.MetadataFormSnapshot {
+        mode: form.mode
+        selection_count: form.count
+        fields
+        series_part_warning: series_warning(form, errors)
+        subseries_part_warning: subseries_warning(form, errors)
+        validation_message: if errors.is_empty() { .None } else { .Some(errors[0].message.clone()) }
+    }
+}
+
+priv fn error_of(errors: Vec<abb.core.FieldError>, field: abb.core.InvalidField) -> Option<str> {
+    for e in errors { if e.field == field { return .Some(e.message.clone()) } }
+    .None
+}
+
+priv fn series_warning(form: Form, errors: Vec<abb.core.FieldError>) -> Option<abb.contract.SeriesPartWarning> {
+    if error_of(errors, .SeriesPart) is .Some(message) { return .Some(.Invalid { message: message.clone() }) }
+    if form.shown(.Series).is_empty() { return .None }
+    let part = form.shown(.SeriesPart)
+    if part.is_empty() { return .Some(.MissingBookNumber) }
+    if !form.shown(.Subseries).is_empty() && part == form.shown(.SubseriesPart) { return .Some(.MatchesSubseriesPart) }
+    .None
+}
+
+priv fn subseries_warning(form: Form, errors: Vec<abb.core.FieldError>) -> Option<abb.contract.SubseriesPartWarning> {
+    if error_of(errors, .SubseriesPart) is .Some(message) { return .Some(.Invalid { message: message.clone() }) }
+    if form.shown(.Subseries).is_empty() || !form.shown(.SubseriesPart).is_empty() { return .None }
+    .Some(.MissingNumber)
+}

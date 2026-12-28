@@ -1,0 +1,117 @@
+/// The audio side of the form: the defaults, each title's view, and one view for a selection.
+namespace abb.session
+
+pub struct AudioDefaults {
+    choice: abb.contract.AudioChoice
+    caps: Option<abb.contract.EncoderSettingsCapabilities> = .None
+}
+
+fn audio_defaults(defaults: abb.contract.EncoderDefaults, move caps: Option<abb.contract.EncoderSettingsCapabilities>) -> AudioDefaults {
+    AudioDefaults { choice: choice_from_defaults(defaults, caps), caps }
+}
+
+/// What a newly imported title gets.
+fn AudioDefaults.request(a: AudioDefaults) -> abb.contract.TitleAudioRequest { choice_request(a.choice, a.caps) }
+
+/// `.None` when the edit changes nothing or is refused, so there is nothing to remember.
+fn AudioDefaults.edit(mut a: AudioDefaults, edit: abb.contract.AudioEdit) -> Option<abb.contract.EncoderDefaults> {
+    if !(edit_choice(mut a.choice, edit, a.caps, .Defaults) is .Changed) { return .None }
+    .Some(choice_defaults(a.choice, a.caps))
+}
+
+/// The title's request after `edit`, or `.None` when the edit is refused.
+fn AudioDefaults.edit_title(a: AudioDefaults, request: abb.contract.TitleAudioRequest, edit: abb.contract.AudioEdit) -> Option<abb.contract.TitleAudioRequest> {
+    let choice = choice_for_title(a.choice, request)
+    if edit_choice(mut choice, edit, a.caps, .Title) is .Refused { return .None }
+    .Some(choice_request(choice, a.caps))
+}
+
+fn AudioDefaults.title_view(a: AudioDefaults, request: abb.contract.TitleAudioRequest) -> abb.contract.AudioChoiceView {
+    choice_view(choice_for_title(a.choice, request), a.caps)
+}
+
+fn AudioDefaults.view(a: AudioDefaults) -> abb.contract.AudioChoiceView { choice_view(a.choice, a.caps) }
+
+fn title_audio(view: abb.contract.AudioChoiceView, plan: abb.contract.TitlePlan, estimate: Option<abb.contract.SizeEstimate>) -> abb.contract.TitleAudio {
+    let out = abb.contract.TitleAudio { choice: view.choice, facts: view.facts.clone(), request: view.request, plan: plan.clone(), estimate }
+    let alone: Vec<abb.contract.TitleAudio> = [out.clone()]
+    out.auto_sample_rate = auto_reading(.SampleRate, false, alone)
+    out.auto_channels = auto_reading(.Channels, false, alone)
+    out
+}
+
+const AUDIO_FIELDS: [abb.contract.AudioField; 10] = [
+    .Format, .Intent, .Encoder, .FaacProfile, .RateControl, .Quality, .NativeSpeed, .Bitrate, .SampleRate, .Channels
+]
+
+/// One view for several titles: only what all of them offer, and which settings differ.
+fn selection_audio(titles: Vec<abb.contract.TitleAudio>) -> Option<abb.contract.SelectionAudio> {
+    if titles.is_empty() { return .None }
+    let facts = titles[0].facts.clone()
+    for t in titles { share(mut facts, t.facts) }
+    let mixed: Vec<abb.contract.AudioField> = []
+    for field in AUDIO_FIELDS { if (titles.any { t => differs(field, titles[0], t) }) { mixed.push(field) } }
+    .Some(abb.contract.SelectionAudio {
+        choice: titles[0].choice
+        facts
+        auto_sample_rate: auto_reading(.SampleRate, mixed.contains(.SampleRate), titles)
+        auto_channels: auto_reading(.Channels, mixed.contains(.Channels), titles)
+        mixed
+    })
+}
+
+/// What the automatic setting comes to, once every title is planned. A problem that a plan
+/// blames on this setting shows either way.
+priv fn auto_reading(field: abb.contract.AudioPlanField, mixed: bool, titles: Vec<abb.contract.TitleAudio>) -> abb.contract.AutoReading {
+    let problem: Option<str> = .None
+    let value: Option<u32> = .None
+    let differs = false
+    let unresolved = mixed
+    for t in titles {
+        if problem.is_none() && t.plan is .Failed { message, field: blamed } && blamed == .Some(field) { problem = .Some(message.clone()) }
+        let automatic = if field is .SampleRate { t.choice.sample_rate is .Auto } else { t.choice.channels is .Auto }
+        if automatic && t.plan is .Resolved { plan } {
+            let own = if field is .SampleRate { plan.sample_rate } else { plan.channels.to_u32() }
+            differs = differs || (value ?? own) != own
+            value = .Some(own)
+        } else {
+            unresolved = true
+        }
+    }
+    let outcome: abb.contract.AutoOutcome = if unresolved { .Unresolved } else if differs { .Differs } else if value is .Some(v) { .Value { value: v } } else { .Unresolved }
+    abb.contract.AutoReading { outcome, problem }
+}
+
+priv fn share(mut facts: abb.contract.AudioChoiceFacts, other: abb.contract.AudioChoiceFacts) {
+    for option in mut facts.encoder_options {
+        let encoder = option.encoder
+        option.available = option.available && other.encoder_options.any { theirs => theirs.encoder == encoder && theirs.available }
+    }
+    facts.encoder_locked = facts.encoder_locked || other.encoder_locked
+    facts.downmix_warning = facts.downmix_warning || other.downmix_warning
+    facts.bitrate_kbps_min = std.num.max(facts.bitrate_kbps_min, other.bitrate_kbps_min)
+    facts.bitrate_kbps_max = std.num.min(facts.bitrate_kbps_max, other.bitrate_kbps_max)
+    facts.allowed_modes.retain { mode => other.allowed_modes.contains(mode) }
+    facts.faac_profiles.retain { profile => other.faac_profiles.contains(profile) }
+    facts.native_speed_options.retain { speed => other.native_speed_options.contains(speed) }
+    facts.allowed_sample_rates.retain { rate => other.allowed_sample_rates.contains(rate) }
+    facts.sample_rate_supported = facts.sample_rate_supported && other.sample_rate_supported
+}
+
+priv fn differs(field: abb.contract.AudioField, first: abb.contract.TitleAudio, other: abb.contract.TitleAudio) -> bool {
+    let a = first.choice
+    let b = other.choice
+    match field {
+        .Format => a.format != b.format
+        .Intent => a.intent != b.intent
+        .Encoder => a.encoder != b.encoder
+        .FaacProfile => a.faac_profile != b.faac_profile
+        .RateControl => a.faac_rate_control != b.faac_rate_control
+        .Quality => a.faac_quality != b.faac_quality
+        .NativeSpeed => a.native_speed != b.native_speed
+        // AAC and Opus keep separate bit rates; what counts is the one each title uses.
+        .Bitrate => output_settings(first.request.output).bitrate_kbps != output_settings(other.request.output).bitrate_kbps
+        .SampleRate => a.sample_rate != b.sample_rate
+        .Channels => a.channels != b.channels
+    }
+}

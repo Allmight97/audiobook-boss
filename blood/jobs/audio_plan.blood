@@ -1,0 +1,80 @@
+/// What will happen to a title's audio, from what its files were read as.
+namespace abb.jobs
+
+/// Refuses sources whose CUE sheets wait for the user's word, or cannot be joined.
+pub fn check_cues(files: Vec<abb.contract.AudioFile>) fails { abb.core.AppError } {
+    let from_cue = false
+    for file in files {
+        let .Ready(facts) = file.status else { continue }
+        from_cue = from_cue || facts.chapter_plan.from_cue
+        if facts.cue_source is .Some(cue) && cue.status is .NeedsConfirmation | .Invalid {
+            fail abb.core.invalid_input("Review ${cue.file_name}: confirm its timestamp interpretation or ignore the CUE before converting.")
+        }
+    }
+    if files.len() > 1 && from_cue {
+        fail abb.core.invalid_input("Merging CUE-bearing inputs is not supported. Separate the titles or ignore CUE chapters.")
+    }
+}
+
+/// Why a title's audio cannot be planned: a sentence, and the setting it is about.
+@derive(Eq, Show)
+pub struct AudioRefused { pub message: str, pub field: Option<abb.contract.AudioPlanField> = .None }
+
+/// The plan the audio form shows. An export plans again when it is submitted.
+pub fn plan_title_audio(request: abb.contract.TitleAudioRequest, sources: Vec<BatchSource>, preview: bool) -> abb.contract.TitleAudioPlan
+    needs { abb.media.Av } fails { AudioRefused }
+{
+    let plan = settle_audio(request, sources, preview) catch {
+        e => fail AudioRefused {
+            // The form stands beside the message, so a refusal needs no "Invalid input:".
+            message: if e.error.code is .InvalidInput { e.error.reason.clone() } else { e.error.message() }
+            field: if e.field is .Some(f) { .Some(if f is .Channels { .Channels } else { .SampleRate }) } else { .None }
+        }
+    }
+    contract_audio_plan(plan)
+}
+
+priv fn settle_audio(request: abb.contract.TitleAudioRequest, sources: Vec<BatchSource>, preview: bool) -> abb.media.AudioPlan
+    needs { abb.media.Av } fails { abb.media.PlanError }
+{
+    let audio = try {
+        check_cues([s.file.clone() for s in sources])?
+        source_audio(sources)?
+    } catch { e => fail abb.media.PlanError { error: e } }
+    abb.media.plan_audio(audio_request(request), audio, preview)?
+}
+
+priv fn source_audio(sources: Vec<BatchSource>) -> Vec<abb.media.SourceAudio> fails { abb.core.AppError } {
+    let out: Vec<abb.media.SourceAudio> = []
+    for source in sources {
+        let .Ready(facts) = source.file.status else { fail abb.core.invalid_input("Every title source must be valid.") }
+        out.push(abb.media.SourceAudio {
+            path: source.file.path.clone(), facts: probe_of(source.file.path, facts, source.join), cue_chapters: facts.chapter_plan.from_cue
+        })
+    }
+    out
+}
+
+/// The probe behind a row of the list. Plans and exports look at neither the tags nor the reader.
+priv fn probe_of(path: str, facts: abb.contract.ProbedAudio, join: Option<abb.media.JoinShape>) -> abb.media.Probe {
+    abb.media.Probe {
+        path: path.clone()
+        size: facts.size.to_u64()
+        fingerprint: facts.chapter_plan.source_fingerprint.clone()
+        duration: facts.duration
+        length_estimated: false
+        format: facts.format.clone()
+        container: ""
+        bit_rate: facts.bitrate
+        sample_rate: facts.sample_rate ?? 0
+        channels: facts.channels ?? 0
+        codec_label: facts.codec_label.clone()
+        preservation: media_preservation(facts.preservation)
+        join: if join is .Some(shape) { .Ok(shape.clone()) } else { .Err(facts.join_problem.clone() ?? "Pass-through is unavailable: the source has not been checked.") }
+        decoder: media_source_decoder(facts.selected_decoder)
+        aac_decoder: media_aac_decoder(facts.aac_decoder)
+        chapters: core_chapters(facts.chapter_plan.chapters)
+        tags: abb.media.Tags {}
+        cover: .None
+    }
+}

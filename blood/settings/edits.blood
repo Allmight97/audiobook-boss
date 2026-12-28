@@ -1,0 +1,86 @@
+/// What to save when the file could not be read at launch: only the choices made since, laid
+/// over whatever the file turns out to hold.
+namespace abb.settings
+
+/// One choice that can differ from the file on its own. The last-used defaults go field by field,
+/// so that changing one of them never overwrites the others unread.
+@derive(Copy, Eq)
+priv enum Choice {
+    KeepAwake
+    PressQuitTwice
+    JobLimit
+    AcquisitionLane
+    AacDecoder
+    IndexerConnection
+    StartupBehavior
+    PinnedDefaults
+    Folder
+    Preset
+    IncludeYear
+    Template
+    Intent
+    SampleRate
+    Format
+    Encoder
+    Bitrate
+    BitrateMode
+    FaacProfile
+    Channels
+    NativeSpeed
+}
+
+const DEFAULT_CHOICES: [Choice; 13] = [
+    .Folder, .Preset, .IncludeYear, .Template, .Intent, .SampleRate, .Format, .Encoder, .Bitrate, .BitrateMode, .FaacProfile
+    .Channels, .NativeSpeed
+]
+
+priv fn take_choice(choice: Choice, mut to: abb.contract.AppSettings, from: abb.contract.AppSettings) {
+    match choice {
+        .KeepAwake => to.keep_awake_while_working = from.keep_awake_while_working
+        .PressQuitTwice => to.press_quit_twice = from.press_quit_twice
+        .JobLimit => to.max_concurrent_jobs = from.max_concurrent_jobs
+        .AcquisitionLane => to.default_acquisition_lane = from.default_acquisition_lane
+        .AacDecoder => to.aac_decoder = from.aac_decoder
+        .IndexerConnection => to.indexer_connection = from.indexer_connection.clone()
+        .StartupBehavior => to.startup_behavior = from.startup_behavior
+        .PinnedDefaults => to.pinned_defaults = from.pinned_defaults.clone()
+        .Folder => to.output_defaults.output_directory = from.output_defaults.output_directory.clone()
+        .Preset => to.output_defaults.output_naming.preset = from.output_defaults.output_naming.preset
+        .IncludeYear => to.output_defaults.output_naming.include_year = from.output_defaults.output_naming.include_year
+        .Template => to.output_defaults.output_naming.custom_template = from.output_defaults.output_naming.custom_template.clone()
+        .Intent => to.encoder_defaults.intent = from.encoder_defaults.intent
+        .SampleRate => to.encoder_defaults.sample_rate = from.encoder_defaults.sample_rate
+        .Format => to.encoder_defaults.format = from.encoder_defaults.format
+        .Encoder => to.encoder_defaults.settings.encoder_type = from.encoder_defaults.settings.encoder_type
+        .Bitrate => to.encoder_defaults.settings.bitrate_kbps = from.encoder_defaults.settings.bitrate_kbps
+        .BitrateMode => to.encoder_defaults.settings.bitrate_mode = from.encoder_defaults.settings.bitrate_mode
+        .FaacProfile => to.encoder_defaults.settings.faac_profile = from.encoder_defaults.settings.faac_profile
+        .Channels => to.encoder_defaults.settings.channels = from.encoder_defaults.settings.channels
+        .NativeSpeed => to.encoder_defaults.settings.native_aac_speed = from.encoder_defaults.settings.native_aac_speed
+    }
+}
+
+/// Notes what a change touched. A choice named by the person counts even when it was already so,
+/// since the file may say otherwise; of the last-used defaults, only what became different does.
+priv fn note_change(mut made: Vec<Choice>, named: Option<Choice>, old: abb.contract.AppSettings, new: abb.contract.AppSettings) {
+    if named is .Some(choice) {
+        if !made.contains(choice) { made.push(choice) }
+        return
+    }
+    for choice in DEFAULT_CHOICES {
+        if made.contains(choice) { continue }
+        let probe = old.clone()
+        take_choice(choice, mut probe, new)
+        if probe != old { made.push(choice) }
+    }
+}
+
+/// The file's settings with the person's own choices on top. An encoder choice that does not fit
+/// what the file holds brings all the encoder settings on screen with it.
+priv fn merged(move saved: abb.contract.AppSettings, made: Vec<Choice>, live: abb.contract.AppSettings, jobs: abb.contract.MaxConcurrentJobsCapabilities) -> abb.contract.AppSettings needs { abb.remote.Bridge } fails { abb.core.AppError } {
+    let out = saved
+    for choice in made { take_choice(choice, mut out, live) }
+    if (try check_encoding(out.encoder_defaults)).is_err() { out.encoder_defaults = live.encoder_defaults }
+    check_settings(mut out, jobs)?
+    out
+}

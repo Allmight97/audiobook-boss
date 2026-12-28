@@ -1,0 +1,88 @@
+/// What settings may hold, and what they are until a person chooses.
+namespace abb.settings
+
+pub fn default_encoding() -> abb.contract.EncoderDefaults {
+    let settings = abb.contract.EncoderSettings { encoder_type: .NativeAac, bitrate_kbps: 65 }
+    abb.contract.EncoderDefaults { settings }
+}
+
+pub fn default_settings() -> abb.contract.AppSettings {
+    abb.contract.AppSettings {
+        keep_awake_while_working: true
+        press_quit_twice: true
+        encoder_defaults: default_encoding()
+        indexer_connection: abb.contract.IndexerConnection { category_ids: [3000, 3030] }
+    }
+}
+
+/// The choices a launch starts from: the pinned ones if the person asked for them, or else the
+/// last ones used.
+pub fn startup_defaults(settings: abb.contract.AppSettings) -> abb.contract.PinnedDefaults {
+    if settings.startup_behavior is .PinnedDefaults && settings.pinned_defaults is .Some(pinned) { return pinned.clone() }
+    last_used(settings)
+}
+
+priv fn last_used(settings: abb.contract.AppSettings) -> abb.contract.PinnedDefaults {
+    abb.contract.PinnedDefaults {
+        max_concurrent_jobs: settings.max_concurrent_jobs
+        encoder_defaults: settings.encoder_defaults
+        output_defaults: settings.output_defaults.clone()
+    }
+}
+
+priv fn use_defaults(mut settings: abb.contract.AppSettings, move defaults: abb.contract.PinnedDefaults) {
+    settings.max_concurrent_jobs = defaults.max_concurrent_jobs
+    settings.encoder_defaults = defaults.encoder_defaults
+    settings.output_defaults = defaults.output_defaults
+}
+
+/// Brings settings into the form they are kept in, or says why they cannot be.
+priv fn check_settings(mut settings: abb.contract.AppSettings, jobs: abb.contract.MaxConcurrentJobsCapabilities) needs { abb.remote.Bridge } fails { abb.core.AppError } {
+    let defaults = last_used(settings)
+    check_defaults(mut defaults, jobs)?
+    use_defaults(mut settings, move defaults)
+    settings.indexer_connection = checked_connection(settings.indexer_connection)?
+    if settings.pinned_defaults.clone() is .Some(pinned) {
+        let kept = pinned.clone()
+        check_defaults(mut kept, jobs)?
+        settings.pinned_defaults = .Some(kept)
+    }
+}
+
+priv fn check_defaults(mut defaults: abb.contract.PinnedDefaults, jobs: abb.contract.MaxConcurrentJobsCapabilities) fails { abb.core.AppError } {
+    check_job_limit(defaults.max_concurrent_jobs, jobs)?
+    check_encoding(defaults.encoder_defaults)?
+    defaults.output_defaults.output_directory = folder_or_none(defaults.output_defaults.output_directory)
+}
+
+priv fn check_job_limit(limit: abb.contract.ConcurrencyPreference, jobs: abb.contract.MaxConcurrentJobsCapabilities) fails { abb.core.AppError } {
+    if limit is .Fixed(count) && !jobs.fixed_options.contains(count) {
+        fail abb.core.invalid_input("Max concurrent jobs must be auto or a fixed value from ${jobs.fixed_min} to ${jobs.fixed_max}.")
+    }
+}
+
+/// These rules hold on every machine. Whether this one has the encoder is asked at export.
+priv fn check_encoding(defaults: abb.contract.EncoderDefaults) fails { abb.core.AppError } {
+    let s = defaults.settings
+    if (defaults.format is .M4b) == (s.encoder_type is .Opus) {
+        fail abb.core.invalid_input("The default encoder must match the selected output format.")
+    }
+    abb.media.check_encoder_settings(abb.media.EncoderSettings {
+        encoder: match s.encoder_type { .Auto => .Auto, .AacAt => .AacAt, .NativeAac => .NativeAac, .Faac => .Faac, .Opus => .Opus }
+        bitrate_kbps: s.bitrate_kbps
+        bitrate_mode: match s.bitrate_mode { .Cbr => .Cbr, .Cvbr => .Cvbr, .Abr => .Abr, .Vbr(quality) => .Vbr(quality), .VbrTarget => .VbrTarget }
+        native_aac_speed: s.native_aac_speed
+    })?
+    abb.media.check_sample_rate(match defaults.sample_rate { .Auto => .Auto, .Explicit(hz) => .Explicit(hz) })?
+}
+
+priv fn checked_connection(c: abb.contract.IndexerConnection) -> abb.contract.IndexerConnection needs { abb.remote.Bridge } fails { abb.core.AppError } {
+    let kept = abb.remote.checked_settings(abb.remote.IndexerSettings { base_url: c.base_url.clone(), category_ids: c.category_ids.clone() })?
+    abb.contract.IndexerConnection { base_url: kept.base_url, category_ids: kept.category_ids }
+}
+
+priv fn folder_or_none(folder: Option<str>) -> Option<str> {
+    let .Some(given) = folder else { return .None }
+    let trimmed = abb.core.trim(given)
+    if trimmed.is_empty() { .None } else { .Some(trimmed.to_owned()) }
+}

@@ -1,0 +1,141 @@
+/// The outputs that listed titles were exported to. Edits made after the export still reach
+/// them, and an edit that would move one is offered as a new export.
+namespace abb.session
+
+/// One title of one export.
+@derive(Eq, Show)
+pub struct OutputRef { pub operation_id: str, pub index: u64 }
+
+/// The whole edit of an exported title as it stands. Offer it to the output and tell
+/// `record_output_edits` what came of it.
+pub struct OutputEdit {
+    pub title_id: str
+    pub output: OutputRef
+    pub revision: u64
+    pub edit: abb.core.Patch
+}
+
+pub enum EditReply {
+    /// The output has these tags already.
+    Unchanged
+    /// The output has them now, or will when it is written. `elsewhere`: by its name the title
+    /// would now go to another place.
+    Updated { elsewhere: bool }
+    /// A newer edit took its place.
+    Superseded
+    /// The output would move, so nothing was changed.
+    Moves { from: str, to: str }
+    /// The export ended without an output.
+    NoOutput
+    /// The output keeps its old tags. Whoever tried has logged why.
+    Failed
+}
+
+struct ExportLink {
+    output: OutputRef
+    anchor: str
+    /// What saves have put into the source since the export read it.
+    acknowledged: abb.core.Patch = abb.core.Patch {}
+}
+
+priv struct MoveTicket { offer: abb.contract.RestartOffer, destination: Destination, answered: bool = false }
+
+pub struct Exports {
+    links: Map<str, ExportLink> = Map.new()
+    tickets: Map<str, MoveTicket> = Map.new()
+    /// The place that the user refused to move a title to.
+    declined: Map<str, str> = Map.new()
+    edits: u64 = 0
+}
+
+fn Exports.link(mut x: Exports, title_id: str, output: OutputRef, anchor: str) {
+    x.withdraw(title_id)
+    let _ = x.declined.shift_remove(title_id)
+    x.links.insert(title_id.clone(), ExportLink { output: output.clone(), anchor: anchor.clone() })
+}
+
+fn Exports.acknowledge(mut x: Exports, path: str, saved: abb.core.Patch) {
+    x.links.for_each_mut { _, mut link => if link.anchor == path { link.acknowledged.merge(saved) } }
+}
+
+fn Exports.retain_listed(mut x: Exports, listed: Set<str>) {
+    x.links.retain { id, _ => listed.contains(id) }
+    x.tickets.retain { id, _ => listed.contains(id) }
+    x.declined.retain { id, _ => listed.contains(id) }
+}
+
+/// The edit of every linked title, or of those in `only`.
+fn Exports.current_edits(mut x: Exports, tags: TagCache, only: Option<Vec<str>>) -> Vec<OutputEdit> {
+    if x.links.is_empty() { return [] }
+    x.edits += 1
+    let out: Vec<OutputEdit> = []
+    let revision = x.edits
+    x.links.for_each { id, link =>
+        if only is .Some(ids) && !ids.contains(id) { return }
+        let edit = link.acknowledged.clone()
+        if tags.pending(link.anchor) is .Some(pending) { edit.merge(pending.patch) }
+        out.push(OutputEdit { title_id: id.clone(), output: link.output.clone(), revision, edit })
+    }
+    out
+}
+
+/// Whether the reply to `edit` still says something: not after a newer export or offer.
+fn Exports.accepts_reply(x: Exports, edit: OutputEdit) -> bool {
+    let linked = if x.links.get_view(edit.title_id) is .Some(link) { link.output == edit.output } else { false }
+    let overtaken = if x.tickets.get_view(edit.title_id) is .Some(ticket) { ticket.offer.revision > edit.revision } else { false }
+    linked && !overtaken
+}
+
+/// Offers to export the title again, unless the user refused that place already.
+fn Exports.offer(mut x: Exports, edit: OutputEdit, from: str, to: str, destination: Destination) -> bool {
+    if !x.accepts_reply(edit) || x.declined.get_cloned(edit.title_id) == .Some(to.clone()) { return false }
+    let offer = abb.contract.RestartOffer {
+        title_id: edit.title_id.clone()
+        operation_id: abb.contract.OperationId { id: edit.output.operation_id.clone() }
+        revision: edit.revision
+        from: from.clone()
+        to: to.clone()
+    }
+    x.tickets.insert(edit.title_id.clone(), MoveTicket { offer, destination: destination.clone() })
+    true
+}
+
+fn Exports.withdraw(mut x: Exports, title_id: str) { let _ = x.tickets.shift_remove(title_id) }
+
+fn Exports.unlink(mut x: Exports, title_id: str) {
+    let _ = x.links.shift_remove(title_id)
+    x.withdraw(title_id)
+}
+
+/// The output behind an offer that still holds.
+fn Exports.offered(x: Exports, title_id: str, revision: u64, destination: Destination) -> Option<OutputRef> {
+    if x.tickets.get_view(title_id) is .Some(ticket) && ticket.offer.revision == revision && ticket.destination == destination {
+        return if x.links.get_view(title_id) is .Some(link) { .Some(link.output.clone()) } else { .None }
+    }
+    .None
+}
+
+/// The user answered this offer, so it is not asked again.
+fn Exports.mark_answered(mut x: Exports, title_id: str, revision: u64) {
+    let _ = x.tickets.modify(title_id) { mut ticket => if ticket.offer.revision == revision { ticket.answered = true } }
+}
+
+fn Exports.decline(mut x: Exports, title_id: str, revision: u64) {
+    let .Some(ticket) = x.tickets.get_cloned(title_id) else { return }
+    if ticket.offer.revision != revision { return }
+    x.withdraw(title_id)
+    x.declined.insert(title_id.clone(), ticket.offer.to)
+}
+
+fn Exports.offers(x: Exports) -> Vec<abb.contract.RestartOffer> {
+    let out = [ticket.offer.clone() for ticket in x.tickets.values_view()]
+    out.sort_by { a, b => a.title_id.cmp(b.title_id) }
+    out
+}
+
+fn Exports.next_prompt(x: Exports, destination: Destination) -> Option<abb.contract.RestartOffer> {
+    for offer in x.offers() {
+        if x.tickets.get_view(offer.title_id) is .Some(ticket) && !ticket.answered && ticket.destination == destination { return .Some(offer.clone()) }
+    }
+    .None
+}

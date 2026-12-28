@@ -1,0 +1,168 @@
+/// Reads audio files into the list's rows: whether they play, their tags, cover and chapters.
+namespace abb.jobs
+
+/// One file as it was read. A failure is a row in the list too: `file.status` says why.
+pub struct ReadFile {
+    pub file: abb.contract.AudioFile
+    /// For [[BatchSource]].
+    pub join: Option<abb.media.JoinShape> = .None
+    /// Without the cover, which `thumbnail` stands for. `.None` when they could not be read.
+    pub tags: Option<abb.core.Metadata> = .None
+    /// `.None` when the cover is still to be read, or could not be drawn.
+    pub thumbnail: Option<CoverThumbnail> = .None
+    /// Which state of the file `thumbnail` shows.
+    pub identity: Option<abb.files.FileIdentity> = .None
+}
+
+pub enum CoverThumbnail { Shown(Vec<u8>), NoCover }
+
+/// Reads the files at `paths`, several at once, and hands them over in that order until
+/// `deliver` answers `false`. `abb.media.find_audio` finds the paths behind what a user picked.
+pub fn inspect_files(paths: Vec<str>, decoder: abb.contract.AacDecoder, deliver: (move ReadFile) -> bool)
+    needs { abb.media.Av, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log, abb.files.Media, abb.files.Thumbnails }
+{
+    provide { abb.files.CueListings.Live } {
+        abb.files.for_each_in_order(paths, { path => inspect_file(path, decoder) }, deliver)
+    }
+}
+
+priv fn inspect_file(path: str, decoder: abb.contract.AacDecoder) -> ReadFile
+    needs { abb.media.Av, std.sys.Fs, std.sys.Clock, std.sys.Random, std.Log, abb.files.CueListings, abb.files.Media, abb.files.Thumbnails }
+{
+    let out = ReadFile { file: abb.contract.AudioFile { input_id: input_id(path), path: path.clone(), label: base_name(path), status: .Failed { error: "" } } }
+    try { read_into(mut out, decoder)? } catch { e => out.file.status = .Failed { error: e.message() } }
+    out
+}
+
+priv fn input_id(path: str) -> str needs { std.sys.Random } { new_id() ?? path.clone() }
+
+priv fn new_id() -> str needs { std.sys.Random } fails { abb.core.AppError } {
+    std.Uuid.v4().text() catch { e => fail abb.core.failed("No random id could be made: ${std.sys.io_of(e.code, "").kind.message()}") }
+}
+
+priv fn base_name(path: str) -> str { std.path.file_name(path) ?? path.clone() }
+
+priv fn read_into(mut out: ReadFile, decoder: abb.contract.AacDecoder)
+    needs { abb.media.Av, std.sys.Fs, std.sys.Clock, std.Log, abb.files.CueListings, abb.files.Media, abb.files.Thumbnails }
+    fails { abb.core.AppError }
+{
+    let path = abb.media.check_audio_path(out.file.path)?
+    out.file.path = path.clone()
+    out.file.label = base_name(path)
+    let _ = abb.files.recover(path)?
+    let identity: Option<abb.files.FileIdentity> = identity_of(path)
+    let facts = abb.media.probe(path, media_aac_decoder(decoder))?
+    let (plan, cue) = abb.files.plan_chapters(path, abb.files.ChapterReading {
+        embedded: facts.chapters.clone(), duration_ms: milliseconds(facts.duration)
+        length_estimated: facts.length_estimated, source_fingerprint: facts.fingerprint.clone()
+    })?
+    let has_cover = read_tags(mut out, path)
+    let (title, artist) = abb.files.title_and_author(facts.tags)
+    out.file.label = shown_text(title) ?? out.file.label.clone()
+    out.file.tag_title = title
+    out.file.artist = shown_text(artist)
+    out.identity = identity
+    out.join = facts.join.clone().ok()
+    let chapters = contract_chapters(plan.chapters)
+    let own: Vec<abb.contract.ChapterSpec> = if plan.from_cue { [] } else { chapters.clone() }
+    let cue_source: Option<abb.contract.CueSource> = if cue is .Some(c) { .Some(contract_cue_source(c)) } else { .None }
+    out.file.status = .Ready(abb.contract.ProbedAudio {
+        size: facts.size.to_f64()
+        duration: facts.duration
+        format: facts.format.clone()
+        bitrate: facts.bit_rate
+        sample_rate: .Some(facts.sample_rate)
+        channels: .Some(facts.channels)
+        codec_label: facts.codec_label.clone()
+        preservation: contract_preservation(facts.preservation)
+        join_problem: if facts.join is .Err(why) { .Some(why.clone()) } else { .None }
+        selected_decoder: contract_source_decoder(facts.decoder)
+        aac_decoder: decoder
+        chapters: own
+        chapter_plan: abb.contract.ChapterPlan { chapters, from_cue: plan.from_cue, source_fingerprint: plan.source_fingerprint.clone() }
+        cue_source
+        has_cover
+    })
+}
+
+priv fn milliseconds(seconds: f64) -> i64 { (seconds * 1000.0).round().to_i64() }
+
+priv fn shown_text(text: Option<str>) -> Option<str> {
+    let .Some(raw) = text else { return .None }
+    let kept = abb.core.trim(raw)
+    if kept.is_empty() { .None } else { .Some(kept.to_owned()) }
+}
+
+/// Answers whether the file has a cover. A file whose tags are damaged may have one, so the
+/// export looks again and says what is wrong.
+priv fn read_tags(mut out: ReadFile, path: str) -> bool
+    needs { std.sys.Fs, std.Log, abb.files.Media, abb.files.Thumbnails }
+{
+    try {
+        let info = abb.files.Media.probe(path)?
+        let tags = abb.files.metadata_of_probe(path, info)?
+        let cover = tags.cover_art.clone()
+        tags.cover_art = .None
+        out.thumbnail = if cover is .Some(bytes) {
+            if abb.files.Thumbnails.render(bytes) is .Some(small) { .Some(.Shown(small)) } else { .None }
+        } else { .Some(.NoCover) }
+        out.tags = .Some(tags)
+        cover.is_some() || info.has_cover()
+    } catch {
+        e => {
+            std.Log.warn("inspect_file step=tags status=failed code=${e.code.log_label()}")
+            true
+        }
+    }
+}
+
+/// The sources of a batch as they are on disk now. A file that is still the one the user saw
+/// keeps what was read then; the others are read again and keep the user's word on a CUE sheet.
+priv fn sources_for_export(sources: Vec<BatchSource>, decoder: abb.contract.AacDecoder) -> Vec<BatchSource>
+    needs { abb.media.Av, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log, abb.files.Media, abb.files.Thumbnails }
+    fails { abb.core.AppError }
+{
+    let stale = [s.file.path.clone() for s in sources if !still_holds(s.file, decoder)]
+    let fresh: Vec<ReadFile> = []
+    if !stale.is_empty() {
+        std.Log.info("export_sources read_again=${stale.len()} of=${sources.len()}")
+        inspect_files(stale, decoder, { move read => { fresh.push(move read); true } })
+    }
+    for read in fresh {
+        if read.file.status is .Failed { error } {
+            fail abb.core.invalid_input("'${abb.core.path_for_display(read.file.path)}' could not be read again: $error")
+        }
+    }
+    let out: Vec<BatchSource> = []
+    for source in sources {
+        let next = source.clone()
+        for read in fresh {
+            if read.file.path != source.file.path { continue }
+            next.file.status = read.file.status.clone()
+            next.join = read.join.clone()
+            if next.file.status is .Ready(now) && source.file.status is .Ready(then) {
+                next.file.status = .Ready(with_chapter_choice(now, then))
+            }
+        }
+        if next.file.status is .Ready(facts) {
+            abb.core.validate_chapters(core_chapters(facts.chapter_plan.chapters), milliseconds(facts.duration))?
+        }
+        out.push(next)
+    }
+    out
+}
+
+priv fn still_holds(file: abb.contract.AudioFile, decoder: abb.contract.AacDecoder) -> bool needs { std.sys.Fs } {
+    let .Ready(facts) = file.status else { return false }
+    let .Ok(stat) = try std.sys.Fs.stat(file.path) else { return false }
+    facts.aac_decoder == decoder && abb.media.source_fingerprint(stat) == facts.chapter_plan.source_fingerprint
+}
+
+priv fn with_chapter_choice(now: abb.contract.ProbedAudio, then: abb.contract.ProbedAudio) -> abb.contract.ProbedAudio {
+    let out = now.clone()
+    let unchanged = then.chapter_plan.source_fingerprint == now.chapter_plan.source_fingerprint
+    out.chapter_plan.chapters = if unchanged || then.chapter_plan.from_cue { then.chapter_plan.chapters.clone() } else { now.chapters.clone() }
+    out.chapter_plan.from_cue = then.chapter_plan.from_cue
+    out.cue_source = then.cue_source.clone()
+    out
+}

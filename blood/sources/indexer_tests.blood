@@ -1,0 +1,369 @@
+namespace abb.sources
+
+const BUSY: str = "Invalid input: Wait for the current Indexer search, grab, or save to finish."
+const FOUND: str = r#"[{"guid":"one","indexerId":1,"title":"Book 1","indexer":"Example","size":100,"protocol":"torrent"},{"guid":"two","indexerId":2,"title":"Book 2","indexer":"Example","size":100,"protocol":"torrent"}]"#
+const FIRST: str = "[1,\"one\"]"
+const SECOND: str = "[2,\"two\"]"
+
+priv fn edit(base_url: str, key: str = "") -> abb.contract.RemoteUiIntent {
+    .EditConnection { base_url: .Some(base_url.clone()), category_ids: .Some([3040, 3030]), api_key: if key.is_empty() { .None } else { .Some(key.clone()) } }
+}
+
+priv fn edit_url(base_url: str) -> abb.contract.RemoteUiIntent { .EditConnection { base_url: .Some(base_url.clone()), category_ids: .None, api_key: .None } }
+
+priv fn edit_key(key: str) -> abb.contract.RemoteUiIntent { .EditConnection { base_url: .None, category_ids: .None, api_key: .Some(key.clone()) } }
+
+priv fn edit_categories(ids: Vec<u32>) -> abb.contract.RemoteUiIntent { .EditConnection { base_url: .None, category_ids: .Some(ids.clone()), api_key: .None } }
+
+priv fn search() -> abb.contract.RemoteUiIntent { .SearchReleases { author: "Author", title: "" } }
+
+priv fn found_releases() -> abb.remote.SearchResult {
+    abb.remote.SearchResult { releases: [found_release(1, "one"), found_release(2, "two")] }
+}
+
+priv fn found_release(id: i64, guid: str) -> abb.remote.Release {
+    abb.remote.Release { key: "[$id,\"$guid\"]", guid: guid.clone(), indexer_id: id, title: "Book $id", indexer: "Example", detail_url: .None, size_bytes: 100, protocol: .Torrent, seeders: .None, categories: [] }
+}
+
+/// Shows two found releases without a server.
+priv fn show_found(mut d: Desk) needs { abb.remote.Bridge } {
+    d.s.remote.lane = .Indexer
+    let .Slow(.Search(work)) = begun(mut d, search()) else { return }
+    let _ = finish_search(mut d.s, work, .Ok(found_releases()))
+}
+
+test "a refused field stays refused, beside what was typed, until it is mended" {
+    provide { Machine } {
+        let d = desk()
+        assert begun(mut d, edit_url("ftp://indexer.test")) is .Done(.Rejected { .. })
+        assert seen(d).connection.base_url == "ftp://indexer.test"
+        assert begun(mut d, edit_categories([3030])) is .Done(.Applied)
+        assert seen(d).connection.draft_error is .Some(e) && e.message.contains("Indexer URL")
+        assert begun(mut d, edit_key("key\nrefused")) is .Done(.Rejected { .. })
+        assert seen(d).connection.draft_error is .Some(e) && e.message.contains("API key")
+        for intent in [abb.contract.RemoteUiIntent.SaveConnection, .TestConnection] {
+            assert why_not(begun(mut d, intent.clone())) == "Invalid input: Correct the Indexer connection details before saving or testing."
+        }
+        assert begun(mut d, edit_key("a-plain-key")) is .Done(.Applied)
+        assert seen(d).connection.draft_error is .Some(e) && e.message.contains("Indexer URL")
+        assert begun(mut d, edit_url("https://indexer.test")) is .Done(.Applied)
+        assert seen(d).connection.draft_error.is_none() && begun(mut d, .SaveConnection) is .Slow(.SaveConnection(_))
+    }
+}
+
+test "an edit that chooses no category keeps the old ones, and a saved one stays on offer" {
+    provide { Machine } {
+        let d = desk(abb.contract.IndexerConnection { base_url: .None, category_ids: [3030, 3040] })
+        assert seen(d).connection.category_options.map({ option => option.id }) == [3030, 3000, 3040]
+        assert seen(d).connection.category_options[2].label == "Category 3040"
+        let _ = begun(mut d, edit_categories([3030]))
+        let empties: Vec<Vec<u32>> = [[], [0]]
+        for none in empties {
+            assert begun(mut d, edit_categories(none)) is .Done(.Applied)
+            assert seen(d).connection.category_ids == [3030] && seen(d).connection.empty_categories_refused
+        }
+        assert seen(d).connection.category_options.len() == 3
+        let _ = begun(mut d, edit_categories([3000, 3030]))
+        assert seen(d).connection.category_ids == [3000, 3030] && !seen(d).connection.empty_categories_refused
+    }
+}
+
+test "the snapshot says whether the address is plain HTTP" {
+    for (url, plain) in [("http://indexer.test", true), ("  HTTP://indexer.test", true), ("https://indexer.test", false), ("indexer.test", false), ("", false)] { assert uses_http(url) == plain }
+}
+
+test "a save changes the settings, then the key of the saved address" {
+    let keys = keyring()
+    defer std.sync.Shared.release_mutex(move keys)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+        let d = desk()
+        let _ = begun(mut d, edit("HTTPS://Indexer.test:443/", "first-key"))
+        assert seen(d).connection.base_url == "HTTPS://Indexer.test:443/" && seen(d).connection.api_key_entered
+        assert run(mut d, .SaveConnection) is .RemoteSaved
+        assert d.connection == abb.contract.IndexerConnection { base_url: .Some("https://indexer.test"), category_ids: [3030, 3040] }
+        assert key_named(keys, "indexer.api_key:https://indexer.test") == .Some("first-key")
+        let shown = seen(d).connection
+        assert shown.save is .Succeeded && shown.api_key_configured && !shown.api_key_entered && shown.base_url == "https://indexer.test"
+        assert d.s.indexer.api_key.is_none()
+    }
+}
+
+test "a key that cannot be saved after the address changed says so" {
+    let keys = keyring([("indexer.api_key:http://old.test", "old-key")], "writes")
+    defer std.sync.Shared.release_mutex(move keys)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+        let d = desk(connection_to("http://old.test"))
+        assert run(mut d, .LoadConnection) is .Applied && seen(d).connection.api_key_configured
+        let _ = begun(mut d, edit_key("replacement"))
+        assert why(run(mut d, .SaveConnection)) == locked().message()
+        assert seen(d).connection.api_key_configured
+        let _ = begun(mut d, edit("http://new.test", "new-key"))
+        assert why(run(mut d, .SaveConnection)).contains("The Indexer URL and categories changed, but the API key could not be updated: ${locked().message()}")
+        assert d.connection.base_url == .Some("http://new.test")
+        assert key_named(keys, "indexer.api_key:http://old.test") == .Some("old-key")
+        assert seen(d).connection.save is .Failed { .. } && !seen(d).connection.api_key_configured
+    }
+}
+
+test "settings that refuse the connection leave the keyring alone" {
+    let keys = keyring()
+    defer std.sync.Shared.release_mutex(move keys)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+        let d = desk()
+        d.s.remote.lane = .Indexer
+        let _ = begun(mut d, edit("https://indexer.test", "key"))
+        let .Slow(.SaveConnection(work)) = begun(mut d, .SaveConnection) else { assert false; return }
+        let answer = save_key(work, .Rejected { error: envelope_of("Settings are newer.") })
+        assert why(settle(mut d, finish_save(mut d.s, work, answer))).contains("Settings are newer.")
+        assert key_named(keys, "indexer.api_key:https://indexer.test").is_none()
+        assert seen(d).connection.save is .Failed { .. } && seen(d).connection.api_key_entered
+        // The account shown is the one of the connection that is still saved.
+        assert seen(d).account is .Some(account) && account.status is .NeedsAuth
+    }
+}
+
+test "a key needs an address, and clearing it lets the categories save" {
+    let keys = keyring()
+    defer std.sync.Shared.release_mutex(move keys)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+        let d = desk()
+        let _ = begun(mut d, edit("", "key"))
+        assert why(run(mut d, .SaveConnection)) == "Invalid input: Configure Indexer URL before saving an API key."
+        assert !(seen(d).connection.save is .Running)
+        let _ = begun(mut d, edit_key(""))
+        assert run(mut d, .SaveConnection) is .RemoteSaved && d.connection.category_ids == [3030, 3040]
+    }
+}
+
+test "an edit made during a save outlives it, and the releases of the old connection go" {
+    let keys = keyring()
+    defer std.sync.Shared.release_mutex(move keys)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+        let d = desk()
+        let _ = begun(mut d, edit("https://indexer.test", "first-secret"))
+        show_found(mut d)
+        let _ = begun(mut d, .SelectRelease { key: FIRST, multi: false })
+        let saving = begun(mut d, .SaveConnection)
+        let .Slow(.TestConnection(testing)) = begun(mut d, .TestConnection) else { assert false; return }
+        let _ = begun(mut d, edit("https://next.test", "next-secret"))
+        assert seen(d).connection.save is .Running
+        assert settle(mut d, saving) is .RemoteSaved
+        let shown = seen(d)
+        assert shown.connection.base_url == "https://next.test" && shown.connection.save is .Idle && d.s.indexer.api_key == .Some("next-secret")
+        assert shown.indexer.releases.is_empty() && shown.indexer.selected_release_keys.is_empty()
+        let _ = finish_test(mut d.s, testing, .Ok(abb.remote.ConnectionTest { ok: true, message: "Old test" }))
+        assert seen(d).connection.test_status is .Idle
+        assert !"$shown".contains("secret")
+        assert begun(mut d, .GrabSelected) is .Done(.Rejected { .. })
+    }
+}
+
+test "only the latest test of the draft counts" {
+    provide { Machine } {
+        let d = desk()
+        let _ = begun(mut d, edit("  HTTPS://Host:443/  ", "key"))
+        let .Slow(.TestConnection(first)) = begun(mut d, .TestConnection) else { assert false; return }
+        assert first.base_url == "HTTPS://Host:443/"
+        let .Slow(.TestConnection(second)) = begun(mut d, .TestConnection) else { assert false; return }
+        assert finish_test(mut d.s, second, .Ok(abb.remote.ConnectionTest { ok: true, message: "New" })) is .Done(.Applied)
+        assert finish_test(mut d.s, first, .Err(abb.core.failed("Old failure"))) is .Done(.Rejected { .. })
+        assert seen(d).connection.test_status == .Answered { ok: true, message: "New" }
+    }
+}
+
+test "the saved key is looked for once, and again after a failure" {
+    provide { Machine } {
+        let d = desk(connection_to("http://old.test"))
+        let .Slow(.FindKey(work)) = begun(mut d, .LoadConnection) else { assert false; return }
+        assert begun(mut d, .LoadConnection) is .Done(.Applied)
+        assert finish_key_search(mut d.s, work, .Err(locked())) is .Done(.Rejected { .. })
+        assert seen(d).connection.save is .Failed { .. }
+        let .Slow(.FindKey(work)) = begun(mut d, .LoadConnection) else { assert false; return }
+        assert finish_key_search(mut d.s, work, .Ok(true)) is .Done(.Applied)
+        assert seen(d).connection.api_key_configured && begun(mut d, .LoadConnection) is .Done(.Applied)
+    }
+}
+
+test "a save outdates the search for a key, whatever that finds" {
+    let keys = keyring()
+    defer std.sync.Shared.release_mutex(move keys)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+        for late in [Result<bool, abb.core.AppError>.Ok(false), .Err(locked())] {
+            let d = desk()
+            let .Slow(.FindKey(work)) = begun(mut d, .LoadConnection) else { assert false; return }
+            let _ = begun(mut d, edit("https://indexer.test", "typed-key"))
+            assert run(mut d, .SaveConnection) is .RemoteSaved
+            let _ = finish_key_search(mut d.s, work, late)
+            assert seen(d).connection.api_key_configured && seen(d).connection.save is .Succeeded
+        }
+    }
+}
+
+test "a key search that fails during a save leaves the save running" {
+    provide { Machine } {
+        let d = desk()
+        d.s.remote.lane = .Indexer
+        let _ = begun(mut d, edit("https://indexer.test", "key"))
+        let _ = begun(mut d, .SaveConnection)
+        let .Slow(.FindKey(work)) = begun(mut d, .LoadConnection) else { assert false; return }
+        let _ = finish_key_search(mut d.s, work, .Err(locked()))
+        assert seen(d).connection.save is .Running && seen(d).busy
+    }
+}
+
+test "a search, a grab, a save and a reset refuse each other in one wording" {
+    provide { Machine } {
+        for busy in ["search", "grab", "save", "reset"] {
+            let d = desk(connection_to("http://indexer.test"))
+            show_found(mut d)
+            let _ = begun(mut d, .SelectRelease { key: FIRST, multi: false })
+            match busy {
+                "search" => d.s.remote.indexer.searching = true
+                "grab" => { let _ = begun(mut d, .GrabSelected) }
+                "save" => { let _ = begun(mut d, .SaveConnection) }
+                _ => d.s.indexer.resetting = true
+            }
+            assert seen(d).busy
+            assert why_not(begun(mut d, search())) == BUSY && why_not(begun(mut d, .GrabRelease { key: SECOND })) == BUSY
+            assert why_not(begun(mut d, .SaveConnection)) == "Invalid input: Wait for the current Indexer search, grab, or save to finish before saving the Indexer connection."
+            match try begin_reset(mut d.s) {
+                .Ok(lease) => {
+                    let _ = finish_reset(mut d.s, lease, .None)
+                    assert false
+                }
+                .Err(e) => assert e.message().contains("before resetting settings")
+            }
+            if busy == "grab" { assert why_not(begun(mut d, .SelectLane { lane: .Audible })) == BUSY }
+        }
+    }
+}
+
+test "the lane that is not shown does not look busy" {
+    provide { Machine } {
+        let d = desk()
+        d.s.remote.indexer.searching = true
+        assert !seen(d).busy
+        d.s.remote.lane = .Indexer
+        assert seen(d).busy
+    }
+}
+
+test "leaving the panel drops what its search finds" {
+    provide { Machine } {
+        let d = desk()
+        d.s.remote.lane = .Indexer
+        assert why_not(begun(mut d, .SearchReleases { author: " ", title: "" })) == "Invalid input: Enter an author and/or title to search."
+        let .Slow(.Search(work)) = begun(mut d, search()) else { assert false; return }
+        assert seen(d).indexer.message == "Searching Indexer releases."
+        let _ = begun(mut d, .SelectLane { lane: .Audible })
+        assert seen(d).indexer.searching
+        let _ = finish_search(mut d.s, work, .Ok(found_releases()))
+        assert seen(d).indexer.releases.is_empty() && !seen(d).indexer.searching
+    }
+}
+
+test "grabbing is on offer while a chosen release has not been sent" {
+    provide { Machine } {
+        let d = desk()
+        show_found(mut d)
+        assert seen(d).indexer.message == "2 releases found." && !seen(d).indexer.can_grab_selection
+        assert why_not(begun(mut d, .SelectRelease { key: "gone", multi: false })) == "Invalid input: Search again before selecting this release."
+        let _ = begun(mut d, .SelectRelease { key: FIRST, multi: false })
+        assert seen(d).indexer.can_grab_selection
+        set_grab(mut d.s, FIRST, .Sent, "Sent")
+        assert !seen(d).indexer.can_grab_selection
+        assert why_not(begun(mut d, .GrabSelected)) == "Invalid input: Select unsent releases from the current search."
+        let _ = begun(mut d, .SelectRelease { key: SECOND, multi: true })
+        assert seen(d).indexer.can_grab_selection && seen(d).indexer.selected_release_keys == [FIRST.clone(), SECOND.clone()]
+        let _ = begun(mut d, .SelectRelease { key: FIRST, multi: true })
+        assert seen(d).indexer.selected_release_keys == [SECOND.clone()]
+    }
+}
+
+/// Searches, sends both releases and then what is left of them. Returns what the panel says
+/// after each step, or why a step went wrong.
+priv fn grab_twice(base: str) -> Vec<str> needs { abb.remote.Bridge, abb.remote.Vault, abb.remote.Cancel, std.sys.Fs, std.sys.Clock, std.Log, std.tasks.Tasks } {
+    let d = desk(connection_to(base))
+    let _ = begun(mut d, edit(base, "grab-key"))
+    let _ = run(mut d, .SaveConnection)
+    let _ = begun(mut d, edit("https://typed-but-unsaved.test", "typed-key"))
+    let _ = run(mut d, .SelectLane { lane: .Indexer })
+    let searched = run(mut d, search())
+    if !(searched is .Applied) { return [why(searched)] }
+    for release in seen(d).indexer.releases { let _ = begun(mut d, .SelectRelease { key: release.key.clone(), multi: true }) }
+    let .Slow(first) = begun(mut d, .GrabSelected) else { return ["nothing to send"] }
+    let told: Vec<str> = [seen(d).indexer.message]
+    let next = done(mut d, first)
+    if !indexer_busy(d.s) || !(next is .Slow(_)) { return ["the batch ended early"] }
+    let _ = settle(mut d, next)
+    told.push(seen(d).indexer.message.clone())
+    let _ = run(mut d, .GrabSelected)
+    told.push(seen(d).indexer.message.clone())
+    if seen(d).busy || seen(d).indexer.can_grab_selection { told.push("still at it") }
+    told
+}
+
+test "a search and a grab use the saved connection, and only failed releases go again" {
+    let keys = keyring()
+    defer std.sync.Shared.release_mutex(move keys)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+        let (told, requests) = serving([("200 OK", FOUND), ("200 OK", "{}"), ("409 Conflict", "{}"), ("200 OK", "{}")], { base => grab_twice(base) })?
+        assert told == [SENDING.clone(), "1 releases sent. 1 failed; retry their rows.", "Release sent to downloader."]
+        assert requests[0].starts_with("GET /api/v1/search?query=Author&type=search&categories=3030&categories=3040 ")
+        let sent = [if request.contains("\"indexerId\":1") { "1" } else { "2" } for request in requests[1..]]
+        assert sent == ["1", "2", "2"]
+    }
+}
+
+test "closing ABB ends a search that a silent server keeps waiting" {
+    let keys = keyring([("indexer.api_key:http://127.0.0.1", "key")])
+    defer std.sync.Shared.release_mutex(move keys)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+        let (answer, _) = serving([("", "")], { base =>
+            let _ = try abb.remote.save_api_key(base, .Some("key"))
+            let d = desk(connection_to(base))
+            d.s.remote.lane = .Indexer
+            provide { abb.remote.Cancel.Later(3) } { why(run(mut d, search())) }
+        })?
+        assert answer == abb.core.closing().message()
+    }
+}
+
+test "a reset takes the draft, old failures and releases with it" {
+    let keys = keyring()
+    defer std.sync.Shared.release_mutex(move keys)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+        let d = desk()
+        let _ = begun(mut d, edit("https://indexer.test", "first-key"))
+        assert run(mut d, .SaveConnection) is .RemoteSaved
+        assert run(mut d, .SelectLane { lane: .Indexer }) is .Applied
+        assert seen(d).account is .Some(account) && account.status is .Connected
+        show_found(mut d)
+        let _ = begun(mut d, edit("https://indexer.test", "typed-key"))
+        let .Slow(.TestConnection(testing)) = begun(mut d, .TestConnection) else { assert false; return }
+        let _ = begun(mut d, .EditConnection { base_url: .Some("not a url ::"), category_ids: .Some([0]), api_key: .None })
+        let lease = begin_reset(mut d.s)?
+        assert seen(d).busy
+        d.connection = no_connection()
+        assert settle(mut d, finish_reset(mut d.s, lease, .Some(d.connection.clone()))) is .Applied
+        let _ = finish_test(mut d.s, testing, .Err(abb.core.failed("nothing listens there")))
+        let shown = seen(d)
+        assert shown.connection.base_url == "" && shown.connection.category_ids == [3000, 3030] && shown.connection.draft_error.is_none()
+        assert !shown.connection.api_key_configured && !shown.connection.api_key_entered && !shown.connection.empty_categories_refused
+        assert shown.connection.save is .Idle && shown.connection.test_status is .Idle && shown.indexer.releases.is_empty() && !shown.busy
+        assert shown.account is .Some(account) && account.status is .NeedsAuth
+        assert why(run(mut d, .TestConnection)) != "" && run(mut d, .SaveConnection) is .RemoteSaved
+    }
+}
+
+test "a reset that was not applied changes nothing" {
+    provide { Machine } {
+        let d = desk(connection_to("http://indexer.test"))
+        let _ = begun(mut d, edit("http://typed.test"))
+        let lease = begin_reset(mut d.s)?
+        assert finish_reset(mut d.s, lease, .None) is .Done(.Applied)
+        assert seen(d).connection.base_url == "http://typed.test"
+        d.s.remote.lane = .Indexer
+        assert begun(mut d, search()) is .Slow(.Search(_))
+    }
+}

@@ -1,0 +1,45 @@
+namespace abb.jobs
+
+priv shareable service Hold { fn count(change: i32) -> i32; }
+priv layer Hold.Live: Hold {
+    let held: std.sync.Shared<std.sync.Mutex<i32>> = std.sync.Shared.new_mutex<i32>(0)
+    fn count(change: i32) -> i32 { held.with_mutex({ mut h => h += change; h }) }
+}
+priv layer SleepHold.Counted: SleepHold needs { Hold } {
+    fn take() { let _ = Hold.count(1) }
+    fn let_go() { let _ = Hold.count(-1) }
+}
+priv layer SleepHold.Refused: SleepHold {
+    fn take() fails { abb.core.AppError } { fail abb.core.failed("no") }
+    fn let_go() { assert false }
+}
+
+test "one hold serves all work, and goes with the last of it or with the setting" {
+    provide { std.Log.Null, Hold.Live, SleepHold.Counted, KeepAwake.Live } {
+        assert Hold.count(0) == 0
+        KeepAwake.begin()
+        KeepAwake.begin()
+        assert Hold.count(0) == 1
+        KeepAwake.end()
+        assert Hold.count(0) == 1
+        KeepAwake.set_enabled(false)
+        assert Hold.count(0) == 0
+        KeepAwake.set_enabled(true)
+        assert Hold.count(0) == 1
+        KeepAwake.end()
+        KeepAwake.end()
+        assert Hold.count(0) == 0
+        KeepAwake.begin()
+        assert Hold.count(0) == 1
+    }
+}
+
+test "work goes on without a hold, and the user can be told" {
+    provide { std.Log.Null, SleepHold.Refused, KeepAwake.Live } {
+        assert KeepAwake.problem().is_none()
+        KeepAwake.begin()
+        assert KeepAwake.problem() == .Some("Could not keep this computer awake while working: no")
+        KeepAwake.end()
+        assert KeepAwake.problem().is_none()
+    }
+}

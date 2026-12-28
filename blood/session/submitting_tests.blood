@@ -1,0 +1,297 @@
+/// Submissions: what is refused, what is sent, how a review is answered, and when the list is
+/// locked.
+namespace abb.session
+
+fn Desk.set_folder(mut d: Desk) needs { Quiet } { let _ = d.apply(.SetOutputDirectory { directory: "/library" }) }
+
+priv fn ready_desk() -> Desk needs { Quiet } {
+    let desk = alpha_desk()
+    desk.set_folder()
+    desk
+}
+
+/// Submits, or previews, and answers the draft if one was accepted.
+fn Desk.submit(mut d: Desk, preview: bool) -> Option<Draft> needs { Quiet } {
+    let intent: abb.contract.SessionIntent = if preview { .Preview } else { .Submit }
+    if d.apply(intent) is .Plan(draft) { .Some(draft.clone()) } else { .None }
+}
+
+fn Desk.refusal(mut d: Desk) -> Option<abb.contract.SubmitRefusal> { if d.output().submission is .Some(.Refused { reason }) { .Some(reason.clone()) } else { .None } }
+
+/// Holds the draft for a review and answers its id.
+fn Desk.review(mut d: Desk, draft: Draft) -> u64 {
+    d.state.await_review(draft.clone(), [], abb.contract.CollisionChoices {})
+    if d.output().collision_review is .Some(review) { review.review_id } else { 0 }
+}
+
+/// Whether every part of the interface is told that the list is locked, or that it is free.
+fn Desk.told_lock(mut d: Desk, locked: bool) -> bool {
+    let output = d.output()
+    output.can_submit != locked && d.state.parts.titles.order_locked == locked && d.state.list_locked() == locked
+}
+fn Desk.locked(mut d: Desk) -> bool { d.told_lock(true) }
+fn Desk.free(mut d: Desk) -> bool { d.told_lock(false) }
+
+test "an export needs a title from its tag or the form, a preview does not" {
+    provide { Quiet } {
+        let untagged = open_desk([Book { name: "alpha" }], [0])
+        untagged.set_folder()
+        assert untagged.submit(false).is_none()
+        assert untagged.refusal() == .Some(.MissingTitle { title_id: "alpha", label: "alpha.m4b" })
+        untagged.type_into(.Title, "Typed")
+        assert untagged.submit(false) is .Some(draft) && draft.title == "Typed"
+
+        let blanked = ready_desk()
+        blanked.act(.Title, .Blank)
+        assert blanked.submit(false).is_none()
+        assert blanked.refusal() is .Some(.MissingTitle { .. })
+        assert blanked.submit(true).is_some()
+    }
+}
+
+test "a submission refuses what it cannot send" {
+    provide { Quiet } {
+        let nothing = open_desk([], [])
+        nothing.set_folder()
+        assert nothing.submit(false).is_none()
+        assert nothing.refusal() is .Some(.NoTitles)
+
+        let nowhere = alpha_desk()
+        assert nowhere.submit(false).is_none()
+        assert nowhere.refusal() is .Some(.NoOutputDirectory)
+
+        let broken = open_desk([], [])
+        broken.set_folder()
+        broken.list_files([broken_file("broken")])
+        assert broken.submit(false).is_none()
+        assert broken.refusal() is .Some(.NoValidTitles)
+
+        let undecided = two_books([0, 1])
+        undecided.set_folder()
+        undecided.state.list.set_audio_request("beta", with_intent(.Preserve))
+        assert undecided.change({ mut list => { let _ = list.group_selected() } })
+        assert undecided.submit(false).is_none()
+        assert undecided.refusal() is .Some(.AudioChoiceRequired)
+
+        let cue = ready_desk()
+        let facts = ready_audio()
+        facts.cue_source = .Some(abb.contract.CueSource { file_name: "a.cue", status: .NeedsConfirmation, message: "", actions: cue_actions(.NeedsConfirmation) })
+        cue.state.list.update_files(book_path("alpha")) { mut file => file.status = .Ready(facts.clone()) }
+        assert cue.submit(false).is_none()
+        assert cue.refusal() is .Some(.ChapterReview { .. })
+
+        let invalid = ready_desk()
+        invalid.type_into(.Date, "soon")
+        assert invalid.submit(false).is_none()
+        assert invalid.refusal() is .Some(.DraftInvalid { .. })
+    }
+}
+
+test "lone titles that cannot be read are left out and the rest go in order" {
+    provide { Quiet } {
+        let desk = open_desk([], [])
+        desk.set_folder()
+        desk.list_files([read_file("alpha", .Some("Alpha")), broken_file("broken"), read_file("beta", .Some("Beta"))])
+        let draft = desk.submit(false).get()?
+        assert [t.input_id.clone() for t in draft.request.titles] == ["alpha", "beta"]
+        assert draft.title == "Alpha + 1 more"
+        assert draft.left_out == 1
+        assert draft.sources == paths_of(["alpha", "beta"])
+        assert draft.request.output_dir == "/library"
+    }
+}
+
+priv fn paths_of(names: Vec<str>) -> Vec<str> { [book_path(n) for n in names] }
+
+/// A list whose first two files are one title, led by `anchor`.
+priv fn grouped_desk(first: abb.jobs.ReadFile, second: abb.jobs.ReadFile) -> Desk needs { Quiet } {
+    let desk = open_desk([], [])
+    desk.set_folder()
+    desk.list_files([first.clone(), second.clone(), read_file("next", .Some("Next"))])
+    if desk.select([0, 1]) { let _ = desk.change({ mut list => { let _ = list.group_selected() } }) }
+    desk
+}
+
+priv fn gone(name: str) -> abb.jobs.ReadFile { abb.jobs.ReadFile { file: gone_file(name) } }
+
+test "a grouped title sends its sources in order and refuses one that cannot be read" {
+    provide { Quiet } {
+        let desk = grouped_desk(read_file("part1", .Some("Book")), read_file("part2", .None))
+        desk.state.list.reorder_sources("part1", 0, 1)
+        let draft = desk.submit(false).get()?
+        let sent = draft.request.titles[0].clone()
+        assert [s.file.path.clone() for s in sent.sources] == paths_of(["part2", "part1"])
+        assert sent.anchor == 1 && sent.input_id == "part1"
+        for (first, second) in [(read_file("part1", .Some("Book")), broken_file("part2")), (broken_file("part1"), read_file("part2", .None)), (gone("part1"), broken_file("part2"))] {
+            let refused = grouped_desk(first, second)
+            assert refused.submit(false).is_none()
+            assert refused.refusal() is .Some(.InvalidSource)
+        }
+    }
+}
+
+test "a finished group is left out of an export and of a preview" {
+    provide { Quiet } {
+        for preview in [false, true] {
+            for (first, second) in [(gone("part1"), gone("part2")), (gone("part1"), read_file("part2", .Some("Two")))] {
+                let desk = grouped_desk(first, second)
+                let draft = desk.submit(preview).get()?
+                assert [t.input_id.clone() for t in draft.request.titles] == ["next"]
+                assert draft.sources == paths_of(["next"])
+                assert draft.left_out == 1
+            }
+        }
+    }
+}
+
+test "a draft is named after the edited title and carries the edit" {
+    provide { Quiet } {
+        let desk = ready_desk()
+        desk.type_into(.Title, "Dune")
+        let draft = desk.submit(false).get()?
+        assert draft.title == "Dune"
+        assert draft.request.titles[0].edit is .Some(edit) && edit.title == .Some(.Set("Dune"))
+    }
+}
+
+test "a refused second submission does not let a third through" {
+    provide { Quiet } {
+        let desk = ready_desk()
+        let review = desk.review(desk.submit(false).get()?)
+        for _ in 0..2 {
+            assert desk.submit(false).is_none()
+            assert desk.refusal() is .Some(.Busy)
+        }
+        assert desk.output().collision_review is .Some(held) && held.review_id == review
+        assert !desk.output().can_submit
+        assert desk.apply(.CancelCollisionReview { review_id: review }) is .Done(.Applied)
+        assert desk.free()
+        assert desk.submit(false).is_some()
+    }
+}
+
+fn Desk.approve(mut d: Desk, review_id: u64) -> Option<Draft> needs { Quiet } {
+    if d.apply(.ChooseCollisionPolicy { review_id, policy: .ReplaceExisting }) is .Plan(draft) { .Some(draft.clone()) } else { .None }
+}
+
+test "answers count only for the question on screen" {
+    provide { Quiet } {
+        let desk = ready_desk()
+        let old = desk.review(desk.submit(false).get()?)
+        let approved = desk.approve(old).get()?
+        assert approved.request.policy == .Some(.ReplaceExisting)
+        assert desk.approve(old).is_none()
+        let next = desk.review(approved)
+        assert old != next
+        assert desk.approve(old).is_none()
+        assert desk.apply(.CancelCollisionReview { review_id: old }) is .Done(.Superseded)
+        assert desk.locked()
+        assert desk.apply(.CancelCollisionReview { review_id: next }) is .Done(.Applied)
+        assert desk.change({ mut list => { let _ = list.clear_all() } })
+        assert !desk.output().can_submit
+        desk.list_files([read_file("beta", .Some("Beta"))])
+        assert desk.output().can_submit
+        let current = desk.review(desk.submit(false).get()?)
+        assert current != next
+        assert desk.apply(.CancelCollisionReview { review_id: next }) is .Done(.Superseded)
+        assert desk.approve(next).is_none()
+        assert desk.output().collision_review is .Some(held) && held.review_id == current
+        assert desk.apply(.CancelCollisionReview { review_id: current }) is .Done(.Applied)
+        assert desk.apply(.CancelCollisionReview { review_id: current }) is .Done(.Superseded)
+        assert desk.state.submitting.sources().is_empty()
+    }
+}
+
+test "the list is locked for exactly as long as a submission is under way" {
+    provide { Quiet } {
+        let desk = ready_desk()
+        assert desk.free()
+        let export = desk.submit(false).get()?
+        assert desk.locked()
+        assert desk.submit(false).is_none()
+        assert desk.locked()
+        let review = desk.review(export)
+        assert desk.locked()
+        assert desk.approve(review).is_some()
+        assert desk.locked() && desk.output().collision_review.is_none()
+        let _ = desk.state.finish_submission(export, .Cancelled)
+        assert desk.free()
+
+        let previewed = desk.review(desk.submit(true).get()?)
+        assert desk.locked()
+        let _ = desk.apply(.CancelCollisionReview { review_id: previewed })
+        assert desk.free()
+        let preview = desk.submit(true).get()?
+        desk.state.begin_preview_run(preview)
+        assert desk.locked()
+        let _ = desk.state.finish_submission(preview, failed_submission(abb.core.failed("stopped")))
+        assert desk.free()
+        desk.act(.Title, .Blank)
+        assert desk.submit(false).is_none()
+        assert desk.free()
+    }
+}
+
+test "planning that failed frees the list and says why" {
+    provide { Quiet } {
+        let desk = ready_desk()
+        let draft = desk.submit(false).get()?
+        assert desk.state.finish_planning(draft, .Err(abb.core.failed("no such folder"))) is .Done(.Applied)
+        assert desk.free()
+        assert desk.output().submission is .Some(.Failed { error }) && error.message.contains("no such folder")
+        let stopped = desk.submit(false).get()?
+        let _ = desk.state.finish_planning(stopped, .Err(abb.core.cancelled()))
+        assert desk.output().submission is .Some(.Cancelled)
+    }
+}
+
+test "a submission waits for a save, and a save for the files a submission reads" {
+    provide { Quiet } {
+        let desk = ready_desk()
+        desk.type_into(.Genre, "Mystery")
+        let work = desk.begin_save([]).get()?
+        assert desk.submit(false).is_none()
+        assert desk.refusal() is .Some(.SaveInProgress)
+        let _ = desk.state.finish_save(work, abb.contract.OutputEdits {}, .Ok(save_result(desk.write(work.immediate, []))))
+        desk.type_into(.Genre, "Crime")
+        assert desk.submit(false).is_some()
+        let waiting = desk.begin_save([]).get()?
+        assert waiting.immediate.is_empty() && waiting.waiting == 1
+        assert desk.pending("alpha").is_some()
+    }
+}
+
+fn Desk.preview_ends(mut d: Desk) -> bool { d.output().preview_run.is_none() }
+
+priv fn previewed_desk() -> Desk needs { Quiet } {
+    let desk = ready_desk()
+    if desk.submit(true) is .Some(draft) { let _ = desk.state.finish_submission(draft, .Blocked { message: "No room" }) }
+    desk
+}
+
+test "a finished preview leaves the screen with the next submission, even a refused one" {
+    provide { Quiet } {
+        let accepted = previewed_desk()
+        assert accepted.output().preview_run is .Some(run) && run.operation.state is .Finished { status, .. } && status is .Failed
+        assert accepted.submit(false).is_some()
+        assert accepted.preview_ends()
+        let refused = previewed_desk()
+        refused.act(.Title, .Blank)
+        assert refused.submit(false).is_none()
+        assert refused.preview_ends()
+        let stale = previewed_desk()
+        let _ = stale.apply(.RestartTitle { title_id: "alpha", revision: 0 })
+        assert stale.refusal() is .Some(.RestartStale)
+        assert stale.preview_ends()
+    }
+}
+
+test "a running preview survives a busy refusal" {
+    provide { Quiet } {
+        let desk = ready_desk()
+        desk.state.begin_preview_run(desk.submit(true).get()?)
+        assert desk.submit(false).is_none()
+        assert desk.refusal() is .Some(.Busy)
+        assert desk.output().preview_run is .Some(run) && run.operation.operation_id.id == "op-1"
+    }
+}

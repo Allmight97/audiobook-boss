@@ -1,0 +1,193 @@
+/// Settles a batch before anything is written: what each title is made of, what its tags and
+/// audio become, and where it goes. The user reviews this plan; the run then checks it again.
+namespace abb.jobs
+
+const NOT_ALL_VALID: str = "Every source in an output title must be valid. Remove or replace invalid files before processing."
+
+/// Reads what changed since the import and plans every title. Writes nothing.
+pub fn plan_batch(request: BatchRequest) -> BatchPlan
+    needs { abb.media.Av, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log, abb.files.Media, abb.files.Thumbnails }
+    fails { abb.core.AppError }
+{
+    if request.titles.is_empty() { fail abb.core.invalid_input("No input files provided for processing") }
+    let read = read_sources(request)?
+    check_output_dir(request.output_dir, false)?
+    let policy = core_policy(request.policy ?? .Fail)
+    let kind: abb.core.OutputKind = if request.preview { .Preview } else { .Final }
+    let all: Vec<str> = []
+    for sources in read { for source in sources { all.push(source.file.path.clone()) } }
+    let tags = read_anchors(request, read)
+    let naming = core_naming(request.naming)
+    let ledger = abb.core.OutputLedger.new()
+    let titles: Vec<PlannedTitle> = []
+    for i in 0..read.len() {
+        let title = request.titles[i]
+        let anchor = read[i][title.anchor].file.path.clone()
+        let source = match tags[i] { .Ok(m) => m.clone(), .Err(e) => fail e.clone() }
+        let metadata = abb.files.plan_outcome(source, title.edit)?
+        let (format, _) = request_parts(title.audio)
+        let wanted = abb.core.build_output_path(request.output_dir, metadata.naming, naming, .Some(anchor.clone()), media_format(format).extension())?
+        for source in read[i] { if !(source.file.status is .Ready(_)) { fail abb.core.invalid_input(NOT_ALL_VALID.clone()) } }
+        let audio = settle_audio(title.audio, read[i], request.preview) catch { e => fail e.error }
+        let output = ledger.plan(wanted, kind, policy, all)?
+        let companions = companions_of(title)
+        check_companion_name(companions, output)?
+        let source_facts = [s.file.status.clone() for s in read[i]]
+        titles.push(PlannedTitle {
+            anchor
+            sources: source_audio(read[i])?
+            has_cover: [if s is .Ready(facts) { facts.has_cover } else { false } for s in source_facts]
+            chapters: [if s is .Ready(facts) { core_chapters(facts.chapter_plan.chapters) } else { [] } for s in source_facts]
+            audio, metadata, output, companions
+        })
+    }
+    let plan = describe_plan(request, policy, titles)
+    log_outputs("preflight", request, plan)
+    plan
+}
+
+priv fn describe_plan(request: BatchRequest, policy: abb.core.CollisionPolicy, titles: Vec<PlannedTitle>) -> BatchPlan {
+    let choices = abb.core.CollisionChoices {}
+    for t in titles { choices = choices.merge(t.output.choices) }
+    BatchPlan {
+        policy: request.policy ?? .Fail
+        signature: sign(request, policy, titles)
+        outputs: [contract_output(titles[i].output, i, titles[i].anchor) for i in 0..titles.len()]
+        choices: contract_choices(choices)
+        audio: [contract_audio_plan(t.audio) for t in titles]
+        artwork: [t.artwork() for t in titles]
+        titles: titles.clone()
+    }
+}
+
+/// The request with the user's answer to the plan's collisions. A changed answer needs a new
+/// plan, made with `.Some(policy)` and no `reviewed`, before it can be approved.
+pub fn BatchRequest.approved(request: BatchRequest, plan: BatchPlan) -> BatchRequest {
+    let out = request.clone()
+    out.policy = .Some(plan.policy)
+    out.reviewed = .Some(plan.signature.clone())
+    out
+}
+
+/// The state that carries later tag edits into each output. Not for previews.
+pub fn title_outputs(request: BatchRequest, plan: BatchPlan) -> Vec<TitleOutput> fails { abb.core.AppError } {
+    let out: Vec<TitleOutput> = []
+    for i in 0..plan.titles.len() {
+        let title = plan.titles[i]
+        out.push(new_title_output(TitleOutputPlan {
+            anchor: title.anchor.clone()
+            sources: title.passthrough_sources([])
+            base: title.metadata.source.clone()
+            output_dir: request.output_dir.clone()
+            naming: core_naming(request.naming)
+            extension: title.audio.format.extension()
+            requested: title.output.requested_path.clone()
+        }, request.titles[i].edit)?)
+    }
+    out
+}
+
+/// `lengths` replaces what the probes said where an export measured better.
+fn PlannedTitle.passthrough_sources(t: PlannedTitle, lengths: Vec<f64>) -> Vec<abb.files.SourceFile> {
+    [abb.files.SourceFile {
+        path: t.sources[i].path.clone()
+        seconds: .Some(if i < lengths.len() { lengths[i] } else { t.sources[i].facts.duration })
+        chapters: .Some(t.chapters[i].clone())
+        has_cover: t.has_cover[i]
+    } for i in 0..t.sources.len()]
+}
+
+fn PlannedTitle.artwork(t: PlannedTitle) -> TitleArtwork {
+    if t.metadata.effective.cover_art is .Some(bytes) && !bytes.is_empty() { return .Bytes(bytes.clone()) }
+    if !(t.metadata.cover is .Preserve) { return .None }
+    for i in 0..t.sources.len() { if t.has_cover[i] { return .Source(t.sources[i].path.clone()) } }
+    .None
+}
+
+/// The sources of every title, checked and as they are on disk now.
+priv fn read_sources(request: BatchRequest) -> Vec<Vec<BatchSource>>
+    needs { abb.media.Av, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log, abb.files.Media, abb.files.Thumbnails }
+    fails { abb.core.AppError }
+{
+    let all: Vec<BatchSource> = []
+    let seen: Set<str> = Set.new()
+    for title in request.titles {
+        if title.anchor >= title.sources.len() {
+            fail abb.core.invalid_input("Every title needs its metadata source among its ordered audio sources.")
+        }
+    }
+    let repeated = false
+    for title in request.titles {
+        for source in title.sources {
+            let next = source.clone()
+            next.file.path = abb.media.check_audio_path(source.file.path)?
+            repeated = !seen.insert(next.file.path.clone()) || repeated
+            all.push(next)
+        }
+    }
+    if repeated { fail abb.core.invalid_input("An audio source can belong to only one output title.") }
+    let read = sources_for_export(all, request.decoder)?
+    let at: u64 = 0
+    let out: Vec<Vec<BatchSource>> = []
+    for title in request.titles {
+        let end = at + title.sources.len()
+        out.push([read[i].clone() for i in at..end])
+        at = end
+    }
+    out
+}
+
+priv fn read_anchors(request: BatchRequest, read: Vec<Vec<BatchSource>>) -> Vec<Result<abb.core.Metadata, abb.core.AppError>>
+    needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, std.Log, abb.files.Media }
+{
+    let paths = [read[i][request.titles[i].anchor].file.path.clone() for i in 0..read.len()]
+    let out: Vec<Result<abb.core.Metadata, abb.core.AppError>> = []
+    abb.files.for_each_in_order(paths, { path => try abb.files.read_metadata(path) }, { move tags => { out.push(move tags); true } })
+    out
+}
+
+/// A folder reached by a link is as good as any other, so the check looks at what it leads to.
+priv fn check_output_dir(dir: str, allow_missing: bool) needs { std.sys.Fs } fails { abb.core.AppError } {
+    abb.media.check_output_folder(resolved(dir), allow_missing)?
+}
+
+priv fn resolved(dir: str) -> str needs { std.sys.Fs } { std.sys.Fs.resolve(if dir.is_empty() { "." } else { dir }) ?? dir.clone() }
+
+/// The title's PDFs, each once however many of its files brought it.
+priv fn companions_of(title: BatchTitle) -> Vec<abb.files.CompanionPdf> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<abb.files.CompanionPdf> = []
+    for source in title.sources { for pdf in source.companions { if seen.insert(pdf.path.clone()) { out.push(pdf.clone()) } } }
+    out
+}
+
+priv fn check_companion_name(companions: Vec<abb.files.CompanionPdf>, output: abb.core.OutputPlan) fails { abb.core.AppError } {
+    if output.kind is .Final && !companions.is_empty() { abb.core.check_supplemental_pdf_name(output.resolved_path)? }
+}
+
+priv fn sign(request: BatchRequest, policy: abb.core.CollisionPolicy, titles: Vec<PlannedTitle>) -> str {
+    let kind: abb.core.OutputKind = if request.preview { .Preview } else { .Final }
+    abb.core.plan_signature(kind, policy, "${request.decoder}", [abb.core.SignedJob {
+        input_index: i
+        sources: [s.path.clone() for s in titles[i].sources]
+        audio: audio_text(titles[i].audio)
+        output: titles[i].output.clone()
+    } for i in 0..titles.len()])
+}
+
+priv fn audio_text(plan: abb.media.AudioPlan) -> Vec<str> {
+    ["${plan.format}", "${plan.handling}", "${plan.sample_rate}", "${plan.channels}", plan.source_codec.clone(), plan.reason.clone() ?? ""]
+}
+
+/// Plain writes to free names say nothing that the job's own records do not.
+priv fn log_outputs(phase: str, request: BatchRequest, plan: BatchPlan) needs { std.Log } {
+    for i in 0..plan.titles.len() {
+        let output = plan.titles[i].output
+        if output.action is .Write && output.collision is .None && output.kind is .Final { continue }
+        let (kind, path) = if output.collision is .Some(c) { (bare_name("${c.kind}"), c.path.clone()) } else { ("none", "") }
+        std.Log.info("output_plan phase=$phase reviewed=${request.reviewed.is_some()} policy=${bare_name("${plan.policy}")} input_index=$i kind=${bare_name("${output.kind}")} action=${bare_name("${output.action}")} requested=${output.requested_path} resolved=${output.resolved_path} collision_kind=$kind collision_path=$path")
+    }
+}
+
+/// `AudioFormat.M4b` as `M4b`, for the log.
+priv fn bare_name(shown: str) -> str { shown[(shown.find(".") ?? 0) + 1..].clone() }

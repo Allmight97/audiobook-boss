@@ -1,0 +1,105 @@
+/// What settings may hold.
+namespace abb.settings
+
+/// Settings as they would be kept, or why they are refused.
+priv fn kept(settings: abb.contract.AppSettings) -> abb.contract.AppSettings needs { abb.remote.Bridge } fails { abb.core.AppError } {
+    let out = settings.clone()
+    check_settings(mut out, machine_jobs())?
+    out
+}
+
+priv fn refusal(settings: abb.contract.AppSettings) -> str needs { abb.remote.Bridge } {
+    try { let _ = kept(settings)?; "" } catch { e => e.reason.clone() }
+}
+
+test "choices that make no sense are refused, last used or pinned" {
+    provide { abb.remote.Bridge } {
+        let odd_mode = default_encoding()
+        odd_mode.settings.bitrate_mode = .Vbr(3)
+        let s = default_settings()
+        s.encoder_defaults = odd_mode
+        assert refusal(s).contains("not supported")
+        s = default_settings()
+        s.pinned_defaults = .Some(abb.contract.PinnedDefaults { encoder_defaults: odd_mode })
+        assert refusal(s).contains("not supported")
+        s = default_settings()
+        s.encoder_defaults.sample_rate = .Explicit(12345)
+        assert refusal(s).contains("Unsupported sample rate")
+        for count in [0u64, 17] {
+            s = default_settings()
+            s.max_concurrent_jobs = .Fixed(count)
+            assert refusal(s) == "Max concurrent jobs must be auto or a fixed value from 1 to 16."
+        }
+        s.max_concurrent_jobs = .Fixed(16)
+        assert refusal(s) == ""
+    }
+}
+
+test "a default encoder must suit its format" {
+    provide { abb.remote.Bridge } {
+        let s = default_settings()
+        s.encoder_defaults.settings.encoder_type = .Auto
+        assert refusal(s) == ""
+        for (format, encoder) in [
+            (abb.contract.AudiobookFormat.M4b, abb.contract.EncoderType.Opus), (.M4aOpus, .NativeAac), (.MkaOpus, .Faac), (.MkaOpus, .Auto)
+        ] {
+            s.encoder_defaults.format = format
+            s.encoder_defaults.settings.encoder_type = encoder
+            assert refusal(s).contains("must match the selected output format")
+        }
+    }
+}
+
+test "a blank output folder means none" {
+    provide { abb.remote.Bridge } {
+        for (given, expected) in [("   ", Option<str>.None), ("\u{2003}", .None), (" /Books ", .Some("/Books"))] {
+            let s = default_settings()
+            s.output_defaults = output_in(given)
+            s.pinned_defaults = .Some(abb.contract.PinnedDefaults { encoder_defaults: default_encoding(), output_defaults: output_in(given) })
+            let out = kept(s)?
+            assert out.output_defaults.output_directory == expected
+            let .Some(pinned) = out.pinned_defaults else { fail NotFound {} }
+            assert pinned.output_defaults.output_directory == expected
+        }
+    }
+}
+
+priv fn with_indexer(url: Option<str>, category_ids: Vec<u32>) -> abb.contract.AppSettings {
+    let s = default_settings()
+    s.indexer_connection = abb.contract.IndexerConnection { base_url: url.clone(), category_ids: category_ids.clone() }
+    s
+}
+
+test "an indexer address is kept in one form and never with a password" {
+    provide { abb.remote.Bridge } {
+        assert kept(with_indexer(.Some(" http://one.test/proxy/ "), [3030]))?.indexer_connection.base_url == .Some("http://one.test/proxy")
+        assert kept(with_indexer(.Some("  "), [3030]))?.indexer_connection.base_url == .None
+        for url in ["https://user:password@indexer.test", "http://user@indexer.test:9696", "https://:password@indexer.test"] {
+            let said = refusal(with_indexer(.Some(url.clone()), [3030]))
+            assert said.contains("must not contain credentials") && !said.contains(url)
+        }
+        assert refusal(with_indexer(.Some("ftp://indexer.test"), [3030])).contains("http or https")
+    }
+}
+
+test "indexer categories are sorted, never repeated and never empty" {
+    provide { abb.remote.Bridge } {
+        assert kept(with_indexer(.None, [3040, 3030, 3030, 0]))?.indexer_connection.category_ids == [3030, 3040]
+        let blank: [Vec<u32>; 2] = [[], [0]]
+        for none in blank { assert refusal(with_indexer(.None, none)).contains("at least one Indexer category") }
+    }
+}
+
+test "a launch starts from pinned defaults only when they are chosen and there" {
+    let pinned = abb.contract.PinnedDefaults { max_concurrent_jobs: .Fixed(2), encoder_defaults: preserving(), output_defaults: output_in("/pinned") }
+    for (behavior, there, expected) in [
+        (abb.contract.StartupBehavior.RememberLastState, false, "/last-used"), (.PinnedDefaults, true, "/pinned")
+        (.PinnedDefaults, false, "/last-used"), (.RememberLastState, true, "/last-used")
+    ] {
+        let s = default_settings()
+        s.output_defaults = output_in("/last-used")
+        s.startup_behavior = behavior
+        if there { s.pinned_defaults = .Some(pinned.clone()) }
+        assert startup_defaults(s).output_defaults.output_directory == .Some(expected.clone())
+    }
+}

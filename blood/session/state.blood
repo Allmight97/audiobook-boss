@@ -1,0 +1,263 @@
+/// All that the session knows, and what the interface is told of it.
+namespace abb.session
+
+/// The engine keeps one behind its lock. It owns no task: slow work is described as data by
+/// `apply` and the `finish_` functions, and each of those refuses a result that comes too late.
+pub struct State {
+    pub list: WorkingSet = WorkingSet {}
+    pub imports: ImportTurns = ImportTurns {}
+    /// Grows when the list is emptied, `binding` when the form turns to other titles.
+    epoch: u64 = 0
+    binding: u64 = 0
+    tags: TagCache = TagCache {}
+    form: Form
+    bound: Vec<BoundTitle> = []
+    cover: CoverView = CoverView {}
+    source_covers: SourceCovers = SourceCovers {}
+    writes: WriteQueue = WriteQueue {}
+    status: Option<abb.contract.MetadataStatus> = .None
+    lookup: Lookup = Lookup {}
+    audio: AudioDefaults
+    audio_refusal: Option<abb.contract.AudioRefusal> = .None
+    plans: Plans = Plans {}
+    /// The list's change counts when plans were last asked for.
+    planned: Option<(u64, u64)> = .None
+    output: OutputPlace = OutputPlace {}
+    audio_edits: u64 = 0
+    output_edits: u64 = 0
+    reset_revision: u64 = 0
+    submitting: Submission = .Idle
+    submission: Option<abb.contract.SubmissionStatus> = .None
+    review_serial: u64 = 0
+    preview: Preview = Preview {}
+    exports: Exports = Exports {}
+    keeping_locations: u64 = 0
+    staged: StagedDownloads = StagedDownloads {}
+    /// The one task of each kind is running.
+    sweeping: bool = false
+    deferred_writer: bool = false
+    asked_removal: Option<AskedRemoval> = .None
+    removal_serial: u64 = 0
+    parts: Parts
+}
+
+/// The parts as last published, each with the revision it changed in.
+priv struct Parts {
+    revision: u64 = 0
+    titles: abb.contract.TitlesSnapshot
+    titles_changes: u64 = 0
+    selection: abb.contract.SelectionSnapshot
+    metadata: abb.contract.MetadataSnapshot
+    lookup: abb.contract.LookupSnapshot
+    audio: abb.contract.AudioSnapshot
+    output: abb.contract.OutputSnapshot
+}
+
+pub fn new_state() -> State {
+    let audio = AudioDefaults { choice: fresh_choice(), caps: .None }
+    let parts = Parts {
+        titles: WorkingSet {}.snapshot(0)
+        selection: abb.contract.SelectionSnapshot {}
+        metadata: abb.contract.MetadataSnapshot { form: empty_form().snapshot() }
+        lookup: abb.contract.LookupSnapshot {}
+        audio: abb.contract.AudioSnapshot { defaults: audio.view() }
+        output: abb.contract.OutputSnapshot {}
+    }
+    let s = State { form: empty_form(), audio, parts }
+    s.parts.output = s.output_snapshot(0)
+    s
+}
+
+/// Work that a change made due.
+pub struct Aftermath {
+    /// Give each to [[resolve_plan]], and its result to `finish_plan`.
+    pub plans: Vec<PlanTicket>
+    /// Start deleting downloads: see `next_sweep`.
+    pub sweep: bool
+}
+
+/// Brings the published parts up to date. The engine calls it after every change, still under
+/// its lock. `held` are the files that running work still needs.
+pub fn State.settle(mut s: State, held: Set<str>, now_ms: i64) -> Aftermath {
+    let seen: Option<(u64, u64)> = .Some((s.list.titles_changes, s.list.audio_changes))
+    let plans: Vec<PlanTicket> = []
+    if s.planned != seen {
+        s.planned = seen
+        plans = s.plans.refresh(s.list.titles)
+    }
+    s.refresh_cover()
+    // A refusal answers a click; it goes when the list looks different from then.
+    if s.list_locked() != s.parts.titles.order_locked || s.list.selected_indices() != s.parts.selection.selected_indices { s.audio_refusal = .None }
+    s.forget_unlisted()
+    s.publish_parts()
+    Aftermath { plans, sweep: s.claim_sweep(held, now_ms) }
+}
+
+/// A title that left the list no longer keeps its download, and its export gets no more edits.
+priv fn State.forget_unlisted(mut s: State) {
+    if s.parts.titles_changes == s.list.titles_changes { return }
+    let titles: Set<str> = Set.new()
+    let sources: Set<str> = Set.new()
+    for t in s.list.titles {
+        titles.insert(t.id().to_owned())
+        for source in t.sources { sources.insert(source.file.input_id.clone()) }
+    }
+    s.staged.finish_unlisted(sources)
+    s.exports.retain_listed(titles)
+}
+
+priv fn State.publish_parts(mut s: State) {
+    let next = s.parts.revision + 1
+    let changed = false
+    if s.list.titles_changes != s.parts.titles_changes || s.source_covers.written != s.source_covers.published {
+        s.parts.titles_changes = s.list.titles_changes
+        s.parts.titles = s.list.snapshot(next)
+        s.source_covers.publish(mut s.parts.titles)
+        changed = true
+    }
+    let selection = s.list.selection(s.parts.selection.revision)
+    if selection != s.parts.selection {
+        selection.revision = next
+        s.parts.selection = selection
+        changed = true
+    }
+    let metadata = s.metadata_snapshot(s.parts.metadata.revision)
+    if metadata != s.parts.metadata {
+        metadata.revision = next
+        s.parts.metadata = metadata
+        changed = true
+    }
+    let lookup = s.lookup.snapshot(s.parts.lookup.revision)
+    if lookup != s.parts.lookup {
+        lookup.revision = next
+        s.parts.lookup = lookup
+        changed = true
+    }
+    let audio = s.audio_snapshot(s.parts.audio.revision)
+    if audio != s.parts.audio {
+        audio.revision = next
+        s.parts.audio = audio
+        changed = true
+    }
+    let output = s.output_snapshot(s.parts.output.revision)
+    if output != s.parts.output {
+        output.revision = next
+        s.parts.output = output
+        changed = true
+    }
+    if changed { s.parts.revision = next }
+}
+
+pub fn State.revision(s: State) -> u64 { s.parts.revision }
+
+/// The parts that changed after `revision`; all of them for `.None`. The engine adds the parts of
+/// `abb.sources`.
+pub fn State.update_since(s: State, revision: Option<u64>) -> abb.contract.SessionUpdate {
+    let out = abb.contract.SessionUpdate { revision: s.parts.revision }
+    if is_news(s.parts.titles.revision, revision) { out.titles = .Some(s.parts.titles.clone()) }
+    if is_news(s.parts.selection.revision, revision) { out.selection = .Some(s.parts.selection.clone()) }
+    if is_news(s.parts.metadata.revision, revision) { out.metadata = .Some(s.parts.metadata.clone()) }
+    if is_news(s.parts.lookup.revision, revision) { out.lookup = .Some(s.parts.lookup.clone()) }
+    if is_news(s.parts.audio.revision, revision) { out.audio = .Some(s.parts.audio.clone()) }
+    if is_news(s.parts.output.revision, revision) { out.output = .Some(s.parts.output.clone()) }
+    out
+}
+
+priv fn is_news(part: u64, seen: Option<u64>) -> bool { if seen is .Some(old) { part > old } else { true } }
+
+pub fn State.snapshot(s: State) -> abb.contract.SessionUpdate { s.update_since(.None) }
+
+/// Ends a [[PlanTicket]].
+pub fn State.finish_plan(mut s: State, ticket: PlanTicket, result: Result<abb.contract.TitleAudioPlan, PlanFailure>) { s.plans.finish(ticket, result) }
+
+pub fn State.has_output_folder(s: State) -> bool { s.output.directory.is_some() }
+
+/// The folder and names in use now, as for a PDF that is saved on its own.
+pub fn State.output_defaults(s: State) -> abb.contract.OutputDefaults { s.output.defaults() }
+
+priv fn State.metadata_snapshot(s: State, revision: u64) -> abb.contract.MetadataSnapshot {
+    abb.contract.MetadataSnapshot {
+        revision
+        binding: s.binding
+        form: s.form.snapshot()
+        cover: abb.contract.CoverSnapshot {
+            image: if s.cover.displayed.is_some() { .Some(session_cover(s.cover.image_revision)) } else { .None }
+            custom: s.cover.custom
+            loading: s.cover.loading
+            notice: s.cover.notice.clone()
+            notice_serial: s.cover.notice_serial
+        }
+        tags: s.tag_preview()
+        save_in_progress: s.writes.save_running()
+        status: s.status.clone()
+        has_pending_edits: s.tags.has_pending()
+    }
+}
+
+/// The tags as an export would write them from what is typed.
+priv fn State.tag_preview(s: State) -> abb.contract.TagPreview {
+    let shown = s.form.metadata()
+    if s.bound.len() == 1 { shown.album_sort = s.tags.album_sort(s.bound[0].path) }
+    abb.contract.TagPreview {
+        title: shown.title.clone() ?? ""
+        album: shown.title.clone() ?? ""
+        artist: shown.artist.clone() ?? ""
+        album_artist: shown.artist.clone() ?? ""
+        composer: shown.composer.clone() ?? ""
+        series: shown.series.clone() ?? ""
+        series_part: shown.series_part.clone() ?? ""
+        subseries: shown.subseries.clone() ?? ""
+        subseries_part: shown.subseries_part.clone() ?? ""
+        album_sort: abb.core.processing_album_sort(shown) ?? ""
+        year: shown.date.clone() ?? ""
+        genre: shown.genre.clone() ?? ""
+    }
+}
+
+priv fn State.audio_snapshot(s: State, revision: u64) -> abb.contract.AudioSnapshot {
+    let out = abb.contract.AudioSnapshot { revision, capabilities: s.audio.caps.clone(), defaults: s.audio.view(), refusal: s.audio_refusal.clone() }
+    let selected: Vec<abb.contract.TitleAudio> = []
+    for t in s.list.titles {
+        let view = s.audio.title_view(t.request())
+        view.facts.downmix_warning = !(view.choice.channels is .Auto) && (t.sources.any { source => channels_of(source) > 2 })
+        let plan = s.plans.plan(t.id().to_owned())
+        let audio = title_audio(view, plan, estimate_size(t, t.request(), plan, view.facts.estimate_kbps))
+        if s.list.is_selected(t) { selected.push(audio.clone()) }
+        out.titles.insert(t.id().to_owned(), audio)
+    }
+    out.selection = selection_audio(selected)
+    out
+}
+
+priv fn channels_of(source: Source) -> u32 { if probed(source.file) is .Some(facts) { facts.channels ?? 0 } else { 0 } }
+
+/// The title whose name the form shows: the first selected one, or else the first that can be
+/// exported.
+priv fn State.example_title(s: State) -> Option<Title> {
+    let selected = s.list.selected_indices()
+    if !selected.is_empty() { return .Some(s.list.titles[selected[0]].clone()) }
+    for t in s.list.titles { if is_ready(t.file()) { return .Some(t.clone()) } }
+    .None
+}
+
+priv fn State.output_snapshot(s: State, revision: u64) -> abb.contract.OutputSnapshot {
+    let named: Option<NamedTitle> = .None
+    if s.example_title() is .Some(t) { named = .Some(NamedTitle { tags: s.form.metadata(), source: t.path().to_owned(), format: output_format(t.request().output) }) }
+    // The dialog waits while its answer could not be acted on.
+    let can_ask = !s.list_locked() && s.keeping_locations == 0 && !s.writes.save_running()
+    abb.contract.OutputSnapshot {
+        revision
+        directory: s.output.directory.clone()
+        preset: s.output.preset
+        include_year: s.output.include_year
+        template: s.output.template.clone()
+        naming: s.output.naming()
+        preview: s.output.preview(named)
+        submission: s.submission.clone()
+        can_submit: !s.list.titles.is_empty() && !s.list_locked() && !s.writes.is_writing()
+        collision_review: s.submitting.review()
+        restart_offers: s.exports.offers()
+        restart_prompt: if can_ask { s.exports.next_prompt(s.output.destination()) } else { .None }
+        preview_run: s.preview.snapshot()
+    }
+}

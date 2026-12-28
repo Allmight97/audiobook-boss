@@ -1,0 +1,197 @@
+namespace abb.sources
+
+priv fn tick(stage: abb.remote.Stage, fraction: f32) -> abb.remote.Progress { abb.remote.stage_progress(stage, fraction) }
+
+priv fn shown_download(d: Desk) -> abb.contract.AcquisitionSnapshot { acquisition_snapshot(d.s).job ?? abb.contract.AcquisitionSnapshot { job: abb.contract.AcquisitionJob { job_id: "none" } } }
+
+priv fn note_of(kind: abb.remote.FailureKind) -> DownloadAnswer { .Failed { diagnostics: [about_download(kind, "Audible license request failed.")] } }
+
+priv fn hand_over(mut d: Desk) -> Option<DownloadWork> needs { abb.remote.Bridge } {
+    let work = start_titles(mut d, ["B1"])?
+    let .Slow(.HandOff(_)) = finish_download(mut d.s, work, arrived("B1")) else { return .None }
+    .Some(work)
+}
+
+test "progress shows while a download runs and moves nothing else" {
+    provide { Machine } {
+        let d = desk()
+        let .Some(work) = start_titles(mut d, ["B1"]) else { assert false; return }
+        assert work.job_id == "job-2" && work.folder == "/cache/remote-source/sessions/job-2" && Work.Download(work.clone()).keeps_awake()
+        assert running_downloads(d.s) == ["job-2"] && is_downloading(d.s, "job-2") && !is_downloading(d.s, "other")
+        assert shown_download(d).job.progress.message == "Requesting download license." && seen(d).busy
+        let _ = take_update(mut d.s)
+        show_progress(mut d.s, "job-2", tick(.License, 0.5), 1_000)
+        let .Some(update) = take_update(mut d.s) else { assert false; return }
+        assert update.remote.is_none() && update.remote_library.is_none() && update.remote_acquisition.is_some()
+        show_progress(mut d.s, "job-2", tick(.License, 0.6), 50_000_000)
+        assert take_update(mut d.s).is_none()
+        show_progress(mut d.s, "job-2", tick(.Download, 0.0), 60_000_000)
+        assert take_update(mut d.s).is_some() && shown_download(d).job.progress.stage is .Download
+        show_progress(mut d.s, "job-2", tick(.Download, 0.5), 160_000_000)
+        assert take_update(mut d.s).is_some()
+        // Attaching gets all of it.
+        let all = abb.contract.SessionUpdate {}
+        add_parts(d.s, .None, mut all)
+        assert all.remote.is_some() && all.remote_acquisition.is_some() && all.remote_library is .Some(library) && library.titles[0].title_id == "B1"
+        show_progress(mut d.s, "job-2", tick(.ImportHandoff, 1.0), 900_000_000)
+        assert shown_download(d).state is .Running
+    }
+}
+
+test "files that arrived wait for the title list" {
+    provide { Machine } {
+        let d = desk()
+        let .Some(work) = start_titles(mut d, ["B1"]) else { assert false; return }
+        let .Slow(.HandOff(job)) = finish_download(mut d.s, work, arrived("B1")) else { assert false; return }
+        assert job.job_id == work.job_id && job.content is .Titles { files, pdfs } && files.len() == 1 && pdfs.len() == 1
+        assert shown_download(d).state is .HandingOver && running_downloads(d.s).is_empty() && holds_files(shown_download(d).state) && seen(d).busy
+        let before = shown_download(d)
+        show_progress(mut d.s, work.job_id, tick(.Download, 0.5), 1)
+        assert shown_download(d) == before
+        // Too late to cancel: the files stay with the list.
+        assert begun(mut d, .CancelAcquisition { job_id: work.job_id.clone() }) is .Done(.Applied) && shown_download(d).state is .HandingOver
+        assert why_not(begun(mut d, .Disconnect)) == ACQUISITION_WAIT
+        assert finish_handoff(mut d.s, work.job_id, HandoffOutcome { handoff: .Titles(.Imported { count: 1 }) }) is .Done(.Applied)
+        assert holds_files(shown_download(d).state) && !seen(d).busy && seen(d).audible_message == "1 acquired title imported."
+        // It is settled once.
+        let _ = finish_handoff(mut d.s, work.job_id, HandoffOutcome { handoff: .Titles(.Removed { reason: .NothingAdded }) })
+        assert shown_download(d).state is .Done { ending } && ending == imported(1)
+        forget_download(mut d.s, work.job_id)
+        assert d.s.downloads.is_empty()
+    }
+}
+
+test "a cancelled download ends at once, and what still comes is not used" {
+    provide { Machine } {
+        let d = desk()
+        assert why_not(begun(mut d, .CancelAcquisition { job_id: "none" })) == "Invalid input: Remote acquisition job was not found."
+        let .Some(work) = start_titles(mut d, ["B1"]) else { assert false; return }
+        make_folder(work.folder)?
+        std.sys.write_text("${work.folder}/book.m4b.partial", "partial")?
+        show_progress(mut d.s, work.job_id, abb.remote.Progress { bytes_downloaded: .Some(5), bytes_total: .Some(10), title_id: .Some("B1"), ..tick(.Download, 0.5) }, 1)
+        assert why_not(begun(mut d, .Disconnect)) == ACQUISITION_WAIT
+        assert begun(mut d, .CancelAcquisition { job_id: work.job_id.clone() }) is .Done(.Applied)
+        let ended = shown_download(d)
+        assert ended.state is .Done { ending } && ending is .Cancelled && !is_downloading(d.s, work.job_id) && !seen(d).busy
+        assert ended.job.progress == abb.contract.AcquisitionProgress { stage: .Download, percentage: 100.0, message: "Acquisition cancelled." }
+        assert ended.job.diagnostics.len() == 1 && ended.job.diagnostics[0].kind is .Cancelled && seen(d).audible_message == CANCELLED
+        show_progress(mut d.s, work.job_id, tick(.Download, 0.9), 900_000_000)
+        let late = finish_download(mut d.s, work, arrived("B1"))
+        let _ = finish_download(mut d.s, work, note_of(.DownloadFailed))
+        assert shown_download(d) == ended && late is .Slow(.Purge { .. })
+        purge_folder(work.folder)
+        assert !std.sys.Fs.exists(work.folder)?
+    }
+}
+
+test "only a refused sign-in during a download asks for a new one" {
+    provide { Machine } {
+        for (kind, status) in [(abb.remote.FailureKind.AuthRequired, abb.contract.RemoteAccountStatus.NeedsAuth), (.ProtocolFailed, .Connected)] {
+            let d = desk()
+            d.s.remote.account = connected(.Audible, "")
+            let .Some(work) = start_titles(mut d, ["B1"]) else { assert false; return }
+            assert finish_download(mut d.s, work, note_of(kind)) is .Done(.Applied)
+            assert seen(d).account is .Some(account) && account.status == status
+            assert seen(d).audible_message.starts_with("Audible license request failed.") && !seen(d).busy
+            let revision = acquisition_snapshot(d.s).revision
+            let _ = finish_sign_out(mut d.s, SignOutAnswer { signed_out: true, account: .Ok(abb.remote.AccountState { connected: false, message: .None }), cleanup: .None })
+            assert acquisition_snapshot(d.s).job.is_none() && acquisition_snapshot(d.s).revision > revision && seen(d).audible_message == ""
+        }
+    }
+}
+
+test "a PDF alone needs an output folder and a title that has one" {
+    provide { Machine } {
+        let d = desk()
+        d.output_folder_set = false
+        offer(mut d, [title("B1"), title("plain", true, false), title("gone", false)])
+        for (id, reason) in [("B1", "Choose an output folder before saving a Supplemental PDF."), ("plain", NO_PDF), ("unknown", NO_PDF), ("gone", NOT_ACQUIRABLE)] {
+            assert why_not(begun(mut d, .SavePdf { title_id: id.clone() })) == "Invalid input: $reason"
+        }
+        d.output_folder_set = true
+        let .Some(work) = started(mut d, .SavePdf { title_id: "B1" }) else { assert false; return }
+        assert work.what is .Pdf { title_id } && title_id == "B1"
+        assert shown_download(d).job.progress.message == "Looking up the title for its Supplemental PDF." && shown_download(d).job.progress.current_title_id == .Some("B1")
+        let names = abb.remote.TitleNames { title: .Some("Book"), authors: [], series: .None, series_part: .None, release_date: .None }
+        let staged = abb.remote.StagedPdf { path: "/staged/b.pdf", size_bytes: 0, sha256: "" }
+        let .Slow(.HandOff(job)) = finish_download(mut d.s, work, .Arrived { content: .Pdf { pdf: staged, names }, diagnostics: [] }) else { assert false; return }
+        assert shown_download(d).job.progress.message == "Saving the Supplemental PDF." && shown_download(d).job.progress.current_title_id == .Some("B1")
+        // The files may be gone before the list answers.
+        forget_download(mut d.s, job.job_id)
+        assert !d.s.downloads.is_empty()
+        let _ = finish_handoff(mut d.s, job.job_id, HandoffOutcome { handoff: .Pdf(.Saved { path: "/out/Book.pdf" }) })
+        assert seen(d).audible_message == "Supplemental PDF saved to /out/Book.pdf." && d.s.downloads.is_empty() && !seen(d).busy
+    }
+}
+
+test "a download without a sign-in, or with a locked keyring, fails and leaves no folder" {
+    for (trouble, kind) in [("", abb.contract.RemoteAcquisitionFailureKind.AuthRequired), ("reads", .ProviderPrivateProtocolFailed)] {
+        let keys = keyring([], trouble)
+        defer std.sync.Shared.release_mutex(move keys)
+        provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+            let d = desk()
+            d.s.remote.account = connected(.Audible, "")
+            offer(mut d, [title("B1")])
+            let _ = begun(mut d, .ToggleTitle { title_id: "B1" })
+            assert run(mut d, .AcquireSelected) is .Applied
+            let shown = shown_download(d)
+            assert shown.state is .Done { ending } && ending is .Failed && shown.job.diagnostics[0].kind == kind
+            assert std.sys.Fs.list("/cache/remote-source/sessions")?.is_empty()
+            assert seen(d).account is .Some(account) && (account.status is .Connected) == (trouble == "reads")
+        }
+    }
+}
+
+test "a refused sign-in is kept in the keyring, or the person hears why not" {
+    for trouble in ["", "writes"] {
+        let keys = keyring([(SIGN_IN_ENTRY, FAKE_SIGN_IN)], trouble)
+        defer std.sync.Shared.release_mutex(move keys)
+        provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+            let answer = settled("/cache/sessions/job-1", .Ok(note_of(.AuthRequired)))
+            let .Failed { diagnostics } = answer else { assert false; return }
+            assert abb.remote.account_state()?.connected == (trouble == "writes")
+            assert diagnostics.any({ d => d.message.contains("Could not save Audible sign-in status: ${locked().message()}") }) == (trouble == "writes")
+        }
+    }
+}
+
+test "closing ABB cancels a download, whatever came of it" {
+    let keys = keyring([(SIGN_IN_ENTRY, FAKE_SIGN_IN)])
+    defer std.sync.Shared.release_mutex(move keys)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+        provide { abb.remote.Cancel.Closing } {
+            make_folder("/cache/sessions/job-1")?
+            assert settled("/cache/sessions/job-1", .Ok(arrived("B1"))) is .Cancelled
+            assert !std.sys.Fs.exists("/cache/sessions/job-1")?
+            assert make_download_folder(DownloadWork { job_id: "job-1", what: .Titles([]), folder: "/cache/sessions/job-1" }) is .Err(_)
+        }
+        assert abb.remote.account_state()?.connected
+    }
+}
+
+test "signing out removes downloads nobody has, and keeps those in the list" {
+    let keys = keyring([(SIGN_IN_ENTRY, FAKE_SIGN_IN)])
+    defer std.sync.Shared.release_mutex(move keys)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+        let d = desk()
+        let .Some(kept) = hand_over(mut d) else { assert false; return }
+        let _ = finish_handoff(mut d.s, kept.job_id, HandoffOutcome { handoff: .Titles(.Imported { count: 1 }) })
+        let .Some(link) = start_titles(mut d, ["B2"]) else { assert false; return }
+        let _ = finish_download(mut d.s, link, note_of(.DownloadFailed))
+        let .Some(failed) = start_titles(mut d, ["B3"]) else { assert false; return }
+        let _ = finish_download(mut d.s, failed, note_of(.DownloadFailed))
+        for folder in [kept.folder.clone(), failed.folder.clone()] {
+            make_folder(folder)?
+            std.sys.write_text("$folder/book.m4b", "audio")?
+        }
+        std.sys.Fs.make_dir_all("/elsewhere")?
+        std.sys.Fs.symlink("/elsewhere", link.folder)?
+        // One that cannot be removed does not hold up the rest.
+        assert why(run(mut d, .Disconnect)).contains("Refusing to cleanup path outside")
+        assert key_named(keys, SIGN_IN_ENTRY).is_none() && std.sys.Fs.exists("/elsewhere")?
+        assert std.sys.Fs.exists("${kept.folder}/book.m4b")? && !std.sys.Fs.exists(failed.folder)?
+        assert d.s.downloads.len() == 3
+        std.sys.Fs.remove(link.folder)?
+        assert run(mut d, .Disconnect) is .Applied && d.s.downloads.is_empty()
+    }
+}

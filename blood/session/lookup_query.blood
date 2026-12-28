@@ -1,0 +1,59 @@
+/// What to search for, and what a search result says about a book.
+namespace abb.session
+
+/// The lookup shows no more results than this.
+pub const LOOKUP_RESULTS: u32 = 8
+
+const TRACK_WORDS: [str; 5] = ["chapter", "track", "disc", "disk", "episode"]
+
+/// Whether a title names a part of a book, such as `Chapter 12`, and so says nothing of the book.
+priv fn is_track_like(title: str) -> bool {
+    let lower = std.text.ascii_lower_str(abb.core.trim(title).to_owned())
+    for word in TRACK_WORDS {
+        if lower.starts_with(word) {
+            let rest = abb.core.trim(lower[word.len()..])
+            return !rest.is_empty() && rest.byte(0) >= '0' && rest.byte(0) <= '9'
+        }
+    }
+    false
+}
+
+/// The book's title from its tags, or else from its file name.
+fn title_query(stored: Option<abb.core.Metadata>, path: str) -> str {
+    let tags = stored ?? abb.core.Metadata {}
+    let title = trimmed(tags.title)
+    let album = trimmed(tags.album)
+    if title is .Some(name) && !(is_track_like(name) && album.is_some()) { return name.clone() }
+    if album is .Some(name) { return name.clone() }
+    let words: Vec<str> = []
+    for part in (abb.core.file_stem(path) ?? "").replace("_", ".").replace("-", ".").split(".") { if !part.is_empty() { words.push(part.clone()) } }
+    let cleaned = std.text.join(words, " ")
+    let kept = abb.core.trim(cleaned)
+    let at: u64 = 0
+    while at < kept.len() && kept.byte(at) >= '0' && kept.byte(at) <= '9' { at += 1 }
+    abb.core.trim(kept[at..]).to_owned()
+}
+
+/// The author, or else the narrator.
+fn author_query(stored: Option<abb.core.Metadata>) -> str {
+    let tags = stored ?? abb.core.Metadata {}
+    trimmed(tags.artist) ?? trimmed(tags.composer) ?? ""
+}
+
+priv fn found_text(value: Option<str>) -> Option<str> { if value == .Some("") { .None } else { value.clone() } }
+priv fn found_names(names: Vec<str>) -> Option<str> { if names.is_empty() { .None } else { .Some(std.text.join(names, ", ")) } }
+
+fn result_metadata(found: abb.contract.OnlineMetadataResult) -> abb.core.Metadata {
+    abb.core.Metadata {
+        title: .Some(found.title.clone())
+        album: .Some(found.title.clone())
+        artist: found_names(found.authors)
+        composer: found_names(found.narrators)
+        date: found_text(found.published_date)
+        series: found_text(found.series)
+        series_part: found_text(found.series_part)
+        subseries: found_text(found.subseries)
+        subseries_part: found_text(found.subseries_part)
+        description: found_text(found.description)
+    }
+}

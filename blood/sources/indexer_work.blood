@@ -1,0 +1,100 @@
+/// The slow part of the indexer lane: the keyring and Prowlarr.
+namespace abb.sources
+
+pub struct KeyWork {
+    priv save: u64
+    priv base_url: Option<str>
+}
+
+/// Whether the keyring has a key for the saved address.
+pub fn find_key(work: KeyWork) -> Result<bool, abb.core.AppError> needs { abb.remote.Vault, abb.remote.Cancel } {
+    try {
+        refuse_when_closing()?
+        abb.remote.has_api_key(work.base_url)?
+    }
+}
+
+/// Not `Show`: it holds the API key.
+pub struct SaveWork {
+    /// What the settings have to take first.
+    pub connection: abb.contract.IndexerConnection
+    priv previous: abb.contract.IndexerConnection
+    priv edits: u64
+    priv api_key: Option<str>
+}
+
+pub struct SaveAnswer {
+    priv settings_saved: bool
+    /// Whether the address has a key now.
+    priv key: Result<bool, abb.core.AppError>
+    /// The same, when the address changed but its key could not be saved.
+    priv key_of_new_address: Option<bool>
+}
+
+/// Saves the key once the settings have taken the connection; without that no key is touched.
+/// A key that cannot be saved does not take the connection back: the message says what changed.
+pub fn save_key(work: SaveWork, settings: abb.contract.SettingsOutcome) -> SaveAnswer needs { abb.remote.Vault, abb.remote.Cancel } {
+    if settings is .Rejected { error } {
+        return SaveAnswer { settings_saved: false, key: .Err(abb.core.failed(error.message.clone())), key_of_new_address: .None }
+    }
+    let .Some(base_url) = work.connection.base_url else { return SaveAnswer { settings_saved: true, key: .Ok(false), key_of_new_address: .None } }
+    let saved = try {
+        refuse_when_closing()?
+        abb.remote.save_api_key(base_url, work.api_key)?
+    }
+    if !(saved is .Err(e)) || work.connection == work.previous { return SaveAnswer { settings_saved: true, key: saved, key_of_new_address: .None } }
+    let key: Result<bool, abb.core.AppError> = if saved is .Err(e) { .Err(abb.core.failed("The Indexer URL and categories changed, but the API key could not be updated: ${e.message()}")) } else { saved.clone() }
+    SaveAnswer { settings_saved: true, key, key_of_new_address: .Some(abb.remote.has_api_key(.Some(base_url.clone())) ?? false) }
+}
+
+/// Not `Show`: it holds the API key.
+pub struct TestWork {
+    priv request: u64
+    priv edits: u64
+    priv base_url: str
+    priv api_key: Option<str>
+}
+
+/// Tries the draft, with the key that was typed or else the one saved for that address.
+pub fn test_connection(work: TestWork) -> Result<abb.remote.ConnectionTest, abb.core.AppError> needs { abb.remote.Bridge, abb.remote.Vault, abb.remote.Cancel } {
+    told_closing(try {
+        refuse_when_closing()?
+        let indexer = abb.remote.draft_indexer(.Some(work.base_url.clone()), work.api_key)?
+        defer abb.remote.Indexer.close(move indexer)
+        abb.remote.test_connection(indexer)?
+    })
+}
+
+pub struct SearchWork {
+    priv request: u64
+    priv settings: abb.remote.IndexerSettings
+    priv author: str
+    priv title: str
+}
+
+pub fn search_releases(work: SearchWork) -> Result<abb.remote.SearchResult, abb.core.AppError> needs { abb.remote.Bridge, abb.remote.Vault, abb.remote.Cancel } {
+    told_closing(try {
+        refuse_when_closing()?
+        let indexer = abb.remote.saved_indexer(work.settings)?
+        defer abb.remote.Indexer.close(move indexer)
+        abb.remote.search_releases(indexer, .Some(work.author.clone()), .Some(work.title.clone()))?
+    })
+}
+
+/// The releases of one grab, and which is next.
+pub struct SendWork {
+    priv settings: abb.remote.IndexerSettings
+    priv releases: Vec<abb.remote.Release>
+    priv at: u64
+    priv unconfirmed: u64
+}
+
+/// Hands Prowlarr the next release.
+pub fn send_release(work: SendWork) -> Result<abb.remote.GrabResult, abb.core.AppError> needs { abb.remote.Bridge, abb.remote.Vault, abb.remote.Cancel, std.sys.Clock, std.Log } {
+    told_closing(try {
+        refuse_when_closing()?
+        let indexer = abb.remote.saved_indexer(work.settings)?
+        defer abb.remote.Indexer.close(move indexer)
+        abb.remote.grab_release(indexer, work.releases[work.at])?
+    })
+}

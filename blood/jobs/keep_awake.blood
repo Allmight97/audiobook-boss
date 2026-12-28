@@ -1,0 +1,103 @@
+/// Keeps the computer from going to sleep of its own accord while work runs; the display may.
+namespace abb.jobs
+
+/// One instance serves the whole program. Everything that runs for long calls `begin`, then `end`.
+pub shareable service KeepAwake {
+    fn begin();
+    fn end();
+    /// The user's setting. It takes effect at once, on running work too.
+    fn set_enabled(enabled: bool);
+    /// What to tell the user while the computer cannot be kept awake.
+    fn problem() -> Option<str>;
+}
+
+/// Asks the system to stay awake.
+pub shareable service SleepHold {
+    fn take() fails { abb.core.AppError };
+    fn let_go();
+}
+
+priv struct AwakeState { enabled: bool = true, active: u64 = 0, held: bool = false, problem: Option<str> = .None }
+
+pub layer KeepAwake.Live: KeepAwake needs { SleepHold, std.Log } {
+    let state: std.sync.Shared<std.sync.Mutex<AwakeState>> = std.sync.Shared.new_mutex(AwakeState {})
+
+    fn begin() { state.with_mutex({ mut s => { s.active += 1; s.settle() } }) }
+    fn end() { state.with_mutex({ mut s => { if s.active > 0 { s.active -= 1 }; s.settle() } }) }
+    fn set_enabled(enabled: bool) { state.with_mutex({ mut s => { s.enabled = enabled; s.settle() } }) }
+    fn problem() -> Option<str> { state.with_mutex({ mut s => s.problem.clone() }) }
+}
+
+priv fn AwakeState.settle(mut s: AwakeState) needs { SleepHold, std.Log } {
+    if !s.enabled || s.active == 0 {
+        s.problem = .None
+        if s.held {
+            SleepHold.let_go()
+            s.held = false
+            std.Log.info("power idle_sleep_hold=released active_work=${s.active}")
+        }
+        return
+    }
+    if s.held { return }
+    try {
+        SleepHold.take()?
+        s.held = true
+        s.problem = .None
+        std.Log.info("power idle_sleep_hold=acquired display_sleep=allowed")
+    } catch {
+        e => {
+            std.Log.warn("power idle_sleep_hold=unavailable; active work may be interrupted by idle sleep: ${e.reason}")
+            s.problem = .Some("Could not keep this computer awake while working: ${e.reason}")
+        }
+    }
+}
+
+const HOLD_WAIT_NS: u64 = 5_000_000_000
+
+/// The system's own tool holds the lock for as long as a program it starts runs. That program
+/// waits on a pipe from ABB, so the lock goes even if ABB is killed.
+pub layer SleepHold.System: SleepHold needs { std.sys.Process, std.Log } {
+    let child: std.sync.Shared<std.sync.Mutex<Option<std.sys.IoChild>>> = std.sync.Shared.new_mutex(.None)
+    defer drop_hold(move child)
+
+    fn take() fails { abb.core.AppError } {
+        child.with_mutex({ mut c => {
+            if std.mem.replace(mut c, .Some(start_hold()?)) is .Some(older) { std.sys.IoChild.abort(move older) }
+        } })
+    }
+
+    fn let_go() { child.with_mutex({ mut c => { if std.mem.take(mut c) is .Some(held) { std.sys.IoChild.abort(move held) } } }) }
+}
+
+priv fn drop_hold(move child: std.sync.Shared<std.sync.Mutex<Option<std.sys.IoChild>>>) needs { std.sys.Process } {
+    std.sync.Shared.release_mutex_with(move child, { move c => if move c is .Some(held) { std.sys.IoChild.abort(move held) } })
+}
+
+priv fn hold_command() -> Option<std.sys.Command> {
+    let words: Vec<str> = if std.os.target() is .MacOs {
+        ["/usr/bin/caffeinate", "-i"]
+    } else if std.os.linux() {
+        ["systemd-inhibit", "--what=idle", "--mode=block", "--who=AudioBook Boss", "--why=AudioBook Boss active work"]
+    } else {
+        return .None
+    }
+    let cmd = std.sys.command(words[0])
+    for word in words[1..] { std.sys.arg(mut cmd, word) }
+    for word in ["/bin/sh", "-c", "echo held; exec cat"] { std.sys.arg(mut cmd, word) }
+    .Some(cmd)
+}
+
+priv fn start_hold() -> std.sys.IoChild needs { std.sys.Process } fails { abb.core.AppError } {
+    let .Some(cmd) = hold_command() else { fail abb.core.failed("idle-sleep prevention is supported on macOS and Linux") }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true, detached: false }) catch {
+        e => fail abb.core.failed("${cmd.program}: ${e.kind.message()}")
+    }
+    let said = std.bytes.Bytes.new()
+    let _ = std.sys.IoChild.read_stdout_within(mut child, mut said, HOLD_WAIT_NS) ?? 0
+    if !said.is_empty() { return child }
+    let why = std.bytes.Bytes.new()
+    let _ = std.sys.IoChild.read_stderr_within(mut child, mut why, 100_000_000) ?? 0
+    std.sys.IoChild.abort(move child)
+    let text = abb.media.display_text(why)
+    fail abb.core.failed(if text.is_empty() { "${cmd.program} did not answer" } else { abb.core.trim(text).to_owned() })
+}

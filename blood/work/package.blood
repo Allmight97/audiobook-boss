@@ -1,0 +1,2 @@
+/// `abb.work`: the record of exports and saves in progress, and what quitting would stop.
+Package { name: "abb.work", deps: [Dep { name: "abb.core", caps: [] }, Dep { name: "abb.contract", caps: [] }], caps: [] }

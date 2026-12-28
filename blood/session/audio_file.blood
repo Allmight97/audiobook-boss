@@ -1,0 +1,64 @@
+/// What the session needs to know about an imported file, and the few facts it changes.
+namespace abb.session
+
+fn probed(file: abb.contract.AudioFile) -> Option<view abb.contract.ProbedAudio> {
+    if file.status is .Ready(facts) { .Some(facts) } else { .None }
+}
+
+fn is_ready(file: abb.contract.AudioFile) -> bool { file.status is .Ready(_) }
+
+/// A file that could not be read takes no edits; one whose download is gone still does, because
+/// its finished output can.
+fn takes_edits(file: abb.contract.AudioFile) -> bool { !(file.status is .Failed { .. }) }
+
+/// The last name in `path`, or the path itself when it has none.
+fn base_name(path: str) -> str { std.path.file_name(path) ?? path.clone() }
+
+fn trimmed(text: Option<str>) -> Option<str> {
+    let .Some(raw) = text else { return .None }
+    let kept = abb.core.trim(raw)
+    if kept.is_empty() { .None } else { .Some(kept.to_owned()) }
+}
+
+fn set_tag_title(mut file: abb.contract.AudioFile, move title: Option<str>) {
+    file.label = trimmed(title) ?? base_name(file.path)
+    file.tag_title = move title
+}
+
+fn set_artist(mut file: abb.contract.AudioFile, artist: Option<str>) { file.artist = trimmed(artist) }
+
+fn cue_actions(status: abb.contract.CueStatus) -> Vec<abb.contract.CueChoice> {
+    match status {
+        .NeedsConfirmation => [.ConfirmHundredths, .Ignore]
+        .Ready | .Invalid => [.Ignore]
+        .Ignored | .EmbeddedPreferred => []
+    }
+}
+
+/// Applies an answer to the question a CUE sheet raised, if that answer is offered.
+fn answer_cue(mut facts: abb.contract.ProbedAudio, choice: abb.contract.CueChoice) {
+    let .Some(cue) = facts.cue_source.clone() else { return }
+    if !cue.actions.contains(choice) { return }
+    cue.status = if choice is .Ignore { .Ignored } else { .Ready }
+    cue.actions = cue_actions(cue.status)
+    facts.cue_source = .Some(cue)
+    if choice is .Ignore {
+        facts.chapter_plan.from_cue = false
+        facts.chapter_plan.chapters = facts.chapters.clone()
+    }
+}
+
+/// Refuses sources whose CUE sheets still need the user's word, or cannot be joined.
+fn check_cues(sources: Vec<Source>) fails { abb.core.AppError } {
+    let from_cue = false
+    for source in sources {
+        let .Some(facts) = probed(source.file) else { continue }
+        from_cue = from_cue || facts.chapter_plan.from_cue
+        if facts.cue_source is .Some(cue) && cue.status is .NeedsConfirmation | .Invalid {
+            fail abb.core.invalid_input("Review ${cue.file_name}: confirm its timestamp interpretation or ignore the CUE before converting.")
+        }
+    }
+    if sources.len() > 1 && from_cue {
+        fail abb.core.invalid_input("Merging CUE-bearing inputs is not supported. Separate the titles or ignore CUE chapters.")
+    }
+}

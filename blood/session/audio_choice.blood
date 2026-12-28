@@ -1,0 +1,218 @@
+/// One set of audio settings, the user's or a title's: which edits it takes, what the form may
+/// offer, and the request it makes. Without capabilities nothing is known of the encoders yet.
+namespace abb.session
+
+@derive(Copy, Eq, Show)
+enum EditResult { Changed, Same, Refused }
+
+/// A title that is set to what it already uses was still chosen for, so it encodes.
+@derive(Copy, Eq, Show)
+enum EditScope { Defaults, Title }
+
+fn fresh_choice() -> abb.contract.AudioChoice {
+    let settings = contract_settings(abb.media.EncoderSettings {})
+    abb.contract.AudioChoice {
+        encoder: settings.encoder_type
+        aac_bitrate_kbps: settings.bitrate_kbps
+        opus_bitrate_kbps: 64
+        saved_mode: settings.bitrate_mode
+        faac_quality: abb.media.DEFAULT_FAAC_QUALITY
+    }
+}
+
+fn choice_from_defaults(defaults: abb.contract.EncoderDefaults, caps: Option<abb.contract.EncoderSettingsCapabilities>) -> abb.contract.AudioChoice {
+    let choice = fresh_choice()
+    take_settings(mut choice, defaults.settings)
+    choice.format = defaults.format
+    choice.intent = defaults.intent
+    choice.sample_rate = defaults.sample_rate
+    if caps is .Some(known) { fit(mut choice, known) }
+    choice
+}
+
+/// The defaults with the title's own request on top, so that a title switched to another format
+/// starts from the user's settings for it.
+fn choice_for_title(defaults: abb.contract.AudioChoice, request: abb.contract.TitleAudioRequest) -> abb.contract.AudioChoice {
+    let choice = defaults
+    take_settings(mut choice, output_settings(request.output))
+    choice.format = output_format(request.output)
+    choice.intent = request.intent
+    choice.sample_rate = request.sample_rate
+    choice
+}
+
+priv fn take_settings(mut choice: abb.contract.AudioChoice, settings: abb.contract.EncoderSettings) {
+    if settings.encoder_type is .Opus {
+        choice.opus_bitrate_kbps = settings.bitrate_kbps
+    } else {
+        choice.encoder = settings.encoder_type
+        choice.aac_bitrate_kbps = settings.bitrate_kbps
+    }
+    choice.saved_mode = settings.bitrate_mode
+    choice.faac_profile = settings.faac_profile
+    if settings.encoder_type is .Faac {
+        choice.faac_rate_control = .Abr
+        if settings.bitrate_mode is .Vbr(quality) {
+            choice.faac_rate_control = .Vbr
+            choice.faac_quality = quality
+        }
+    }
+    choice.native_speed = settings.native_aac_speed
+    choice.channels = settings.channels
+}
+
+priv fn clamped(kbps: u16, config: Option<abb.contract.EncoderConfigurationCapability>) -> u16 {
+    if config is .Some(c) { std.num.clamp(kbps, c.bitrate_kbps_min, c.bitrate_kbps_max) } else { kbps }
+}
+
+/// Brings settings saved by another build within what this one offers.
+fn fit(mut choice: abb.contract.AudioChoice, caps: abb.contract.EncoderSettingsCapabilities) {
+    let known: Option<abb.contract.EncoderSettingsCapabilities> = .Some(caps.clone())
+    choice.aac_bitrate_kbps = clamped(choice.aac_bitrate_kbps, configuration(abb.contract.AudioChoice { format: .M4b, ..choice }, known))
+    choice.opus_bitrate_kbps = clamped(choice.opus_bitrate_kbps, configuration(abb.contract.AudioChoice { format: .M4aOpus, ..choice }, known))
+    if !caps.faac_quality_presets.contains(choice.faac_quality) { choice.faac_quality = caps.faac_quality_default }
+    choice.native_speed = std.num.min(choice.native_speed, caps.native_speed_max)
+    let keeps_rate = if choice.sample_rate is .Explicit(hz) { caps.explicit_sample_rates.contains(hz) } else { caps.sample_rate_auto }
+    if !keeps_rate {
+        choice.sample_rate = if !caps.sample_rate_auto && caps.explicit_sample_rates.get_cloned(0) is .Some(first) { .Explicit(first) } else { .Auto }
+    }
+    if !caps.channel_options.contains(choice.channels) { choice.channels = caps.channel_options.get_cloned(0) ?? choice.channels }
+}
+
+/// Applies `edit`. Changing how audio is encoded also asks for encoding.
+fn edit_choice(mut choice: abb.contract.AudioChoice, edit: abb.contract.AudioEdit, caps: Option<abb.contract.EncoderSettingsCapabilities>, scope: EditScope) -> EditResult {
+    if !accepts(choice, edit, caps) { return .Refused }
+    let before = choice
+    match edit {
+        .Format(format) => { choice.format = format }
+        .Intent(intent) => { choice.intent = intent }
+        .Encoder(encoder) => { choice.encoder = encoder }
+        .FaacProfile(profile) => { choice.faac_profile = profile }
+        .RateControl(mode) => { choice.faac_rate_control = mode }
+        .Quality(quality) => { choice.faac_quality = quality }
+        .NativeSpeed(speed) => { choice.native_speed = speed }
+        .Bitrate(kbps) => { if is_opus(choice.format) { choice.opus_bitrate_kbps = kbps } else { choice.aac_bitrate_kbps = kbps } }
+        .SampleRate(rate) => { choice.sample_rate = offered_rate(rate, caps) }
+        .Channels(channels) => { choice.channels = channels }
+    }
+    let result: EditResult = if choice == before { .Same } else { .Changed }
+    if !(edit is .Format(_) | .Intent(_)) && (result is .Changed || scope is .Title) { choice.intent = .Encode }
+    result
+}
+
+priv fn accepts(choice: abb.contract.AudioChoice, edit: abb.contract.AudioEdit, caps: Option<abb.contract.EncoderSettingsCapabilities>) -> bool {
+    match edit {
+        .Format(_) | .Intent(_) | .FaacProfile(_) | .SampleRate(.Auto) => true
+        .Encoder(encoder) => !(encoder is .Opus) && is_available(encoder, caps)
+        .RateControl(_) => choice.encoder is .Faac
+        .Quality(quality) => choice.encoder is .Faac && caps is .Some(c) && c.faac_quality_presets.contains(quality)
+        .NativeSpeed(speed) => caps is .Some(c) && speed <= c.native_speed_max
+        .Bitrate(kbps) => configuration(choice, caps) is .Some(c) && kbps >= c.bitrate_kbps_min && kbps <= c.bitrate_kbps_max
+        .SampleRate(.Explicit(hz)) => rates_offered(choice, caps).contains(hz)
+        .Channels(channels) => if caps is .Some(c) { c.channel_options.contains(channels) } else { true }
+    }
+}
+
+priv fn is_available(encoder: abb.contract.EncoderType, caps: Option<abb.contract.EncoderSettingsCapabilities>) -> bool {
+    let .Some(known) = caps else { return true }
+    match encoder {
+        .AacAt => known.availability.aac_at_available
+        .NativeAac => known.availability.native_aac_available
+        .Auto | .Faac | .Opus => true
+    }
+}
+
+priv fn effective_encoder(choice: abb.contract.AudioChoice, caps: Option<abb.contract.EncoderSettingsCapabilities>) -> abb.contract.EncoderType {
+    if is_opus(choice.format) { return .Opus }
+    if choice.encoder is .Auto && caps is .Some(known) { known.availability.auto_encoder } else { choice.encoder }
+}
+
+priv fn configuration(choice: abb.contract.AudioChoice, caps: Option<abb.contract.EncoderSettingsCapabilities>) -> Option<abb.contract.EncoderConfigurationCapability> {
+    let .Some(known) = caps else { return .None }
+    let encoder = effective_encoder(choice, caps)
+    known.encoder_configurations.find { c => c.encoder_type == encoder }
+}
+
+/// The sample rates the chosen encoder takes.
+priv fn rates_offered(choice: abb.contract.AudioChoice, caps: Option<abb.contract.EncoderSettingsCapabilities>) -> Vec<u32> {
+    let .Some(config) = configuration(choice, caps) else { return [] }
+    if is_opus(choice.format) || !(choice.encoder is .Faac) { return config.explicit_sample_rates.clone() }
+    for entry in config.faac_profiles { if entry.profile == choice.faac_profile { return entry.explicit_sample_rates.clone() } }
+    []
+}
+
+/// A rate that ABB offers for no encoder at all is replaced by the automatic one. A rate that
+/// only this encoder lacks stays, for the user to see and change.
+priv fn offered_rate(rate: abb.contract.SampleRateConfig, caps: Option<abb.contract.EncoderSettingsCapabilities>) -> abb.contract.SampleRateConfig {
+    if rate is .Explicit(hz) && caps is .Some(known) && !known.explicit_sample_rates.contains(hz) { .Auto } else { rate }
+}
+
+priv fn choice_mode(choice: abb.contract.AudioChoice, caps: Option<abb.contract.EncoderSettingsCapabilities>) -> abb.contract.BitrateMode {
+    if is_opus(choice.format) { return .VbrTarget }
+    if choice.encoder is .Faac { return if choice.faac_rate_control is .Vbr { .Vbr(choice.faac_quality) } else { .Abr } }
+    if configuration(choice, caps) is .Some(config) { config.default_mode } else { choice.saved_mode }
+}
+
+/// What the settings remember of a choice; a title's request is the same without the wrapping.
+fn choice_defaults(choice: abb.contract.AudioChoice, caps: Option<abb.contract.EncoderSettingsCapabilities>) -> abb.contract.EncoderDefaults {
+    let opus = is_opus(choice.format)
+    abb.contract.EncoderDefaults {
+        format: choice.format
+        intent: choice.intent
+        settings: abb.contract.EncoderSettings {
+            encoder_type: if opus { .Opus } else { choice.encoder }
+            bitrate_kbps: if opus { choice.opus_bitrate_kbps } else { choice.aac_bitrate_kbps }
+            bitrate_mode: choice_mode(choice, caps)
+            channels: choice.channels
+            native_aac_speed: choice.native_speed
+            faac_profile: choice.faac_profile
+        }
+        sample_rate: offered_rate(choice.sample_rate, caps)
+    }
+}
+
+fn choice_request(choice: abb.contract.AudioChoice, caps: Option<abb.contract.EncoderSettingsCapabilities>) -> abb.contract.TitleAudioRequest {
+    let d = choice_defaults(choice, caps)
+    abb.contract.TitleAudioRequest { output: output_audio(d.format, d.settings), intent: d.intent, sample_rate: d.sample_rate }
+}
+
+/// Everything the form needs to draw the choice, so that it holds no rule of its own.
+fn choice_facts(choice: abb.contract.AudioChoice, caps: Option<abb.contract.EncoderSettingsCapabilities>) -> abb.contract.AudioChoiceFacts {
+    let opus = is_opus(choice.format)
+    let mode = choice_mode(choice, caps)
+    let facts = abb.contract.AudioChoiceFacts {
+        format_options: [abb.contract.FormatOption { format: contract_format(f), codec_family: family_of(contract_format(f)) } for f in abb.media.FORMATS]
+        codec_family: family_of(choice.format)
+        intent_options: [.Auto, .Preserve, .Encode]
+        effective_encoder: effective_encoder(choice, caps)
+        encoder_locked: opus || caps.is_none()
+        bitrate_mode: mode
+        bitrate_kbps: if opus { choice.opus_bitrate_kbps } else { choice.aac_bitrate_kbps }
+        // An empty range until the encoders are known.
+        bitrate_kbps_min: 1
+        allowed_sample_rates: rates_offered(choice, caps)
+        sample_rate_supported: true
+    }
+    if !(mode is .Vbr(_)) { facts.estimate_kbps = .Some(facts.bitrate_kbps) }
+    if configuration(choice, caps) is .Some(config) {
+        facts.bitrate_kbps_min = config.bitrate_kbps_min
+        facts.bitrate_kbps_max = config.bitrate_kbps_max
+        facts.allowed_modes = config.allowed_modes.clone()
+        facts.faac_profiles = [p.profile for p in config.faac_profiles]
+    }
+    if caps is .Some(known) {
+        facts.channel_options = known.channel_options.clone()
+        facts.native_speed_options = [speed for speed in 0..=known.native_speed_max]
+        for encoder in known.encoder_types {
+            if !(encoder is .Auto) && (encoder is .Opus) == opus {
+                facts.encoder_options.push(abb.contract.EncoderOption { encoder, available: is_available(encoder, caps) })
+            }
+        }
+        if choice.sample_rate is .Explicit(hz) { facts.sample_rate_supported = facts.allowed_sample_rates.contains(hz) }
+    }
+    facts
+}
+
+fn choice_view(choice: abb.contract.AudioChoice, caps: Option<abb.contract.EncoderSettingsCapabilities>) -> abb.contract.AudioChoiceView {
+    abb.contract.AudioChoiceView { choice, facts: choice_facts(choice, caps), request: choice_request(choice, caps) }
+}

@@ -1,0 +1,55 @@
+/// Presses of Quit and a person's agreement to stop running work.
+namespace abb.work
+
+const LATER_NS: u64 = 5_000_000_000
+
+priv fn exports(ids: [str]) -> Stopping { Stopping { exports: ids.to_vec() } }
+
+test "the second press inside the window quits, and an app kept open asks again" {
+    let q = Quitting.new()
+    let idle = Stopping {}
+    assert quit_pressed(mut q, LATER_NS, true, idle) is .PressAgain
+    assert quit_pressed(mut q, LATER_NS + QUIT_WINDOW_NS, true, idle) is .Proceed
+    assert quit_pressed(mut q, LATER_NS + QUIT_WINDOW_NS, true, idle) is .PressAgain
+}
+
+test "a press after the window starts over" {
+    let q = Quitting.new()
+    let late = LATER_NS + QUIT_WINDOW_NS + 1
+    assert quit_pressed(mut q, LATER_NS, true, Stopping {}) is .PressAgain
+    assert quit_pressed(mut q, late, true, Stopping {}) is .PressAgain
+    assert quit_pressed(mut q, late, true, Stopping {}) is .Proceed
+}
+
+test "one press is enough with the setting off or work running" {
+    let q = Quitting.new()
+    assert quit_pressed(mut q, 0, false, Stopping {}) is .Proceed
+    assert quit_pressed(mut q, 0, true, exports(["e"])) is .Proceed
+    assert quit_pressed(mut q, 0, true, Stopping {}) is .PressAgain
+}
+
+test "an agreement covers what was shown and nothing newer" {
+    let q = Quitting.new()
+    assert running_work(mut q, Stopping {}) == abb.contract.RunningWork { consent: abb.contract.QuitConsent {} }
+    let both = Stopping { exports: ["a", "b", "a"], waiting_writes: ["/l/x"], acquisitions: ["a"] }
+    let shown = running_work(mut q, both)
+    assert (shown.exports, shown.waiting_writes, shown.acquisitions) == (2, 1, 1)
+    assert running_work(mut q, both).consent == shown.consent
+    assert unseen_work(mut q, shown.consent, both).is_none()
+    assert unseen_work(mut q, shown.consent, exports(["b"])).is_none() && unseen_work(mut q, shown.consent, Stopping {}).is_none()
+    // As many as before, but not the same ones.
+    let .Some(now) = unseen_work(mut q, shown.consent, exports(["b", "c"])) else { fail NotFound {} }
+    assert now.exports == 2 && now.consent != shown.consent && unseen_work(mut q, now.consent, exports(["c"])).is_none()
+    // An acquisition is not the export of the same name.
+    assert unseen_work(mut q, now.consent, Stopping { acquisitions: ["b"] }).is_some()
+}
+
+test "no agreement, or one too old to be known, stops nothing that runs" {
+    let q = Quitting.new()
+    assert unseen_work(mut q, abb.contract.QuitConsent {}, Stopping {}).is_none()
+    assert unseen_work(mut q, abb.contract.QuitConsent {}, exports(["a"])).is_some()
+    assert unseen_work(mut q, abb.contract.QuitConsent { token: 99 }, exports(["a"])).is_some()
+    let first = running_work(mut q, exports(["a"])).consent
+    for i in 0..LISTS_KEPT { running_work(mut q, exports(["n$i"])) }
+    assert unseen_work(mut q, first, exports(["a"])).is_some()
+}

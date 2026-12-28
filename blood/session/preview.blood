@@ -1,0 +1,176 @@
+/// The one preview run: its place in the work list's terms, how it is stopped, and the file it
+/// leaves to be opened.
+namespace abb.session
+
+priv enum PreviewRun {
+    Accepted
+    Running
+    /// `output` is the file to play, until it is taken.
+    Finished { started: bool, output: Option<str> }
+}
+
+pub struct Preview {
+    run_id: Option<str> = .None
+    /// Holds the preview alone. The work list never shows it.
+    work: abb.work.Work = abb.work.Work.new()
+    run: PreviewRun = .Accepted
+    artwork: abb.jobs.TitleArtwork = .None
+}
+
+priv fn wall_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / 1_000_000).to_i64() }
+
+fn Preview.begin(mut p: Preview, draft: Draft) needs { std.Log } {
+    if !draft.request.preview { return }
+    let titles: Vec<abb.work.Title> = []
+    for t in draft.request.titles {
+        titles.push(abb.work.Title { input_id: t.input_id.clone(), source_ids: [s.file.input_id.clone() for s in t.sources], anchor: t.sources[t.anchor].file.path.clone(), sources: [] })
+    }
+    let id = draft.request.operation_id.clone()
+    p = Preview { run_id: .Some(id.clone()) }
+    // The record is written without the log lines that belong to exports, and an operation that
+    // is there always takes it.
+    unrecorded(provide { std.Log.Null } { try abb.work.accept_export(mut p.work, id, draft.title, titles) })
+}
+
+/// The record is only for show, so the run goes on without what it would not take.
+priv fn unrecorded(result: Result<abb.contract.WorkOperationsUpdate, abb.core.AppError>) needs { std.Log } {
+    if result is .Err(e) { std.Log.warn("preview progress was not recorded: ${e.code}") }
+}
+
+/// Reads as exactly `text`, which is all that the record keeps of an error.
+priv fn said(move text: str) -> abb.core.AppError { abb.core.AppError { code: .StaleIntent, reason: text } }
+
+fn Preview.operation(p: Preview) -> Option<abb.contract.OperationSnapshot> {
+    let shown = p.work.snapshot().operations
+    if shown.is_empty() { .None } else { .Some(shown[0].clone()) }
+}
+
+/// The last preview stays on screen until something new is submitted.
+fn Preview.end_finished(mut p: Preview) { if p.run is .Finished { .. } { p = Preview {} } }
+
+fn Preview.matches(p: Preview, run_id: str) -> bool { p.run_id == .Some(run_id.clone()) }
+
+/// A run shows its cover from its start; one that never started has none.
+priv fn Preview.has_started(p: Preview) -> bool {
+    match p.run {
+        .Accepted => false
+        .Running => true
+        .Finished { started, .. } => started
+    }
+}
+
+fn Preview.snapshot(p: Preview) -> Option<abb.contract.PreviewSnapshot> {
+    let .Some(operation) = p.operation() else { return .None }
+    let ready = if p.run is .Finished { output, .. } { output.is_some() } else { false }
+    let cover: Option<str> = if p.has_started() { .Some(preview_cover(operation.operation_id.id)) } else { .None }
+    .Some(abb.contract.PreviewSnapshot { operation, open_ready: ready, cover })
+}
+
+priv fn stop_asked(o: abb.contract.OperationSnapshot) -> bool {
+    match o.state {
+        .Accepted => false
+        .Active { status, .. } => status is .Cancelling
+        .Finished { cancel_requested, .. } => cancel_requested
+    }
+}
+
+priv fn title_stop_asked(c: abb.contract.ChildJobSnapshot) -> bool {
+    match c.status {
+        .Queued { cancel, .. } | .Running { cancel, .. } => cancel is .Requested
+        .Completed { end, .. } | .Skipped(end) | .Cancelled(end) | .Failed(end) => end.cancel_requested
+    }
+}
+
+fn Preview.finish(mut p: Preview, draft: Draft, status: abb.contract.SubmissionStatus) needs { std.sys.Clock, std.Log } {
+    let id = draft.request.operation_id.clone()
+    if !draft.request.preview || !p.matches(id) { return }
+    let result: Result<abb.contract.ProcessCommandResult, abb.core.AppError> = match status {
+        .PreviewFinished { result } => .Ok(result.clone())
+        .Cancelled => .Err(abb.core.AppError { code: .ProcessingCancelled, reason: "Preview cancelled." })
+        .Failed { error } => .Err(said(error.message.clone()))
+        .Blocked { message } => .Err(said(message.clone()))
+        .Refused { .. } => .Err(said("Preview could not start."))
+        .Preparing { .. } | .ReviewRequired | .Submitted { .. } | .Previewing | .FinishedBeforeRestart { .. } => return
+    }
+    let now = wall_ms()
+    unrecorded(provide { std.Log.Null } { try abb.work.finish_export(mut p.work, id, result, now) })
+    let output: Option<str> = .None
+    if result is .Ok(done) && p.operation() is .Some(o) && !stop_asked(o) && !(o.children.any { c => title_stop_asked(c) }) { output = only_output(done) }
+    p.run = .Finished { started: p.has_started(), output }
+}
+
+/// There is something to play only when the run made exactly one file.
+fn only_output(result: abb.contract.ProcessCommandResult) -> Option<str> {
+    let made: Vec<str> = []
+    for entry in result.results { if entry.status is .Success && entry.output_path is .Some(path) { made.push(path.clone()) } }
+    if made.len() == 1 { .Some(made[0].clone()) } else { .None }
+}
+
+/// Starts the run that a `Preview` step describes.
+pub fn State.start_preview(mut s: State, draft: Draft, plan: abb.jobs.BatchPlan) needs { std.sys.Clock, std.Log } {
+    s.begin_preview_run(draft)
+    if s.preview.matches(draft.request.operation_id) && !plan.artwork.is_empty() { s.preview.artwork = plan.artwork[0].clone() }
+}
+
+fn State.begin_preview_run(mut s: State, draft: Draft) needs { std.sys.Clock, std.Log } {
+    let id = draft.request.operation_id.clone()
+    if s.preview.matches(id) {
+        let now = wall_ms()
+        unrecorded(provide { std.Log.Null } { try abb.work.mark_running(mut s.preview.work, id, now) })
+        s.preview.run = .Running
+    }
+    if s.submitting.clone() is .Preparing(running) { s.enter(.Previewing(running)) }
+    s.submission = .Some(.Previewing)
+}
+
+pub fn State.preview_progress(mut s: State, run_id: str, update: abb.jobs.TitleProgress) needs { std.sys.Clock, std.Log } {
+    if !s.preview.matches(run_id) { return }
+    let now = wall_ms()
+    unrecorded(try abb.work.apply_progress(mut s.preview.work, run_id, work_progress(update), now))
+}
+
+/// What a running title tells, in the words of the work list.
+pub fn work_progress(update: abb.jobs.TitleProgress) -> abb.work.Progress {
+    let step: abb.work.Step = match update.stage {
+        .Analyzing => .Analyzing
+        .Converting => .Converting
+        .Writing => .Writing
+        .Completed => .Ended(.Success)
+        .Skipped => .Ended(.Skipped)
+        .Cancelled => .Ended(.Cancelled)
+        .Failed => .Ended(.Failed)
+    }
+    abb.work.Progress { title: .Some(update.title), job_id: update.job_id.clone(), step, percentage: update.percentage, message: update.message.clone(), eta_seconds: update.eta_seconds }
+}
+
+/// Whether the preview, or one title of it, should stop.
+pub fn State.preview_cancelled(s: State, run_id: str, title: Option<u64>) -> bool {
+    if !s.preview.matches(run_id) { return false }
+    if title is .Some(i) { return abb.work.is_stopped(s.preview.work, run_id, i) }
+    if s.preview.operation() is .Some(o) { stop_asked(o) } else { false }
+}
+
+/// The run in progress or on screen, as for stopping it when ABB closes.
+pub fn State.preview_run(s: State) -> Option<str> { s.preview.run_id.clone() }
+
+/// `.None` when `run_id` is not the preview on screen.
+pub fn State.preview_artwork(s: State, run_id: str) -> Option<abb.jobs.TitleArtwork> { if s.preview.matches(run_id) { .Some(s.preview.artwork.clone()) } else { .None } }
+
+pub fn State.cancel_preview(mut s: State, run_id: str, child: Option<str>) -> Step needs { std.sys.Clock, std.Log } {
+    if !s.preview.matches(run_id) { return .Done(.Applied) }
+    if s.preview.run is .Finished { started, .. } { s.preview.run = .Finished { started, output: .None } }
+    let refused: Option<abb.core.AppError> = .None
+    provide { std.Log.Null } { if (try abb.work.cancel(mut s.preview.work, run_id, child)) is .Err(e) { refused = .Some(e.clone()) } }
+    if refused is .Some(e) { return .Done(.Rejected { error: abb.contract.envelope(e) }) }
+    if child.is_none() && s.submitting.clone() is .AwaitingReview(review) && review.draft.request.preview { let _ = s.cancel_review(review.view.review_id) }
+    .Done(.Applied)
+}
+
+/// The preview to open. It is given once, so that a second press opens nothing twice.
+fn State.take_preview_output(mut s: State, run_id: str) -> Option<str> {
+    if s.preview.matches(run_id) && s.preview.run.clone() is .Finished { started, output } {
+        s.preview.run = .Finished { started, output: .None }
+        return output
+    }
+    .None
+}

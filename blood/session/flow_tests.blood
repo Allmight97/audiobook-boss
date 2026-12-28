@@ -1,0 +1,282 @@
+/// Intents that need more than one step: covers, removals, defaults and audio choices.
+namespace abb.session
+
+fn Desk.edit_cover(mut d: Desk, edit: abb.contract.CoverEdit) -> Step needs { Quiet } { d.apply(.EditCover { binding: d.state.binding, edit: edit.clone() }) }
+
+priv fn load_of(step: Step) -> Option<CoverLoad> { if step is .LoadCover(load) { .Some(load.clone()) } else { .None } }
+
+fn Desk.cover_view(mut d: Desk) -> abb.contract.CoverSnapshot { d.metadata().cover.clone() }
+
+test "a cover from a web address is staged on the selected title" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        let load = load_of(desk.edit_cover(.Url(" https://example.com/cover.jpg "))).get()?
+        assert load.source is .Url(url) && url == "https://example.com/cover.jpg"
+        assert desk.cover_view().loading
+        assert desk.state.finish_cover(load, .Ok([5])) is .Done(.Applied)
+        assert desk.cover_view().custom && !desk.cover_view().loading
+        assert desk.cover_view().notice is .Some(.LoadedFromUrl)
+        assert desk.cover() == .Some([5])
+    }
+}
+
+test "a cover cleared while one loads is not replaced by it" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        let load = load_of(desk.edit_cover(.Url("https://example.com/cover.jpg"))).get()?
+        assert desk.edit_cover(.Clear) is .Done(.Applied)
+        assert desk.state.finish_cover(load, .Ok([5])) is .Done(.Superseded)
+        assert desk.pending("alpha") is .Some(edit) && edit.cover_art == .Some(.Clear)
+        assert !desk.cover_view().loading && desk.cover().is_none()
+    }
+}
+
+test "a cover loaded for a form that was replaced reports the lost edit" {
+    provide { Quiet } {
+        let desk = two_books([0])
+        let load = load_of(desk.edit_cover(.Url("https://example.com/cover.jpg"))).get()?
+        assert desk.select([1])
+        assert desk.state.finish_cover(load, .Ok([5])) is .Done(.EditLost)
+        assert desk.pending("alpha").is_none() && desk.pending("beta").is_none()
+        assert desk.apply(.EditCover { binding: 0, edit: .Clear }) is .Done(.EditLost)
+    }
+}
+
+test "a cover overtaken by a newer choice does not count" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        let first = load_of(desk.edit_cover(.Url("https://example.com/first.jpg"))).get()?
+        let second = load_of(desk.edit_cover(.File("/pictures/second.jpg"))).get()?
+        assert desk.state.finish_cover(second, .Ok([2])) is .Done(.Applied)
+        assert desk.state.finish_cover(first, .Ok([1])) is .Done(.Superseded)
+        assert desk.cover() == .Some([2])
+    }
+}
+
+test "text that is not a web address is refused without a fetch" {
+    provide { Quiet } {
+        for (text, needed) in [("   ", true), ("example.com/cover.jpg", false), ("ftp://example.com/a.jpg", false)] {
+            let desk = alpha_desk()
+            assert desk.edit_cover(.Url(text.clone())) is .Done(.CoverLoadFailed)
+            assert desk.cover_view().notice == .Some(if needed { .UrlRequired } else { .NotAnImageUrl })
+            assert !desk.cover_view().loading
+            assert desk.cover() == .Some([7, 7, 7])
+        }
+    }
+}
+
+test "a cover without one title to take it is refused, and one that fails to load says so" {
+    provide { Quiet } {
+        let desk = two_books([0, 1])
+        let load = load_of(desk.edit_cover(.File("/pictures/cover.png"))).get()?
+        assert desk.state.finish_cover(load, .Ok([5])) is .Done(.CoverLoadFailed)
+        assert desk.cover_view().notice is .Some(.NoTitleForCover) && !desk.cover_view().custom
+        assert desk.pending("alpha").is_none() && desk.pending("beta").is_none()
+        let broken = load_of(desk.edit_cover(.Paste("/pictures/cover.gif"))).get()?
+        assert desk.state.finish_cover(broken, .Err(abb.core.invalid_file("not a picture"))) is .Done(.CoverLoadFailed)
+        assert desk.cover_view().notice is .Some(.LoadFailed { .. })
+    }
+}
+
+test "covers are named only for what the session shows" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        assert desk.state.lists_source(book_path("alpha")) && !desk.state.lists_source(book_path("beta"))
+        assert !desk.state.offers_cover("https://covers.test/never-shown.jpg")
+        assert desk.state.shown_cover(desk.state.cover.image_revision + 1).is_none()
+    }
+}
+
+fn Desk.ids(d: Desk) -> Vec<str> { d.state.list.names() }
+
+/// The question a removal asks, if it does.
+priv fn question(step: Step) -> Option<abb.contract.RemovalReview> { if step is .Done(.ReviewRemoval(review)) { .Some(review) } else { .None } }
+
+test "removing unsaved edits asks first, and emptying the list empties the form" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.type_into(.Genre, "Mystery")
+        let review = question(desk.apply(.ClearAll)).get()?
+        assert review.count == 1 && review.edited == 1
+        assert desk.ids() == ["alpha"]
+        assert desk.apply(.ConfirmRemoval(review)) is .Read(_)
+        assert desk.ids().is_empty() && desk.state.list.chosen().is_empty()
+        assert desk.shown(.Title) == "" && desk.pending("alpha").is_none()
+    }
+}
+
+test "consent to remove cannot discard later edits" {
+    provide { Quiet } {
+        let desk = two_books([0])
+        desk.type_into(.Genre, "Mystery")
+        let review = question(desk.apply(.RemoveTitles { title_ids: ["alpha"] })).get()?
+        desk.type_into(.Genre, "Adventure")
+        assert desk.apply(.ConfirmRemoval(review)) is .Done(.DraftRejected { .. })
+        assert desk.pending("alpha") is .Some(edit) && edit.genre == .Some(.Set("Adventure"))
+        assert desk.state.list.chosen() == ["alpha"] && desk.ids().len() == 2
+        assert desk.apply(.ConfirmRemoval(review)) is .Done(.DraftRejected { .. })
+    }
+}
+
+test "removing a title twice leaves its neighbour's edits alone" {
+    provide { Quiet } {
+        let desk = two_books([1])
+        desk.type_into(.Genre, "Mystery")
+        for _ in 0..2 { assert desk.apply(.RemoveTitles { title_ids: ["alpha"] }) is .Read(_) }
+        assert desk.ids() == ["beta"]
+        assert desk.pending("beta") is .Some(edit) && edit.genre == .Some(.Set("Mystery"))
+    }
+}
+
+priv fn remembered(step: Step) -> Option<Remember> { if step is .Remember(settings) { .Some(settings.clone()) } else { .None } }
+
+test "the output preview follows the form, the folder and the format" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        assert desk.output().preview is .NoDirectory
+        let _ = desk.apply(.SetOutputDirectory { directory: "/out" })
+        assert desk.output().preview is .Path { path } && path.starts_with("/out/Shared Author") && path.ends_with(".m4b")
+        desk.type_into(.Title, "Dune")
+        let _ = desk.apply(.SetTitleAudio { title_ids: ["alpha"], edit: .Format(.M4aOpus) })
+        assert desk.output().preview is .Path { path } && path.contains("Dune") && path.ends_with(".m4a")
+    }
+}
+
+test "output choices are remembered, and a template once its typing pauses" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        let preset = remembered(desk.apply(.SetNamingPreset { preset: .CustomTemplate })).get()?
+        assert !preset.typing && preset.output is .Some(place) && place.output_naming.preset is .CustomTemplate
+        let typed = remembered(desk.apply(.SetNamingTemplate { template: "{author}/{title}x" })).get()?
+        assert typed.typing && typed.output is .Some(place) && place.output_naming.custom_template == .Some("{author}/{title}x")
+        assert typed.output_edits == preset.output_edits + 1 && typed.audio_edits == preset.audio_edits
+    }
+}
+
+test "a default audio edit is remembered once" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.state.start_from(.None, caps())
+        let saved = remembered(desk.apply(.SetDefaultAudio { edit: .Bitrate(96) })).get()?
+        assert saved.encoder is .Some(encoder) && encoder.settings.bitrate_kbps == 96
+        assert desk.apply(.SetDefaultAudio { edit: .Bitrate(96) }) is .Done(.Applied)
+    }
+}
+
+test "a reset replaces only what was not changed after it" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.state.start_from(.None, caps())
+        let first = remembered(desk.apply(.SetOutputDirectory { directory: "/typed" })).get()?
+        let _ = desk.apply(.SetDefaultAudio { edit: .Bitrate(96) })
+        // The reset knew of the folder, but not of the bit rate.
+        desk.state.adopt_reset(5, abb.contract.PinnedDefaults {}, first.audio_edits, first.output_edits)
+        assert desk.output().directory.is_none()
+        assert desk.state.audio.choice.aac_bitrate_kbps == 96
+        let _ = desk.apply(.SetOutputDirectory { directory: "/again" })
+        desk.state.adopt_reset(4, abb.contract.PinnedDefaults {}, desk.state.audio_edits, desk.state.output_edits)
+        assert desk.output().directory == .Some("/again")
+    }
+}
+
+fn Desk.audio(mut d: Desk) -> abb.contract.AudioSnapshot {
+    d.settle()
+    d.state.parts.audio.clone()
+}
+
+fn Desk.choice_of(mut d: Desk, id: str) -> abb.contract.AudioChoice { if d.audio().titles.get_view(id) is .Some(t) { t.choice } else { fresh_choice() } }
+
+test "a title's audio edit changes only the named titles, and nothing while the list is locked" {
+    provide { Quiet } {
+        let desk = two_books([0])
+        desk.set_folder()
+        let _ = desk.apply(.SetTitleAudio { title_ids: ["alpha"], edit: .Format(.M4aOpus) })
+        assert desk.choice_of("alpha").format is .M4aOpus && desk.choice_of("beta").format is .M4b
+        let draft = desk.submit(false).get()?
+        let _ = desk.apply(.ApplyDefaultAudio { title_ids: ["alpha"] })
+        assert desk.choice_of("alpha").format is .M4aOpus
+        assert desk.audio().refusal is .Some(.Locked)
+        let _ = desk.state.finish_submission(draft, .Cancelled)
+        assert desk.audio().refusal.is_none()
+        let _ = desk.apply(.ApplyDefaultAudio { title_ids: ["alpha"] })
+        assert desk.choice_of("alpha").format is .M4b && desk.audio().defaults.choice.format is .M4b
+    }
+}
+
+test "an audio edit for several titles applies to all of them or to none" {
+    provide { Quiet } {
+        let desk = two_books([0, 1])
+        desk.state.start_from(.None, caps())
+        let _ = desk.apply(.SetTitleAudio { title_ids: ["alpha", "beta"], edit: .Encoder(.Faac) })
+        let _ = desk.apply(.SetTitleAudio { title_ids: ["alpha"], edit: .FaacProfile(.HeAacV1) })
+        let _ = desk.apply(.SetTitleAudio { title_ids: ["alpha", "beta"], edit: .SampleRate(.Explicit(22050)) })
+        assert desk.choice_of("beta").sample_rate is .Auto
+        assert desk.audio().refusal == .Some(.NotAccepted { title_ids: ["alpha"], labels: ["Alpha"] })
+        let shared = desk.audio().selection ?? abb.contract.SelectionAudio {}
+        assert shared.facts.allowed_sample_rates == [44100]
+        assert shared.mixed.contains(.FaacProfile)
+        let _ = desk.apply(.SetTitleAudio { title_ids: ["alpha", "beta"], edit: .Encoder(.Faac) })
+        assert desk.audio().refusal.is_none()
+    }
+}
+
+
+test "a lost cover is still reported when the queue cannot go on" {
+    provide { Quiet } {
+        let desk = two_books([0, 1])
+        let _ = desk.searching()
+        let _ = desk.apply(.LookupClose)
+        // What the result puts into the form is not valid, so the gate keeps the form on it.
+        let work = desk.searching().get()?
+        let found = online_result("Found")
+        found.cover_url = .Some("https://covers.test/found.jpg")
+        found.published_date = .Some("soon")
+        let _ = desk.apply(.LookupSetReplaceCover { replace: true })
+        let _ = desk.state.finish_search(work, .Ok([found]), false)
+        let fetch = fetch_of(desk.choose(0)).get()?
+        let step = desk.state.finish_fetch(fetch, .Err(abb.core.failed("no cover")))
+        assert desk.follow(step) is .Done(.Applied)
+        assert desk.lookup().status == .Some(.NextTitleRejected { cover_failed: true })
+        assert desk.lookup().queue_position is .Some(at) && at.index == 0
+        assert desk.shown(.Title) == "Found" && desk.state.list.chosen() == ["alpha"]
+    }
+}
+
+priv fn fetch_of(step: Step) -> Option<FetchCover> { if step is .FetchCover(fetch) { .Some(fetch.clone()) } else { .None } }
+
+test "a lost cover is still reported when the next title has nothing to search for" {
+    provide { Quiet } {
+        let desk = open_desk([Book { name: "alpha", tags: .Some(alpha_tags()) }, Book { name: "_", tags: .Some(abb.core.Metadata {}) }], [0, 1])
+        let fetch = desk.fetching().get()?
+        let step = desk.state.finish_fetch(fetch, .Err(abb.core.failed("no cover")))
+        let last = desk.follow(step)
+        assert last is .Done(.Applied)
+        assert desk.lookup().status == .Some(.QueryRequired { after: .Some(.AppliedWithoutCover) })
+    }
+}
+
+test "changing the query during an apply or a move to the next title stops it" {
+    provide { Quiet } {
+        let desk = two_books([0, 1])
+        let fetch = desk.fetching().get()?
+        let _ = desk.apply(.LookupSetTitleQuery { value: "Other" })
+        assert desk.lookup().status is .Some(.ApplySuperseded)
+        assert desk.state.finish_fetch(fetch, .Ok([5])) is .Done(.Superseded)
+        assert desk.shown(.Title) == ""
+
+        let moving = two_books([0, 1])
+        let work = moving.searching()
+        assert moving.answer(work, ["One"])
+        let revision = moving.lookup().revision
+        let first = turn_of(moving.apply(.LookupApply { index: 0, revision })).get()?
+        moving.read(first.reads)
+        let second = turn_of(moving.state.finish_turn(first)).get()?
+        let _ = moving.apply(.LookupSetAuthorQuery { value: "Other" })
+        moving.read(second.reads)
+        assert moving.state.finish_turn(second) is .Done(.Superseded)
+        assert moving.lookup().status is .Some(.ApplySuperseded)
+        assert moving.pending("alpha") is .Some(edit) && edit.title == .Some(.Set("One"))
+    }
+}
+
+priv fn turn_of(step: Step) -> Option<LookupTurn> { if step is .TurnTo(turn) { .Some(turn.clone()) } else { .None } }

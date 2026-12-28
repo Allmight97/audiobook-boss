@@ -1,0 +1,240 @@
+/// A session with a pretend disk: saves reach it unless told to fail, and reads come from it.
+namespace abb.session
+
+/// `provide { Quiet }` is all that the session asks of its surroundings.
+priv bundle Quiet = { abb.remote.Bridge, std.sys.Clock.Fixed, std.Log.Null }
+
+struct Desk {
+    state: State
+    disk: Map<str, abb.core.Metadata> = Map.new()
+    /// Every edit that was written, in order.
+    written: Vec<(str, abb.core.Patch)> = []
+    temporary_root: str = "/books/staged"
+}
+
+struct Book { name: str, tags: Option<abb.core.Metadata> = .None }
+
+priv fn book_path(name: str) -> str { "/books/$name.m4b" }
+
+priv fn paths(names: Vec<str>) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for n in names { out.insert(book_path(n)) }
+    out
+}
+
+priv fn ready_audio() -> abb.contract.ProbedAudio { abb.contract.ProbedAudio { size: 1.0, duration: 1.0, format: "MP3", preservation: .NotCopyable(.None), join_problem: .Some("not inspected") } }
+
+priv fn read_file(name: str, title: Option<str>) -> abb.jobs.ReadFile {
+    let file = abb.contract.AudioFile { input_id: name.clone(), path: book_path(name), label: base_name(book_path(name)), status: .Ready(ready_audio()) }
+    if title.is_some() { set_tag_title(mut file, title.clone()) }
+    abb.jobs.ReadFile { file }
+}
+
+priv fn broken_file(name: str) -> abb.jobs.ReadFile {
+    let read = read_file(name, .None)
+    read.file.status = .Failed { error: "unreadable" }
+    read
+}
+
+priv fn m4b_request() -> abb.contract.TitleAudioRequest { abb.contract.TitleAudioRequest { output: .M4b { settings: contract_settings(abb.media.EncoderSettings {}) } } }
+
+priv fn alpha_tags() -> abb.core.Metadata {
+    abb.core.Metadata {
+        title: .Some("Alpha"), album: .Some("Alpha"), artist: .Some("Shared Author"), composer: .Some("Alpha Reader"), genre: .Some("Fantasy")
+        date: .Some("2001"), series: .Some("Saga"), series_part: .Some("1"), subseries: .Some("Arc"), subseries_part: .Some("2")
+        description: .Some("About alpha"), cover_art: .Some([7, 7, 7])
+    }
+}
+
+priv fn beta_tags() -> abb.core.Metadata {
+    let m = alpha_tags()
+    m.title = .Some("Beta")
+    m.album = .Some("Beta")
+    m.genre = .Some("Horror")
+    m.date = .Some("2002")
+    m
+}
+
+priv fn genre_patch() -> abb.core.Patch { abb.core.Patch { genre: .Some(.Set("Mystery")) } }
+
+priv fn write_failed() -> abb.core.AppError { abb.core.failed("write failed") }
+
+priv fn open_desk(books: Vec<Book>, selected: Vec<u64>) -> Desk needs { std.Log } {
+    let desk = Desk { state: new_state() }
+    desk.import(books)
+    assert desk.select(selected)
+    desk
+}
+
+priv fn alpha_desk() -> Desk needs { std.Log } { open_desk([Book { name: "alpha", tags: .Some(alpha_tags()) }], [0]) }
+
+priv fn two_books(selected: Vec<u64>) -> Desk needs { std.Log } {
+    open_desk([Book { name: "alpha", tags: .Some(alpha_tags()) }, Book { name: "beta", tags: .Some(beta_tags()) }], selected)
+}
+
+fn Desk.settle(mut d: Desk) { let _ = d.state.settle(Set.new(), 0) }
+
+fn Desk.import(mut d: Desk, books: Vec<Book>) needs { std.Log } {
+    let files: Vec<abb.jobs.ReadFile> = []
+    for b in books {
+        let title: Option<str> = .None
+        if b.tags is .Some(tags) {
+            d.disk.insert(book_path(b.name), tags.clone())
+            title = tags.title.clone()
+        }
+        files.push(read_file(b.name, title))
+    }
+    d.list_files(files)
+    d.bind()
+}
+
+fn Desk.list_files(mut d: Desk, files: Vec<abb.jobs.ReadFile>) { d.state.list.take_in(files, m4b_request()) }
+
+/// An import whose files all come at once.
+fn WorkingSet.take_in(mut set: WorkingSet, files: Vec<abb.jobs.ReadFile>, audio: abb.contract.TitleAudioRequest) {
+    let started_empty = set.titles.is_empty()
+    let added = set.append(files.clone(), audio)
+    set.finish_append(started_empty, added)
+}
+
+fn Desk.bind(mut d: Desk) needs { std.Log } {
+    let reads = d.state.rebind()
+    d.read(reads)
+}
+
+fn Desk.read(mut d: Desk, reads: Reads) needs { std.Log } {
+    let done: Vec<TagRead> = []
+    for ticket in reads.tickets {
+        let result: Result<abb.core.Metadata, abb.core.AppError> = if d.disk.get_cloned(ticket.path) is .Some(m) { .Ok(m) } else { .Err(abb.core.failed("file busy")) }
+        done.push(TagRead { ticket: ticket.clone(), result })
+    }
+    d.state.finish_reads(reads.binding, done)
+    d.settle()
+}
+
+fn Desk.gate(mut d: Desk) -> bool {
+    let passed = d.state.gate().is_none()
+    d.settle()
+    passed
+}
+
+/// Answers whether the form let go of its titles.
+fn Desk.select(mut d: Desk, indices: Vec<u64>) -> bool needs { std.Log } {
+    d.change { mut list =>
+        list.clear_selection()
+        for i in indices { list.select_title(list.titles[i].id().to_owned(), abb.contract.SelectionModifiers { multi: true }) }
+    }
+}
+
+fn Desk.change(mut d: Desk, act: (mut WorkingSet) -> ()) -> bool needs { std.Log } {
+    if !d.gate() { return false }
+    act(mut d.state.list)
+    d.bind()
+    true
+}
+
+fn Desk.remove(mut d: Desk, name: str) needs { std.Log } { assert d.change({ mut list => list.remove(name) }) }
+
+fn Desk.type_into(mut d: Desk, field: abb.contract.MetadataField, value: str) {
+    assert d.state.set_field(d.state.binding, field, value.clone()) == .Applied
+    d.settle()
+}
+
+fn Desk.act(mut d: Desk, field: abb.contract.MetadataField, action: abb.contract.FieldAction) {
+    assert d.state.set_field_action(d.state.binding, field, action) == .Applied
+    d.settle()
+}
+
+fn Desk.metadata(mut d: Desk) -> abb.contract.MetadataSnapshot {
+    d.settle()
+    d.state.parts.metadata.clone()
+}
+
+fn Desk.output(mut d: Desk) -> abb.contract.OutputSnapshot {
+    d.settle()
+    d.state.parts.output.clone()
+}
+
+fn Desk.field(mut d: Desk, field: abb.contract.MetadataField) -> abb.contract.FieldSnapshot { d.metadata().form.fields[field_index(field)].clone() }
+
+fn Desk.shown(mut d: Desk, field: abb.contract.MetadataField) -> str { d.field(field).value.clone() }
+
+fn Desk.pending(d: Desk, name: str) -> Option<abb.core.Patch> { d.state.tags.pending_patch(book_path(name)) }
+
+fn Desk.on_disk(d: Desk, name: str) -> abb.core.Metadata { d.disk.get_cloned(book_path(name)) ?? abb.core.Metadata {} }
+
+/// The cover on screen, fetched by its address as the interface does.
+fn Desk.cover(mut d: Desk) -> Option<Vec<u8>> {
+    let .Some(address) = d.metadata().cover.image.clone() else { return .None }
+    match try parse_cover_address(address) {
+        .Ok(.Session { revision }) => d.state.shown_cover(revision)
+        _ => .None
+    }
+}
+
+fn Desk.source_cover(mut d: Desk, name: str) -> Option<str> {
+    d.settle()
+    for t in d.state.parts.titles.titles { for s in t.sources { if s.file.path == book_path(name) && s.file.status is .Ready(facts) { return facts.cover.clone() } } }
+    .None
+}
+
+fn Desk.begin_save(mut d: Desk, in_use: Vec<str>) -> Option<SaveWork> {
+    let step = d.state.begin_save(paths(in_use), d.temporary_root)
+    d.settle()
+    if step is .Save(work) { .Some(work.clone()) } else { .None }
+}
+
+/// Saves while exports read `in_use`; the writes of `failing` fail. `.None` when nothing began.
+fn Desk.save(mut d: Desk, in_use: Vec<str>, failing: Vec<str>) -> Option<SaveWork> {
+    let .Some(work) = d.begin_save(in_use) else { return .None }
+    let result = save_result(d.write(work.immediate, failing))
+    let _ = d.state.finish_save(work, abb.contract.OutputEdits {}, .Ok(result))
+    d.settle()
+    .Some(work)
+}
+
+priv fn save_result(outcomes: Vec<WriteOutcome>) -> SaveResult {
+    let good: u64 = 0
+    for o in outcomes { if o.written { good += 1 } }
+    SaveResult { outcomes: outcomes.clone(), summary: abb.contract.OperationResultSummary { total: outcomes.len(), succeeded: good, failed: outcomes.len() - good } }
+}
+
+fn Desk.write(mut d: Desk, items: Vec<SaveItem>, failing: Vec<str>) -> Vec<WriteOutcome> {
+    let bad = paths(failing)
+    let out: Vec<WriteOutcome> = []
+    for item in items {
+        let written = !bad.contains(item.path)
+        if written {
+            d.disk.insert(item.path.clone(), item.patch.overlay(d.disk.get_cloned(item.path) ?? abb.core.Metadata {}))
+            d.written.push((item.path.clone(), item.patch.clone()))
+        }
+        out.push(WriteOutcome { item: item.clone(), written })
+    }
+    out
+}
+
+fn Desk.begin_deferred(mut d: Desk, in_use: Vec<str>) -> Vec<SaveItem> {
+    let next = d.state.next_deferred(paths(in_use))
+    d.settle()
+    if next is .Write(items) { items.clone() } else { [] }
+}
+
+fn Desk.end_deferred(mut d: Desk, items: Vec<SaveItem>, failing: Vec<str>) {
+    let outcomes = d.write(items, failing)
+    d.state.finish_deferred(outcomes)
+    d.settle()
+}
+
+/// The exports let go of all files but `in_use`, so what waits is written.
+fn Desk.free_files(mut d: Desk, in_use: Vec<str>) {
+    let items = d.begin_deferred(in_use)
+    d.end_deferred(items, [])
+}
+
+fn Desk.apply(mut d: Desk, intent: abb.contract.SessionIntent) -> Step needs { Quiet } {
+    let step = d.state.apply(intent.clone(), Surroundings { operation_id: "op-1", temporary_root: d.temporary_root.clone() })
+    d.settle()
+    step
+}
+
+priv fn outcome_of(step: Step) -> Option<abb.contract.SessionOutcome> { if step is .Done(outcome) { .Some(outcome.clone()) } else { .None } }
