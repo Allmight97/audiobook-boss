@@ -35,6 +35,14 @@ priv fn stage(mut app: abb.app.App, scene: str) {
         "settings" | "settings_end" => open_settings(mut app)
         "refusal" => app.refusal = .Some("Enter a bitrate from 16 to 320 kbps.")
         "quit" => app.quit_reminder = true
+        "still_finishing" => {
+            app.quit = .ShuttingDown
+            abb.app.shutdown_slow(mut app, app.shutdown_serial)
+        }
+        "quit_working" => {
+            let (title, message) = abb.app.quit_prompt(abb.contract.RunningWork { exports: 2, waiting_writes: 3, acquisitions: 1, consent: abb.contract.QuitConsent {} })
+            app.prompts.push(abb.app.Prompt { question: .KeepWaiting, title: move title, message: move message, yes: "Quit Anyway", no: "Keep Open" })
+        }
         "collision" => app.output.collision_review = .Some(abb.contract.CollisionReview { review_id: 1, outputs: [abb.contract.PlannedOutput { input_path: "/demo/Chapter One.wav", requested_path: "/demo/Narrator/Chapter One/Chapter One.m4b", resolved_path: "/demo/Narrator/Chapter One/Chapter One.m4b" }] })
         "restart" => app.output.restart_prompt = .Some(abb.contract.RestartOffer { title_id: TITLE, revision: 1, from: "/demo/Old Name/Chapter One.m4b", to: "/demo/Narrator/Chapter One/Chapter One.m4b" })
         "indexer_help" => open_settings(mut app)
@@ -53,7 +61,7 @@ priv fn clicks(scene: str) -> Vec<str> {
         "naming_info" => ["About naming presets"]
         "indexer_help" => ["About the indexer connection"]
         "audio" => ["Audio settings for Chapter One"]
-        "lookup_menu" => ["Lookup source"]
+        "lookup_menu" => ["Source"]
         _ => []
     }
 }
@@ -107,7 +115,7 @@ priv fn shoot(out: str, dark: bool, scene: str, size: (f32, f32)) -> u8 needs { 
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, abb.mac.Native, abb.mac.Live, ui.desktop.Host.Memory, StillEngine } {
         let args = std.os.args()
-        if args.len() == 1 && args[0] == "window" { return provide { Demo } { abb.app.run("ABB Demo", "ABB Demo") } }
+        if args.len() == 1 && args[0] == "window" { return provide { Demo } { abb.app.run("ABB Demo", "ABB Demo").code } }
         if args.len() < 3 {
             std.sys.Stdio.eprintln("usage: shots <out.png> <dark|light> <scene> [large], or shots window")
             return 1

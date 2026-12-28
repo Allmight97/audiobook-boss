@@ -133,8 +133,8 @@ priv fn lookup_controls(mut v: ui.View<Msg>, p: Palette, s: App) {
     let modes: Vec<str> = if queue { ["Apply to current file", "Apply & next in queue"] } else { ["Apply to file"] }
     let mode: u64 = if queue && s.lookup.apply_mode is .Queue { 1 } else { 0 }
     v.row("controls", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-        dropdown(mut v, p, "lookup-source", "Lookup source", source_names[source], source_names, .Some(source), s.menu_open("lookup-source"), true, false) { i => .Do(.LookupSetSource { source: sources[i] }) }
-        dropdown(mut v, p, "lookup-apply", "Apply mode", modes[mode], modes, .Some(mode), s.menu_open("lookup-apply"), true, false) { i => .Do(.LookupSetApplyMode { mode: if i == 1 { .Queue } else { .Current } }) }
+        dropdown(mut v, p, "lookup-source", "Source", source_names[source], source_names, .Some(source), s.menu_open("lookup-source"), true, false) { i => .Do(.LookupSetSource { source: sources[i] }) }
+        dropdown(mut v, p, "lookup-apply", "Apply", modes[mode], modes, .Some(mode), s.menu_open("lookup-apply"), true, false) { i => .Do(.LookupSetApplyMode { mode: if i == 1 { .Queue } else { .Current } }) }
         checkbox(mut v, p, "replace", "Replace cover art", s.lookup.replace_cover, true, .Do(.LookupSetReplaceCover { replace: !s.lookup.replace_cover }))
         v.space()
         v.row("go", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>

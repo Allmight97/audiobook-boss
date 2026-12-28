@@ -9,8 +9,10 @@ pub fn left_id() -> ui.Id { main_id().child("left") }
 /// The title list, which takes the arrow keys.
 pub fn titles_id() -> ui.Id { left_id().child("top").child("titles") }
 pub fn title_rows_id() -> ui.Id { titles_id().child("rows") }
-pub fn title_row_id(at: u64) -> ui.Id { title_rows_id().child("title").index(at) }
-pub fn source_row_id(title: u64, at: u64) -> ui.Id { title_row_id(title).child("card").child("sources").child("tree").child("list").child("source").index(at) }
+/// Rows go by title, so that a press never lands on another title that moved under it.
+pub fn title_row_key(title_id: str) -> str { "title ${title_id}" }
+pub fn title_row_id(title_id: str) -> ui.Id { title_rows_id().child(title_row_key(title_id)) }
+pub fn source_row_id(title_id: str, at: u64) -> ui.Id { title_row_id(title_id).child("card").child("sources").child("tree").child("list").child("source").index(at) }
 pub fn cover_id() -> ui.Id { main_id().child("right").child("scroll").child("panels").child("metadata").child("body").child("cover-column").child("cover") }
 
 /// The description box, whose caret an input method needs to find.
@@ -24,7 +26,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
     let right_w = std.num.max<f32>(inner - GAP - left_w, 360.0)
     let back = v.style(ui.Style { bg: .Some(p.bg_main), color: .Some(p.text_primary) })
     v.stack("root", ui.Box { w: .Fixed { pt: vw }, h: .Fixed { pt: vh }, style: back }) { mut v =>
-        keys(mut v, s)
+        keys(mut v)
         v.row("main", ui.Box { h: .Fill, gap: GAP, pad: ui.Insets.all(GAP) }) { mut v =>
             left_column(mut v, p, s, left_w)
             v.col("right", ui.Box { w: .Fixed { pt: right_w }, h: .Fill, gap: 10.0 }) { mut v =>
@@ -63,9 +65,9 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
     v.on_input { move e => match e.kind { .Down { .. } if popped => .Send(.ClickedAway), _ => .Pass } }
 }
 
-/// Shortcuts that work anywhere outside a dialog.
-priv fn keys(mut v: ui.View<Msg>, s: App) {
-    let command = if std.os.macos() { ui.Mods { cmd: true } } else { ui.Mods { ctrl: true } }
+/// Shortcuts of the window, which its dialogs share. BloodUI reports Ctrl as `cmd` on Linux.
+pub fn keys(mut v: ui.View<Msg>) {
+    let command = ui.Mods { cmd: true }
     v.key(.Escape, ui.Mods {}, .Escape)
     v.key(.Char { ch: 115u32 }, command, .Do(.Save))
     v.key(.Char { ch: 44u32 }, command, .ToggleSettings)
@@ -78,6 +80,8 @@ priv fn keys(mut v: ui.View<Msg>, s: App) {
 pub fn measure(mut s: App, scene: ui.Scene<Msg>, height: f32) -> bool {
     s.places = Places { left: scene.rect_of(left_id()), cover: scene.rect_of(cover_id()) }
     let changed = s.rows.measure(scene)
+    s.focus = scene.focused()
+    s.in_titles = holds(scene, titles_id(), s.focus)
     let on_no = s.prompts.len() > 0 && scene.eph.focus == prompt_no_id()
     if on_no != s.on_no {
         s.on_no = on_no
@@ -110,15 +114,28 @@ pub fn measure(mut s: App, scene: ui.Scene<Msg>, height: f32) -> bool {
     changed
 }
 
+/// Whether `inner` is `outer` or something in it.
+priv fn holds(scene: ui.Scene<Msg>, outer: ui.Id, inner: ui.Id) -> bool {
+    if inner.is_none() { return false }
+    let d = scene.slab.v.decl
+    let .Some(found) = d.id.find_index({ x => x == inner }) else { return false }
+    let at = found.to_u32()
+    while at != ui.NO_NODE {
+        if d.id[at.to_u64()] == outer { return true }
+        at = d.parent[at.to_u64()]
+    }
+    false
+}
+
 priv fn row_under(s: App, scene: ui.Scene<Msg>, d: RowDrag) -> Option<u64> {
     if !(scene.rect_of(titles_id()) is .Some(list) && inside(list, d.x, d.y)) { return .None }
     match d.what {
         .Title { .. } => {
-            for i in 0..s.titles.titles.len() { if scene.rect_of(title_row_id(i)) is .Some(r) && inside(r, d.x, d.y) { return .Some(i) } }
+            for i in 0..s.titles.titles.len() { if scene.rect_of(title_row_id(s.titles.titles[i].anchor.input_id)) is .Some(r) && inside(r, d.x, d.y) { return .Some(i) } }
         }
         .Source { title_id, .. } => {
             let .Some(t) = s.titles.titles.find_index({ x => x.anchor.input_id == title_id }) else { return .None }
-            for i in 0..s.titles.titles[t].sources.len() { if scene.rect_of(source_row_id(t, i)) is .Some(r) && inside(r, d.x, d.y) { return .Some(i) } }
+            for i in 0..s.titles.titles[t].sources.len() { if scene.rect_of(source_row_id(title_id, i)) is .Some(r) && inside(r, d.x, d.y) { return .Some(i) } }
         }
     }
     .None

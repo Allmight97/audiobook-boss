@@ -67,7 +67,7 @@ pub fn TitleRows.measure(mut r: TitleRows, scene: ui.Scene<Msg>) -> bool {
     }
     let at = r.list.shown()
     for i in at.first..at.end {
-        if scene.rect_of(title_row_id(i)) is .Some(row) && r.list.resize(i, row.h) { changed = true }
+        if scene.rect_of(title_row_id(r.ids[i])) is .Some(row) && r.list.resize(i, row.h) { changed = true }
     }
     if r.reveal is .Some(i) {
         if r.bring(i) { changed = true }

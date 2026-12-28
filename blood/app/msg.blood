@@ -58,6 +58,9 @@ pub enum Msg {
     Escape
     Focus(ui.Id)
 
+    /// Puts the keyboard in the dialog that just opened.
+    FocusDialog
+
     Typed { at: Box, text: str }
     Entered(Box)
     FocusedBox(Box)

@@ -137,8 +137,10 @@ pub fn restart_dialog(mut v: ui.View<Msg>, p: Palette, offer: abb.contract.Resta
     })
 }
 
-/// The second answer of the question on top.
-pub fn prompt_no_id() -> ui.Id { ui.key("root").child("prompt").child("sheet").child("bottom").child("buttons").child("no") }
+priv fn prompt_button_id(key: str) -> ui.Id { ui.key("root").child("prompt").child("sheet").child("bottom").child("buttons").child(key) }
+/// The main and the second answer of the question on top.
+pub fn prompt_yes_id() -> ui.Id { prompt_button_id("yes") }
+pub fn prompt_no_id() -> ui.Id { prompt_button_id("no") }
 
 /// The question on top, which stands in for a macOS alert.
 pub fn prompt_dialog(mut v: ui.View<Msg>, p: Palette, s: App) {

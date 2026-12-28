@@ -26,20 +26,13 @@ pub struct ButtonLook {
     pub state: u8 = 0
 }
 
-pub fn font(size: f32, face: u8) -> ui.Font {
-    ui.Font { line_height: size * 1.25, ..ui.Font.sized(size, face) }
-}
-
 priv fn centered(size: f32, face: u8) -> ui.Font {
     ui.Font.aligned(size, face, .Center)
 }
 
+/// BloodUI v0.0.25 measures `line_height` but draws without it, which cuts off the last line, so no
+/// text here sets one.
 pub fn ink(mut v: ui.View<Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
-    v.style(ui.Style { font: font(size, face), color: .Some(color) })
-}
-
-/// Ink for a single line of text.
-pub fn line_ink(mut v: ui.View<Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
     v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(color) })
 }
 
@@ -185,13 +178,13 @@ pub fn inset_style(p: Palette) -> ui.Style {
 }
 
 pub fn heading(mut v: ui.View<Msg>, p: Palette, key: str, text: str) {
-    let style = line_ink(mut v, 15.0, ui.FACE_SEMIBOLD, p.text_primary)
+    let style = ink(mut v, 15.0, ui.FACE_SEMIBOLD, p.text_primary)
     v.text_box(key, text, .Hug, .Hug, style)
     v.describe_heading()
 }
 
 pub fn label(mut v: ui.View<Msg>, p: Palette, key: str, text: str) {
-    let style = line_ink(mut v, LABEL_TEXT, ui.FACE_MEDIUM, p.text_secondary)
+    let style = ink(mut v, LABEL_TEXT, ui.FACE_MEDIUM, p.text_secondary)
     v.text_box(key, text, .Hug, .Hug, style)
 }
 
@@ -203,7 +196,7 @@ pub fn muted(mut v: ui.View<Msg>, p: Palette, key: str, text: str) {
 
 /// Small grey text on one line, as wide as its words.
 pub fn muted_line(mut v: ui.View<Msg>, p: Palette, key: str, text: str) {
-    let style = line_ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_muted)
+    let style = ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_muted)
     v.text_box(key, text, .Hug, .Hug, style)
 }
 
@@ -226,7 +219,7 @@ pub fn pill(mut v: ui.View<Msg>, key: str, text: str, face: ui.Font, color: ui.C
 }
 
 /// `fraction` is 0 to 1.
-pub fn progress(mut v: ui.View<Msg>, p: Palette, key: str, fraction: f32) {
+pub fn progress(mut v: ui.View<Msg>, p: Palette, key: str, name: str, fraction: f32) {
     let share = ui.clamp01(fraction)
     let track = v.style(ui.Style { corners: .Capsule, bg: .Some(p.progress_track), clip_children: true })
     let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(p.progress_fill) })
@@ -236,12 +229,20 @@ pub fn progress(mut v: ui.View<Msg>, p: Palette, key: str, fraction: f32) {
     ]) { mut v =>
         if share > 0.0 { v.rect("fill", ui.Box { h: .Fixed { pt: 6.0 }, style: fill }) }
     }
-    // The words beside every bar say the same.
-    v.decorative()
+    v.describe_range(share * 100.0, 0.0, 100.0)
+    v.describe(0u8, name)
 }
 
 pub fn checkbox(mut v: ui.View<Msg>, p: Palette, key: str, text: str, checked: bool, enabled: bool, move msg: Msg) {
-    v.stack(key, ui.Box { w: .Hug, h: .Fixed { pt: 20.0 } }) { mut v =>
+    checkbox_named(mut v, p, key, text, text, checked, enabled, move msg)
+}
+
+/// A checkbox whose spoken `name` says more than the words beside it.
+pub fn checkbox_named(mut v: ui.View<Msg>, p: Palette, key: str, text: str, name: str, checked: bool, enabled: bool, move msg: Msg) {
+    let plain = text == name
+    let words = if enabled { p.text_primary } else { p.text_muted }
+    let w: ui.Sizing = if plain { .Hug } else { .Fixed { pt: v.measure_text(text, ui.Font.sized(BODY_TEXT, ui.FACE_REGULAR)) + 23.0 } }
+    v.stack(key, ui.Box { w, h: .Fixed { pt: 20.0 } }) { mut v =>
         let id = v.scope_id().child("hit")
         let hit = v.style(ui.Style {
             font: ui.Font.sized(BODY_TEXT, ui.FACE_REGULAR)
@@ -249,10 +250,10 @@ pub fn checkbox(mut v: ui.View<Msg>, p: Palette, key: str, text: str, checked: b
             bg: .Some(ui.Color.clear())
             hover_bg: .Some(ui.Color.clear())
             pressed_bg: .Some(ui.Color.clear())
-            color: .Some(if enabled { p.text_primary } else { p.text_muted })
+            color: .Some(if plain { words } else { ui.Color.clear() })
             focus_for: id
         })
-        v.button_box("hit", text, .Hug, .Fill, hit, move msg)
+        v.button_box("hit", name, if plain { .Hug } else { .Fill }, .Fill, hit, move msg)
         v.describe_switch(checked)
         if !enabled { v.describe(ui.DISABLED, "") }
         v.row("mark", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
@@ -270,18 +271,22 @@ pub fn checkbox(mut v: ui.View<Msg>, p: Palette, key: str, text: str, checked: b
                     v.text_box("tick", "✓", .Fill, .Hug, tick)
                 }
             }
+            if !plain {
+                v.spacer("gap", .Fixed { pt: 7.0 }, .Fill)
+                line(mut v, "words", text, BODY_TEXT, ui.FACE_REGULAR, words)
+            }
         }
     }
 }
 
 /// One line as wide as its words.
 pub fn line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
-    let style = line_ink(mut v, size, face, color)
+    let style = ink(mut v, size, face, color)
     v.text_box(key, text, .Hug, .Hug, style)
 }
 
 /// One line that takes the space left over and is cut when its words don't fit.
 pub fn one_line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
-    let style = line_ink(mut v, size, face, color)
+    let style = ink(mut v, size, face, color)
     v.text_box(key, text, .Fill, .Fixed { pt: std.f32.ceil(size * 1.4) }, style)
 }

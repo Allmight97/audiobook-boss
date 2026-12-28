@@ -126,7 +126,7 @@ priv fn acquisition_card(mut v: ui.View<Msg>, p: Palette, s: App, job: abb.contr
     if now.current_title_id is .Some(id) { for t in s.library.titles { if t.title_id == id { title = t.title.clone() } } }
     let card = v.style(ui.Style { bg: .Some(p.bg_main), ..card_style(p, ui.Insets.all(11.0)) })
     v.col("progress", ui.Box { gap: 6.0, style: card }) { mut v =>
-        progress(mut v, p, "bar", now.percentage / 100.0)
+        progress(mut v, p, "bar", "Acquisition progress", now.percentage / 100.0)
         v.row("facts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             body_text(mut v, p, "title", progress_title(now, title))
             line(mut v, "percent", "${std.f32.round(now.percentage).to_i64()}%", BODY_TEXT, ui.FACE_REGULAR, p.text_primary)
@@ -178,7 +178,7 @@ priv fn remote_title_row(mut v: ui.View<Msg>, p: Palette, s: App, t: abb.contrac
             v.on_click(move pick)
             v.describe((if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }) | (if can { 0u8 } else { ui.DISABLED }), "")
             if t.supplemental_pdf_available {
-                checkbox(mut v, p, "pdf", "PDF", pdf ?? false, can, if can { .Do(.Remote { intent: .TogglePdf { title_id: t.title_id.clone() } }) } else { .Nothing })
+                checkbox_named(mut v, p, "pdf", "PDF", "Include PDF for ${t.title}", pdf ?? false, can, if can { .Do(.Remote { intent: .TogglePdf { title_id: t.title_id.clone() } }) } else { .Nothing })
                 let save = can && !s.remote.busy
                 button_named(mut v, p, "save-pdf", "Save PDF", "Save PDF for ${t.title}", ButtonLook { compact: true, enabled: save }, if save { .Do(.Remote { intent: .SavePdf { title_id: t.title_id.clone() } }) } else { .Nothing })
             }

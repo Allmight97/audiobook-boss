@@ -46,7 +46,7 @@ priv fn heading_row(mut v: ui.View<Msg>, p: Palette, s: App, width: f32) {
     let controls: f32 = 0.0
     for w in widths { controls += w + 8.0 }
     let single = title_w + controls <= width
-    let title_ink = line_ink(mut v, 18.0, ui.FACE_BOLD, p.text_primary)
+    let title_ink = ink(mut v, 18.0, ui.FACE_BOLD, p.text_primary)
     if !single {
         v.text_box("title", title, .Hug, .Hug, title_ink)
         v.describe_heading()

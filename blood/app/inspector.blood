@@ -100,7 +100,7 @@ pub fn inspector(mut v: ui.View<Msg>, p: Palette, s: App) {
         v.col("rows", ui.Box {}) { mut v =>
             for i in 0..labels.len() {
                 v.row_at("fact", i, ui.Box { h: .Fixed { pt: 17.0 }, gap: 8.0, align: .Center }) { mut v =>
-                    let quiet = line_ink(mut v, SMALL_TEXT, ui.FACE_REGULAR, p.text_muted)
+                    let quiet = ink(mut v, SMALL_TEXT, ui.FACE_REGULAR, p.text_muted)
                     v.text_box("label", labels[i], .Fixed { pt: 96.0 }, .Hug, quiet)
                     one_line(mut v, "value", facts.values[i], SMALL_TEXT, ui.FACE_REGULAR, p.text_primary)
                 }

@@ -21,7 +21,7 @@ priv fn naming(mut v: ui.View<Msg>, p: Palette, s: App) {
     let at: u64 = if custom { 1 } else { 0 }
     v.col("naming", ui.Box { gap: 6.0 }) { mut v =>
         v.row("preset-row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            let words = line_ink(mut v, LABEL_TEXT, ui.FACE_MEDIUM, p.text_secondary)
+            let words = ink(mut v, LABEL_TEXT, ui.FACE_MEDIUM, p.text_secondary)
             v.text_box("label", "Naming preset", .Fixed { pt: 96.0 }, .Hug, words)
             dropdown(mut v, p, "naming-preset", "Naming preset", labels[at], labels, .Some(at), s.menu_open("naming-preset"), true, false) { i =>
                 .Do(.SetNamingPreset { preset: if i == 0 { .AbsDefault } else { .CustomTemplate } })
@@ -108,7 +108,7 @@ priv fn tags(mut v: ui.View<Msg>, p: Palette, s: App, width: f32) {
     v.col("table", ui.Box { style: table }) { mut v =>
         for i in 0..rows.len() {
             v.row_at("tag", i, ui.Box { h: .Fixed { pt: 17.0 }, gap: 8.0, align: .Center }) { mut v =>
-                let quiet = line_ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_muted)
+                let quiet = ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_muted)
                 v.text_box("name", rows[i].0, .Fixed { pt: name_w }, .Fixed { pt: 17.0 }, quiet)
                 one_line(mut v, "value", if rows[i].1.is_empty() { "—" } else { rows[i].1.clone() }, LABEL_TEXT, ui.FACE_REGULAR, p.text_primary)
             }

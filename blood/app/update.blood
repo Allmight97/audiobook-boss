@@ -24,33 +24,74 @@ pub fn close_menus(mut s: App) {
     if s.tip_state is .Pinned { s.tip_state = .Closed }
 }
 
-priv fn close_audio(mut s: App) -> bool {
+/// Closes the audio popover. A bitrate typed in it is taken first.
+priv fn close_audio(mut s: App) -> bool needs { abb.contract.Engine, std.sys.Stdio } {
     if s.audio_panel.is_none() && !s.selection_audio_open { return false }
     if s.menu.is_some() { s.menu = .None; return true }
+    settle_bitrate(mut s, .TitleBitrate)
     s.audio_panel = .None
     s.selection_audio_open = false
     s.audio_advanced = false
     true
 }
 
-/// Escape closes the innermost open thing.
-priv fn escape(mut s: App) needs { abb.contract.Engine } {
-    if s.prompts.len() > 0 { answer(mut s, false); return }
-    if s.menu.is_some() { s.menu = .None; return }
-    if !(s.tip_state is .Closed) { s.tip_state = .Closed; return }
-    if s.output.collision_review is .Some(review) {
-        send(mut s, .CancelCollisionReview { review_id: review.review_id })
-        return
+/// Escape closes the innermost open thing. The answer is where the keyboard goes next, if it moves.
+priv fn escape(mut s: App) -> Option<ui.Id> needs { abb.contract.Engine, std.sys.Stdio } {
+    let top = s.top_dialog()
+    if top is .Some(.Prompt) { dismiss_question(mut s); return .None }
+    if s.menu.is_some() { s.menu = .None; return .None }
+    if !(s.tip_state is .Closed) { s.tip_state = .Closed; return .None }
+    for at in [Box.DefaultBitrate, .TitleBitrate] { drop_bitrate(mut s, at) }
+    if top is .Some(open) {
+        match open {
+            .Prompt => {}
+            .Remote => s.remote_open = false
+            .Settings => close_settings(mut s)
+            .Lookup => send(mut s, .LookupClose)
+            .Collision => { if s.output.collision_review is .Some(review) { send(mut s, .CancelCollisionReview { review_id: review.review_id }) } }
+            .Restart => { if s.output.restart_prompt is .Some(offer) { send(mut s, .KeepTitleLocation { title_id: offer.title_id.clone(), revision: offer.revision }) } }
+        }
+        return .None
     }
-    if s.output.restart_prompt is .Some(offer) {
-        send(mut s, .KeepTitleLocation { title_id: offer.title_id.clone(), revision: offer.revision })
-        return
+    if close_audio(mut s) { return .Some(s.audio_button) }
+    if s.in_titles { send(mut s, .ClearSelection) }
+    .None
+}
+
+priv fn drop_bitrate(mut s: App, at: Box) {
+    s.drop_draft(at)
+    s.bitrate = .None
+}
+
+pub fn sheet_id(which: Dialog) -> ui.Id {
+    ui.key("root").child(match which { .Prompt => "prompt", .Remote => "remote", .Settings => "settings", .Lookup => "lookup", .Collision => "collision", .Restart => "restart" }).child("sheet")
+}
+
+/// What a dialog gives the keyboard to: itself, so that Return does nothing yet, or a question's
+/// main answer, as in a macOS alert.
+priv fn first_focus(which: Dialog) -> ui.Id { if which is .Prompt { prompt_yes_id() } else { sheet_id(which) } }
+
+/// Moves the keyboard into a dialog that just opened, or back to where it was before one closed.
+/// `from` is where the keyboard was.
+priv fn follow_dialogs(mut s: App, from: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    let was = std.mem.replace(mut s.dialogs, [])
+    let back: Option<ui.Id> = .None
+    for d in was {
+        if s.shows(d.which) {
+            s.dialogs.push(OpenDialog { which: d.which, opener: back ?? d.opener })
+            back = .None
+        } else if back is .None {
+            back = .Some(d.opener)
+        }
     }
-    if s.settings_open { close_settings(mut s); return }
-    if s.lookup.open { send(mut s, .LookupClose); return }
-    if s.remote_open { s.remote_open = false; return }
-    if close_audio(mut s) { return }
-    send(mut s, .ClearSelection)
+    let top = s.top_dialog()
+    if top is .Some(which) && !s.dialogs.any({ d => d.which == which }) {
+        s.dialogs.push(OpenDialog { which, opener: back ?? from })
+        // The dialog exists only after the next frame has placed it.
+        cmds.after(std.time.millis(1), .FocusDialog)
+    } else if back is .Some(opener) {
+        cmds.focus(opener)
+    }
 }
 
 pub fn import_paths(mut s: App, move paths: Vec<str>) needs { abb.contract.Engine } {
@@ -105,6 +146,7 @@ priv fn entered(mut s: App, at: Box) needs { abb.contract.Engine, std.sys.Stdio 
 
 priv fn typed(mut s: App, at: Box, move text: str) needs { abb.contract.Engine } {
     s.focused = .Some(at)
+    if at is .DefaultBitrate | .TitleBitrate && !s.has_draft(at) { s.bitrate = bitrate_entry(s, at) }
     let binding = s.metadata.binding
     match at {
         .Field(field) => send(mut s, .SetField { binding, field, value: text.clone() })
@@ -123,6 +165,10 @@ pub fn description_changed(mut s: App) needs { abb.contract.Engine } {
     send(mut s, .SetField { binding: s.metadata.binding, field: .Description, value: move value })
 }
 
+priv fn host_reason(e: ui.desktop.Error) -> str {
+    match e { .Unsupported => "this system has none", .InvalidUrl { message } | .InvalidInput { message } | .Failed { message } => message.clone() }
+}
+
 priv fn choose(mut s: App, what: Pick) needs { abb.contract.Engine, ui.desktop.Host, std.sys.Stdio } {
     let opts = match what {
         .AudioFiles => ui.desktop.OpenFileOptions { prompt: .Some("Add Audio Files"), allows_multiple: true }
@@ -133,9 +179,9 @@ priv fn choose(mut s: App, what: Pick) needs { abb.contract.Engine, ui.desktop.H
     let binding = s.metadata.binding
     let picked = match try ui.desktop.open_files(opts) {
         .Ok(paths) => paths ?? []
-        .Err(_) => {
+        .Err(e) => {
             let name = match what { .Cover => "cover", .OutputFolder => "folder", _ => "file" }
-            refuse(mut s, "The ${name} picker did not open.")
+            refuse(mut s, "The ${name} picker did not open: ${host_reason(e)}")
             return
         }
     }
@@ -220,13 +266,14 @@ priv fn release(mut s: App) needs { abb.contract.Engine } {
     drop_drag(mut s)
 }
 
-/// Takes a typed bitrate once the box is left, or says which values fit.
+/// Takes a typed bitrate once the box is left, or says which values fit. It goes to the titles the
+/// box was for when typing began.
 priv fn settle_bitrate(mut s: App, at: Box) needs { abb.contract.Engine, std.sys.Stdio } {
+    if !s.has_draft(at) { return }
     let typed = s.draft(at)
     s.drop_draft(at)
-    let entry = bitrate_entry(s, at)
-    let .Some(e) = entry else { return }
-    if typed.trim().is_empty() || e.current is .Some(now) && typed.trim() == "${now}" { return }
+    let .Some(e) = std.mem.replace(mut s.bitrate, .None) else { return }
+    if typed == (if e.current is .Some(now) { "${now}" } else { "" }) { return }
     let parsed: Option<u64> = try std.text.parse_u64(typed.trim())
     let kbps = parsed ?? 0
     if kbps < e.min.to_u64() || kbps > e.max.to_u64() {
@@ -257,6 +304,7 @@ priv fn tip(mut s: App, move t: Tip) {
 /// Handles one message. `cmds` carries what only the window can do.
 pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.contract.Engine, abb.mac.Desktop, ui.desktop.Host, std.sys.Stdio } {
     let back: Option<ui.Id> = if msg is .ClickedAway | .CloseMenus { .None } else if s.menu is .Some(m) { .Some(m.button) } else { .None }
+    let from = back ?? s.focus
     match move msg {
         .Nothing => {}
         .Woke => take_events(mut s, mut cmds)
@@ -282,16 +330,17 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.con
         }
         .FocusMenu => { if s.menu is .Some(m) { cmds.focus(menu_item_id(m.selected ?? 0)); s.menu_row = m.selected ?? 0 } }
         .StepMenu { down } => {
-            if s.menu is .Some(m) {
+            if s.menu is .Some(m) && m.labels.len() > 0 {
                 let last = m.labels.len() - 1
-                s.menu_row = if down { if s.menu_row < last { s.menu_row + 1 } else { 0u64 } } else if s.menu_row > 0 { s.menu_row - 1 } else { last }
+                s.menu_row = if down { std.num.min<u64>(s.menu_row + 1, last) } else if s.menu_row > 0 { s.menu_row - 1 } else { 0u64 }
                 cmds.focus(menu_item_id(s.menu_row))
             }
         }
         .CloseMenus => close_menus(mut s)
         .ClickedAway => { if !close_audio(mut s) { close_menus(mut s) } }
-        .Escape => escape(mut s)
+        .Escape => { if escape(mut s) is .Some(id) { cmds.focus(id) } }
         .Focus(id) => cmds.focus(id)
+        .FocusDialog => { if s.top_dialog() is .Some(which) { cmds.focus(first_focus(which)) } }
 
         .Typed { at, text } => typed(mut s, at, move text)
         .Entered(at) => entered(mut s, at)
@@ -335,7 +384,8 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.con
         .ToggleExpanded(title_id) => toggle(mut s.expanded, move title_id)
 
         .ToggleAudio { title_id, trigger } => {
-            if s.focused is .Some(at) && at is .TitleBitrate { settle_bitrate(mut s, at) }
+            settle_bitrate(mut s, .TitleBitrate)
+            s.audio_button = trigger.child("trigger").child("hit")
             s.panel_anchor = Anchor { control: trigger }
             s.menu = .None
             s.selection_audio_open = false
@@ -344,6 +394,8 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.con
             s.audio_panel = if was { .None } else { .Some(move title_id) }
         }
         .ToggleSelectionAudio { trigger } => {
+            settle_bitrate(mut s, .TitleBitrate)
+            s.audio_button = trigger
             s.panel_anchor = Anchor { control: trigger }
             s.menu = .None
             s.audio_panel = .None
@@ -420,6 +472,7 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.con
         .ShutdownSlow(serial) => shutdown_slow(mut s, serial)
     }
     if back is .Some(id) && s.menu.is_none() { cmds.focus(id) }
+    follow_dialogs(mut s, from, mut cmds)
     s.unsettled = 2
     after(mut s, mut cmds)
 }
@@ -440,11 +493,13 @@ priv fn want(mut s: App, address: str) needs { abb.contract.Engine } {
     if s.covers.want(address) { abb.contract.Engine.load_cover(address) }
 }
 
-/// Asks for every cover on show that has not been asked for yet.
+/// Asks for every cover on show that has not been asked for yet: of the title list, only the rows
+/// near the screen.
 pub fn want_covers(mut s: App) needs { abb.contract.Engine } {
     let wanted: Vec<str> = []
-    for t in s.titles.titles {
-        if t.anchor.status is .Ready(audio) && audio.cover is .Some(c) { wanted.push(c.clone()) }
+    let near = s.rows.list.shown()
+    for i in near.first..std.num.min<u64>(near.end, s.titles.titles.len()) {
+        if s.titles.titles[i].anchor.status is .Ready(audio) && audio.cover is .Some(c) { wanted.push(c.clone()) }
     }
     if s.metadata.cover.image is .Some(c) { wanted.push(c.clone()) }
     if s.output.preview_run is .Some(run) && run.cover is .Some(c) { wanted.push(c.clone()) }

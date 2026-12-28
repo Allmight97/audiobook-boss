@@ -93,7 +93,7 @@ priv fn encoding_summary(e: AudioEditor) -> str {
 
 priv fn labeled(mut v: ui.View<Msg>, p: Palette, e: AudioEditor, key: str, name: str, body: |mut ui.View<Msg>| -> ()) {
     v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
-        let words = line_ink(mut v, LABEL_TEXT, if e.quiet { ui.FACE_REGULAR } else { ui.FACE_MEDIUM }, if e.quiet { p.text_muted } else { p.text_secondary })
+        let words = ink(mut v, LABEL_TEXT, if e.quiet { ui.FACE_REGULAR } else { ui.FACE_MEDIUM }, if e.quiet { p.text_muted } else { p.text_secondary })
         v.text_box("name", name, .Fixed { pt: LABEL_COLUMN }, .Hug, words)
         body(mut v)
     }
