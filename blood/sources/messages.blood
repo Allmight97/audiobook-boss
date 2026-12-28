@@ -1,0 +1,73 @@
+/// The line each lane shows, chosen from everything that is going on.
+namespace abb.sources
+
+const FILES_REMOVED: str = "Staged remote files were removed."
+
+priv fn audible_message(s: Sources) -> str {
+    let remote = s.remote
+    if s.audible.sign_in is .Failed(error) { return error.message.clone() }
+    if remote.account_status is .Failed { error } { return error.message.clone() }
+    if s.audible.ending_line is .Some(line) { return with_account_note(line, remote) }
+    if s.audible.library_status is .Failed { error } { return error.message.clone() }
+    if s.audible.sign_in is .Completing { return "Completing Audible connection." }
+    if remote.account_status is .Running { return "Updating connection." }
+    if s.audible.library_status is .Running { return "Loading Audible library." }
+    if s.audible.sign_in is .AwaitingHandoff(_) { return "Complete Audible authorization in your browser, then enter the handoff path, or Connect again." }
+    if s.audible.library_status is .Succeeded { return with_account_note(library_line(s.library), remote) }
+    if remote.account is .Some(account) { account.message.clone() ?? "" } else { "" }
+}
+
+priv fn indexer_message(remote: abb.contract.RemoteUiSnapshot) -> str {
+    with_account_note(if remote.account_status is .Failed { error } { error.message.clone() } else { remote.indexer.message.clone() }, remote)
+}
+
+priv fn grab_batch_line(sent: u64, failed: u64, unconfirmed: u64) -> str {
+    let line = "$sent releases sent."
+    if failed > 0 { line.push(" $failed failed; retry their rows.") }
+    if unconfirmed > 0 { line.push(" $unconfirmed not confirmed; check your downloader before you retry.") }
+    line
+}
+
+/// How a download ended, with what the person should know about its titles.
+priv fn ending_line(shown: abb.contract.AcquisitionSnapshot) -> Option<str> {
+    let .Done { ending } = shown.state else { return .None }
+    let notes = distinct_messages(shown.job.diagnostics)
+    let .Handoff { handoff } = ending else { return .Some(if notes.is_empty() { shown.job.progress.message.clone() } else { notes }) }
+    let outcome = match handoff {
+        .Titles(titles) => match titles {
+            .Imported { count } => "$count acquired title${if count == 1 { "" } else { "s" }} imported."
+            .Removed { reason } => match reason {
+                .ImportFailed { error } => "${error.message} $FILES_REMOVED"
+                .NothingAdded => "Acquired titles were not added to the input session. $FILES_REMOVED"
+            }
+        }
+        .Pdf(pdf) => match pdf {
+            .Saved { path } => "Supplemental PDF saved to $path."
+            .NotSaved { error } => error.message.clone()
+        }
+    }
+    .Some(if notes.is_empty() || outcome.contains(notes) { outcome } else { "$outcome $notes" })
+}
+
+priv fn library_line(library: abb.contract.RemoteLibrarySnapshot) -> str {
+    let notes = distinct_messages(library.diagnostics)
+    if notes.is_empty() { "${library.titles.len()} Audible titles loaded." } else { notes }
+}
+
+priv fn distinct_messages(diagnostics: Vec<abb.contract.RemoteSourceDiagnostic>) -> str {
+    let messages: Vec<str> = []
+    for diagnostic in diagnostics {
+        let message = abb.core.trim(diagnostic.message).to_owned()
+        if !message.is_empty() && !messages.contains(message) { messages.push(message) }
+    }
+    std.text.join(messages, " ")
+}
+
+priv fn joined_messages(diagnostics: Vec<abb.remote.Diagnostic>) -> str { std.text.join([d.message.clone() for d in diagnostics], " ") }
+
+/// Adds what a connected account has to say, such as that the sign-in will not be remembered.
+priv fn with_account_note(status: str, remote: abb.contract.RemoteUiSnapshot) -> str {
+    let note = if remote.account is .Some(account) && account.status is .Connected { account.message.clone() ?? "" } else { "" }
+    if note.is_empty() || status.contains(note) { return status.clone() }
+    if status.is_empty() { note } else { "$status $note" }
+}

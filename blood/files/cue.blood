@@ -1,0 +1,122 @@
+/// The chapters an imported file will be used with: its own, or those of a CUE sheet that lies
+/// beside an MP3.
+namespace abb.files
+
+pub struct ChapterPlan {
+    pub chapters: Vec<abb.core.Chapter>
+    pub from_cue: bool
+    /// Size and date of the audio file, to notice when it changes.
+    pub source_fingerprint: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum CueStatus {
+    Ready
+    /// The sheet seems to count hundredths, which the format does not allow.
+    NeedsConfirmation
+    Invalid
+    Ignored
+    EmbeddedPreferred
+}
+
+@derive(Copy, Eq, Show)
+pub enum CueChoice { ConfirmHundredths, Ignore }
+
+pub fn CueStatus.actions(status: CueStatus) -> Vec<CueChoice> {
+    match status {
+        .NeedsConfirmation => [.ConfirmHundredths, .Ignore]
+        .Ready | .Invalid => [.Ignore]
+        .Ignored | .EmbeddedPreferred => []
+    }
+}
+
+@derive(Eq, Show)
+pub struct CueSource {
+    pub file_name: str
+    pub status: CueStatus
+    /// A sentence for the user, or nothing.
+    pub message: str
+}
+
+/// The CUE sheets in each folder, listed once per import: a folder may hold thousands of MP3s.
+pub shareable service CueListings default CueListings.Live {
+    fn in_folder(dir: str) -> Vec<str> fails { std.sys.IoError };
+}
+
+pub layer CueListings.Live: CueListings needs { std.sys.Fs } {
+    let folders: std.sync.Shared<std.sync.Mutex<std.Map<str, Vec<str>>>> = std.sync.Shared.new_mutex(std.Map.new())
+
+    fn in_folder(dir: str) -> Vec<str> fails { std.sys.IoError } {
+        folders.with_mutex({ mut folders =>
+            if folders.get_cloned(dir) is .Some(known) { return known }
+            let cues = [e.name.clone() for e in std.sys.Fs.list(dir)? if has_extension(e.name, "cue")]
+            folders.insert(dir.clone(), cues.clone())
+            cues
+        })
+    }
+}
+
+priv fn has_extension(path: str, extension: str) -> bool {
+    std.text.eq_ignore_ascii_case(std.path.extension(path) ?? "", extension)
+}
+
+/// What probing said about an imported file.
+pub struct ChapterReading {
+    pub embedded: Vec<abb.core.Chapter>
+    pub duration_ms: i64
+    /// The length is a guess from the bit rate, so no chapter is held to it.
+    pub length_estimated: bool
+    pub source_fingerprint: str
+}
+
+/// Chooses the chapters for the file at `path`. The file's own come first; a CUE sheet counts
+/// only for an MP3 without any, and only when exactly one has the same name.
+pub fn plan_chapters(path: str, reading: ChapterReading) -> (ChapterPlan, Option<CueSource>) needs { std.sys.Fs, CueListings } fails { abb.core.AppError } {
+    let end: Option<i64> = if reading.length_estimated { .None } else { .Some(reading.duration_ms) }
+    let embedded = abb.core.normalize_embedded_chapters(reading.embedded, end)?
+    let plan = ChapterPlan { chapters: embedded, from_cue: false, source_fingerprint: reading.source_fingerprint.clone() }
+    if !has_extension(path, "mp3") { return (plan, .None) }
+    let dir = std.path.parent(path) catch { NotFound { .. } => fail abb.core.invalid_input("Audio has no parent directory") }
+    if dir.is_empty() { dir = "." }
+    let cues = CueListings.in_folder(dir) catch { e => fail abb.core.AppError.from_io(e) }
+    let stem = abb.core.file_stem(path)
+    let beside = [cue.clone() for cue in cues if abb.core.file_stem(cue) == stem]
+    if beside.is_empty() { return (plan, .None) }
+    let cue = CueSource { file_name: beside[0].clone(), status: .Invalid, message: "" }
+    if !plan.chapters.is_empty() {
+        cue.status = .EmbeddedPreferred
+        cue.message = "Using embedded chapters; sibling CUE was not applied."
+    } else if beside.len() != 1 {
+        cue.message = "Multiple same-stem CUE files found. Keep one sidecar or explicitly ignore CUE."
+    } else {
+        try {
+            let sheet = read_cue(std.path.join(dir, beside[0]), dir, reading.duration_ms)?
+            cue.status = if sheet.fractions is .Frames75 { .Ready } else { .NeedsConfirmation }
+            if sheet.file_name != abb.core.path_for_display(path) {
+                cue.message = "CUE FILE names ‘${sheet.file_name}’; using the selected same-stem MP3."
+            }
+            plan.chapters = sheet.chapters.clone()
+            plan.from_cue = true
+        } catch { e => { cue.message = e.message() } }
+    }
+    (plan, .Some(cue))
+}
+
+const MAX_CUE_BYTES: u64 = 1048576
+
+priv fn read_cue(path: str, dir: str, duration_ms: i64) -> abb.core.CueSheet needs { std.sys.Fs } fails { abb.core.AppError } {
+    let text = try {
+        if (std.path.parent(std.sys.Fs.resolve(path)?) ?? "") != std.sys.Fs.resolve(dir)? {
+            fail abb.core.invalid_input("CUE sidecar must remain in the audio directory")
+        }
+        let st = stat_target(path)?
+        if !(st.kind is .File) { fail abb.core.invalid_input("CUE sidecar is not a regular file") }
+        if st.len > MAX_CUE_BYTES { fail abb.core.invalid_input("CUE exceeds the 1 MiB text limit") }
+        std.sys.Fs.read_regular_bounded(path, MAX_CUE_BYTES)?.into_str()?
+    } catch {
+        std.sys.IoError { kind, path: at } => fail abb.core.AppError.from_io(std.sys.io(kind, at))
+        std.Malformed { .. } => fail abb.core.invalid_input("CUE text must be UTF-8. Save the sidecar as UTF-8 and import the MP3 again, or ignore CUE.")
+        _ => ?
+    }
+    abb.core.parse_cue(text, duration_ms)?
+}

@@ -1,0 +1,225 @@
+/// What the person typed, with the names and refusals of the Rust app's `abb-dev`.
+namespace abb.cli
+
+const USAGE: str = """
+    Usage: abb-dev <file-or-folder>... [options]
+
+    Imports audio into an engine session and prints the session. The Rust app's
+    audible, parity and bench-metadata commands are not here.
+
+    Options:
+      --merge                 Join every imported file into one title.
+      --set <field>=<value>   Edit a field on every imported title. Repeatable.
+                              Fields: title, date, author, narrator, series,
+                              series-part, subseries, subseries-part, genre,
+                              description. An empty value clears the field.
+      --save                  Write pending edits to the files.
+      --format <format>       Output format for every title: m4b, m4aOpus,
+                              or mkaOpus.
+      --intent <intent>       Audio handling for every title: auto, preserve, or
+                              encode.
+      --bitrate <kbps>        Target bitrate for encoded titles.
+      --encoder <encoder>     AAC encoder for encoded titles: auto, native_aac,
+                              aac_at (macOS), or faac.
+      --faac-profile <p>      FAAC profile: auto, aac_lc, or he_aac_v1.
+      --channels <channels>   Output channels: auto, mono, or stereo.
+      --decoder <decoder>     AAC decoder for import and export: auto (FFmpeg)
+                              or faad (bundled FAAD3).
+      --out <folder>          Export folder; created if missing.
+      --template <template>   Name exports with a custom template, such as
+                              '{author}/{title}'.
+      --export                Export every valid title and wait for it to finish.
+      --preview               Render each title's preview instead.
+      --on-collision <policy> What to do when an export already exists: rename,
+                              replace, or skip. Without it, a collision stops.
+      --cancel-title <n>      Cancel the nth title (from 1) while queued or running.
+      --during-export-set <field>=<value>
+                              Once the export is running and reading the file,
+                              edit that field and Save. Repeatable.
+      --during-export-reimport
+                              At that point in the order, remove every title and
+                              import the same paths again.
+                              These steps run in the order given, before the tool
+                              waits for the export and for waiting writes to land.
+                              The tool fails if the export had finished before a
+                              step, or if a Save did not wait for the export.
+      --state-dir <dir>       Keep engine state here instead of a folder that is
+                              removed when the tool exits.
+    """
+
+@derive(Eq, Show)
+pub struct Edit {
+    pub field: abb.contract.MetadataField
+    pub value: str
+}
+
+/// Something done while an export is reading its files.
+@derive(Eq, Show)
+enum LateStep {
+    Set(Edit)
+    Reimport
+}
+
+@derive(Eq, Show)
+struct Options {
+    paths: Vec<str> = []
+    merge: bool = false
+    edits: Vec<Edit> = []
+    save: bool = false
+    audio: Vec<abb.contract.AudioEdit> = []
+    decoder: Option<abb.contract.AacDecoder> = .None
+    out: Option<str> = .None
+    template: Option<str> = .None
+    export: bool = false
+    preview: bool = false
+    on_collision: Option<abb.contract.CollisionPolicy> = .None
+    /// Counted from 1.
+    cancel_title: Option<u64> = .None
+    late_steps: Vec<LateStep> = []
+    state_dir: Option<str> = .None
+}
+
+/// Why the arguments were refused.
+@derive(Eq, Show)
+struct BadArguments { message: str }
+
+fn parse(args: [str]) -> Options fails { BadArguments } {
+    let o = Options {}
+    let at: u64 = 0
+    while at < args.len() {
+        let flag = args[at].clone()
+        at += 1
+        match flag {
+            "--save" => o.save = true
+            "--merge" => o.merge = true
+            "--export" => o.export = true
+            "--preview" => o.preview = true
+            "--format" => o.audio.push(.Format(format_named(value_of(args, mut at, flag)?)?))
+            "--intent" => o.audio.push(.Intent(intent_named(value_of(args, mut at, flag)?)?))
+            "--bitrate" => o.audio.push(.Bitrate(bitrate(value_of(args, mut at, flag)?)?))
+            "--encoder" => o.audio.push(.Encoder(encoder_named(value_of(args, mut at, flag)?)?))
+            "--faac-profile" => o.audio.push(.FaacProfile(profile_named(value_of(args, mut at, flag)?)?))
+            "--channels" => o.audio.push(.Channels(channels_named(value_of(args, mut at, flag)?)?))
+            "--decoder" => o.decoder = .Some(decoder_named(value_of(args, mut at, flag)?)?)
+            "--out" => o.out = .Some(value_of(args, mut at, flag)?)
+            "--template" => o.template = .Some(value_of(args, mut at, flag)?)
+            "--on-collision" => o.on_collision = .Some(policy_named(value_of(args, mut at, flag)?)?)
+            "--cancel-title" => o.cancel_title = .Some(title_number(value_of(args, mut at, flag)?)?)
+            "--set" => o.edits.push(edit_of(value_of(args, mut at, flag, "<field>=<value>")?, flag)?)
+            "--during-export-set" => o.late_steps.push(.Set(edit_of(value_of(args, mut at, flag)?, flag)?))
+            "--during-export-reimport" => o.late_steps.push(.Reimport)
+            "--state-dir" => o.state_dir = .Some(value_of(args, mut at, flag, "a folder")?)
+            _ => {
+                if flag.starts_with("--") { fail BadArguments { message: "unknown option '$flag'" } }
+                o.paths.push(flag)
+            }
+        }
+    }
+    if o.paths.is_empty() { fail BadArguments { message: "give at least one file or folder to import" } }
+    o
+}
+
+fn value_of(args: [str], mut at: u64, flag: str, wanted: str = "a value") -> str fails { BadArguments } {
+    if at >= args.len() { fail BadArguments { message: "$flag needs $wanted" } }
+    at += 1
+    args[at - 1].clone()
+}
+
+fn unknown(what: str, name: str) -> BadArguments { BadArguments { message: "unknown $what '$name'" } }
+
+fn format_named(name: str) -> abb.contract.AudiobookFormat fails { BadArguments } {
+    match name {
+        "m4b" => .M4b
+        "m4aOpus" => .M4aOpus
+        "mkaOpus" => .MkaOpus
+        _ => fail unknown("format", name)
+    }
+}
+
+fn intent_named(name: str) -> abb.contract.AudioIntent fails { BadArguments } {
+    match name {
+        "auto" => .Auto
+        "preserve" => .Preserve
+        "encode" => .Encode
+        _ => fail unknown("intent", name)
+    }
+}
+
+fn encoder_named(name: str) -> abb.contract.EncoderType fails { BadArguments } {
+    match name {
+        "auto" => .Auto
+        "aac_at" => .AacAt
+        "native_aac" => .NativeAac
+        "faac" => .Faac
+        "opus" => .Opus
+        _ => fail unknown("encoder", name)
+    }
+}
+
+fn profile_named(name: str) -> abb.contract.FaacProfile fails { BadArguments } {
+    match name {
+        "auto" => .Auto
+        "aac_lc" => .AacLc
+        "he_aac_v1" => .HeAacV1
+        _ => fail unknown("FAAC profile", name)
+    }
+}
+
+fn channels_named(name: str) -> abb.contract.ChannelConfig fails { BadArguments } {
+    match name {
+        "auto" => .Auto
+        "mono" => .Mono
+        "stereo" => .Stereo
+        _ => fail unknown("channels", name)
+    }
+}
+
+fn decoder_named(name: str) -> abb.contract.AacDecoder fails { BadArguments } {
+    match name {
+        "auto" => .Auto
+        "faad" => .Faad
+        _ => fail unknown("decoder", name)
+    }
+}
+
+fn policy_named(name: str) -> abb.contract.CollisionPolicy fails { BadArguments } {
+    match name {
+        "rename" => .RenameNew
+        "replace" => .ReplaceExisting
+        "skip" => .SkipExisting
+        _ => fail unknown("collision policy", name)
+    }
+}
+
+fn field_named(name: str) -> abb.contract.MetadataField fails { BadArguments } {
+    match name {
+        "title" => .Title
+        "date" => .Date
+        "author" => .Author
+        "narrator" => .Narrator
+        "series" => .Series
+        "series-part" => .SeriesPart
+        "subseries" => .Subseries
+        "subseries-part" => .SubseriesPart
+        "genre" => .Genre
+        "description" => .Description
+        _ => fail unknown("field", name)
+    }
+}
+
+fn bitrate(text: str) -> u16 fails { BadArguments } {
+    let kbps = std.num.parse_u64(text) ?? std.u64.MAX
+    if kbps > std.u16.MAX.to_u64() { fail BadArguments { message: "bad bitrate '$text'" } }
+    kbps.to_u16()
+}
+
+fn title_number(text: str) -> u64 fails { BadArguments } {
+    let n = std.num.parse_u64(text) ?? 0
+    if n == 0 { fail BadArguments { message: "bad title number '$text'" } }
+    n
+}
+
+fn edit_of(text: str, flag: str) -> Edit fails { BadArguments } {
+    let at = text.find("=") catch { NotFound {} => fail BadArguments { message: "$flag needs <field>=<value>, got '$text'" } }
+    Edit { field: field_named(text[..at])?, value: text[at + 1..].clone() }
+}

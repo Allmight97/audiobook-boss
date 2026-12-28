@@ -1,0 +1,177 @@
+/// Launches that could not read or keep the file, and what a person can still do then.
+namespace abb.settings
+
+test "a file that could not be read is not written over" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = file_in(t.path())
+        std.sys.Fs.make_dir_all(path)?
+        let s = launch(t.path())
+        assert s.snapshot().status is .ReadFailed(_) && flush(mut s)?.is_none()
+        assert send(mut s, .Retry)?.snapshot.status is .ReadFailed(_) && flush(mut s)?.is_none()
+        let reply = change(mut s, output_change("/chosen"))?
+        assert reply.outcome is .Applied && reply.snapshot.status is .SaveFailed(_)
+        assert std.sys.Fs.list(path)?.is_empty() && kept_copies(t.path())?.is_empty()
+        std.sys.Fs.remove_tree(path)?
+        assert send(mut s, .Retry)?.snapshot.status is .Recovered
+        assert on_disk(t.path()).output_defaults == output_in("/chosen")
+    }
+}
+
+test "a reset after a failed read keeps later edits until it can save" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        std.sys.Fs.make_dir_all(file_in(t.path()))?
+        let s = launch(t.path())
+        let reply = send(mut s, .Reset)?
+        assert reply.outcome is .Applied && reply.snapshot.status is .SaveFailed(_)
+        change(mut s, output_change("/later"))?
+        let .SaveFailed(error) = send(mut s, .Retry)?.snapshot.status else { fail NotFound {} }
+        assert flush(mut s)? == .Some(error.clone())
+        std.sys.Fs.remove_tree(file_in(t.path()))?
+        put_file(t.path(), NEWEST_FILE)?
+        assert send(mut s, .Retry)?.snapshot.status is .Current && flush(mut s)?.is_none()
+        let expected = default_settings()
+        expected.output_defaults = output_in("/later")
+        assert on_disk(t.path()) == expected
+    }
+}
+
+test "a retry sees that the file is readable, and neither writes it nor uses it" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = interrupted_launch(t.path(), "# Mine.\n$NEWEST_FILE")?
+        assert send(mut s, .Retry)?.snapshot.status is .Recovered
+        assert file_text(t.path())? == "# Mine.\n$NEWEST_FILE" && s.current() == default_settings()
+    }
+}
+
+test "edits after a failed read keep the file's other choices" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = interrupted_launch(t.path(), NEWEST_FILE)?
+        let expected = newest_settings()
+        send(mut s, .SetKeepAwake { enabled: false })?
+        assert on_disk(t.path()) == expected
+        change(mut s, output_change("/new"))?
+        expected.output_defaults.output_directory = .Some("/new")
+        assert on_disk(t.path()) == expected
+        let named = output_in("/new")
+        named.output_naming.custom_template = .Some("{title}")
+        submit(mut s, .Typed { defaults: named, stamp: EditStamp { output: 1 }, submitted_ns: 0 })
+        submit(mut s, .Encoding { defaults: preserving(), stamp: EditStamp { audio: 1 } })
+        assert settle(mut s, TEMPLATE_PAUSE_NS).len() == 2
+        expected.output_defaults.output_naming.custom_template = .Some("{title}")
+        expected.encoder_defaults.intent = .Preserve
+        assert on_disk(t.path()) == expected
+    }
+}
+
+test "a file that turns out damaged is copied before an edit or a reset is saved" {
+    provide { Machine } {
+        for reset in [false, true] {
+            let t = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move t)
+            let s = interrupted_launch(t.path(), "[invalid")?
+            let expected = default_settings()
+            if !reset { expected.press_quit_twice = false }
+            let reply = send(mut s, if reset { .Reset } else { .SetPressQuitTwice { enabled: false } })?
+            assert if reset { reply.snapshot.status is .Current } else { reply.snapshot.status is .Recovered }
+            let .Some(told) = reply.snapshot.recovery else { fail NotFound {} }
+            let .Some(name) = told.set_aside_as else { fail NotFound {} }
+            assert std.sys.Fs.read_text(std.path.join(t.path(), name))? == "[invalid"
+            assert on_disk(t.path()) == expected
+        }
+    }
+}
+
+test "a value refused in the recovered file falls back as at a launch" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = interrupted_launch(t.path(), NEWEST_FILE.replace("\"faad\"", "\"bogus\""))?
+        let reply = send(mut s, .SetKeepAwake { enabled: true })?
+        assert reply.snapshot.status is .Recovered && reply.snapshot.recovery == .Some(abb.contract.SettingsRecovery { reset: [.AacDecoder] })
+        let expected = newest_settings()
+        expected.keep_awake_while_working = true
+        expected.aac_decoder = .Auto
+        assert on_disk(t.path()) == expected
+    }
+}
+
+test "an encoder edit that does not fit the recovered format brings its own format" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let expected = newest_settings()
+        let .Some(pinned) = expected.pinned_defaults.clone() else { fail NotFound {} }
+        expected.encoder_defaults = pinned.encoder_defaults
+        let s = interrupted_launch(t.path(), write_settings(expected))?
+        let shown = default_encoding()
+        shown.settings.encoder_type = .Faac
+        shown.settings.bitrate_mode = .Abr
+        assert change(mut s, .Encoding { defaults: shown, stamp: EditStamp { audio: 1 } })?.snapshot.status is .Recovered
+        expected.encoder_defaults = shown
+        assert on_disk(t.path()) == expected
+    }
+}
+
+/// A disk that will not show a file to ABB, though ABB could replace it.
+priv layer std.sys.Fs.NoReads: std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } { fail std.sys.io(.Denied, path) }
+    ..
+}
+
+test "a folder ABB may write to does not let it replace a file it may not read" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let text = NEWEST_FILE.replace("working = false", "working = true")
+        put_file(t.path(), text)?
+        let s = provide { std.sys.Fs.NoReads } { launch(t.path()) }
+        provide { std.sys.Fs.NoReads } {
+            assert send(mut s, .SetKeepAwake { enabled: false })?.snapshot.status is .SaveFailed(_)
+            assert flush(mut s)?.is_some()
+        }
+        assert file_text(t.path())? == text && kept_copies(t.path())?.is_empty()
+        assert send(mut s, .Retry)?.snapshot.status is .Recovered
+        assert on_disk(t.path()) == newest_settings()
+    }
+}
+
+/// A disk that will not add a name to a file, so nothing can be set aside.
+priv layer std.sys.Fs.NoLinks: std.sys.Fs needs { std.sys.Fs } {
+    fn link_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } { fail std.sys.io(.Denied, "$from") }
+    ..
+}
+
+/// A disk that will not put a new file in place.
+priv layer std.sys.Fs.NoRenames: std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } { fail std.sys.io(.Denied, from) }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } { fail std.sys.io(.Denied, "$from") }
+    ..
+}
+
+test "a damaged file that cannot be copied blocks saves until it can, and its copy is named even if that save fails" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        put_file(t.path(), "[invalid")?
+        let s = provide { std.sys.Fs.NoLinks } { launch(t.path()) }
+        let .SaveFailed(error) = s.snapshot().status else { fail NotFound {} }
+        assert error.message.contains("won't save over it")
+        provide { std.sys.Fs.NoLinks } { assert send(mut s, .SetKeepAwake { enabled: false })?.snapshot.status is .SaveFailed(_) }
+        assert file_text(t.path())? == "[invalid"
+        provide { std.sys.Fs.NoRenames } { assert send(mut s, .Retry)?.snapshot.status is .SaveFailed(_) }
+        let copies = kept_copies(t.path())?
+        assert copies.len() == 1
+        let reply = send(mut s, .Retry)?
+        assert reply.snapshot.status is .Current
+        assert reply.snapshot.recovery == .Some(abb.contract.SettingsRecovery { set_aside_as: .Some(copies[0].clone()) })
+        assert !on_disk(t.path()).keep_awake_while_working && kept_copies(t.path())? == copies
+    }
+}

@@ -1,0 +1,74 @@
+/// The audio and output settings that new titles start from, which ABB remembers.
+namespace abb.session
+
+/// Settings to save. `audio_edits` and `output_edits` count the edits made here, so that a reset
+/// can tell which of them it came after.
+pub struct Remember {
+    pub encoder: Option<abb.contract.EncoderDefaults> = .None
+    pub output: Option<abb.contract.OutputDefaults> = .None
+    /// The user is typing a template: answer at once, and save when the typing pauses.
+    pub typing: bool = false
+    pub audio_edits: u64
+    pub output_edits: u64
+}
+
+/// The settings to start with, `.None` when they could not be read. `caps` are what the encoders
+/// of this machine offer, from [[encoder_capabilities]].
+pub fn State.start_from(mut s: State, defaults: Option<abb.contract.PinnedDefaults>, caps: Option<abb.contract.EncoderSettingsCapabilities>) {
+    s.audio = AudioDefaults { choice: fresh_choice(), caps: caps.clone() }
+    if caps is .Some(known) { fit(mut s.audio.choice, known) }
+    if defaults is .Some(d) {
+        s.audio = audio_defaults(d.encoder_defaults, caps.clone())
+        s.output = place_from_defaults(d.output_defaults)
+    }
+}
+
+/// The settings were reset. What the user changed after that stays.
+pub fn State.adopt_reset(mut s: State, revision: u64, defaults: abb.contract.PinnedDefaults, audio_edits: u64, output_edits: u64) {
+    if revision <= s.reset_revision { return }
+    s.reset_revision = revision
+    if s.audio_edits == audio_edits { s.audio = audio_defaults(defaults.encoder_defaults, s.audio.caps.clone()) }
+    if s.output_edits == output_edits { s.output = place_from_defaults(defaults.output_defaults) }
+}
+
+fn State.remember_output(mut s: State, typing: bool) -> Step {
+    s.output_edits += 1
+    .Remember(Remember { output: .Some(s.output.defaults()), typing, audio_edits: s.audio_edits, output_edits: s.output_edits })
+}
+
+fn State.edit_default_audio(mut s: State, edit: abb.contract.AudioEdit) -> Step {
+    let .Some(defaults) = s.audio.edit(edit) else { return .Done(.Applied) }
+    s.audio_edits += 1
+    .Remember(Remember { encoder: .Some(defaults), audio_edits: s.audio_edits, output_edits: s.output_edits })
+}
+
+/// Changes all of the titles or none, so that a selection never ends up half changed.
+fn State.edit_title_audio(mut s: State, title_ids: Vec<str>, edit: abb.contract.AudioEdit) needs { std.Log } {
+    let next: Vec<(str, abb.contract.TitleAudioRequest)> = []
+    let refusing: Vec<str> = []
+    let labels: Vec<str> = []
+    for id in title_ids {
+        let .Some(i) = s.list.index_of(id) else { continue }
+        let t = s.list.titles[i].clone()
+        if s.audio.edit_title(t.request(), edit) is .Some(request) {
+            next.push((id.clone(), request))
+        } else {
+            refusing.push(id.clone())
+            labels.push(t.file().label.clone())
+        }
+    }
+    s.set_title_audio(next, if refusing.is_empty() { .None } else { .Some(.NotAccepted { title_ids: refusing, labels }) })
+}
+
+fn State.apply_default_audio(mut s: State, title_ids: Vec<str>) needs { std.Log } {
+    let request = s.audio.request()
+    s.set_title_audio([(id.clone(), request) for id in title_ids], .None)
+}
+
+priv fn State.set_title_audio(mut s: State, next: Vec<(str, abb.contract.TitleAudioRequest)>, move refusal: Option<abb.contract.AudioRefusal>) needs { std.Log } {
+    let answer: Option<abb.contract.AudioRefusal> = if s.list_locked() { .Some(.Locked) } else { refusal }
+    if answer.is_none() { for (id, request) in next { s.list.set_audio_request(id, request) } } else {
+        std.Log.info("audio_edit_refused reason=${if s.list_locked() { "locked" } else { "not_accepted" }}")
+    }
+    s.audio_refusal = answer
+}

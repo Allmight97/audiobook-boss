@@ -1,0 +1,139 @@
+/// The contract's audio types and the media package's. Both name the same things; the contract
+/// must not depend on FFmpeg, so they are matched up here.
+namespace abb.session
+
+fn is_opus(format: abb.contract.AudiobookFormat) -> bool { !(format is .M4b) }
+
+fn family_of(format: abb.contract.AudiobookFormat) -> abb.contract.CodecFamily { if is_opus(format) { .Opus } else { .Aac } }
+
+fn media_format(format: abb.contract.AudiobookFormat) -> abb.media.AudiobookFormat {
+    match format { .M4b => .M4b, .M4aOpus => .M4aOpus, .MkaOpus => .MkaOpus }
+}
+
+fn contract_format(format: abb.media.AudiobookFormat) -> abb.contract.AudiobookFormat {
+    match format { .M4b => .M4b, .M4aOpus => .M4aOpus, .MkaOpus => .MkaOpus }
+}
+
+fn output_format(output: abb.contract.OutputAudio) -> abb.contract.AudiobookFormat {
+    match output { .M4b { .. } => .M4b, .M4aOpus { .. } => .M4aOpus, .MkaOpus { .. } => .MkaOpus }
+}
+
+fn output_settings(output: abb.contract.OutputAudio) -> abb.contract.EncoderSettings {
+    match output { .M4b { settings } | .M4aOpus { settings } | .MkaOpus { settings } => settings }
+}
+
+fn output_audio(format: abb.contract.AudiobookFormat, settings: abb.contract.EncoderSettings) -> abb.contract.OutputAudio {
+    match format { .M4b => .M4b { settings }, .M4aOpus => .M4aOpus { settings }, .MkaOpus => .MkaOpus { settings } }
+}
+
+priv fn contract_encoder(encoder: abb.media.EncoderType) -> abb.contract.EncoderType {
+    match encoder { .Auto => .Auto, .AacAt => .AacAt, .NativeAac => .NativeAac, .Faac => .Faac, .Opus => .Opus }
+}
+
+priv fn media_encoder(encoder: abb.contract.EncoderType) -> abb.media.EncoderType {
+    match encoder { .Auto => .Auto, .AacAt => .AacAt, .NativeAac => .NativeAac, .Faac => .Faac, .Opus => .Opus }
+}
+
+priv fn contract_mode(mode: abb.media.BitrateMode) -> abb.contract.BitrateMode {
+    match mode { .Cbr => .Cbr, .Cvbr => .Cvbr, .Abr => .Abr, .Vbr(q) => .Vbr(q), .VbrTarget => .VbrTarget }
+}
+
+priv fn media_mode(mode: abb.contract.BitrateMode) -> abb.media.BitrateMode {
+    match mode { .Cbr => .Cbr, .Cvbr => .Cvbr, .Abr => .Abr, .Vbr(q) => .Vbr(q), .VbrTarget => .VbrTarget }
+}
+
+priv fn contract_kind(kind: abb.media.BitrateModeKind) -> abb.contract.BitrateModeKind {
+    match kind { .Cbr => .Cbr, .Cvbr => .Cvbr, .Abr => .Abr, .Vbr => .Vbr }
+}
+
+priv fn contract_channels(channels: abb.media.ChannelConfig) -> abb.contract.ChannelConfig {
+    match channels { .Auto => .Auto, .Mono => .Mono, .Stereo => .Stereo }
+}
+
+priv fn media_channels(channels: abb.contract.ChannelConfig) -> abb.media.ChannelConfig {
+    match channels { .Auto => .Auto, .Mono => .Mono, .Stereo => .Stereo }
+}
+
+priv fn contract_profile(profile: abb.media.FaacProfile) -> abb.contract.FaacProfile {
+    match profile { .Auto => .Auto, .AacLc => .AacLc, .HeAacV1 => .HeAacV1 }
+}
+
+priv fn media_profile(profile: abb.contract.FaacProfile) -> abb.media.FaacProfile {
+    match profile { .Auto => .Auto, .AacLc => .AacLc, .HeAacV1 => .HeAacV1 }
+}
+
+fn contract_settings(s: abb.media.EncoderSettings) -> abb.contract.EncoderSettings {
+    abb.contract.EncoderSettings {
+        encoder_type: contract_encoder(s.encoder)
+        bitrate_kbps: s.bitrate_kbps
+        bitrate_mode: contract_mode(s.bitrate_mode)
+        channels: contract_channels(s.channels)
+        native_aac_speed: s.native_aac_speed
+        faac_profile: contract_profile(s.faac_profile)
+    }
+}
+
+fn media_request(r: abb.contract.TitleAudioRequest) -> abb.media.AudioRequest {
+    let s = output_settings(r.output)
+    abb.media.AudioRequest {
+        format: media_format(output_format(r.output))
+        settings: abb.media.EncoderSettings {
+            encoder: media_encoder(s.encoder_type)
+            bitrate_kbps: s.bitrate_kbps
+            bitrate_mode: media_mode(s.bitrate_mode)
+            channels: media_channels(s.channels)
+            native_aac_speed: s.native_aac_speed
+            faac_profile: media_profile(s.faac_profile)
+        }
+        intent: match r.intent { .Auto => .Auto, .Preserve => .Preserve, .Encode => .Encode }
+        sample_rate: if r.sample_rate is .Explicit(hz) { .Explicit(hz) } else { .Auto }
+    }
+}
+
+fn contract_plan(plan: abb.media.AudioPlan) -> abb.contract.TitleAudioPlan {
+    abb.contract.TitleAudioPlan {
+        format: contract_format(plan.format)
+        handling: if plan.handling is .Encode(settings) { .Encode { settings: contract_settings(settings) } } else { .Preserve }
+        sample_rate: plan.sample_rate
+        channels: plan.channels.to_u8()
+        source_codec: plan.source_codec.clone()
+        reason: plan.reason.clone()
+    }
+}
+
+/// What this build's encoders can do. It asks the libraries, so the engine calls it once.
+pub fn encoder_capabilities() -> abb.contract.EncoderSettingsCapabilities needs { abb.media.Av } {
+    let configurations: Vec<abb.contract.EncoderConfigurationCapability> = []
+    for encoder in abb.media.ALL_ENCODERS {
+        let (low, high) = encoder.bitrate_range()
+        let profiles: Vec<abb.contract.FaacProfileCapability> = []
+        if encoder is .Faac {
+            let offered: [abb.media.FaacProfile; 3] = [.Auto, .AacLc, .HeAacV1]
+            for p in offered { profiles.push(abb.contract.FaacProfileCapability { profile: contract_profile(p), explicit_sample_rates: encoder.sample_rates(p) }) }
+        }
+        configurations.push(abb.contract.EncoderConfigurationCapability {
+            encoder_type: contract_encoder(encoder)
+            bitrate_kbps_min: low
+            bitrate_kbps_max: high
+            allowed_modes: [contract_kind(k) for k in encoder.modes()]
+            default_mode: contract_mode(encoder.default_mode())
+            explicit_sample_rates: encoder.sample_rates(.Auto)
+            faac_profiles: profiles
+        })
+    }
+    abb.contract.EncoderSettingsCapabilities {
+        availability: abb.contract.EncoderAvailability {
+            aac_at_available: abb.media.encoder_available(.AacAt)
+            native_aac_available: abb.media.encoder_available(.NativeAac)
+            auto_encoder: contract_encoder(abb.media.AUTO_ENCODER)
+        }
+        encoder_types: [contract_encoder(e) for e in abb.media.ALL_ENCODERS]
+        encoder_configurations: configurations
+        native_speed_max: abb.media.NATIVE_SPEED_MAX
+        faac_quality_presets: [q for q in abb.media.FAAC_QUALITY_PRESETS]
+        faac_quality_default: abb.media.DEFAULT_FAAC_QUALITY
+        sample_rate_auto: true
+        explicit_sample_rates: [r for r in abb.media.SAMPLE_RATES]
+        channel_options: [.Auto, .Mono, .Stereo]
+    }
+}

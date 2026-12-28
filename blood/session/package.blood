@@ -1,0 +1,14 @@
+/// `abb.session`: the titles being worked on, their edits, and every rule about changing them.
+Package {
+    name: "abb.session"
+    deps: [
+        Dep { name: "abb.core", caps: [] }
+        Dep { name: "abb.contract", caps: [] }
+        Dep { name: "abb.media", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.files", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.remote", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.work", caps: [] }
+        Dep { name: "abb.jobs", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random], allow_ffi: true }
+    ]
+    caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random]
+}

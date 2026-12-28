@@ -1,0 +1,173 @@
+/// Both lanes as the interface sees them, and the work an intent leaves to be done.
+namespace abb.sources
+
+/// Everything the panels know. The engine keeps one behind its lock. Not `Show`: it holds the API
+/// key being typed and a sign-in under way.
+pub struct Sources {
+    /// `busy`, the messages and what follows from other fields are filled in by `remote_snapshot`.
+    priv remote: abb.contract.RemoteUiSnapshot
+    priv library: abb.contract.RemoteLibrarySnapshot = abb.contract.RemoteLibrarySnapshot {}
+    priv acquisition: abb.contract.RemoteAcquisitionSnapshot = abb.contract.RemoteAcquisitionSnapshot {}
+    priv published: Revisions = Revisions {}
+    /// Only the reply to the latest read of the account counts.
+    priv account_request: u64 = 0
+    priv audible: AudibleLane = AudibleLane {}
+    priv indexer: IndexerLane = IndexerLane {}
+    /// Every download whose folder may still be there, oldest first.
+    priv downloads: Vec<Download> = []
+    priv staging_root: str
+}
+
+@derive(Copy, Eq, Show)
+pub struct Revisions {
+    pub remote: u64 = 0
+    pub library: u64 = 0
+    pub acquisition: u64 = 0
+}
+
+/// `connection` is the saved one. `staging_root` comes from `open_staging`.
+pub fn new_sources(connection: abb.contract.IndexerConnection, staging_root: str) -> Sources {
+    let s = Sources {
+        remote: abb.contract.RemoteUiSnapshot {
+            providers: [
+                abb.contract.RemoteSourceProviderCapabilities { provider_id: .Audible, label: "Audible" }
+                abb.contract.RemoteSourceProviderCapabilities { provider_id: .Indexer, label: "Indexer" }
+            ]
+        }
+        staging_root: staging_root.clone()
+    }
+    adopt_connection(mut s, connection)
+    s
+}
+
+/// What an intent needs to know besides the lanes.
+pub struct Around {
+    /// The saved indexer connection, as the settings hold it now.
+    pub connection: abb.contract.IndexerConnection
+    pub output_folder_set: bool
+    /// A fresh random id. It names the download this intent starts, if it starts one.
+    pub new_id: str
+}
+
+/// What becomes of an intent, or of a piece of work that came back.
+pub enum Step {
+    Done(abb.contract.SessionOutcome)
+    /// The intent is answered when this work is.
+    Slow(Work)
+    /// The intent is answered now. The work goes on, and nobody waits for its outcome.
+    Answered { outcome: abb.contract.SessionOutcome, work: Work }
+}
+
+/// Slow work, with all it needs. Each kind names the function that does it and the one that takes
+/// the result back. Not `Show`: some of it is secret.
+pub enum Work {
+    /// `complete_sign_in`, then `finish_sign_in`.
+    CompleteSignIn(SignInWork)
+    /// `sign_out`, then `finish_sign_out`.
+    SignOut(SignOutWork)
+    /// `read_account`, then `finish_account`.
+    ReadAccount(AccountWork)
+    /// `load_library`, then `finish_library`.
+    LoadLibrary { request: u64 }
+    /// `save_rejection`, then `finish_rejection`.
+    SaveRejection { request: u64 }
+    /// `find_key`, then `finish_key_search`.
+    FindKey(KeyWork)
+    /// The settings take `connection`; then `save_key` with their answer, then `finish_save`.
+    SaveConnection(SaveWork)
+    /// `test_connection`, then `finish_test`.
+    TestConnection(TestWork)
+    /// `search_releases`, then `finish_search`.
+    Search(SearchWork)
+    /// `send_release`, then `finish_send`, which goes on with the next release.
+    SendRelease(SendWork)
+    /// `make_download_folder`, then `start_download`.
+    MakeFolder(DownloadWork)
+    /// `download`, then `finish_download`.
+    Download(DownloadWork)
+    /// The titles go to the list, or `save_pdf` saves the PDF; then `finish_handoff`.
+    HandOff(AcquiredJob)
+    /// `purge_folder`. Nothing comes back.
+    Purge { folder: str }
+}
+
+/// Whether the computer has to stay awake for it, as in Rust: downloads, their handoff and
+/// sending releases.
+pub fn Work.keeps_awake(w: Work) -> bool { w is .Download(_) | .HandOff(_) | .SendRelease(_) }
+
+priv fn refusal(e: abb.core.AppError) -> abb.contract.SessionOutcome { .Rejected { error: abb.contract.envelope(e) } }
+
+priv fn status_of<T>(result: Result<T, abb.core.AppError>) -> abb.contract.RemoteDraftStatus {
+    match result {
+        .Ok(_) => .Succeeded
+        .Err(e) => .Failed { error: abb.contract.envelope(e) }
+    }
+}
+
+/// The remote part has something new to show.
+priv fn changed(mut s: Sources) { s.remote.revision += 1 }
+
+priv fn acquisition_busy(s: Sources) -> bool {
+    s.acquisition.acquiring || (s.acquisition.job is .Some(shown) && !is_done(shown.state))
+}
+
+/// Makes a change to the acquisition part, and to the remote part when it frees or claims the lane.
+priv fn set_acquisition(mut s: Sources, change: (mut abb.contract.RemoteAcquisitionSnapshot) -> ()) {
+    let was_busy = acquisition_busy(s)
+    change(mut s.acquisition)
+    s.acquisition.revision += 1
+    if acquisition_busy(s) != was_busy { changed(mut s) }
+}
+
+priv fn lane_busy(s: Sources) -> bool {
+    if s.remote.account_status is .Running { return true }
+    match s.remote.lane {
+        .Audible => audible_busy(s)
+        .Indexer => indexer_busy(s)
+    }
+}
+
+pub fn remote_snapshot(s: Sources) -> abb.contract.RemoteUiSnapshot {
+    let shown = s.remote.clone()
+    shown.busy = lane_busy(s)
+    shown.connection.uses_http = uses_http(s.remote.connection.base_url)
+    shown.connection.category_options = category_options(s.indexer.saved_category_ids, s.remote.connection.category_ids)
+    shown.audible_message = audible_message(s)
+    if s.remote.lane is .Indexer { shown.indexer.message = indexer_message(s.remote) }
+    shown.indexer.can_grab_selection = s.remote.indexer.releases.any({ release =>
+        s.remote.indexer.selected_release_keys.contains(release.key) && !was_sent(s, release.key)
+    })
+    shown
+}
+
+pub fn library_snapshot(s: Sources) -> abb.contract.RemoteLibrarySnapshot { s.library.clone() }
+
+pub fn acquisition_snapshot(s: Sources) -> abb.contract.RemoteAcquisitionSnapshot { s.acquisition.clone() }
+
+pub fn revisions(s: Sources) -> Revisions {
+    Revisions { remote: s.remote.revision, library: s.library.revision, acquisition: s.acquisition.revision }
+}
+
+/// Adds the parts that are newer than `since`, or every part without it.
+pub fn add_parts(s: Sources, since: Option<Revisions>, mut update: abb.contract.SessionUpdate) {
+    let now = revisions(s)
+    let all = since.is_none()
+    let seen = since ?? Revisions {}
+    if all || now.remote > seen.remote { update.remote = .Some(remote_snapshot(s)) }
+    if all || now.library > seen.library { update.remote_library = .Some(library_snapshot(s)) }
+    if all || now.acquisition > seen.acquisition { update.remote_acquisition = .Some(acquisition_snapshot(s)) }
+}
+
+/// The parts that changed since the last call, to publish as an event; nothing if none did. The
+/// engine asks after every call that takes the state as `mut`.
+pub fn take_update(mut s: Sources) -> Option<abb.contract.SessionUpdate> {
+    let now = revisions(s)
+    if now == s.published { return .None }
+    let update = abb.contract.SessionUpdate {}
+    add_parts(s, .Some(s.published), mut update)
+    s.published = now
+    .Some(update)
+}
+
+/// Whether a title of the library shown has this cover. ABB fetches no other remote address.
+pub fn library_offers_cover(s: Sources, cover: str) -> bool { s.library.titles.any({ title => title.cover is .Some(known) && known == cover }) }

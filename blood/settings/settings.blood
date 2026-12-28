@@ -1,0 +1,297 @@
+/// The settings ABB runs with, and the changes on their way to the file. Changes take effect one
+/// at a time in the order they were made, each with its save, so a reset never overtakes an
+/// earlier edit or swallows a later one.
+///
+/// The engine keeps a [[Settings]] under its lock and calls [[begin_next]] again and again: after
+/// every [[submit]], after every [[finish_disk]], and when a `WaitUntil` has passed.
+namespace abb.settings
+
+/// Typing a naming template saves once it has paused this long.
+pub const TEMPLATE_PAUSE_NS: u64 = 400_000_000
+
+/// How many edits of the defaults on screen the settings have seen. The session numbers them.
+@derive(Copy, Eq, Show)
+pub struct EditStamp {
+    pub audio: u64 = 0
+    pub output: u64 = 0
+}
+
+pub enum Change {
+    Intent(abb.contract.SettingsIntent)
+    Connection(abb.contract.IndexerConnection)
+    Encoding { defaults: abb.contract.EncoderDefaults, stamp: EditStamp }
+    Output { defaults: abb.contract.OutputDefaults, stamp: EditStamp }
+    /// An edit of the naming template: waits for the typing to pause, and gives way to any
+    /// output edit made meanwhile.
+    Typed { defaults: abb.contract.OutputDefaults, stamp: EditStamp, submitted_ns: u64 }
+    /// Saves what is still unsaved. The last thing to do before quitting.
+    Flush
+}
+
+/// The end of a change. `id` is what [[submit]] answered.
+@derive(Eq, Show)
+pub struct Answer {
+    pub id: u64
+    pub outcome: AnswerKind
+}
+
+@derive(Eq, Show)
+pub enum AnswerKind {
+    /// `edits` counts those in effect now. After a reset it tells the session which of its own
+    /// choices the reset came after.
+    Changed { reply: abb.contract.SettingsReply, edits: EditStamp }
+    /// A newer output edit took the place of a typed one.
+    Superseded
+    /// What could not be saved, if anything.
+    Flushed { unsaved: Option<abb.contract.AppErrorEnvelope> }
+}
+
+pub enum Next {
+    /// Nothing to do before the next [[submit]] or [[finish_disk]].
+    Idle
+    /// Ask again at this time on the clock, or sooner after a [[submit]] or [[start_closing]].
+    WaitUntil(u64)
+    /// Hand it to whoever made the change, and ask again.
+    Answered(Answer)
+    /// Give it to [[run_disk]] outside the lock, and its result to [[finish_disk]].
+    Disk(DiskWork)
+}
+
+pub struct Settings {
+    priv place: Place
+    priv live: abb.contract.AppSettings
+    priv revision: u64 = 0
+    priv source: Source = .Session
+    priv saving: Saving = .Saved
+    priv recovery: Option<abb.contract.SettingsRecovery> = .None
+    priv edits: EditStamp = EditStamp {}
+    priv keep_awake_warning: Option<str> = .None
+    /// In the order they were made. The first one stays until it has its answer.
+    priv waiting: Vec<(u64, Change)> = []
+    priv last_id: u64 = 0
+    priv disk_busy: bool = false
+    priv closing: bool = false
+}
+
+@derive(Eq)
+priv enum Saving {
+    Saved
+    /// The file could not be read, and nothing was changed since.
+    Unreadable(abb.contract.AppErrorEnvelope)
+    Unsaved { error: Option<abb.contract.AppErrorEnvelope>, aside: Aside }
+}
+
+/// Settings as a launch uses them. [[startup_defaults]] of `Settings.current` is what the session
+/// starts from. Nothing is written until the person changes something.
+pub fn start(dir: str, jobs: abb.contract.MaxConcurrentJobsCapabilities, loaded: Loaded) -> Settings {
+    let live = loaded.settings.clone()
+    use_defaults(mut live, startup_defaults(loaded.settings))
+    let s = Settings { place: Place { dir: dir.clone(), jobs: jobs.clone() }, live }
+    let kept: Option<str> = .None
+    match loaded.found {
+        .Usable => {}
+        .SetAside(name) => kept = name.clone()
+        .NotKept(why) => s.saving = .Unsaved { error: .Some(abb.contract.envelope(not_kept(why))), aside: .Needed }
+        .NotRead(why) => {
+            s.source = .Recover([])
+            s.saving = .Unreadable(abb.contract.envelope(not_read(why)))
+        }
+    }
+    s.recovery = recovery_of(s.live, loaded.reset, kept)
+    s
+}
+
+pub fn Settings.current(s: Settings) -> view abb.contract.AppSettings { s.live }
+
+/// How many jobs may run at once. The engine gives this to its job slots after every step.
+pub fn Settings.job_limit(s: Settings) -> u64 {
+    if s.live.max_concurrent_jobs is .Fixed(count) { count } else { s.place.jobs.auto_effective }
+}
+
+/// While a save runs this already shows the change being saved, under the previous revision.
+pub fn Settings.snapshot(s: Settings) -> abb.contract.SettingsSnapshot {
+    abb.contract.SettingsSnapshot {
+        revision: s.revision
+        settings: s.live.clone()
+        status: s.status()
+        concurrency: abb.contract.ConcurrencySnapshot {
+            preference: s.live.max_concurrent_jobs
+            effective: s.job_limit()
+            capabilities: s.place.jobs.clone()
+        }
+        startup_defaults: startup_defaults(s.live)
+        recovery: s.recovery.clone()
+        keep_awake_warning: s.keep_awake_warning.clone()
+    }
+}
+
+priv fn Settings.status(s: Settings) -> abb.contract.SettingsStatus {
+    match s.saving {
+        .Unreadable(error) => .ReadFailed(error.clone())
+        .Unsaved { error: .Some(error), .. } => .SaveFailed(error.clone())
+        .Saved if s.source is .Recover(_) => .Recovered
+        _ => .Current
+    }
+}
+
+/// Notes whether the machine refuses to stay awake. The answer goes out as a settings event.
+pub fn set_keep_awake_warning(mut s: Settings, warning: Option<str>) -> abb.contract.SettingsSnapshot {
+    s.keep_awake_warning = warning.clone()
+    s.revision += 1
+    s.snapshot()
+}
+
+/// Puts a change in line and answers the number its [[Answer]] will carry.
+pub fn submit(mut s: Settings, move change: Change) -> u64 {
+    s.last_id += 1
+    s.waiting.push((s.last_id, change))
+    s.last_id
+}
+
+/// Ends every pause. Changes in line are still made and saved.
+pub fn start_closing(mut s: Settings) { s.closing = true }
+
+/// Makes the next change in line, if its time has come. `jobs_running` is whether an export or
+/// any other job holds the job limit where it is.
+pub fn begin_next(mut s: Settings, now_ns: u64, jobs_running: bool) -> Next needs { abb.remote.Bridge } {
+    if s.disk_busy || s.waiting.is_empty() { return .Idle }
+    if s.waiting[0].1 is .Typed { submitted_ns, .. } {
+        if s.has_newer_output() { return .Answered(s.answer(.Superseded)) }
+        let due = submitted_ns + TEMPLATE_PAUSE_NS
+        if !s.closing && now_ns < due { return .WaitUntil(due) }
+    }
+    let change = s.waiting[0].1.clone()
+    if change is .Flush {
+        if s.saving is .Unsaved { .. } { return .Disk(s.save_work()) }
+        return .Answered(s.answer(.Flushed { unsaved: .None }))
+    }
+    if change is .Intent(.Retry) && s.saving is .Unreadable(_) { return .Disk(s.disk_work(.CheckReadable)) }
+    let refused = try s.make(change, jobs_running)
+    if refused is .Err(e) { return .Answered(s.changed(.Rejected { error: abb.contract.envelope(e) })) }
+    if s.saving is .Unsaved { .. } { return .Disk(s.save_work()) }
+    .Answered(s.changed(.Applied))
+}
+
+priv fn Settings.has_newer_output(s: Settings) -> bool {
+    for i in 1..s.waiting.len() { if s.waiting[i].1 is .Output { .. } | .Typed { .. } { return true } }
+    false
+}
+
+/// Takes the result of [[run_disk]]. `.None` for work that is not the one under way.
+pub fn finish_disk(mut s: Settings, done: DiskDone) -> Option<Answer> {
+    if !s.disk_busy || s.waiting.is_empty() || s.waiting[0].0 != done.id { return .None }
+    s.disk_busy = false
+    match done.end {
+        .Checked(.Some(e)) => s.saving = .Unreadable(abb.contract.envelope(e))
+        .Checked(.None) => s.saving = .Saved
+        .Saved { aside, result: .Err(e) } => s.saving = .Unsaved { error: .Some(abb.contract.envelope(e)), aside: aside.clone() }
+        .Saved { aside, result: .Ok(found) } => {
+            s.saving = .Saved
+            if found.is_some() { s.recovery = found.clone() }
+            if s.source is .Reset { s.source = .Session }
+            if aside is .Kept(name) {
+                let told = s.recovery.clone() ?? abb.contract.SettingsRecovery {}
+                told.set_aside_as = .Some(name.clone())
+                s.recovery = .Some(told)
+            }
+        }
+    }
+    if s.waiting[0].1 is .Flush {
+        let unsaved: Option<abb.contract.AppErrorEnvelope> = if s.saving is .Unsaved { error, .. } { error.clone() } else { .None }
+        return .Some(s.answer(.Flushed { unsaved }))
+    }
+    .Some(s.changed(.Applied))
+}
+
+priv fn Settings.changed(mut s: Settings, move outcome: abb.contract.SettingsOutcome) -> Answer {
+    s.revision += 1
+    s.answer(.Changed { reply: abb.contract.SettingsReply { outcome, snapshot: s.snapshot() }, edits: s.edits })
+}
+
+priv fn Settings.answer(mut s: Settings, move outcome: AnswerKind) -> Answer {
+    let id = s.waiting[0].0
+    s.waiting = s.waiting[1..].to_vec()
+    Answer { id, outcome }
+}
+
+priv fn Settings.disk_work(mut s: Settings, move job: DiskJob) -> DiskWork {
+    s.disk_busy = true
+    DiskWork { id: s.waiting[0].0, place: s.place.clone(), job }
+}
+
+priv fn Settings.save_work(mut s: Settings) -> DiskWork {
+    let aside: Aside = if s.saving is .Unsaved { aside, .. } { aside.clone() } else { .NotNeeded }
+    s.disk_work(.Save { live: s.live.clone(), source: s.source.clone(), aside })
+}
+
+/// Makes a change, or refuses it and leaves everything as it was.
+priv fn Settings.make(mut s: Settings, change: Change, jobs_running: bool) needs { abb.remote.Bridge } fails { abb.core.AppError } {
+    let next = s.live.clone()
+    let named: Option<Choice> = .None
+    match change {
+        .Flush | .Intent(.Retry) => return
+        .Intent(.Reset) => return s.reset(jobs_running)?
+        .Intent(.SetDefaultAcquisitionLane { lane }) => {
+            next.default_acquisition_lane = lane
+            named = .Some(.AcquisitionLane)
+        }
+        .Intent(.SetConcurrency { preference }) => {
+            check_job_limit(preference, s.place.jobs)?
+            if jobs_running { fail abb.core.invalid_input("Cannot change max concurrency while jobs are active") }
+            next.max_concurrent_jobs = preference
+            named = .Some(.JobLimit)
+        }
+        .Intent(.SetKeepAwake { enabled }) => {
+            next.keep_awake_while_working = enabled
+            named = .Some(.KeepAwake)
+        }
+        .Intent(.SetPressQuitTwice { enabled }) => {
+            next.press_quit_twice = enabled
+            named = .Some(.PressQuitTwice)
+        }
+        .Intent(.SetAacDecoder { decoder }) => {
+            next.aac_decoder = decoder
+            named = .Some(.AacDecoder)
+        }
+        .Intent(.SetStartupBehavior { behavior }) => {
+            next.startup_behavior = behavior
+            named = .Some(.StartupBehavior)
+        }
+        .Intent(.PinCurrentDefaults) => {
+            next.pinned_defaults = .Some(last_used(s.live))
+            named = .Some(.PinnedDefaults)
+        }
+        .Connection(connection) => {
+            next.indexer_connection = connection.clone()
+            named = .Some(.IndexerConnection)
+        }
+        // An edit counts as seen even when it is refused.
+        .Encoding { defaults, stamp } => {
+            s.edits.audio = std.num.max(s.edits.audio, stamp.audio)
+            next.encoder_defaults = defaults
+        }
+        .Output { defaults, stamp } | .Typed { defaults, stamp, .. } => {
+            s.edits.output = std.num.max(s.edits.output, stamp.output)
+            next.output_defaults = defaults.clone()
+        }
+    }
+    check_settings(mut next, s.place.jobs)?
+    if s.source is .Recover(made) {
+        let all = made.clone()
+        note_change(mut all, named, s.live, next)
+        s.source = .Recover(all)
+    }
+    s.live = next
+    s.recovery = .None
+    // An earlier failure stays on show, and its kept copy known, until a save succeeds.
+    if !(s.saving is .Unsaved { .. }) { s.saving = .Unsaved { error: .None, aside: .NotNeeded } }
+}
+
+priv fn Settings.reset(mut s: Settings, jobs_running: bool) fails { abb.core.AppError } {
+    if jobs_running { fail abb.core.invalid_input("Settings can't be reset while exports are running. Try again when they finish.") }
+    let aside: Aside = if s.saving is .Unsaved { aside, .. } { aside.clone() } else { .NotNeeded }
+    if !(s.source is .Session) { s.source = .Reset }
+    s.live = default_settings()
+    s.recovery = .None
+    s.saving = .Unsaved { error: .None, aside }
+}

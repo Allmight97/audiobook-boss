@@ -1,0 +1,151 @@
+/// What will happen to each title's audio, worked out away from the engine's lock, and the size
+/// to expect.
+namespace abb.session
+
+/// Everything a plan depends on. Names, tags, sizes and dates do not count: a save changes them
+/// and must not send every title back to planning.
+@derive(Eq)
+priv struct PlanStamp { request: abb.contract.TitleAudioRequest, sources: Vec<abb.contract.AudioFile> }
+
+/// One title to plan. Pass it to [[resolve_plan]] without the lock and then to `finish_plan`.
+pub struct PlanTicket {
+    pub title_id: str
+    priv stamp: PlanStamp
+    priv sources: Vec<Source>
+}
+
+@derive(Eq, Show)
+pub struct PlanFailure { pub message: str, pub field: Option<abb.contract.AudioPlanField> = .None }
+
+pub struct Plans { entries: Map<str, PlanEntry> = Map.new() }
+
+/// No stamp means that the user has to choose first.
+priv struct PlanEntry { stamp: Option<PlanStamp>, plan: abb.contract.TitlePlan }
+
+priv fn plan_stamp(t: Title) -> PlanStamp {
+    let sources: Vec<abb.contract.AudioFile> = []
+    for s in t.sources {
+        let seen = abb.contract.AudioFile { input_id: s.file.input_id.clone(), path: s.file.path.clone(), status: s.file.status.clone() }
+        if s.file.status.clone() is .Ready(facts) {
+            facts.size = 0.0
+            facts.has_cover = false
+            facts.cover = .None
+            facts.chapter_plan.source_fingerprint = ""
+            seen.status = .Ready(facts)
+        }
+        sources.push(seen)
+    }
+    PlanStamp { request: t.request(), sources }
+}
+
+/// Keeps the plans that still hold and asks for the rest.
+fn Plans.refresh(mut plans: Plans, titles: Vec<Title>) -> Vec<PlanTicket> {
+    let old = std.mem.replace(mut plans.entries, Map.new())
+    let tickets: Vec<PlanTicket> = []
+    for t in titles {
+        let id = t.id().to_owned()
+        if t.choice_required {
+            plans.entries.insert(id, PlanEntry { stamp: .None, plan: .ChoiceRequired })
+            continue
+        }
+        let stamp = plan_stamp(t)
+        if old.get_view(id) is .Some(known) && known.stamp == .Some(stamp.clone()) {
+            plans.entries.insert(id, known.to_owned())
+            continue
+        }
+        tickets.push(PlanTicket { title_id: id.clone(), stamp: stamp.clone(), sources: t.sources.clone() })
+        plans.entries.insert(id, PlanEntry { stamp: .Some(stamp), plan: .Pending })
+    }
+    tickets
+}
+
+/// Ignores a plan for what the title no longer is.
+fn Plans.finish(mut plans: Plans, ticket: PlanTicket, result: Result<abb.contract.TitleAudioPlan, PlanFailure>) {
+    let _ = plans.entries.modify(ticket.title_id) { mut entry =>
+        if entry.stamp == .Some(ticket.stamp.clone()) {
+            entry.plan = match result {
+                .Ok(plan) => .Resolved { plan: plan.clone() }
+                .Err(why) => .Failed { message: why.message.clone(), field: why.field }
+            }
+        }
+    }
+}
+
+fn Plans.plan(plans: Plans, title_id: str) -> abb.contract.TitlePlan {
+    if plans.entries.get_view(title_id) is .Some(entry) { entry.plan.clone() } else { .Pending }
+}
+
+/// Blocks: opening an encoder to ask what it takes is slow.
+pub fn resolve_plan(ticket: PlanTicket) -> abb.contract.TitleAudioPlan needs { abb.media.Av } fails { PlanFailure } {
+    check_cues(ticket.sources) catch { e => fail plan_failure(e, .None) }
+    let sources = [plan_source(s)? for s in ticket.sources]
+    let plan = abb.media.plan_audio(media_request(ticket.stamp.request), sources, false) catch {
+        e => {
+            let field: Option<abb.contract.AudioPlanField> = if e.field is .Some(f) { .Some(if f is .SampleRate { .SampleRate } else { .Channels }) } else { .None }
+            fail plan_failure(e.error, field)
+        }
+    }
+    contract_plan(plan)
+}
+
+/// The form shows a refusal without the words that sort errors into kinds.
+priv fn plan_failure(e: abb.core.AppError, field: Option<abb.contract.AudioPlanField>) -> PlanFailure {
+    PlanFailure { message: if e.code is .InvalidInput { e.reason.clone() } else { e.message() }, field }
+}
+
+/// A source as the media package plans it, from what its import found. The facts that planning
+/// does not read are left empty.
+priv fn plan_source(s: Source) -> abb.media.SourceAudio fails { PlanFailure } {
+    let .Some(facts) = probed(s.file) else { fail PlanFailure { message: "Every title source must be valid." } }
+    let .Some(rate) = facts.sample_rate else { fail PlanFailure { message: "Source sample rate is unknown.", field: .Some(.SampleRate) } }
+    let family: Option<abb.contract.CodecFamily> = match facts.preservation { .Copyable(f) => .Some(f), .NotCopyable(f) => f }
+    let known: Option<abb.media.CodecFamily> = if family is .Some(f) { .Some(if f is .Aac { .Aac } else { .Opus }) } else { .None }
+    abb.media.SourceAudio {
+        path: s.file.path.clone()
+        cue_chapters: facts.chapter_plan.from_cue
+        facts: abb.media.Probe {
+            path: s.file.path.clone()
+            size: facts.size.to_u64()
+            fingerprint: ""
+            duration: facts.duration
+            length_estimated: false
+            format: facts.format.clone()
+            container: ""
+            bit_rate: facts.bitrate
+            sample_rate: rate
+            channels: facts.channels ?? 0
+            codec_label: facts.codec_label.clone()
+            preservation: if facts.preservation is .Copyable(_) && known is .Some(f) { .Copyable(f) } else { .NotCopyable(known) }
+            join: if s.join is .Some(shape) { .Ok(shape.clone()) } else { .Err(facts.join_problem.clone() ?? "") }
+            decoder: .Default
+            aac_decoder: .Auto
+            chapters: []
+            tags: abb.media.Tags {}
+            cover: .None
+        }
+    }
+}
+
+/// How large the title will be, `.None` while that cannot be said. `kbps` is what the request
+/// asks for, and `.None` for a FAAC quality.
+fn estimate_size(t: Title, request: abb.contract.TitleAudioRequest, plan: abb.contract.TitlePlan, kbps: Option<u16>) -> Option<abb.contract.SizeEstimate> {
+    let bytes: f64 = 0.0
+    let seconds: f64 = 0.0
+    for s in t.sources {
+        let .Some(facts) = probed(s.file) else { return .None }
+        bytes += facts.size
+        seconds += facts.duration
+    }
+    let handling: Option<abb.contract.AudioHandling> = if plan is .Resolved { plan: p } { .Some(p.handling) } else { .None }
+    let keeps = match request.intent {
+        .Preserve => true
+        .Encode => false
+        .Auto => if handling is .Some(h) { h is .Preserve } else { return .None }
+    }
+    if keeps { return .Some(.Bytes { bytes: bytes.round().to_u64() }) }
+    let rate = kbps
+    if handling is .Some(.Encode { settings }) { rate = if settings.bitrate_mode is .Vbr(_) { .None } else { .Some(settings.bitrate_kbps) } }
+    let .Some(rate) = rate else { return .Some(.VariesWithAudio) }
+    if seconds <= 0.0 { return .Some(.Bytes { bytes: 0 }) }
+    .Some(.Bytes { bytes: (seconds * rate.to_f64() * 1000.0 / 8.0 * 1.03).round().to_u64() })
+}

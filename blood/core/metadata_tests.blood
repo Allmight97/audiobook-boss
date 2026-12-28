@@ -1,0 +1,118 @@
+namespace abb.core
+
+test "merging keeps earlier fields and lets later edits win" {
+    let pending = Patch { title: .Some(.Set("First")), artist: .Some(.Set("Author")) }
+    pending.merge(Patch { title: .Some(.Clear), cover_art: .Some(.Set([1, 2])) })
+    assert pending == Patch { title: .Some(.Clear), artist: .Some(.Set("Author")), cover_art: .Some(.Set([1, 2])) }
+    assert pending.is_actionable()
+    assert !Patch {}.is_actionable()
+}
+
+test "the edit between two reads sets, clears and leaves alone, and gives the second read back" {
+    let from = Metadata {
+        title: .Some("Old"), genre: .Some("Fantasy"), album_sort: .Some("Series 1 - Old")
+        cover_art: .Some([1]), track: .Some(Position { number: 1 })
+    }
+    let to = Metadata {
+        title: .Some("New"), series: .Some("Series"), album_sort: .Some("Series 1 - New")
+        cover_art: .Some([2]), track: .Some(Position { number: 1 })
+    }
+    let patch = Patch.between(from, to)
+    assert patch == Patch {
+        title: .Some(.Set("New")), genre: .Some(.Clear), series: .Some(.Set("Series"))
+        album_sort: .Some(.Set("Series 1 - New")), cover_art: .Some(.Set([2]))
+    }
+    assert patch.overlay(from.clone()) == to
+    assert !Patch.between(to, to).is_actionable()
+}
+
+test "a read replaces the fields it carries and keeps the rest" {
+    let known = Metadata { title: .Some("Saved"), artist: .Some("Saved Author") }
+    known.fill_from(Metadata { title: .Some("From File"), cover_art: .Some([9]) })
+    assert known == Metadata { title: .Some("From File"), artist: .Some("Saved Author"), cover_art: .Some([9]) }
+}
+
+test "requested ops name set and cleared fields without their values" {
+    let patch = Patch {
+        title: .Some(.Set("T")), series_part: .Some(.Clear), album_sort: .Some(.Set("S"))
+        cover_art: .Some(.Set([1, 2, 3])), track: .Some(.Clear)
+    }
+    let expected: Vec<(str, str)> = [("album_sort", "set"), ("cover_art", "set"), ("series_part", "clear"), ("title", "set"), ("track", "clear")]
+    assert patch.requested_ops() == expected
+}
+
+test "applying an edit sets, clears and shortens the date" {
+    let base = Metadata {
+        title: .Some("Old Title"), artist: .Some("Old Artist"), series: .Some("Series"), series_part: .Some("1")
+        album_sort: .Some("Old Sort"), cover_art: .Some([1, 2, 3]), date: .Some("2020")
+    }
+    let patch = Patch {
+        title: .Some(.Set("New Title")), artist: .Some(.Clear), series_part: .Some(.Set("2"))
+        date: .Some(.Set("2024-09-01")), cover_art: .Some(.Clear)
+    }
+    assert patch.apply_to(move base)? == Metadata {
+        title: .Some("New Title"), series: .Some("Series"), series_part: .Some("2")
+        album_sort: .Some("Old Sort"), date: .Some("2024-09")
+    }
+}
+
+priv fn refusal(patch: Patch, move base: Metadata) -> str {
+    try {
+        let _ = patch.apply_to(move base)?
+        "accepted"
+    } catch { e => e.message() }
+}
+
+test "an edit that would leave a series field without its owner is refused" {
+    assert refusal(Patch { subseries: .Some(.Set("Sub")) }, Metadata {}).contains("Sub-series requires a Series")
+    assert refusal(Patch { series_part: .Some(.Set("1")) }, Metadata {}).contains("requires a Series")
+    let gap = Patch { series: .Some(.Set("Primary")), subseries: .Some(.Set("Sub")), subseries_part: .Some(.Set("2")) }
+    assert refusal(gap, Metadata {}).contains("requires Series, Series sequence")
+    assert refusal(Patch { title: .Some(.Set("T")) }, Metadata { series_part: .Some("7") }) == "accepted"
+}
+
+test "a blank sort title clears it, whatever the white space" {
+    let patch = Patch { album_sort: .Some(.Set("\u{3000} ")) }
+    assert patch.apply_to(Metadata { album_sort: .Some("Old") })? == Metadata {}
+}
+
+test "validation reports every wrong field" {
+    let patch = Patch { date: .Some(.Set("2024-13")), series_part: .Some(.Set("7/8")), subseries_part: .Some(.Set("2/3")) }
+    let checked = patch.validate()
+    assert checked.patch == patch
+    assert [e.field for e in checked.errors] == [InvalidField.Date, InvalidField.SeriesPart, InvalidField.SubseriesPart]
+    assert refusal(patch, Metadata {}).contains("month 01-12. Series sequence (#) cannot include '/'")
+}
+
+test "publication dates keep the year and month" {
+    let cases: Vec<(str, Option<str>)> = [
+        ("2024", .Some("2024")), ("2024-07", .Some("2024-07")), ("2024-07-15", .Some("2024-07"))
+        ("\u{a0}2024-07-15T10:00:00Z ", .Some("2024-07")), ("2024-13", .None), ("2024-00", .None)
+        ("abcd", .None), ("20245", .None), ("2024-07x", .None), ("2024-0é", .None), ("２０２４", .None)
+    ]
+    for (text, date) in cases { assert normalize_publication_date(text) == date }
+    assert publication_year(.Some("2024-07")) == .Some(2024)
+    assert publication_year(.Some("20💥4-07")) == .None
+}
+
+test "a sort title needs a series, a title and a number above zero" {
+    let bad: Vec<str> = ["", "abc", "0", "0.0", "1/5", "1.", ".5", "1.5.2", "1.a", "4294967296"]
+    for part in bad { assert compute_album_sort("Series", .Some(part.clone()), "Title") == .None }
+    assert compute_album_sort("Series", .None, "Title") == .None
+    assert compute_album_sort("Skyward", .Some("2.5"), "Sunreach") == .Some("Skyward 02.5 - Sunreach")
+    assert compute_album_sort(" Skyward ", .Some("0.5"), "Prequel") == .Some("Skyward 00.5 - Prequel")
+}
+
+test "an export replaces a stale sort title and keeps one it cannot compute" {
+    let book = Metadata { title: .Some("Skyward"), series: .Some("The Skyward Series"), series_part: .Some("1"), album_sort: .Some("Stale") }
+    assert processing_album_sort(book) == .Some("The Skyward Series 01 - Skyward")
+    book.series_part = .None
+    assert processing_album_sort(book) == .Some("Stale")
+}
+
+test "a series list gives back what was joined and ignores a third name" {
+    assert join_series_pair(.Some(" Primary "), .Some("Sub")) == .Some("Primary; Sub")
+    assert join_series_pair(.None, .Some("Sub")) == .None
+    let (first, second) = split_series_list(.Some(" ;Primary;; Sub ; Third"))
+    assert first == .Some("Primary") && second == .Some("Sub")
+}

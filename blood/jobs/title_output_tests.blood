@@ -1,0 +1,150 @@
+/// Edits made while a title is exported. No file is touched here: the place where the real
+/// writer runs is played by the test.
+namespace abb.jobs
+
+priv fn title() -> TitleOutput fails { abb.core.AppError } {
+    let plan = TitleOutputPlan {
+        anchor: "/books/alpha.m4b", sources: [], output_dir: "/out", extension: "m4b", requested: "", naming: abb.core.Naming {}
+        base: abb.core.Metadata { title: .Some("Alpha"), artist: .Some("Author"), album: .Some("Alpha"), genre: .Some("Fantasy"), cover_art: .Some(jpeg()) }
+    }
+    let (_, location) = plan.tags(.None)?
+    plan.requested = location
+    new_title_output(plan, .None)?
+}
+
+priv fn genre(value: str) -> abb.core.Patch { abb.core.Patch { genre: text(value) } }
+/// Any identity will do, as nothing here looks at a file.
+priv fn known() -> Option<abb.files.FileIdentity> {
+    provide { std.sys.MemFs } {
+        let _ = try std.sys.Fs.write("/a", b"a".to_vec())
+        (try abb.files.FileIdentity.of("/a")).ok()
+    }
+}
+priv fn status(t: TitleOutput) -> Option<abb.contract.OutputUpdateStatus> { if t.update is .Some(u) { .Some(u.status.clone()) } else { .None } }
+priv fn done(failure: Option<str>) -> TagWorkDone { TagWorkDone { failure: failure.clone(), identity: known() } }
+
+/// What the write would change in the file.
+priv fn change(work: TagWork) -> abb.core.Patch { abb.core.Patch.between(work.from.text, work.to.text) }
+
+/// Does all the writes that are due and answers them.
+priv fn write_all(mut t: TitleOutput) -> Vec<TagWork> {
+    let out: Vec<TagWork> = []
+    while t.begin_write() is .Some(work) { t.finish_write(work.revision, done(.None)); out.push(work) }
+    out
+}
+
+test "an edit accepted before publication is written to the staged file" {
+    let t = title()?
+    assert t.update(1, genre("Mystery"))? is .Accepted { write_now: false, elsewhere: false }
+    assert t.update(2, genre("Mystery"))? is .Unchanged
+    let work = write_all(mut t)
+    assert work.len() == 1 && work[0].place.is_none() && change(work[0]) == genre("Mystery")
+    assert status(t) == .Some(.Applied) && t.written(1) == .Some(.Written)
+}
+
+test "an older edit that arrives after a newer one is ignored" {
+    let t = title()?
+    let _ = t.update(2, genre("Horror"))?
+    assert t.update(1, genre("Mystery"))? is .Unchanged
+    assert change(write_all(mut t)[0]) == genre("Horror")
+}
+
+test "an edit accepted during publication reaches the published file" {
+    let t = title()?
+    assert write_all(mut t).is_empty()
+    let _ = t.update(1, genre("Mystery"))?
+    t.publish("/out/a.m4b", known())
+    let work = write_all(mut t)
+    assert work.len() == 1 && work[0].place.is_some()
+}
+
+test "a new name moves an output that is not out yet, and only retags one that is" {
+    let t = title()?
+    let renamed = abb.core.Patch { title: text("Beta") }
+    let .MovesOutput { from, to } = t.update(1, renamed)? else { fail abb.core.failed("it should move") }
+    assert from == t.plan.requested && to != from && t.update.is_none()
+    assert write_all(mut t).is_empty()
+    t.publish(from, known())
+    assert t.update(2, renamed)? is .Accepted { write_now: true, elsewhere: true }
+    assert write_all(mut t).len() == 1
+}
+
+test "a failed write is told, and the next Save tries again" {
+    let t = title()?
+    t.publish("/out/a.m4b", known())
+    for revision in 1u64..3 {
+        assert t.update(revision, genre("Mystery"))? is .Accepted { .. }
+        let .Some(work) = t.begin_write() else { fail abb.core.failed("no work") }
+        t.finish_write(work.revision, done(.Some("refused")))
+        assert t.written(revision) == .Some(.Failed("refused"))
+    }
+}
+
+test "taking back the cover edit brings the source's cover back" {
+    provide { std.sys.Host, std.os.Libc, std.Log.Null, abb.media.Av, abb.files.VolumeSys, abb.files.Volume.System, abb.files.Pictures.Live, abb.files.Media.Ffmpeg } {
+        let t = title()?
+        let _ = t.update(1, abb.core.Patch { cover_art: .Some(.Clear) })?
+        let first = write_all(mut t)
+        assert first[0].from.cover != first[0].to.cover && first[0].cover_op()? is .Clear
+        let _ = t.update(2, abb.core.Patch {})?
+        assert write_all(mut t)[0].cover_op()? == .Set(jpeg())
+    }
+}
+
+test "a title that ends without an output drops the waiting edit" {
+    let t = title()?
+    let _ = t.update(1, genre("Mystery"))?
+    t.end()
+    assert t.settled() == .Some(false) && status(t) == .Some(.NotApplied)
+    assert t.update(2, genre("Horror"))? is .NoOutput
+    assert t.begin_write().is_none()
+    t.end()
+    assert status(t) == .Some(.NotApplied)
+}
+
+test "keeping the location takes the latest tags and the first place" {
+    let t = title()?
+    let _ = t.update(1, abb.core.Patch { title: text("Beta"), genre: text("Mystery") })?
+    let latest = abb.core.Patch { title: text("Gamma"), genre: text("Horror") }
+    let _ = t.update(2, latest)?
+    assert (try t.keep_location(1)).is_err()
+    assert !t.keep_location(2)?
+    assert change(write_all(mut t)[0]) == latest
+    // The same place needs no second answer.
+    assert t.update(3, abb.core.Patch { title: text("Gamma"), genre: text("Crime") })? is .Accepted { .. }
+}
+
+test "keeping the location after publication asks for a write at once" {
+    let t = title()?
+    assert t.update(1, abb.core.Patch { title: text("Gamma") })? is .MovesOutput { .. }
+    t.publish(t.plan.requested.clone(), known())
+    assert t.keep_location(1)?
+    assert write_all(mut t)[0].place.is_some()
+}
+
+test "an output that cannot be identified is published but never written" {
+    let t = title()?
+    let _ = t.update(1, genre("Mystery"))?
+    t.publish("/out/gone.m4b", .None)
+    assert t.settled() == .Some(true) && status(t) is .Some(.Failed { .. })
+    let _ = t.update(2, genre("Horror"))?
+    assert t.begin_write().is_none() && status(t) is .Some(.Failed { .. })
+}
+
+test "Saves that overlap report only their own result" {
+    for (keep, newer_fails) in [(false, true), (false, false), (true, true)] {
+        let t = title()?
+        let old = if keep { abb.core.Patch { title: text("Beta"), genre: text("Mystery") } } else { genre("Mystery") }
+        if keep { let _ = t.update(1, old)? }
+        t.publish(t.plan.requested.clone(), known())
+        if keep { let _ = t.keep_location(1)? } else { let _ = t.update(1, old)? }
+        let .Some(first) = t.begin_write() else { fail abb.core.failed("no work") }
+        assert t.update(2, genre("Horror"))? is .Accepted { .. }
+        assert t.begin_write().is_none() && t.written(2).is_none()
+        t.finish_write(first.revision, done(if newer_fails { .None } else { .Some("refused") }))
+        assert t.written(1) == .Some(.Superseded)
+        let .Some(second) = t.begin_write() else { fail abb.core.failed("the newer edit is lost") }
+        t.finish_write(second.revision, done(if newer_fails { .Some("refused") } else { .None }))
+        assert t.written(2) == .Some(if newer_fails { TagWrite.Failed("refused") } else { .Written })
+    }
+}

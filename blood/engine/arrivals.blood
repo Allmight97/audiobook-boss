@@ -1,0 +1,175 @@
+/// Files on their way into the list, one lot after the other, and downloads on their way out.
+namespace abb.engine
+
+enum Arriving {
+    Picked { import: abb.session.Import, asker: Option<Asker> }
+    Download { job: abb.sources.AcquiredJob, asker: Option<Asker> }
+}
+
+/// How long rows gather before the list is changed again.
+const LIST_REFRESH_NS: u64 = 50_000_000
+
+fn Inner.arrive(mut s: Inner, move next: Arriving) {
+    s.arrivals.push_back(next)
+    if !s.importing {
+        s.importing = true
+        s.start(.Import)
+    }
+}
+
+/// The job behind `Inner.importing`.
+fn Core.fill_list(core: Core) needs { Outside } {
+    while true {
+        let next = core.look({ mut s =>
+            let next = s.arrivals.pop_front()
+            if next.is_none() { s.importing = false }
+            next
+        })
+        match move next {
+            .None => return
+            .Some(.Picked { import, asker }) => {
+                core.import_picked(import)
+                core.change({ mut s =>
+                    s.session.imports.end(import.turn)
+                    s.answer(asker, .Applied)
+                })
+            }
+            .Some(.Download { job, asker }) => {
+                core.awake_while({ =>
+                    let outcome = core.import_download(job)
+                    core.change({ mut s =>
+                        s.session.keep_leftovers(job.job_id, abb.sources.leftovers_of(job, outcome))
+                        let _ = abb.sources.finish_handoff(mut s.sources, job.job_id, outcome)
+                        s.answer(asker, .Applied)
+                    })
+                })
+            }
+        }
+    }
+}
+
+priv fn Core.import_picked(core: Core, import: abb.session.Import) needs { Outside } {
+    let found = abb.media.find_audio(import.paths)
+    let begun: Option<abb.session.ImportRun> = .None
+    core.change({ mut s => begun = s.session.start_import(import, found) })
+    let .Some(run) = begun else { return }
+    let decoder = core.look({ mut s => s.decoder() })
+    let gathered: Vec<abb.jobs.ReadFile> = []
+    let shown_at: u64 = 0
+    let finished = false
+    let paths = run.paths.clone()
+    abb.jobs.inspect_files(paths, decoder, { move read =>
+        core.remember_thumbnail(read)
+        gathered.push(read)
+        // The first file shows at once.
+        if std.sys.Clock.now() < shown_at + LIST_REFRESH_NS { return true }
+        finished = core.land(mut run, gathered)
+        gathered = []
+        shown_at = std.sys.Clock.now()
+        !finished
+    })
+    if !finished && !gathered.is_empty() { let _ = core.land(mut run, gathered) }
+}
+
+/// Adds rows once the list is free. Answers whether the import wants no more.
+priv fn Core.land(core: Core, mut run: abb.session.ImportRun, files: Vec<abb.jobs.ReadFile>) -> bool needs { Outside } {
+    let (finished, reads) = core.wait_until({ mut s => match s.session.land_import(mut run, files) {
+        .Locked => .None
+        .Landed { finished, reads } => .Some((finished, reads.clone()))
+    } })
+    core.read_tags(reads)
+    finished
+}
+
+/// Lists the titles of a download that could be read whole.
+fn Core.import_download(core: Core, job: abb.sources.AcquiredJob) -> abb.sources.HandoffOutcome needs { Outside } {
+    let .Titles { files, pdfs } = job.content else { return abb.sources.handoff_when_closing(job) }
+    let turn = core.look({ mut s => s.session.imports.take() })
+    defer core.look({ mut s => s.session.imports.end(turn) })
+    let decoder = core.look({ mut s => s.decoder() })
+    let titles = abb.sources.acquired_titles(files, pdfs)
+    let refusals: Vec<Option<abb.core.AppError>> = []
+    let read: Map<str, Vec<abb.jobs.ReadFile>> = Map.new()
+    for title in titles {
+        match try read_title(title, decoder) {
+            .Ok(all) => {
+                for file in all { core.remember_thumbnail(file) }
+                read.insert(title.title_id.clone(), all.clone())
+                refusals.push(.None)
+            }
+            .Err(e) => {
+                std.Log.warn("Refused incomplete Audible title ${title.title_id}: ${e.code.log_label()}")
+                refusals.push(.Some(e.clone()))
+            }
+        }
+    }
+    let sorted = abb.sources.sort_titles(titles, refusals) catch { outcome => return outcome }
+    let arrived: Vec<abb.session.ArrivedTitle> = []
+    for title in sorted.accepted {
+        let companions = [abb.files.CompanionPdf { path: pdf.path.clone(), size_bytes: pdf.size_bytes, sha256: pdf.sha256.clone() } for pdf in title.pdfs]
+        arrived.push(abb.session.ArrivedTitle { files: read.get_cloned(title.title_id) ?? [], companions })
+    }
+    let listed = core.wait_until({ mut s => match s.session.list_download(job.job_id, arrived, sorted.leftovers) {
+        .Locked => .None
+        .NothingAdded => .Some(Option<(u64, abb.session.Reads)>.None)
+        .Listed { count, reads } => .Some(.Some((count, reads.clone())))
+    } })
+    let .Some((count, reads)) = listed else { return abb.sources.HandoffOutcome { handoff: .Titles(.Removed { reason: .NothingAdded }) } }
+    core.read_tags(reads)
+    abb.sources.HandoffOutcome { handoff: .Titles(.Imported { count }), diagnostics: sorted.diagnostics.clone() }
+}
+
+/// Reads every part of a title, or none.
+priv fn read_title(title: abb.sources.AcquiredTitle, decoder: abb.contract.AacDecoder) -> Vec<abb.jobs.ReadFile> needs { Outside } fails { abb.core.AppError } {
+    let found = abb.media.find_audio([file.path.clone() for file in title.files])
+    if !found.skipped.is_empty() { fail abb.sources.unreadable_title(title.title_id, found.skipped[0].1.message()) }
+    if found.audio.len() != title.files.len() { fail abb.sources.incomplete_title(title.title_id) }
+    let out: Vec<abb.jobs.ReadFile> = []
+    abb.jobs.inspect_files(found.audio, decoder, { move read =>
+        out.push(read)
+        true
+    })
+    for read in out { if read.file.status is .Failed { error } { fail abb.sources.unreadable_title(title.title_id, error) } }
+    out
+}
+
+fn Core.hand_off_pdf(core: Core, job: abb.sources.AcquiredJob) -> abb.sources.HandoffOutcome needs { Outside } {
+    let .Pdf { pdf, names } = job.content else { return abb.sources.handoff_when_closing(job) }
+    let place = core.look({ mut s => s.session.output_defaults() })
+    let outcome = abb.sources.save_pdf(core.place.cache_dir, place, pdf, names)
+    core.change({ mut s => s.session.keep_leftovers(job.job_id, abb.sources.leftovers_of(job, outcome)) })
+    outcome
+}
+
+/// Deletes the downloads that no title, export or save needs. The session claimed it.
+fn Core.sweep(core: Core) needs { Outside } {
+    while true {
+        let part = core.look({ mut s => s.session.next_sweep(abb.work.sources_held(s.work), steady_ms()) })
+        if part.jobs.is_empty() {
+            if part.retry_at_ms is .Some(due) {
+                while steady_ms() < due && !core.is_closing() { std.sys.Clock.sleep(std.time.millis(100)) }
+                core.change({ mut _s => {} })
+            }
+            return
+        }
+        for job in part.jobs { core.remove_download(job) }
+    }
+}
+
+priv fn Core.remove_download(core: Core, job: str) needs { Outside } {
+    let removed = try abb.sources.remove_download(core.place.staging_root, job)
+    let reads: Option<abb.session.Reads> = .None
+    let retry_ms: Option<i64> = .None
+    core.change({ mut s =>
+        if removed.is_ok() { abb.sources.forget_download(mut s.sources, job) }
+        let (due, delay) = s.session.finish_removal(job, removed.is_ok(), steady_ms())
+        reads = .Some(due)
+        retry_ms = delay
+    })
+    if removed is .Err(e) {
+        if retry_ms is .Some(delay) {
+            std.Log.warn("Failed to remove staged download job_id=$job, retrying in $delay ms: ${e.message()}")
+        } else { std.Log.debug("Failed again to remove staged download job_id=$job: ${e.message()}") }
+    }
+    if reads is .Some(due) { core.read_tags(due) }
+}

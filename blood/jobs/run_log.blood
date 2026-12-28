@@ -1,0 +1,106 @@
+/// The log records of an export. They name files, settings and sizes, never what a tag holds.
+namespace abb.jobs
+
+/// Encodings are logged under a name of their own, so that a support file can hold only them.
+pub const ENCODING_RUN_TARGET: str = "encoding_run"
+
+priv struct JobNames { operation_id: str, job_id: str, title: u64 }
+
+priv fn log_job_started(names: JobNames) needs { std.Log } { std.Log.info(job_record(names, "started", "running")) }
+
+priv fn log_job_ended(names: JobNames, failure: Option<abb.core.AppError>, elapsed_ms: u64) needs { std.Log } {
+    let .Some(e) = failure else {
+        std.Log.info("${job_record(names, "terminal", "success")} elapsed_ms=$elapsed_ms")
+        return
+    }
+    if e.is_cancelled() {
+        std.Log.warn("${job_record(names, "terminal", "cancelled")} elapsed_ms=$elapsed_ms")
+    } else {
+        std.Log.error("${job_record(names, "terminal", "failed")} elapsed_ms=$elapsed_ms ${error_labels(e)}")
+    }
+}
+
+priv fn job_record(names: JobNames, event: str, status: str) -> str {
+    "processing_job event=$event operation_id=${names.operation_id} job_id=${names.job_id} input_index=${names.title} kind=processing_batch status=$status"
+}
+
+priv fn error_labels(e: abb.core.AppError) -> str { "code=${e.code.log_label()} category=${e.code.category().log_label()}" }
+
+priv fn log_decision(names: JobNames, title: PlannedTitle, edit: Option<abb.core.Patch>) needs { std.Log } {
+    let encodes = title.audio.handling is .Encode(_)
+    let reason = title.audio.reason.clone() ?? if !encodes {
+        "Source audio can be copied into the selected output."
+    } else if title.output.kind is .Preview {
+        "Preview requires encoding."
+    } else {
+        "Encoding settings were explicitly selected."
+    }
+    std.Log.info("audio_decision operation_id=${names.operation_id} job_id=${names.job_id} input_index=${names.title} action=${bare_name("${title.audio.handling}")} resolved_rate=${title.audio.sample_rate} reason=\"$reason\" output_path=${title.output.resolved_path}")
+    let fields: Vec<str> = []
+    if edit is .Some(patch) { for (field, op) in patch.requested_ops() { fields.push("$field=$op") } }
+    std.Log.info("metadata_intent job_id=${names.job_id} input_index=${names.title} intent=${if fields.is_empty() { "none" } else { std.text.join(fields, ",") }}")
+    for i in 0..title.sources.len() {
+        std.Log.info("audio_source job_id=${names.job_id} source_index=$i source_path=${title.sources[i].path}")
+    }
+}
+
+/// How an encoding went, for the encoding log.
+priv struct EncodingRun {
+    settings: abb.media.EncoderSettings
+    began_ns: u64
+    began_wall_ns: i64
+    outcome: Result<abb.media.Exported, abb.core.AppError>
+}
+
+priv fn log_encoding(names: JobNames, title: PlannedTitle, temp: str, run: EncodingRun) needs { std.sys.Clock, std.Log } {
+    if !std.Log.enabled(.Info, ENCODING_RUN_TARGET) { return }
+    let s = run.settings
+    let now = std.sys.Clock.wall().ns
+    let elapsed = (std.sys.Clock.now() - run.began_ns) / 1_000_000
+    let report: Option<abb.media.EncodeReport> = .None
+    let status = "success"
+    let detail = ""
+    match run.outcome {
+        .Ok(exported) => { report = exported.report.clone() }
+        .Err(e) => {
+            status = if e.is_cancelled() { "cancelled" } else { "failed" }
+            detail = "status_detail=${e.message()}\n"
+        }
+    }
+    let durations = [source.facts.duration for source in title.sources]
+    let preview = title.output.kind is .Preview
+    let seconds: f64 = 0.0
+    for d in durations { seconds += d }
+    if preview { seconds = abb.media.preview_seconds(durations) }
+    let opened = if report is .Some(r) { "encoder=${s.encoder.codec_name()} rate=${r.rate} channels=${r.channels}" } else { "encoder=unknown rate=unknown channels=unknown" }
+    let out = "--- in-process-encoder run ${now / 1_000_000_000} ---\nstatus=$status\n${detail}stage=encode_mux\n"
+    out.push("elapsed_monotonic_ms=$elapsed\nelapsed_wallclock_ms=${(now - run.began_wall_ns) / 1_000_000}\n")
+    out.push("requested_settings encoder=${bare_name("${s.encoder}")} bitrate_mode=${bare_name("${s.bitrate_mode}")} bitrate_kbps=${s.bitrate_kbps} rate=${title.audio.sample_rate} channels=${bare_name("${s.channels}")} native_aac_speed=${s.native_aac_speed}\n")
+    out.push("opened_settings $opened\ntarget_duration_seconds=${std.text.fmt_f64_fixed(seconds, 3)}\n")
+    out.push("session_id=${names.job_id}\njob_id=${names.job_id}\ninput_index=${names.title}\npreview=$preview\n")
+    out.push("temp_output=${abb.core.path_for_display(temp)}\ninputs=${title.sources.len()}\n")
+    for i in 0..title.sources.len() {
+        let fact = "file=${abb.core.path_for_display(title.sources[i].path)} codec=unknown rate=unknown channels=unknown"
+        if report is .Some(r) && i < r.inputs.len() { fact = r.inputs[i].clone() }
+        out.push("input[$i] $fact\n")
+    }
+    if report is .Some(r) { out.push(r.details) }
+    out.push("--- end in-process-encoder run ---\n\n")
+    std.Log.emit(.Info, ENCODING_RUN_TARGET, .None, out, [])
+}
+
+/// What the finished file turned out to be, read back from the disk.
+priv fn log_observed(names: JobNames, staged: str, path: str) needs { abb.media.Av, std.Log } {
+    if !std.Log.enabled(.Info, ENCODING_RUN_TARGET) { return }
+    let seen = try { "status=observed ${observe(staged)?}" } catch { e => "status=unavailable error=${e.code.log_label()}" }
+    std.Log.emit(.Info, ENCODING_RUN_TARGET, .None, "audio_output job_id=${names.job_id} output_path=$path $seen", [])
+}
+
+priv fn observe(path: str) -> str needs { abb.media.Av } fails { abb.core.AppError } {
+    let input = abb.media.Input.open(path)?
+    defer input.close()
+    let .Some(s) = input.best_audio() else { fail abb.core.invalid_input("No audio stream found") }
+    let family = if abb.media.CodecFamily.of(s.codec) is .Some(f) { std.text.ascii_upper_str(bare_name("$f")) } else { "${s.codec}" }
+    let seconds = if input.duration_micros is .Some(us) { "${us.to_f64() / 1000000.0}" } else { "none" }
+    "codec=$family profile=${s.profile} sample_rate=${s.sample_rate} channels=${s.channels} duration_seconds=$seconds stream_bitrate_bps=${s.bit_rate} container_bitrate_bps=${input.bit_rate}"
+}

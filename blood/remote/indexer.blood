@@ -1,0 +1,191 @@
+/// The person's Prowlarr server and its key, and reading what a search finds there.
+namespace abb.remote
+
+@derive(Eq, Show)
+pub struct IndexerSettings {
+    pub base_url: Option<str>
+    pub category_ids: Vec<u32>
+}
+
+/// The settings in the form they are kept, or why they cannot be.
+pub fn checked_settings(settings: IndexerSettings) -> IndexerSettings needs { Bridge } fails { abb.core.AppError } {
+    let base_url: Option<str> = if settings.base_url is .Some(url) { normalize_base_url(url)? } else { .None }
+    let ids: Vec<u32> = []
+    for id in settings.category_ids { if id > 0 && !ids.contains(id) { ids.push(id) } }
+    ids.sort()
+    if ids.is_empty() { fail abb.core.invalid_input("Choose at least one Indexer category.") }
+    IndexerSettings { base_url, category_ids: ids }
+}
+
+/// The address without a closing slash, query or fragment. Nothing if it is blank.
+pub fn normalize_base_url(text: str) -> Option<str> needs { Bridge } fails { abb.core.AppError } {
+    let .Some(given) = trimmed(text) else { return .None }
+    let .Some(link) = parse_link(given) else { fail abb.core.invalid_input(BAD_BASE_URL.clone()) }
+    if !link.is_web() { fail abb.core.invalid_input("Indexer URL must use http or https.") }
+    if link.has_credentials() { fail abb.core.invalid_input("Indexer URL must not contain credentials. Use the API key field instead.") }
+    .Some("${link.origin()}${without_end_slashes(link.path())}")
+}
+
+/// Refuses a key that no request could carry.
+pub fn check_api_key(key: str) fails { abb.core.AppError } {
+    check_key_bytes(std.bytes.of_str(key))?
+}
+
+priv fn check_key_bytes(key: [u8]) fails { abb.core.AppError } {
+    if !is_header_value(key) { fail abb.core.invalid_input("The Indexer API key has a character that cannot be sent in a request. Copy it again.") }
+}
+
+/// Each server has its own key, so a changed address never gets the old one's.
+priv fn key_name(base_url: str) -> str { "indexer.api_key:$base_url" }
+
+/// Saves a new key, if there is one, and says whether the server has a key now.
+pub fn save_api_key(base_url: str, new_key: Option<str>) -> bool needs { Vault } fails { abb.core.AppError } {
+    if new_key is .Some(key) { Vault.set(key_name(base_url), std.bytes.of_str(key))? }
+    has_api_key(.Some(base_url.clone()))?
+}
+
+pub fn has_api_key(base_url: Option<str>) -> bool needs { Vault } fails { abb.core.AppError } {
+    let .Some(url) = base_url else { return false }
+    match Vault.get(key_name(url))? {
+        .Some(key) => {
+            key.wipe()
+            true
+        }
+        .None => false
+    }
+}
+
+pub fn indexer_state(base_url: Option<str>) -> AccountState needs { Vault } fails { abb.core.AppError } {
+    let survives = Vault.survives_restart()
+    let connected = has_api_key(base_url)?
+    let advice: Option<str> = if connected { .None } else { .Some("Configure Indexer URL and API key in Settings before searching.") }
+    AccountState { connected, message: account_message(advice, survives) }
+}
+
+/// The saved connection, ready to use. It has to be closed.
+pub fn saved_indexer(settings: IndexerSettings) -> Indexer needs { Vault } fails { abb.core.AppError } {
+    let .Some(base_url) = settings.base_url else { fail abb.core.invalid_input("Configure Indexer URL in Settings before continuing.") }
+    let .Some(api_key) = Vault.get(key_name(base_url))? else { fail abb.core.invalid_input("Configure Indexer API key in Settings before continuing.") }
+    Indexer { base_url: base_url.clone(), category_ids: settings.category_ids.clone(), api_key }
+}
+
+/// A connection still being typed in, to test it. Without a key it uses the one saved for that
+/// address; a blank key is no key.
+pub fn draft_indexer(base_url: Option<str>, api_key: Option<str>) -> Indexer needs { Bridge, Vault } fails { abb.core.AppError } {
+    let .Some(url) = normalize_base_url(base_url ?? "")? else { fail abb.core.invalid_input("Configure Indexer URL before testing.") }
+    let key: Option<std.crypto.Secret<std.bytes.Bytes>> = if api_key is .Some(typed) {
+        if trimmed(typed) is .Some(typed) { .Some(std.crypto.Secret.new(std.text.into_bytes(typed))) } else { .None }
+    } else { Vault.get(key_name(url))? }
+    match move key {
+        .Some(found) => Indexer { base_url: url, category_ids: [], api_key: found }
+        .None => fail abb.core.invalid_input("Configure an API key for this Indexer URL before testing.")
+    }
+}
+
+priv fn search_query(author: Option<str>, title: Option<str>, category_ids: Vec<u32>) -> Vec<(str, str)> fails { abb.core.AppError } {
+    let words: Vec<str> = []
+    if trimmed(author ?? "") is .Some(word) { words.push(word) }
+    if trimmed(title ?? "") is .Some(word) { words.push(word) }
+    if words.is_empty() { fail abb.core.invalid_input("Provide an author or title.") }
+    let query: Vec<(str, str)> = [("query", std.text.join(words, " ")), ("type", "search")]
+    for id in category_ids { query.push(("categories", "$id")) }
+    query
+}
+
+@derive(std.Json)
+priv struct RawRelease {
+    guid: str
+    @std.Json(rename: "indexerId", default) indexer_id: i64
+    @std.Json(default) title: str
+    @std.Json(default) indexer: str
+    @std.Json(rename: "infoUrl") info_url: Option<str>
+    @std.Json(rename: "commentUrl") comment_url: Option<str>
+    @std.Json(default) size: i64
+    protocol: Option<str>
+    seeders: Option<i64>
+    @std.Json(default) categories: Vec<std.json.Value>
+}
+
+priv fn search_result(status: u32, body: str) -> SearchResult needs { Bridge } fails { abb.core.AppError } {
+    if rejects_key(status) { return SearchResult { diagnostics: [trouble(.AuthRequired, KEY_REJECTED)] } }
+    if !is_success(status) { return SearchResult { diagnostics: [trouble(.ReleaseSearchFailed, failure_line("Indexer search failed", status, body))] } }
+    let raw = std.json.decode<Vec<RawRelease>>(body) catch { bad => {
+        let at = bad.location(std.bytes.of_str(body))
+        fail not_a_release_list(" (line ${at.line}, column ${at.column})")
+    } }
+    let result = SearchResult {}
+    for r in raw {
+        let .Some(categories) = release_categories(r.categories) else { fail not_a_release_list("") }
+        if abb.core.trim(r.guid).is_empty() {
+            result.diagnostics.push(trouble(.ReleaseSearchFailed, "Skipped an indexer hit with a missing release identifier."))
+            continue
+        }
+        result.releases.push(Release {
+            key: "[${r.indexer_id},${std.json.encode(r.guid)}]"
+            guid: r.guid.clone()
+            indexer_id: r.indexer_id
+            title: r.title.clone()
+            indexer: r.indexer.clone()
+            detail_url: detail_page(r)
+            size_bytes: std.num.max(r.size, 0).to_u64()
+            protocol: protocol_of(r.protocol ?? "")
+            seeders: if r.seeders is .Some(n) && n >= 0 { .Some((n & 0xffffffff).to_u32()) } else { .None }
+            categories
+        })
+    }
+    result
+}
+
+priv fn not_a_release_list(place: str) -> abb.core.AppError { abb.core.failed("Indexer search response was not a release list$place.") }
+
+priv fn protocol_of(name: str) -> Protocol {
+    match std.text.ascii_lower_str(name) {
+        "usenet" => .Usenet
+        "torrent" => .Torrent
+        _ => .Unknown
+    }
+}
+
+priv fn detail_page(r: RawRelease) -> Option<str> needs { Bridge } {
+    let page = web_page(r.info_url)
+    if page.is_some() { page } else { web_page(r.comment_url) }
+}
+
+/// An address a browser can open, without a password in it.
+priv fn web_page(url: Option<str>) -> Option<str> needs { Bridge } {
+    let link = parse_link(url ?? "")?
+    if link.is_web() && link.has_host() && !link.has_credentials() { .Some(link.text) } else { .None }
+}
+
+/// Categories by number, without repeats or ones nobody could read. Nothing if an entry is
+/// neither a category nor its number.
+priv fn release_categories(entries: Vec<std.json.Value>) -> Option<Vec<ReleaseCategory>> {
+    let categories: Vec<ReleaseCategory> = []
+    for entry in entries {
+        let id = (if entry is .Object { .. } { small_number(under(entry, ["id"])?) } else { small_number(entry) })?
+        let name: Option<str> = .None
+        if under(entry, ["name"]) is .Some(given) && !(given is .Null) { name = trimmed(given.as_str()?) }
+        let known: Option<str> = match id { 3030 => .Some("Audio/Audiobook"), 3000 => .Some("Audio"), _ => .None }
+        if name.is_none() { name = known }
+        if id != 0 && name is .Some(name) { categories.push(ReleaseCategory { id, name }) }
+    }
+    categories.sort_by_key({ category => category.id })
+    let distinct: Vec<ReleaseCategory> = []
+    for category in categories { if distinct.is_empty() || distinct[distinct.len() - 1].id != category.id { distinct.push(category.clone()) } }
+    .Some(distinct)
+}
+
+priv fn small_number(v: std.json.Value) -> Option<u32> {
+    let n = v.as_u64()?
+    if n > 0xffffffff { .None } else { .Some(n.to_u32()) }
+}
+
+priv fn connection_result(status: u32, body: str) -> ConnectionTest needs { Bridge } {
+    if rejects_key(status) { return ConnectionTest { ok: false, message: KEY_REJECTED } }
+    if !is_success(status) { return ConnectionTest { ok: false, message: failure_line("Indexer connection test failed", status, body) } }
+    let answer = (try parse_json(std.bytes.of_str(body))).ok()
+    if answer is .Some(answer) && owned_text_in(answer, "version") is .Some(version) && abb.core.has_text(.Some(version.clone())) {
+        return ConnectionTest { ok: true, message: "Connected to Indexer (version $version)." }
+    }
+    ConnectionTest { ok: false, message: "Indexer returned an unexpected system status response. Check the URL and reverse-proxy configuration." }
+}

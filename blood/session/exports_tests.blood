@@ -1,0 +1,175 @@
+/// Titles that were exported: which edits still reach their outputs, and the offer to export
+/// again under a new name.
+namespace abb.session
+
+priv fn linked() -> Exports {
+    let x = Exports {}
+    x.link("alpha", OutputRef { operation_id: "op-1", index: 0 }, book_path("alpha"))
+    x
+}
+
+priv fn in_folder(directory: str) -> Destination { Destination { directory: .Some(directory.clone()), naming: abb.contract.OutputNamingConfig {} } }
+
+test "an edit already written to the source stays in the output's edit" {
+    let x = linked()
+    x.acknowledge(book_path("alpha"), genre_patch())
+    let tags = TagCache {}
+    tags.stage(book_path("alpha"), abb.core.Patch { composer: .Some(.Set("Reader")) })
+    let edits = x.current_edits(tags, .None)
+    assert edits.len() == 1
+    assert edits[0].edit.genre == .Some(.Set("Mystery")) && edits[0].edit.composer == .Some(.Set("Reader"))
+}
+
+fn Exports.edit_now(mut x: Exports) -> OutputEdit { x.current_edits(TagCache {}, .None)[0].clone() }
+
+test "an offer is taken only as shown, and a kept location is not offered again" {
+    let x = linked()
+    let edit = x.edit_now()
+    let place = in_folder("/library")
+    assert x.offer(edit, "/library/a.m4b", "/library/b.m4b", place)
+    assert x.offered("alpha", edit.revision + 1, place).is_none()
+    assert x.offered("alpha", edit.revision, in_folder("/elsewhere")).is_none()
+    assert x.offered("alpha", edit.revision, place) == .Some(edit.output)
+    x.decline("alpha", edit.revision)
+    assert x.offers().is_empty()
+    assert !x.offer(x.edit_now(), "/library/a.m4b", "/library/b.m4b", place)
+    assert x.offer(x.edit_now(), "/library/a.m4b", "/library/c.m4b", place)
+}
+
+test "an older reply cannot remove a newer offer or a replacement export" {
+    let x = linked()
+    let old = x.edit_now()
+    let new = x.edit_now()
+    assert x.offer(new, "/old", "/new", in_folder("/library"))
+    assert !x.accepts_reply(old) && x.accepts_reply(new)
+    x.link("alpha", OutputRef { operation_id: "op-2", index: 0 }, book_path("alpha"))
+    assert !x.accepts_reply(new)
+}
+
+fn Desk.link_both(mut d: Desk) {
+    d.state.exports.link("alpha", OutputRef { operation_id: "op-1", index: 0 }, book_path("alpha"))
+    d.state.exports.link("beta", OutputRef { operation_id: "op-1", index: 1 }, book_path("beta"))
+}
+
+/// Every named title would now move; answers the revision of the offers.
+fn Desk.moves(mut d: Desk, titles: Vec<str>) -> u64 {
+    let edits = d.state.output_edits(.Some(titles.clone()))
+    let replies: Vec<(OutputEdit, EditReply)> = []
+    for edit in edits { replies.push((edit.clone(), .Moves { from: "/library/old.m4b", to: "/library/${edit.title_id}.m4b" })) }
+    let _ = d.state.record_output_edits(replies)
+    edits[0].revision
+}
+
+fn Desk.asks_about(mut d: Desk) -> str { if d.output().restart_prompt is .Some(offer) { offer.title_id.clone() } else { "" } }
+
+test "output edits join the written and the pending edits of the asked titles" {
+    provide { Quiet } {
+        let desk = two_books([0])
+        assert desk.state.output_edits(.None).is_empty()
+        desk.link_both()
+        desk.state.tags.stage(book_path("alpha"), genre_patch())
+        let all = desk.state.output_edits(.None)
+        let beta = desk.state.output_edits(.Some(["beta"]))
+        assert all.len() == 2 && beta.len() == 1
+        for edit in all { assert edit.edit.genre == (if edit.title_id == "alpha" { .Some(.Set("Mystery")) } else { .None }) }
+        assert beta[0].title_id == "beta" && beta[0].revision > all[0].revision
+    }
+}
+
+test "restart questions wait while an answer is worked on, and answered offers can be retried" {
+    provide { Quiet } {
+        let desk = two_books([0])
+        desk.set_folder()
+        desk.link_both()
+        let revision = desk.moves(["alpha", "beta"])
+        assert desk.asks_about() == "alpha"
+        let kept = desk.apply(.KeepTitleLocation { title_id: "alpha", revision })
+        let work = kept_location(kept).get()?
+        assert work.output == OutputRef { operation_id: "op-1", index: 0 }
+        assert desk.asks_about() == ""
+        assert desk.state.finish_keep_location(work, .Err(abb.core.failed("still being written"))) is .Done(.Rejected { .. })
+        assert desk.asks_about() == "beta"
+        assert desk.state.exports.offers().len() == 2
+
+        let stop = desk.apply(.RestartTitle { title_id: "beta", revision })
+        let draft = stopping(stop).get()?
+        assert desk.asks_about() == ""
+        let review = desk.review(draft)
+        assert desk.asks_about() == ""
+        let _ = desk.apply(.CancelCollisionReview { review_id: review })
+        assert desk.asks_about() == ""
+        assert desk.state.exports.offers()[0].title_id == "alpha"
+
+        assert desk.moves(["alpha"]) > revision
+        assert desk.asks_about() == "alpha"
+        let _ = desk.apply(.SetOutputDirectory { directory: "/elsewhere" })
+        assert desk.asks_about() == ""
+        assert desk.apply(.KeepTitleLocation { title_id: "alpha", revision }) is .Done(.Superseded)
+        assert desk.refusal() is .Some(.RestartStale)
+    }
+}
+
+priv fn kept_location(step: Step) -> Option<KeepLocation> { if step is .KeepLocation(work) { .Some(work.clone()) } else { .None } }
+priv fn stopping(step: Step) -> Option<Draft> { if step is .StopTitle { draft, .. } { .Some(draft.clone()) } else { .None } }
+
+test "a location that is kept is declined, and a write that failed afterwards is reported" {
+    provide { Quiet } {
+        for (write, reported) in [(abb.jobs.TagWrite.Written, false), (abb.jobs.TagWrite.Failed("disk full"), true)] {
+            let desk = two_books([0])
+            desk.link_both()
+            let revision = desk.moves(["alpha"])
+            let work = kept_location(desk.apply(.KeepTitleLocation { title_id: "alpha", revision })).get()?
+            assert desk.state.finish_keep_location(work, .Ok(write.clone())) is .Done(.Rejected { .. }) == reported
+            assert desk.state.exports.offers().is_empty()
+            assert desk.state.keeping_locations == 0
+        }
+    }
+}
+
+test "a title is exported again once its old export stopped, or updated if that finished first" {
+    provide { Quiet } {
+        for published in [false, true] {
+            let desk = two_books([0])
+            desk.set_folder()
+            desk.link_both()
+            let revision = desk.moves(["beta"])
+            let draft = stopping(desk.apply(.RestartTitle { title_id: "beta", revision })).get()?
+            assert [t.input_id.clone() for t in draft.request.titles] == ["beta"]
+            let next = desk.state.finish_stop(draft, published)
+            assert next is .Step(.Plan(_)) == !published
+            assert desk.locked()
+        }
+    }
+}
+
+test "the replies to an edit are counted, and a lost output is let go" {
+    provide { Quiet } {
+        let desk = two_books([0])
+        desk.link_both()
+        let edits = desk.state.output_edits(.None)
+        let counts = desk.state.record_output_edits([(edits[0].clone(), .Updated { elsewhere: true }), (edits[1].clone(), .Failed)])
+        assert counts.updated == 1 && counts.elsewhere == 1 && counts.failed == 1 && counts.restart_offered == 0
+        let again = desk.state.output_edits(.Some(["alpha"]))
+        let _ = desk.state.record_output_edits([(again[0].clone(), .NoOutput)])
+        assert [e.title_id.clone() for e in desk.state.output_edits(.None)] == ["beta"]
+        desk.remove("beta")
+        assert desk.state.output_edits(.None).is_empty()
+    }
+}
+
+test "an accepted export links its titles to their outputs" {
+    provide { Quiet } {
+        let desk = ready_desk()
+        desk.type_into(.Genre, "Mystery")
+        let draft = desk.submit(false).get()?
+        let edits = desk.state.link_exports(draft)
+        assert desk.state.follows_export("op-1") && !desk.state.follows_export("op-2")
+        assert edits.len() == 1 && edits[0].output == OutputRef { operation_id: "op-1", index: 0 } && edits[0].edit.genre == .Some(.Set("Mystery"))
+        let _ = desk.state.finish_export_submission(draft)
+        assert desk.output().submission is .Some(.Submitted { operation_id, title, left_out }) && operation_id.id == "op-1" && title == "Alpha" && left_out == 0
+        assert desk.free()
+        let _ = desk.state.list.clear_all()
+        let _ = desk.state.settle(Set.new(), 0)
+        assert !desk.state.follows_export("op-1")
+    }
+}

@@ -1,0 +1,31 @@
+/// Lengths, sizes and chapter counts of the titles in the list.
+namespace abb.session
+
+const PREVIEW_SECONDS: f64 = 90.0
+const PREVIEW_MIN_SEGMENT_SECONDS: f64 = 5.0
+
+/// How long a preview of files with these lengths plays: each gets an equal share, but no less
+/// than can be judged by ear.
+fn preview_seconds(durations: Vec<f64>) -> f64 {
+    let share = std.num.max(PREVIEW_SECONDS / durations.len().to_f64(), PREVIEW_MIN_SEGMENT_SECONDS)
+    let total: f64 = 0.0
+    for d in durations { total += std.num.min(d, share) }
+    total
+}
+
+/// Counts only the files that can be read.
+fn title_totals(t: Title) -> (abb.contract.TitleTotals, Option<u32>) {
+    let totals = abb.contract.TitleTotals {}
+    let joined: Vec<abb.files.JoinedFile> = []
+    let durations: Vec<f64> = []
+    for s in t.sources {
+        let .Some(facts) = probed(s.file) else { continue }
+        totals.size_bytes += facts.size
+        totals.duration_seconds += facts.duration
+        durations.push(facts.duration)
+        joined.push(abb.files.JoinedFile { path: s.file.path.clone(), seconds: .Some(facts.duration), chapters: facts.chapter_plan.chapters.len() })
+    }
+    totals.chapter_count = abb.files.join_chapters(joined).count
+    if durations.is_empty() { return (totals, .None) }
+    (totals, .Some(preview_seconds(durations).round().to_u32()))
+}

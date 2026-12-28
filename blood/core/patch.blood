@@ -1,0 +1,172 @@
+/// The rules an edit must meet, and the values ABB derives from dates and series.
+namespace abb.core
+
+@derive(Copy, Eq, Show)
+pub enum InvalidField { Date, SeriesPart, SubseriesPart }
+
+@derive(Eq, Show)
+pub struct FieldError {
+    pub field: InvalidField
+    pub message: str
+}
+
+/// An edit with its date shortened to what ABB stores, and what is wrong with it. A field that
+/// is wrong keeps the value the user typed.
+@derive(Eq)
+pub struct CheckedPatch {
+    pub patch: Patch
+    pub errors: Vec<FieldError>
+}
+
+pub fn Patch.validate(p: Patch) -> CheckedPatch {
+    let patch = p.clone()
+    let errors: Vec<FieldError> = []
+    if p.date is .Some(.Set(value)) && !trim(value).is_empty() {
+        if normalize_publication_date(value) is .Some(date) {
+            patch.date = .Some(.Set(date.clone()))
+        } else {
+            errors.push(FieldError {
+                field: .Date
+                message: "Publication date must be YYYY or YYYY-MM with month 01-12."
+            })
+        }
+    } else if p.date is .Some(.Set(_)) {
+        patch.date = .Some(.Clear)
+    }
+    if p.series_part is .Some(.Set(value)) && value.contains("/") {
+        errors.push(FieldError {
+            field: .SeriesPart
+            message: "Series sequence (#) cannot include '/'. Use a plain number like 24."
+        })
+    }
+    if p.subseries_part is .Some(.Set(value)) && value.contains("/") {
+        errors.push(FieldError {
+            field: .SubseriesPart
+            message: "Sub-series sequence (#) cannot include '/'. Use a plain number like 24."
+        })
+    }
+    CheckedPatch { patch, errors }
+}
+
+/// The checked edit, or one failure that names everything wrong with it.
+pub fn Patch.normalized(p: Patch) -> Patch fails { AppError } {
+    let checked = p.validate()
+    if !checked.errors.is_empty() {
+        fail invalid_input(std.text.join([e.message.clone() for e in checked.errors], " "))
+    }
+    checked.patch
+}
+
+/// Checks the edit and applies it. Series rules are enforced only when the edit touches a
+/// series field, so odd tags already in a file never block an unrelated change.
+pub fn Patch.apply_to(p: Patch, move base: Metadata) -> Metadata fails { AppError } {
+    let patch = p.normalized()?
+    let result = patch.overlay(move base)
+    if patch.touches_series() { check_series(result)? }
+    if patch.album_sort.is_some() && !has_text(result.album_sort) { result.album_sort = .None }
+    result
+}
+
+/// `YYYY` or `YYYY-MM` from a date that may carry a day and time, `.None` if it is neither.
+pub fn normalize_publication_date(value: str) -> Option<str> {
+    let raw = trim(value)
+    if year_of(raw) is .None { return .None }
+    if raw.len() == 4 { return .Some(raw.to_owned()) }
+    if raw.len() < 7 || raw.byte(4) != '-' || !is_digit(raw.byte(5)) || !is_digit(raw.byte(6)) { return .None }
+    let month = (raw.byte(5) - '0') * 10 + (raw.byte(6) - '0')
+    if month < 1 || month > 12 { return .None }
+    if raw.len() > 7 {
+        let next = raw.byte(7)
+        if next != '-' && next != 'T' && next != ' ' { return .None }
+    }
+    .Some(raw[0..7].clone())
+}
+
+/// The year a date starts with, whatever follows it.
+pub fn publication_year(date: Option<str>) -> Option<u32> {
+    if date is .Some(value) { year_of(trim(value)) } else { .None }
+}
+
+priv fn year_of(raw: str) -> Option<u32> {
+    if raw.len() < 4 { return .None }
+    let year: u32 = 0
+    for i in 0..4 {
+        if !is_digit(raw.byte(i)) { return .None }
+        year = year * 10 + (raw.byte(i) - '0').to_u32()
+    }
+    .Some(year)
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn check_series_part(part: Option<str>) fails { AppError } {
+    if part is .Some(text) && text.contains("/") {
+        fail invalid_input("Series sequence must not include '/'. Use a plain number like 24.")
+    }
+}
+
+/// Refuses series fields that a file could not hold without losing one of them.
+priv fn check_series(m: Metadata) fails { AppError } {
+    let series = has_text(m.series)
+    let part = has_text(m.series_part)
+    let subseries = has_text(m.subseries)
+    if part {
+        if !series { fail invalid_input("Series sequence (#) requires a Series value.") }
+        check_series_part(m.series_part)?
+    }
+    if subseries && !series { fail invalid_input("Sub-series requires a Series value.") }
+    if has_text(m.subseries_part) {
+        if !(series && part && subseries) {
+            fail invalid_input("Sub-series sequence (#) requires Series, Series sequence (#), and Sub-series values.")
+        }
+        check_series_part(m.subseries_part)?
+    }
+}
+
+/// The series and subseries held in one `;`-separated tag. The same rule splits their numbers.
+pub fn split_series_list(value: Option<str>) -> (Option<str>, Option<str>) {
+    let .Some(raw) = value else { return (.None, .None) }
+    let found: Vec<str> = []
+    for part in raw.split(";") {
+        let name = trim(part)
+        if !name.is_empty() && found.len() < 2 { found.push(name.to_owned()) }
+    }
+    (found.get_cloned(0), found.get_cloned(1))
+}
+
+/// Joins a series with its subseries, or their numbers, into one tag. A subseries alone gives
+/// nothing, since it would read back as the series.
+pub fn join_series_pair(first: Option<str>, second: Option<str>) -> Option<str> {
+    let .Some(a) = first else { return .None }
+    if trim(a).is_empty() { return .None }
+    if second is .Some(b) && !trim(b).is_empty() { return .Some("${trim(a)}; ${trim(b)}") }
+    .Some(trim(a).to_owned())
+}
+
+/// `Series 02.5 - Title`, or `.None` when the number is not one that sorts.
+pub fn compute_album_sort(series: str, series_part: Option<str>, title: str) -> Option<str> {
+    let .Some(raw) = series_part else { return .None }
+    let part = trim(raw)
+    let dot = part.find(".") ?? part.len()
+    let .Some(whole) = parse_u32(part[..dot]) else { return .None }
+    let fraction = part[dot..]
+    if fraction.len() == 1 { return .None }
+    let is_zero = whole == 0
+    for i in 1..fraction.len() {
+        if !is_digit(fraction.byte(i)) { return .None }
+        is_zero = is_zero && fraction.byte(i) == '0'
+    }
+    if is_zero || trim(series).is_empty() || trim(title).is_empty() { return .None }
+    let number = ""
+    number.push_u64_pad_start(whole.to_u64(), 2, std.text.Char(48))
+    .Some("${trim(series)} $number$fraction - ${trim(title)}")
+}
+
+/// The sort title for an export: computed when the series allows it, otherwise the one read.
+pub fn processing_album_sort(m: Metadata) -> Option<str> {
+    if m.series is .Some(series) && m.title is .Some(title) {
+        let computed = compute_album_sort(series, m.series_part, title)
+        if computed.is_some() { return computed }
+    }
+    m.album_sort.clone()
+}

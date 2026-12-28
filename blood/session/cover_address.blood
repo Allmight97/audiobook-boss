@@ -1,0 +1,58 @@
+/// The addresses under which the interface asks for covers. The revision in one makes the
+/// interface fetch again when the picture behind it changes.
+namespace abb.session
+
+@derive(Eq, Show)
+pub enum CoverRequest {
+    Remote { url: str }
+    Audio { path: str }
+    /// The cover the form shows, at one revision.
+    Session { revision: u64 }
+    Preview { run_id: str }
+    Export { operation_id: str, index: u64 }
+}
+
+pub fn remote_cover(url: str) -> str { cover_address("remote", 0, url) }
+pub fn audio_cover(path: str, revision: u64) -> str { cover_address("audio", revision, path) }
+pub fn session_cover(revision: u64) -> str { cover_address("session", revision, "") }
+pub fn preview_cover(run_id: str) -> str { cover_address("preview", 0, run_id) }
+pub fn export_cover_address(operation_id: str, index: u64) -> str { cover_address("export", index, operation_id) }
+
+priv fn cover_address(kind: str, revision: u64, value: str) -> str {
+    let out = "$kind/$revision/"
+    std.enc.push_percent(mut out, value, .Component)
+    out
+}
+
+fn unknown_cover() -> abb.core.AppError { abb.core.invalid_input("That cover is not one ABB is showing.") }
+
+pub fn parse_cover_address(address: str) -> CoverRequest fails { abb.core.AppError } {
+    let first = address.find("/") catch { NotFound {} => fail unknown_cover() }
+    let second = address.find_from("/", first + 1) catch { NotFound {} => fail unknown_cover() }
+    let value = ""
+    std.enc.push_percent_decode(mut value, address[second + 1..]) catch { _ => fail unknown_cover() }
+    let revision: Option<u64> = (try std.num.parse_u64(address[first + 1..second])).ok()
+    match address[..first] {
+        "remote" => .Remote { url: value }
+        "audio" => .Audio { path: value }
+        "preview" => .Preview { run_id: value }
+        "session" => .Session { revision: revision ?? fail unknown_cover() }
+        "export" => .Export { operation_id: value, index: revision ?? fail unknown_cover() }
+        _ => fail unknown_cover()
+    }
+}
+
+/// The picture and name that stand for a running export.
+@derive(Eq, Show)
+pub struct ExportCover { pub address: str, pub title: str }
+
+/// The title being written, or the next in line.
+pub fn export_cover(operation: abb.contract.OperationSnapshot) -> Option<ExportCover> {
+    if !(operation.kind is .ProcessingBatch) || operation.state is .Finished { .. } { return .None }
+    let next = operation.children.find_index { c => c.status is .Running { .. } }
+        ?? operation.children.find_index { c => c.status is .Queued { .. } }
+        ?? return .None
+    let child = operation.children[next].clone()
+    let .Some(index) = child.input_index else { return .None }
+    .Some(ExportCover { address: export_cover_address(operation.operation_id.id, index), title: child.label })
+}

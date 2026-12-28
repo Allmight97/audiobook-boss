@@ -1,0 +1,238 @@
+/// Changes a person makes: their order, what they save, and what a reset or a quit does.
+namespace abb.settings
+
+test "a launch applies the pinned job limit without writing it" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let saved = default_settings()
+        saved.max_concurrent_jobs = .Fixed(1)
+        saved.startup_behavior = .PinnedDefaults
+        saved.pinned_defaults = .Some(abb.contract.PinnedDefaults { max_concurrent_jobs: .Fixed(2), encoder_defaults: default_encoding() })
+        save(t.path(), saved)?
+        let s = launch(t.path())
+        assert s.job_limit() == 2 && s.snapshot().concurrency.preference is .Fixed(2) && s.snapshot().concurrency.effective == 2
+        assert on_disk(t.path()).max_concurrent_jobs is .Fixed(1)
+    }
+}
+
+test "a refused value is reported until the next change, and quitting leaves it in the file" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let text = LAST_STATE_FILE.replace("type = \"faac\"", "type = \"retired\"")
+        put_file(t.path(), text)?
+        let s = launch(t.path())
+        assert s.snapshot().recovery == .Some(abb.contract.SettingsRecovery { reset: [.EncoderDefaults] })
+        assert s.current().encoder_defaults == default_encoding() && s.current().output_defaults.output_naming.include_year
+        assert flush(mut s)?.is_none() && file_text(t.path())? == text
+        s = launch(t.path())
+        assert s.snapshot().recovery.is_some()
+        let reply = send(mut s, .SetKeepAwake { enabled: false })?
+        assert reply.outcome is .Applied && reply.snapshot.recovery.is_none() && reply.snapshot.revision == 1
+        assert !on_disk(t.path()).keep_awake_while_working
+    }
+}
+
+test "a pinned launch is silent about last-used values it did not start from" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        put_file(t.path(), APPLE_FILE.replace("type = \"aac_at\"", "type = \"retired\""))?
+        assert load(t.path(), machine_jobs()).reset == [.EncoderDefaults]
+        let s = launch(t.path())
+        assert s.current().encoder_defaults.format is .M4aOpus && s.snapshot().recovery.is_none()
+    }
+}
+
+test "a file kept under another name is named, and saves never touch it" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        put_file(t.path(), "[general\nnope")?
+        let s = launch(t.path())
+        let .Some(told) = s.snapshot().recovery else { fail NotFound {} }
+        let .Some(name) = told.set_aside_as else { fail NotFound {} }
+        assert told.reset.is_empty()
+        assert change(mut s, output_change("/chosen"))?.snapshot.status is .Current
+        assert on_disk(t.path()).output_defaults == output_in("/chosen")
+        assert kept_copies(t.path())? == [name.clone()]
+        assert std.sys.Fs.read_text(std.path.join(t.path(), name))? == "[general\nnope"
+    }
+}
+
+test "the job limit stays while jobs run" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = launch(t.path())
+        let before = s.snapshot().concurrency
+        let reply = send(mut s, .SetConcurrency { preference: .Fixed(1) }, true)?
+        let .Rejected { error } = reply.outcome else { fail NotFound {} }
+        assert error.message.contains("while jobs are active")
+        assert reply.snapshot.concurrency == before && s.job_limit() == AUTO_JOBS
+        assert on_disk(t.path()).max_concurrent_jobs is .Auto
+    }
+}
+
+test "a retry saves what an earlier save missed, even while jobs run" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.join(t.path(), "config")
+        let s = launch(dir)
+        std.sys.Fs.write(dir, [])?
+        let reply = send(mut s, .SetConcurrency { preference: .Fixed(2) })?
+        assert reply.outcome is .Applied && reply.snapshot.status is .SaveFailed(_) && s.job_limit() == 2
+        assert flush(mut s)?.is_some()
+        std.sys.Fs.remove(dir)?
+        assert send(mut s, .Retry, true)?.snapshot.status is .Current
+        assert on_disk(dir).max_concurrent_jobs is .Fixed(2) && flush(mut s)?.is_none()
+    }
+}
+
+test "defaults that make no sense are refused and change nothing" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = launch(t.path())
+        let mismatched = default_encoding()
+        mismatched.format = .M4aOpus
+        let reply = change(mut s, .Encoding { defaults: mismatched, stamp: EditStamp { audio: 4 } })?
+        assert reply.outcome is .Rejected { .. } && reply.snapshot.settings == default_settings() && reply.snapshot.status is .Current
+        assert s.edits.audio == 4 && !std.sys.Fs.exists(file_in(t.path()))?
+    }
+}
+
+test "pinning keeps the defaults on screen, not the last ones in the file" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let saved = default_settings()
+        saved.encoder_defaults = preserving()
+        saved.output_defaults = output_in("/last-used")
+        saved.startup_behavior = .PinnedDefaults
+        saved.pinned_defaults = .Some(abb.contract.PinnedDefaults { max_concurrent_jobs: .Fixed(2), encoder_defaults: default_encoding(), output_defaults: output_in("/pinned") })
+        save(t.path(), saved)?
+        let s = launch(t.path())
+        change(mut s, output_change("/edited"))?
+        send(mut s, .PinCurrentDefaults)?
+        let wanted = abb.contract.PinnedDefaults { max_concurrent_jobs: .Fixed(2), encoder_defaults: default_encoding(), output_defaults: output_in("/edited") }
+        assert on_disk(t.path()).pinned_defaults == .Some(wanted)
+    }
+}
+
+test "a reset restores every default" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = launch(t.path())
+        send(mut s, .SetConcurrency { preference: .Fixed(1) })?
+        change(mut s, output_change("/custom"))?
+        let refused = send(mut s, .Reset, true)?
+        let .Rejected { error } = refused.outcome else { fail NotFound {} }
+        assert error.message.contains("can't be reset while exports are running")
+        assert on_disk(t.path()).output_defaults == output_in("/custom")
+        let reply = send(mut s, .Reset)?
+        assert reply.outcome is .Applied && reply.snapshot.settings == default_settings() && s.job_limit() == AUTO_JOBS
+        assert on_disk(t.path()) == default_settings()
+        change(mut s, output_change("/after"))?
+        assert on_disk(t.path()).output_defaults == output_in("/after")
+    }
+}
+
+test "one source is chosen without touching the rest" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = launch(t.path())
+        change(mut s, output_change("/kept"))?
+        assert send(mut s, .SetDefaultAcquisitionLane { lane: .Indexer })?.outcome is .Applied
+        let expected = default_settings()
+        expected.output_defaults = output_in("/kept")
+        expected.default_acquisition_lane = .Indexer
+        assert on_disk(t.path()) == expected
+    }
+}
+
+priv fn typed(folder: str, output: u64, submitted_ns: u64 = 0) -> Change {
+    .Typed { defaults: output_in(folder), stamp: EditStamp { output }, submitted_ns }
+}
+
+test "a typed template is saved once the typing pauses" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = launch(t.path())
+        let first = submit(mut s, typed("/typed", 1, 1000))
+        assert begin_next(mut s, 1000, false) is .WaitUntil(400_001_000)
+        assert settle(mut s, 400_000_999).is_empty() && !std.sys.Fs.exists(file_in(t.path()))?
+        let second = submit(mut s, typed("/typed more", 2, 300_000_000))
+        let ends = settle(mut s, 400_001_000)
+        assert ends.len() == 1 && ends[0].id == first && ends[0].outcome is .Superseded
+        ends = settle(mut s, 700_000_000)
+        assert ends.len() == 1 && ends[0].id == second && reply_of(ends[0])?.outcome is .Applied
+        assert on_disk(t.path()).output_defaults == output_in("/typed more")
+    }
+}
+
+test "a reset follows earlier typing and leaves a later choice alone" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = launch(t.path())
+        submit(mut s, typed("/before", 1))
+        submit(mut s, .Intent(.Reset))
+        assert settle(mut s, 1).is_empty()
+        let ends = settle(mut s, TEMPLATE_PAUSE_NS)
+        assert ends.len() == 2 && ends[1].outcome is .Changed { edits: EditStamp { output: 1, .. }, .. }
+        assert on_disk(t.path()) == default_settings()
+        submit(mut s, .Intent(.Reset))
+        submit(mut s, .Output { defaults: output_in("/after"), stamp: EditStamp { output: 2 } })
+        ends = settle(mut s)
+        assert ends[0].outcome is .Changed { edits: EditStamp { output: 1, .. }, .. }
+        assert ends[1].outcome is .Changed { edits: EditStamp { output: 2, .. }, .. }
+        assert on_disk(t.path()).output_defaults == output_in("/after")
+    }
+}
+
+test "a template typed just before quitting is saved" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = launch(t.path())
+        submit(mut s, typed("/before-quit", 1))
+        assert settle(mut s).is_empty()
+        start_closing(mut s)
+        assert flush(mut s)?.is_none() && on_disk(t.path()).output_defaults == output_in("/before-quit")
+    }
+}
+
+test "one save runs at a time, and a result from another is refused" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = launch(t.path())
+        let id = submit(mut s, .Intent(.SetKeepAwake { enabled: false }))
+        submit(mut s, .Intent(.SetPressQuitTwice { enabled: false }))
+        let .Disk(work) = begin_next(mut s, 0, false) else { fail NotFound {} }
+        assert begin_next(mut s, 0, false) is .Idle && s.snapshot().revision == 0
+        assert !s.current().keep_awake_while_working && s.current().press_quit_twice
+        let done = run_disk(work)
+        let .Some(end) = finish_disk(mut s, done) else { fail NotFound {} }
+        assert end.id == id && s.snapshot().revision == 1
+        assert finish_disk(mut s, done).is_none()
+        let .Disk(_) = begin_next(mut s, 0, false) else { fail NotFound {} }
+        assert finish_disk(mut s, done).is_none()
+    }
+}
+
+test "a keep-awake warning goes out as a new revision" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = launch(t.path())
+        let told = set_keep_awake_warning(mut s, .Some("No."))
+        assert told.revision == 1 && told.keep_awake_warning == .Some("No.") && s.snapshot() == told
+    }
+}

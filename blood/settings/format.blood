@@ -1,0 +1,254 @@
+/// The settings file as text. Its names and layout are those of every ABB release so far, and a
+/// value that cannot be used costs only the setting it belongs to.
+namespace abb.settings
+
+const FORMATS: [(str, abb.contract.AudiobookFormat); 3] = [("m4b", .M4b), ("m4aOpus", .M4aOpus), ("mkaOpus", .MkaOpus)]
+const INTENTS: [(str, abb.contract.AudioIntent); 3] = [("auto", .Auto), ("preserve", .Preserve), ("encode", .Encode)]
+const ENCODERS: [(str, abb.contract.EncoderType); 5] = [("auto", .Auto), ("aac_at", .AacAt), ("native_aac", .NativeAac), ("faac", .Faac), ("opus", .Opus)]
+const CHANNELS: [(str, abb.contract.ChannelConfig); 3] = [("auto", .Auto), ("mono", .Mono), ("stereo", .Stereo)]
+const PROFILES: [(str, abb.contract.FaacProfile); 3] = [("auto", .Auto), ("aac_lc", .AacLc), ("he_aac_v1", .HeAacV1)]
+const LANES: [(str, abb.contract.AcquisitionLane); 2] = [("audible", .Audible), ("indexer", .Indexer)]
+const DECODERS: [(str, abb.contract.AacDecoder); 2] = [("auto", .Auto), ("faad", .Faad)]
+const PRESETS: [(str, abb.contract.NamingPreset); 2] = [("absDefault", .AbsDefault), ("customTemplate", .CustomTemplate)]
+const STARTS: [(str, abb.contract.StartupBehavior); 2] = [("rememberLastState", .RememberLastState), ("pinnedDefaults", .PinnedDefaults)]
+
+/// Where each setting stands in the file.
+priv fn place_of(unit: abb.contract.SettingsUnit) -> (str, str) {
+    match unit {
+        .KeepAwake => ("general", "keep_awake_while_working")
+        .PressQuitTwice => ("general", "press_quit_twice")
+        .JobLimit => ("general", "max_concurrent_jobs")
+        .AcquisitionLane => ("general", "default_acquisition_lane")
+        .AacDecoder => ("general", "aac_decoder")
+        .IndexerConnection => ("", "indexer")
+        .EncoderDefaults => ("", "audio")
+        .OutputDefaults => ("", "output")
+        .StartupBehavior => ("startup", "behavior")
+        .PinnedDefaults => ("startup", "pinned")
+    }
+}
+
+/// Reads whatever is usable. Also answers the settings that were there and had to go back to
+/// their defaults. Fails when the text is not TOML at all.
+priv fn read_settings(text: str, jobs: abb.contract.MaxConcurrentJobsCapabilities) -> (abb.contract.AppSettings, Vec<abb.contract.SettingsUnit>) needs { abb.remote.Bridge, std.Log } fails { toml.Error } {
+    let doc = toml.parse(text.strip_prefix("\u{feff}") ?? text)?
+    let was = default_settings()
+    let reset: Vec<abb.contract.SettingsUnit> = []
+    let settings = abb.contract.AppSettings {
+        keep_awake_while_working: setting(doc, .KeepAwake, mut reset, true) { v => as_bool(v) }
+        press_quit_twice: setting(doc, .PressQuitTwice, mut reset, true) { v => as_bool(v) }
+        max_concurrent_jobs: setting(doc, .JobLimit, mut reset, .Auto) { v => as_job_limit(v, jobs) }
+        default_acquisition_lane: setting(doc, .AcquisitionLane, mut reset, .Audible) { v => as_one_of(v, LANES) }
+        aac_decoder: setting(doc, .AacDecoder, mut reset, .Auto) { v => as_one_of(v, DECODERS) }
+        indexer_connection: setting(doc, .IndexerConnection, mut reset, was.indexer_connection.clone()) { v => as_connection(v) }
+        encoder_defaults: setting(doc, .EncoderDefaults, mut reset, was.encoder_defaults) { v => as_encoding(v) }
+        output_defaults: setting(doc, .OutputDefaults, mut reset, was.output_defaults.clone()) { v => as_output(v) }
+        startup_behavior: setting(doc, .StartupBehavior, mut reset, .RememberLastState) { v => as_one_of(v, STARTS) }
+        pinned_defaults: setting(doc, .PinnedDefaults, mut reset, .None) { v => as_pinned(v, jobs).map({ move pinned => Option.Some(pinned) }) }
+    }
+    (settings, reset)
+}
+
+priv fn setting<T>(doc: toml.Value, unit: abb.contract.SettingsUnit, mut reset: Vec<abb.contract.SettingsUnit>, move fallback: T, read: toml.Value -> Option<T> from { read }) -> T needs { std.Log } {
+    let (section, key) = place_of(unit)
+    let holder = if section.is_empty() { Option.Some(doc.clone()) } else { doc.get(section) }
+    let .Some(holder) = holder else { return fallback }
+    if holder is .Table(_) {
+        let .Some(saved) = holder.get(key) else { return fallback }
+        if read(saved) is .Some(value) { return value }
+    }
+    std.Log.warn("saved setting $unit is not usable; using its default")
+    reset.push(unit)
+    fallback
+}
+
+/// A value's members, by name. Rust's reader also takes them as a list in the order of `names`.
+priv fn members(v: toml.Value, names: [str]) -> Option<Vec<Option<toml.Value>>> {
+    match v {
+        .Table(_) => .Some([v.get(name) for name in names])
+        .Array(items) if items.len() == names.len() => .Some([.Some(item.clone()) for item in items])
+        _ => .None
+    }
+}
+
+priv fn as_bool(v: toml.Value) -> Option<bool> { if v is .Bool(on) { .Some(on) } else { .None } }
+
+priv fn as_number(v: toml.Value, most: u64) -> Option<u64> {
+    if v is .Int(n) && n >= 0 && n.to_u64() <= most { .Some(n.to_u64()) } else { .None }
+}
+
+priv fn as_text(v: toml.Value) -> Option<str> {
+    match v {
+        .Str(text) => .Some(text.clone())
+        .DateTime { raw, .. } => .Some(date_text(raw))
+        _ => .None
+    }
+}
+
+/// A date as Rust's reader spells it, for a date where text belongs.
+priv fn date_text(raw: str) -> str {
+    let out = std.text.ascii_upper_str(raw).replace(" ", "T").replace("-00:00", "+00:00")
+    let .Some(dot) = (try out.find(".")).ok() else { return out }
+    let end = dot + 1
+    let bytes = std.bytes.of_str(out)
+    while end < bytes.len() && bytes[end] >= '0' && bytes[end] <= '9' { end += 1 }
+    let last = if end > dot + 10 { dot + 10 } else { end }
+    while last > dot + 2 && bytes[last - 1] == '0' { last -= 1 }
+    "${out[..last]}${out[end..]}"
+}
+
+/// Text inside a value that may be missing. The outer `.None` means it is there but no text.
+priv fn as_maybe_text(v: Option<toml.Value>) -> Option<Option<str>> {
+    let .Some(found) = v else { return .Some(.None) }
+    .Some(.Some(as_text(found)?))
+}
+
+/// A choice's name. Rust's reader also takes `{ name = {} }`.
+priv fn as_name(v: toml.Value) -> Option<str> {
+    match v {
+        .Str(text) => .Some(text.clone())
+        .Table(entries) if entries.len() == 1 => {
+            let hollow = match entries[0].value {
+                .Table(inner) => inner.is_empty()
+                .Array(inner) => inner.is_empty()
+                _ => false
+            }
+            if hollow { .Some(entries[0].key.clone()) } else { .None }
+        }
+        _ => .None
+    }
+}
+
+priv fn as_one_of<T: std.Copy>(v: toml.Value, names: [(str, T)]) -> Option<T> {
+    let given = as_name(v)?
+    for (name, value) in names { if name == given { return .Some(value) } }
+    .None
+}
+
+priv fn name_of<T: std.Copy + std.Eq>(value: T, names: [(str, T)]) -> str {
+    for (name, known) in names { if known == value { return name.clone() } }
+    ""
+}
+
+/// `"auto"` or a number: the outer `.None` is neither.
+priv fn as_auto_or(v: toml.Value, most: u64) -> Option<Option<u64>> {
+    if v is .Str(text) && text == "auto" { .Some(.None) } else { .Some(.Some(as_number(v, most)?)) }
+}
+
+priv fn as_job_limit(v: toml.Value, jobs: abb.contract.MaxConcurrentJobsCapabilities) -> Option<abb.contract.ConcurrencyPreference> {
+    let limit: abb.contract.ConcurrencyPreference = match as_auto_or(v, std.u64.MAX)? {
+        .None => .Auto
+        .Some(count) => .Fixed(count)
+    }
+    if (try check_job_limit(limit, jobs)).is_ok() { .Some(limit) } else { .None }
+}
+
+priv fn as_connection(v: toml.Value) -> Option<abb.contract.IndexerConnection> needs { abb.remote.Bridge } {
+    let m = members(v, ["url", "categories"])?
+    let base_url = as_maybe_text(m[0].clone())?
+    let .Array(items) = m[1].clone()? else { return .None }
+    let category_ids: Vec<u32> = []
+    for item in items { category_ids.push(as_number(item, std.u32.MAX.to_u64())?.to_u32()) }
+    (try checked_connection(abb.contract.IndexerConnection { base_url, category_ids })).ok()
+}
+
+priv fn as_encoding(v: toml.Value) -> Option<abb.contract.EncoderDefaults> {
+    let m = members(v, ["format", "intent", "sample_rate", "encoder"])?
+    let e = members(m[3].clone()?, ["type", "bitrate_kbps", "bitrate_mode", "vbr_quality", "channels", "native_aac_speed", "faac_profile"])?
+    let quality: Option<u16> = if e[3].clone() is .Some(q) { .Some(as_number(q, 65535)?.to_u16()) } else { .None }
+    let bitrate_mode: abb.contract.BitrateMode = match as_name(e[2].clone()?)? {
+        "cbr" => .Cbr
+        "cvbr" => .Cvbr
+        "abr" => .Abr
+        "vbr" => .Vbr(quality?)
+        "vbr_target" => .VbrTarget
+        _ => return .None
+    }
+    let defaults = abb.contract.EncoderDefaults {
+        format: as_one_of(m[0].clone()?, FORMATS)?
+        intent: as_one_of(m[1].clone()?, INTENTS)?
+        sample_rate: match as_auto_or(m[2].clone()?, std.u32.MAX.to_u64())? { .None => .Auto, .Some(hz) => .Explicit(hz.to_u32()) }
+        settings: abb.contract.EncoderSettings {
+            encoder_type: as_one_of(e[0].clone()?, ENCODERS)?
+            bitrate_kbps: as_number(e[1].clone()?, 65535)?.to_u16()
+            bitrate_mode
+            channels: as_one_of(e[4].clone()?, CHANNELS)?
+            native_aac_speed: as_number(e[5].clone()?, 255)?.to_u8()
+            faac_profile: as_one_of(e[6].clone()?, PROFILES)?
+        }
+    }
+    if (try check_encoding(defaults)).is_ok() { .Some(defaults) } else { .None }
+}
+
+priv fn as_output(v: toml.Value) -> Option<abb.contract.OutputDefaults> {
+    let m = members(v, ["folder", "naming"])?
+    let folder = as_maybe_text(m[0].clone())?
+    let n = members(m[1].clone()?, ["preset", "include_year", "custom_template"])?
+    .Some(abb.contract.OutputDefaults {
+        output_directory: folder_or_none(folder)
+        output_naming: abb.contract.OutputNamingConfig {
+            preset: as_one_of(n[0].clone()?, PRESETS)?
+            include_year: as_bool(n[1].clone()?)?
+            custom_template: as_maybe_text(n[2].clone())?
+        }
+    })
+}
+
+priv fn as_pinned(v: toml.Value, jobs: abb.contract.MaxConcurrentJobsCapabilities) -> Option<abb.contract.PinnedDefaults> {
+    let m = members(v, ["max_concurrent_jobs", "audio", "output"])?
+    .Some(abb.contract.PinnedDefaults {
+        max_concurrent_jobs: as_job_limit(m[0].clone()?, jobs)?
+        encoder_defaults: as_encoding(m[1].clone()?)?
+        output_defaults: as_output(m[2].clone()?)?
+    })
+}
+
+/// The whole file, byte for byte as the Rust app writes it.
+priv fn write_settings(s: abb.contract.AppSettings) -> str {
+    let out = "[general]\nkeep_awake_while_working = ${s.keep_awake_while_working}\npress_quit_twice = ${s.press_quit_twice}\n"
+    out.push("max_concurrent_jobs = ${job_limit_text(s.max_concurrent_jobs)}\n")
+    out.push("default_acquisition_lane = \"${name_of(s.default_acquisition_lane, LANES)}\"\naac_decoder = \"${name_of(s.aac_decoder, DECODERS)}\"\n")
+    push_encoding(mut out, "audio", s.encoder_defaults)
+    push_output(mut out, "output", s.output_defaults)
+    out.push("\n[indexer]\n")
+    push_text(mut out, "url", s.indexer_connection.base_url)
+    out.push("categories = ${s.indexer_connection.category_ids}\n")
+    out.push("\n[startup]\nbehavior = \"${name_of(s.startup_behavior, STARTS)}\"\n")
+    if s.pinned_defaults is .Some(pinned) {
+        out.push("\n[startup.pinned]\nmax_concurrent_jobs = ${job_limit_text(pinned.max_concurrent_jobs)}\n")
+        push_encoding(mut out, "startup.pinned.audio", pinned.encoder_defaults)
+        push_output(mut out, "startup.pinned.output", pinned.output_defaults)
+    }
+    out
+}
+
+priv fn job_limit_text(limit: abb.contract.ConcurrencyPreference) -> str { if limit is .Fixed(count) { "$count" } else { "\"auto\"" } }
+
+priv fn push_encoding(mut out: str, section: str, d: abb.contract.EncoderDefaults) {
+    let rate = if d.sample_rate is .Explicit(hz) { "$hz" } else { "\"auto\"" }
+    out.push("\n[$section]\nformat = \"${name_of(d.format, FORMATS)}\"\nintent = \"${name_of(d.intent, INTENTS)}\"\nsample_rate = $rate\n")
+    let e = d.settings
+    let mode = match e.bitrate_mode {
+        .Cbr => "\"cbr\""
+        .Cvbr => "\"cvbr\""
+        .Abr => "\"abr\""
+        .Vbr(quality) => "\"vbr\"\nvbr_quality = $quality"
+        .VbrTarget => "\"vbr_target\""
+    }
+    out.push("\n[$section.encoder]\ntype = \"${name_of(e.encoder_type, ENCODERS)}\"\nbitrate_kbps = ${e.bitrate_kbps}\nbitrate_mode = $mode\n")
+    out.push("channels = \"${name_of(e.channels, CHANNELS)}\"\nnative_aac_speed = ${e.native_aac_speed}\nfaac_profile = \"${name_of(e.faac_profile, PROFILES)}\"\n")
+}
+
+priv fn push_output(mut out: str, section: str, d: abb.contract.OutputDefaults) {
+    if d.output_directory.is_some() {
+        out.push("\n[$section]\n")
+        push_text(mut out, "folder", d.output_directory)
+    }
+    let n = d.output_naming
+    out.push("\n[$section.naming]\npreset = \"${name_of(n.preset, PRESETS)}\"\ninclude_year = ${n.include_year}\n")
+    push_text(mut out, "custom_template", n.custom_template)
+}
+
+priv fn push_text(mut out: str, key: str, value: Option<str>) {
+    if value is .Some(text) { out.push("$key = ${quoted(text)}\n") }
+}

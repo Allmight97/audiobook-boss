@@ -1,0 +1,224 @@
+/// Finding the key that unlocks a title in its license reply.
+namespace abb.remote
+
+/// Which reader found the key.
+@derive(Copy, Eq, Show)
+pub enum KeySource { LicenseResponse, Voucher, ActivationBytesScan, KeyIvPairScan }
+
+pub fn KeySource.label(source: KeySource) -> str {
+    match source {
+        .LicenseResponse => "license_response"
+        .Voucher => "voucher"
+        .ActivationBytesScan => "activation_bytes_scan"
+        .KeyIvPairScan => "key_iv_pair_scan"
+    }
+}
+
+/// A title's key. It is wiped when it is given up, and has to be given up.
+pub linear struct DecryptKey {
+    pub kind: DecryptKind
+    pub source: KeySource
+    /// 4 activation bytes for AAX, or a 16-byte key for AAXC.
+    priv key: std.crypto.Secret<Vec<u8>>
+    /// Empty for AAX.
+    priv iv: std.crypto.Secret<Vec<u8>>
+}
+
+/// One option FFmpeg's MP4 reader takes to unlock a file. The value is a secret.
+pub struct DemuxerOption {
+    pub name: str
+    pub value: str
+}
+
+/// The account facts Audible locks a license reply with.
+pub struct VoucherLock {
+    pub device_type: str
+    pub device_serial: str
+    pub amazon_account_id: str
+}
+
+priv struct FoundKey {
+    key: Vec<u8>
+    iv: Option<Vec<u8>>
+}
+
+const KEY_NAMES: [str; 8] = ["key", "Key", "keyHex", "key_hex", "activation_bytes", "activationBytes", "activationBytesHex", "activation_bytes_hex"]
+const IV_NAMES: [str; 4] = ["iv", "Iv", "ivHex", "iv_hex"]
+const ACTIVATION_NAMES: [str; 7] = ["activation_bytes", "activationBytes", "activationBytesHex", "activation_bytes_hex", "activation", "key", "Key"]
+const VOUCHER_NAMES: [str; 4] = ["voucher", "Voucher", "content_license", "contentLicense"]
+
+const BASE64_KINDS: [std.enc.Base64; 4] = [.Standard, .StandardNoPad, .Url, .UrlNoPad]
+
+pub fn DecryptKey.wipe(move k: DecryptKey) {
+    let DecryptKey { key, iv, .. } = move k
+    key.wipe()
+    iv.wipe()
+}
+
+pub fn DecryptKey.demuxer_options(k: DecryptKey) -> Vec<DemuxerOption> {
+    match k.kind {
+        .Aax => [DemuxerOption { name: "activation_bytes", value: std.enc.hex_str(k.key.expose_bytes()) }]
+        .Aaxc => [
+            DemuxerOption { name: "audible_key", value: std.enc.hex_str(k.key.expose_bytes()) }
+            DemuxerOption { name: "audible_iv", value: std.enc.hex_str(k.iv.expose_bytes()) }
+        ]
+    }
+}
+
+pub fn wipe_options(mut options: Vec<DemuxerOption>) {
+    for option in mut options { option.value.zeroize() }
+}
+
+/// Looks first in the reply's locked part, then for a voucher in the open, then for any key of
+/// the right size.
+pub fn find_decrypt_key(reply: std.json.Value, kind: DecryptKind, title_id: str, lock: Option<VoucherLock>) -> Option<DecryptKey> needs { Bridge } {
+    if lock is .Some(facts) && key_in_license_response(reply, title_id, facts) is .Some(found) {
+        return .Some(sealed(found, .LicenseResponse))
+    }
+    if usable(voucher_key(reply)) is .Some(found) { return .Some(sealed(found, .Voucher)) }
+    match kind {
+        .Aax => if activation_bytes(reply) is .Some(found) { .Some(sealed(found, .ActivationBytesScan)) } else { .None }
+        .Aaxc => if key_iv_pair(reply) is .Some(found) { .Some(sealed(found, .KeyIvPairScan)) } else { .None }
+    }
+}
+
+/// A key without an IV is AAX's, whichever file the reply names.
+priv fn sealed(move found: FoundKey, source: KeySource) -> DecryptKey {
+    let FoundKey { key, iv } = move found
+    let kind: DecryptKind = if iv.is_some() { .Aaxc } else { .Aax }
+    DecryptKey { kind, source, key: std.crypto.Secret.new(move key), iv: std.crypto.Secret.new(iv ?? []) }
+}
+
+/// Keeps a key only at the size its kind needs.
+priv fn usable(candidate: Option<FoundKey>) -> Option<FoundKey> {
+    if candidate is .Some(found) && found.key.len() == (if found.iv.is_some() { 16 } else { 4 }) {
+        .Some(FoundKey { key: found.key.clone(), iv: found.iv.clone() })
+    } else { .None }
+}
+
+priv fn key_in_license_response(reply: std.json.Value, title_id: str, lock: VoucherLock) -> Option<FoundKey> needs { Bridge } {
+    let locked = first_text_of(reply, LICENSE_RESPONSE_KEYS)?
+    let asin = first_text_of(reply, ASIN_KEYS) ?? title_id.clone()
+    let voucher = unlocked_voucher(locked, asin, lock)?
+    let found = usable(voucher_key(voucher))
+    wipe_json(move voucher)
+    found
+}
+
+priv fn unlocked_voucher(locked: str, asin: str, lock: VoucherLock) -> Option<std.json.Value> needs { Bridge } {
+    let bytes = base64_bytes(locked, [])?
+    if bytes.is_empty() || bytes.len() % 16 != 0 { return .None }
+    let secret = std.crypto.sha256(std.bytes.of_str("${lock.device_type}${lock.device_serial}${lock.amazon_account_id}$asin"))
+    let status = Bridge.aes128_cbc_decrypt(secret[..16], secret[16..], mut bytes)
+    std.mem.volatile_zero(mut secret)
+    // The voucher is padded with zeros.
+    let end = bytes.index_of(0) ?? bytes.len()
+    let voucher = if status == 0 { (try parse_json(bytes[..end])).ok() } else { Option.None }
+    bytes.zeroize()
+    voucher
+}
+
+/// Overwrites the text of a reply that held a key.
+priv fn wipe_json(move v: std.json.Value) {
+    match move v {
+        .Str { value } => wipe_text(move value)
+        .Number { value } => {
+            let std.json.Number { text } = move value
+            wipe_text(move text)
+        }
+        .List { items } => wipe_all(move items)
+        .Object { values, .. } => wipe_all(move values)
+        _ => {}
+    }
+}
+
+priv fn wipe_all(move values: buf<std.json.Value>) {
+    for i in 0..values.len() { wipe_json(std.mem.replace(mut values[i], .Null)) }
+}
+
+priv fn wipe_text(move text: str) { text.zeroize() }
+
+/// The first key in the reply, looking into an object's voucher before the object itself.
+priv fn voucher_key(v: std.json.Value) -> Option<FoundKey> {
+    match v {
+        .Object { values, .. } => {
+            if voucher_in(v) is .Some(voucher) && voucher_key(voucher) is .Some(found) { return .Some(found) }
+            if key_in(v) is .Some(found) { return .Some(found) }
+            first_voucher_key(values.view_of())
+        }
+        .List { items } => first_voucher_key(items.view_of())
+        _ => .None
+    }
+}
+
+priv fn first_voucher_key(values: [std.json.Value]) -> Option<FoundKey> {
+    for value in values { if voucher_key(value) is .Some(found) { return .Some(found) } }
+    .None
+}
+
+priv fn voucher_in(object: std.json.Value) -> Option<view std.json.Value> {
+    for name in VOUCHER_NAMES { if object.get_view(name) is .Some(found) { return .Some(found) } }
+    .None
+}
+
+priv fn key_in(object: std.json.Value) -> Option<FoundKey> {
+    let key = secret_bytes_in(object, KEY_NAMES, [4, 16])?
+    .Some(FoundKey { key, iv: secret_bytes_in(object, IV_NAMES, [16]) })
+}
+
+priv fn activation_bytes(v: std.json.Value) -> Option<FoundKey> {
+    find_in_tree(v) { object, _ =>
+        if secret_bytes_in(object, ACTIVATION_NAMES, [4]) is .Some(key) { Option.Some(FoundKey { key, iv: .None }) } else { Option.None }
+    }
+}
+
+priv fn key_iv_pair(v: std.json.Value) -> Option<FoundKey> {
+    find_in_tree(v) { object, _ =>
+        let key = secret_bytes_in(object, KEY_NAMES[..4], [16])
+        let iv = secret_bytes_in(object, IV_NAMES, [16])
+        if key is .Some(key) && iv.is_some() { Option.Some(FoundKey { key, iv }) } else { Option.None }
+    }
+}
+
+priv fn secret_bytes_in(object: std.json.Value, names: [str], lengths: Vec<u64>) -> Option<Vec<u8>> {
+    for name in names {
+        if object.get_view(name) is .Some(value) && secret_bytes(value, lengths) is .Some(bytes) { return .Some(bytes) }
+    }
+    .None
+}
+
+/// A key as hex, Base64 or a list of numbers.
+priv fn secret_bytes(v: std.json.Value, lengths: Vec<u64>) -> Option<Vec<u8>> {
+    if v is .List { items } {
+        let bytes: Vec<u8> = []
+        for item in items.view_of() {
+            let n = item.as_u64()?
+            if n > 255 { return .None }
+            bytes.push(n.to_u8())
+        }
+        return if lengths.contains(bytes.len()) { .Some(bytes) } else { .None }
+    }
+    let text = abb.core.trim(v.as_str_view()?)
+    if hex_digits(text) is .Some(hex) && hex.len() % 2 == 0 && lengths.contains(hex.len() / 2) {
+        return (try std.enc.hex_decode_vec(hex)).ok()
+    }
+    base64_bytes(text, lengths)
+}
+
+/// The hex digits of `text`, if it holds nothing else but separators.
+priv fn hex_digits(text: str) -> Option<str> {
+    let hex: str = ""
+    for b in std.bytes.of_str(text) {
+        if std.text.is_ascii_hexdigit(b) { hex.push_byte(b) } else if b != '-' && b != ':' && b != ' ' { return .None }
+    }
+    .Some(hex)
+}
+
+/// Tries each Base64 alphabet in turn. `lengths` limits the result, unless it is empty.
+priv fn base64_bytes(text: str, lengths: Vec<u64>) -> Option<Vec<u8>> {
+    let given = std.bytes.of_str(abb.core.trim(text))
+    for kind in BASE64_KINDS {
+        if (try std.enc.base64_decode_vec(given, kind)).ok() is .Some(bytes) && (lengths.is_empty() || lengths.contains(bytes.len())) { return .Some(bytes) }
+    }
+    .None
+}

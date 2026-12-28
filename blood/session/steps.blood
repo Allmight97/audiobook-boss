@@ -1,0 +1,136 @@
+/// The one entrance for what the user does.
+namespace abb.session
+
+/// What an intent needs to know of the world around the session.
+pub struct Surroundings {
+    /// Files that exports and saves are using.
+    pub in_use: Set<str> = Set.new()
+    /// ABB's folder for downloads. Nothing in it is saved to.
+    pub temporary_root: str = ""
+    /// A fresh one, for the export or preview this may start.
+    pub operation_id: str = ""
+    pub decoder: abb.contract.AacDecoder = .Auto
+}
+
+/// What is left to do. Everything but `Done` is slow work: the engine does it without its lock
+/// and hands the result to the function named here, which mostly answers with the next step.
+pub enum Step {
+    Done(abb.contract.SessionOutcome)
+    /// For `abb.sources`. `has_output_folder` tells whether a PDF can be saved.
+    Remote(abb.contract.RemoteUiIntent)
+    /// [[read_all]], `finish_reads`, and then the intent is applied.
+    Read(Reads)
+    /// `start_import`, and then `land_import` until it is finished.
+    Import(Import)
+    /// For `abb.settings`, whose answer is the outcome.
+    Remember(Remember)
+    /// `abb.jobs.plan_batch`, then `finish_planning`.
+    Plan(Draft)
+    /// Start it, then `link_exports` and `finish_export_submission`; or `finish_submission` with
+    /// [[failed_submission]] when it does not start.
+    Export { draft: Draft, plan: abb.jobs.BatchPlan }
+    /// `start_preview`, `abb.jobs.run_batch`, then `finish_submission`.
+    Preview { draft: Draft, plan: abb.jobs.BatchPlan }
+    /// Stop that title's export and wait for its end, then `finish_stop`.
+    StopTitle { draft: Draft, output: OutputRef }
+    /// `TitleOutput.keep_location` and its write, then `finish_keep_location`.
+    KeepLocation(KeepLocation)
+    /// [[save_items]] and the outputs, then `finish_save`.
+    Save(SaveWork)
+    /// `finish_cover`
+    LoadCover(CoverLoad)
+    /// `finish_search`
+    Search(Search)
+    /// `finish_fetch`
+    FetchCover(FetchCover)
+    /// [[read_all]], `finish_reads`, then `finish_turn`.
+    TurnTo(LookupTurn)
+}
+
+/// Does what is quick and describes the rest. Call `settle` before the lock is let go.
+pub fn State.apply(mut s: State, move intent: abb.contract.SessionIntent, at: Surroundings) -> Step needs { abb.remote.Bridge, std.sys.Clock, std.Log } {
+    match move intent {
+        .Remote { intent: remote } => return .Remote(remote)
+        .Import { paths } => return s.begin_import(paths)
+        .SelectFile { title_id, modifiers } => {
+            if s.list.index_of(title_id).is_none() { return .Done(.Applied) }
+            return s.change_selection { mut list => list.select_title(title_id, modifiers) }
+        }
+        .SelectAll => return s.change_selection { mut list => list.select_all() }
+        .ClearSelection => return s.change_selection { mut list => list.clear_selection() }
+        .GroupSelected => return s.change_selection { mut list => { let _ = list.group_selected() } }
+        .Ungroup { title_id } => return s.change_selection { mut list => { let _ = list.ungroup(title_id) } }
+        .RemoveTitles { title_ids } => return s.begin_removal(.Titles(title_ids))
+        .ClearAll => return s.begin_removal(.All)
+        .ConfirmRemoval(review) => return s.confirm_removal(review)
+        .MoveFile { title_id, direction } => s.list.move_title(title_id, direction)
+        .ReorderFiles { title_id, to } => s.list.reorder(title_id, to)
+        .ToggleSort => s.list.toggle_sort()
+        .RestoreImportOrder => s.list.restore_import_order()
+        .ReorderSources { title_id, from, to } => s.list.reorder_sources(title_id, from, to)
+        .ChooseCue { input_id, choice } => s.list.choose_cue(input_id, choice)
+
+        .SetOutputDirectory { directory } => {
+            s.output.set_directory(directory)
+            return s.remember_output(false)
+        }
+        .SetNamingPreset { preset } => {
+            s.output.preset = preset
+            return s.remember_output(false)
+        }
+        .SetIncludeYear { include_year } => {
+            s.output.include_year = include_year
+            return s.remember_output(false)
+        }
+        .SetNamingTemplate { template } => {
+            s.output.template = template
+            return s.remember_output(true)
+        }
+        .SetDefaultAudio { edit } => return s.edit_default_audio(edit)
+        .SetTitleAudio { title_ids, edit } => s.edit_title_audio(title_ids, edit)
+        .ApplyDefaultAudio { title_ids } => s.apply_default_audio(title_ids)
+
+        .SetField { binding, field, value } => return .Done(s.set_field(binding, field, value))
+        .SetFieldAction { binding, field, action } => return .Done(s.set_field_action(binding, field, action))
+        .EditCover { binding, edit } => return s.edit_cover(binding, edit)
+        .Save => return s.begin_save(at.in_use, at.temporary_root)
+
+        .Submit => if s.begin_submission(false, .None, at) is .Some(draft) { return .Plan(draft) }
+        .Preview => if s.begin_submission(true, .None, at) is .Some(draft) { return .Plan(draft) }
+        .CancelPreview { run_id, child_job_id } => return s.cancel_preview(run_id, child_job_id)
+        .TakePreviewOutput { run_id } => return .Done(.PreviewOutput { path: s.take_preview_output(run_id) })
+        .ChooseCollisionPolicy { review_id, policy } => return s.choose_policy(review_id, policy)
+        .CancelCollisionReview { review_id } => return s.cancel_review(review_id)
+        .RestartTitle { title_id, revision } => return s.begin_restart(title_id, revision, at)
+        .KeepTitleLocation { title_id, revision } => return s.begin_keep_location(title_id, revision)
+
+        .LookupOpen => return s.open_lookup()
+        .LookupClose => s.lookup.close()
+        .LookupSearch => return s.begin_search(.None)
+        .LookupApply { index, revision } => return s.choose_result(index, revision)
+        .LookupSkip => return s.skip_title()
+        .LookupSetTitleQuery { value } => {
+            s.lookup.title_query = value
+            s.lookup.query_changed()
+        }
+        .LookupSetAuthorQuery { value } => {
+            s.lookup.author_query = value
+            s.lookup.query_changed()
+        }
+        .LookupSetSource { source } => {
+            s.lookup.source = source
+            s.lookup.query_changed()
+        }
+        .LookupSetApplyMode { mode } => { s.lookup.apply_mode = mode }
+        .LookupSetReplaceCover { replace } => { s.lookup.replace_cover = replace }
+    }
+    .Done(.Applied)
+}
+
+/// The form follows every change of the selection, so what is typed is staged first; if that is
+/// refused, nothing changes.
+priv fn State.change_selection(mut s: State, change: (mut WorkingSet) -> ()) -> Step {
+    if s.gate() is .Some(block) { return .Done(block.outcome()) }
+    change(mut s.list)
+    .Read(s.rebind())
+}

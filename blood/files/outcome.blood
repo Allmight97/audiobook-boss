@@ -1,0 +1,53 @@
+/// What an export writes as metadata, from what its source holds and what the user changed.
+namespace abb.files
+
+@derive(Copy, Eq, Show)
+pub enum CoverPolicy {
+    /// Keep the source's cover.
+    Preserve
+    /// The user picked one.
+    Chosen
+    /// The user removed it, so the source's cover must not come back.
+    Cleared
+}
+
+pub fn CoverPolicy.of(patch: Option<abb.core.Patch>) -> CoverPolicy {
+    if patch is .Some(p) {
+        if p.cover_art is .Some(.Clear) { return .Cleared }
+        if p.cover_art is .Some(.Set(_)) { return .Chosen }
+    }
+    .Preserve
+}
+
+pub fn CoverPolicy.apply(policy: CoverPolicy, carried: Option<Passthrough>) -> Option<Passthrough> {
+    if policy is .Cleared { without_cover(carried) } else { carried.clone() }
+}
+
+pub struct MetadataOutcome {
+    pub source: abb.core.Metadata
+    /// The source with the edit applied.
+    pub effective: abb.core.Metadata
+    pub naming: abb.core.NamingFields
+    pub cover: CoverPolicy
+    /// What to write where the source's tags stay in place; `.None` when nothing changes.
+    pub write: Option<abb.core.Patch>
+}
+
+pub fn plan_outcome(source: abb.core.Metadata, patch: Option<abb.core.Patch>) -> MetadataOutcome fails { abb.core.AppError } {
+    let edit = (patch ?? abb.core.Patch {}).clone()
+    let effective = if patch.is_some() { edit.apply_to(source.clone())? } else { source.clone() }
+    if edit.album_sort.is_none() { effective.album_sort = abb.core.processing_album_sort(effective) }
+    let naming = effective.naming_fields()
+    if !edit.touches_series() { naming.drop_invalid_parts() }
+    let write = edit.clone()
+    if write.album_sort.is_none() && effective.series is .Some(series) && effective.title is .Some(title) {
+        if abb.core.compute_album_sort(series, effective.series_part, title) is .Some(sort) { write.album_sort = .Some(.Set(sort.clone())) }
+    }
+    MetadataOutcome {
+        source: source.clone()
+        effective
+        naming
+        cover: CoverPolicy.of(patch)
+        write: if write == (abb.core.Patch {}) { .None } else { .Some(write) }
+    }
+}

@@ -1,0 +1,18 @@
+/// Random values, from the bridge's audited generator.
+namespace abb.remote
+
+/// Fills `out`, or returns false if the system has no randomness to give.
+priv fn fill_random(mut out: [u8]) -> bool needs { Bridge } { Bridge.random(mut out) == 0 }
+
+priv fn new_uuid() -> std.Uuid needs { Bridge } fails { abb.core.AppError } {
+    let bytes = std.bytes.Bytes.zeroed(16)
+    if !fill_random(mut bytes) { fail abb.core.failed("The system could not provide random bytes.") }
+    let hi: u64 = 0
+    let lo: u64 = 0
+    for i in 0..8 {
+        hi = hi << 8 | bytes.byte(i).to_u64()
+        lo = lo << 8 | bytes.byte(i + 8).to_u64()
+    }
+    // Version 4, variant 1.
+    std.Uuid { hi: hi & 0xffffffffffff0fff | 0x4000, lo: lo & 0x3fffffffffffffff | 0x8000000000000000 }
+}

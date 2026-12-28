@@ -1,0 +1,202 @@
+namespace abb.sources
+
+const PENDING_LINE: str = "Complete Audible authorization in your browser, then enter the handoff path, or Connect again."
+const ACCOUNT_WAIT: str = "Invalid input: Wait for the current account change to finish."
+const ACQUISITION_WAIT: str = "Invalid input: Wait for the Audible acquisition and handoff before disconnecting."
+
+priv fn auth_url(outcome: abb.contract.SessionOutcome) -> str { if outcome is .RemoteAuthStarted { authorization } { authorization.authorization_url.clone() } else { "" } }
+
+test "a wrong, empty or missing answer keeps the sign-in waiting" {
+    let keys = keyring()
+    defer std.sync.Shared.release_mutex(move keys)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+        let d = desk()
+        assert why(run(mut d, .CompleteAuth { response_url_handoff_path: .None })) == "Invalid input: Start Audible auth before completing the handoff."
+        assert auth_url(run(mut d, .StartAuth)).starts_with("https://www.amazon.com/ap/signin?")
+        assert seen(d).audible_message == PENDING_LINE
+        let blanks: Vec<Option<str>> = [.None, .Some("   ")]
+        for given in blanks {
+            assert why(run(mut d, .CompleteAuth { response_url_handoff_path: given.clone() })) == "Invalid input: Paste the address Amazon opened after sign-in."
+            assert d.s.audible.sign_in is .AwaitingHandoff(_)
+        }
+        for given in ["https://www.amazon.com/", "/missing/handoff"] {
+            assert run(mut d, .CompleteAuth { response_url_handoff_path: .Some(given.clone()) }) is .Rejected { .. }
+            assert d.s.audible.sign_in is .AwaitingHandoff(_) && seen(d).account_status is .Failed { .. }
+        }
+        assert run(mut d, .Disconnect) is .Applied
+        assert why(run(mut d, .CompleteAuth { response_url_handoff_path: .Some("https://www.amazon.com/") })).contains("Start Audible auth")
+    }
+}
+
+test "the address comes from a file or as it is, and never through a link" {
+    provide { Machine } {
+        let address = "https://www.amazon.com/ap/maplanding?openid.oa2.authorization_code=ANcode"
+        std.sys.write_text("/handoff.txt", " $address \n")?
+        std.sys.write_text("/empty.txt", " \n")?
+        std.sys.Fs.symlink("/handoff.txt", "/link.txt")?
+        assert read_response_url(.Some("/handoff.txt"))? == address && read_response_url(.Some(" $address "))? == address
+        assert (try read_response_url(.Some("/empty.txt"))) is .Err(e) && e.message().contains("handoff file was empty")
+        assert (try read_response_url(.Some("/link.txt"))) is .Err(e) && e.message().contains("must not be a symlink")
+    }
+}
+
+test "while a sign-in completes, nothing else touches the account and choices stay" {
+    provide { Machine } {
+        let d = desk()
+        let _ = begun(mut d, .StartAuth)
+        offer(mut d, [title("selected")])
+        let _ = begun(mut d, .ToggleTitle { title_id: "selected" })
+        let .Slow(.CompleteSignIn(work)) = begun(mut d, .CompleteAuth { response_url_handoff_path: .Some("/nowhere") }) else { assert false; return }
+        assert seen(d).audible_message == "Completing Audible connection." && seen(d).busy && seen(d).account_status is .Idle
+        for refused in [begun(mut d, .StartAuth), begun(mut d, .Disconnect), begun(mut d, .SelectLane { lane: .Indexer }), begun(mut d, .SelectLane { lane: .Audible }), begun(mut d, .AcquireSelected)] {
+            assert why_not(refused) == ACCOUNT_WAIT
+        }
+        assert why_not(begun(mut d, .RefreshLibrary)) == "Invalid input: $REFRESH_WHILE_BUSY"
+        assert seen(d).selected_title_ids == ["selected"]
+        let SignInWork { given: _, pending: _ } = work
+        let _ = finish_sign_in(mut d.s, .Failed(abb.core.failed("Registration refused.")))
+        assert d.s.audible.sign_in is .Failed(_) && seen(d).audible_message.contains("Registration refused.")
+        assert begun(mut d, .CompleteAuth { response_url_handoff_path: .None }) is .Done(.Rejected { .. })
+    }
+}
+
+test "starting a sign-in clears old failures and drops the library being read" {
+    provide { Machine } {
+        let d = desk()
+        d.s.remote.account_status = .Failed { error: abb.contract.envelope(locked()) }
+        let .Slow(.LoadLibrary { request }) = begun(mut d, .RefreshLibrary) else { assert false; return }
+        assert !auth_url(settled_at_once(begun(mut d, .StartAuth))).is_empty()
+        assert finish_library(mut d.s, request, .Failed(locked())) is .Done(.Superseded)
+        assert seen(d).account_status is .Idle && d.s.audible.library_status is .Idle && d.s.audible.sign_in is .AwaitingHandoff(_)
+    }
+}
+
+priv fn settled_at_once(move step: Step) -> abb.contract.SessionOutcome { match move step { .Done(outcome) => outcome, _ => .EditLost } }
+
+test "only the latest library answer counts, and choices follow it" {
+    provide { Machine } {
+        let d = desk()
+        let .Slow(.LoadLibrary { request: old }) = begin_library(mut d.s) else { assert false; return }
+        let .Slow(.LoadLibrary { request: current }) = begin_library(mut d.s) else { assert false; return }
+        assert finish_library(mut d.s, current, .Loaded([title("available"), title("blocked", false, false)])) is .Done(.Applied)
+        assert finish_library(mut d.s, old, .Loaded([title("old")])) is .Done(.Superseded)
+        assert library_snapshot(d.s).titles.len() == 2 && seen(d).audible_message == "2 Audible titles loaded."
+        assert why_not(begun(mut d, .ToggleTitle { title_id: "blocked" })) == "Invalid input: $NOT_ACQUIRABLE"
+        assert why_not(begun(mut d, .TogglePdf { title_id: "blocked" })) == "Invalid input: $NO_PDF"
+        let _ = begun(mut d, .ToggleTitle { title_id: "available" })
+        let _ = begun(mut d, .TogglePdf { title_id: "available" })
+        let revision = library_snapshot(d.s).revision
+        offer(mut d, [title("available"), title("blocked", false, false)])
+        assert library_snapshot(d.s).revision == revision
+        let .Slow(.MakeFolder(work)) = begun(mut d, .AcquireSelected) else { assert false; return }
+        assert work.what is .Titles(chosen) && chosen == [abb.remote.Selection { title_id: "available", include_pdf: false }]
+        assert why_not(begun(mut d, .AcquireSelected)) == "Invalid input: Wait for the current Audible acquisition to finish."
+        let _ = start_download(mut d.s, work, .Err(abb.core.failed("full")))
+        assert !acquisition_snapshot(d.s).acquiring
+        let _ = begun(mut d, .SelectLane { lane: .Indexer })
+        assert seen(d).selected_title_ids.is_empty()
+        assert why_not(begun(mut d, .AcquireSelected)) == "Invalid input: Select Audible titles before acquiring."
+    }
+}
+
+test "a refused sign-in is kept, keeps the library, and holds until a new one" {
+    let keys = keyring([(SIGN_IN_ENTRY, FAKE_SIGN_IN)])
+    defer std.sync.Shared.release_mutex(move keys)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+        let d = desk()
+        d.library = [title("kept", true, false)]
+        assert run(mut d, .SelectLane { lane: .Audible }) is .Applied
+        assert seen(d).account is .Some(account) && account.status is .Connected
+        let .Slow(.LoadLibrary { request }) = begun(mut d, .RefreshLibrary) else { assert false; return }
+        assert why(settle(mut d, finish_library(mut d.s, request, .SignInRejected))).contains(abb.remote.SIGN_IN_REJECTED)
+        assert seen(d).account is .Some(account) && account.status is .NeedsAuth && account.message == .Some(abb.remote.SIGN_IN_REJECTED.clone())
+        assert library_snapshot(d.s).titles.len() == 1 && d.s.audible.library_status is .Failed { .. }
+        assert !abb.remote.account_state()?.connected
+        // Even a keyring that still said otherwise would not make it good.
+        let .Slow(.ReadAccount(work)) = begun(mut d, .SelectLane { lane: .Audible }) else { assert false; return }
+        assert finish_account(mut d.s, work, .Ok(abb.remote.AccountState { connected: true, message: .None })) is .Done(.Applied)
+        assert seen(d).account is .Some(account) && account.status is .NeedsAuth
+        let _ = finish_sign_in(mut d.s, .SignedIn(abb.remote.AccountState { connected: true, message: .None }))
+        assert seen(d).account is .Some(account) && account.status is .Connected && !d.s.audible.sign_in_rejected
+    }
+}
+
+test "an account answer that comes too late is dropped" {
+    let keys = keyring()
+    defer std.sync.Shared.release_mutex(move keys)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+        let d = desk()
+        let .Slow(.ReadAccount(old)) = begun(mut d, .SelectLane { lane: .Audible }) else { assert false; return }
+        assert run(mut d, .SelectLane { lane: .Indexer }) is .Applied
+        assert finish_account(mut d.s, old, .Err(locked())) is .Done(.Superseded)
+        assert seen(d).lane is .Indexer && seen(d).account_status is .Succeeded
+        assert seen(d).account is .Some(account) && account.provider_id is .Indexer
+        assert why(run(mut d, .Disconnect)).contains("no longer the one shown") && !(d.s.audible.sign_in is .Disconnecting)
+        assert why(run(mut d, .StartAuth)) == "Invalid input: Indexer uses connection settings instead of browser auth."
+    }
+}
+
+test "a connected account loads its library, shown as busy while it runs" {
+    let keys = keyring([(SIGN_IN_ENTRY, FAKE_SIGN_IN)])
+    defer std.sync.Shared.release_mutex(move keys)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+        let d = desk()
+        let .Slow(.ReadAccount(work)) = begun(mut d, .SelectLane { lane: .Audible }) else { assert false; return }
+        assert finish_account(mut d.s, work, read_account(work)) is .Slow(.LoadLibrary { .. })
+        let .Some(update) = take_update(mut d.s) else { assert false; return }
+        assert update.remote is .Some(remote) && remote.busy && remote.audible_message == "Loading Audible library."
+        assert take_update(mut d.s).is_none()
+    }
+}
+
+test "a keyring failure on signing out keeps everything" {
+    let keys = keyring([(SIGN_IN_ENTRY, FAKE_SIGN_IN)], "deletes")
+    defer std.sync.Shared.release_mutex(move keys)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+        let d = desk()
+        offer(mut d, [title("selected")])
+        let _ = begun(mut d, .ToggleTitle { title_id: "selected" })
+        assert why(run(mut d, .Disconnect)).contains("keychain locked")
+        assert seen(d).account_status is .Failed { .. } && seen(d).selected_title_ids == ["selected"] && library_snapshot(d.s).titles.len() == 1
+    }
+}
+
+test "signing out goes through although ABB is closing, and holds back the rest" {
+    let keys = keyring([(SIGN_IN_ENTRY, FAKE_SIGN_IN)])
+    defer std.sync.Shared.release_mutex(move keys)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+        provide { abb.remote.Cancel.Closing } {
+            let d = desk()
+            offer(mut d, [title("selected")])
+            let _ = begun(mut d, .ToggleTitle { title_id: "selected" })
+            let step = begun(mut d, .Disconnect)
+            assert seen(d).account_status is .Running
+            for refused in [begun(mut d, .AcquireSelected), begun(mut d, .StartAuth), begun(mut d, .SelectLane { lane: .Indexer })] {
+                assert why_not(refused) == "Invalid input: Wait for disconnect to finish."
+            }
+            assert begun(mut d, .EditConnection { base_url: .None, category_ids: .Some([3030]), api_key: .None }) is .Done(.Applied)
+            assert seen(d).selected_title_ids == ["selected"]
+            assert settle(mut d, step) is .Applied
+            assert key_named(keys, SIGN_IN_ENTRY).is_none()
+            assert seen(d).account is .Some(account) && account.status is .NeedsAuth
+            assert library_snapshot(d.s).titles.is_empty()
+        }
+    }
+}
+
+test "nothing reads the keyring once ABB is closing" {
+    let keys = keyring([(SIGN_IN_ENTRY, FAKE_SIGN_IN)])
+    defer std.sync.Shared.release_mutex(move keys)
+    provide { Machine, abb.remote.Vault.InMemory(keys.share()) } {
+        provide { abb.remote.Cancel.Closing } {
+            let d = desk(connection_to("http://indexer.test"))
+            let closing = abb.core.closing().message()
+            assert why(run(mut d, .SelectLane { lane: .Indexer })) == closing
+            assert why(run(mut d, .SearchReleases { author: "", title: "Example" })) == closing
+            assert why(run(mut d, .LoadConnection)) == closing
+            assert why(run(mut d, .TestConnection)) == closing
+            assert load_library() is .Failed(e) && e.message() == closing
+            assert std.sync.Shared.with_mutex(keys, { mut keys => keys.reads }) == 0
+        }
+    }
+}

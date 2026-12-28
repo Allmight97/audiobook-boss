@@ -1,0 +1,211 @@
+/// Reading a media file: its streams, tags, chapters and packets.
+namespace abb.media
+
+@derive(Copy, Eq, Show)
+pub enum Medium { Audio, Video, Data, Attachment, Other(i32) }
+
+@derive(Eq)
+pub struct Stream {
+    pub index: u32
+    pub medium: Medium
+    pub time_base: Rational
+    pub disposition: i32
+    /// An FFmpeg codec id, such as `CODEC_AAC`.
+    pub codec: i32
+    pub profile: i32
+    pub sample_rate: i32
+    pub channels: u32
+    pub bit_rate: i64
+    pub duration: Option<i64>
+    pub start_time: Option<i64>
+    pub initial_padding: i32
+    pub width: i32
+    pub height: i32
+    pub tags: Tags
+}
+
+pub fn Stream.is_picture(stream: Stream) -> bool { stream.disposition & ATTACHED_PICTURE != 0 }
+
+priv const ATTACHED_PICTURE: i32 = 1024
+
+/// A chapter as the file states it, in its own time base.
+@derive(Eq)
+pub struct RawMark {
+    pub id: i64
+    pub time_base: Rational
+    pub start: i64
+    pub end: i64
+    pub tags: Tags
+}
+
+/// An open file. The facts are read once, when it is opened.
+pub linear struct Input {
+    pub format: str
+    pub streams: Vec<Stream>
+    pub tags: Tags
+    pub duration_micros: Option<i64>
+    /// FFmpeg guessed the length from the bit rate.
+    pub length_estimated: bool
+    pub bit_rate: i64
+    priv best_audio: i32
+    priv handle: FileHandle
+}
+
+/// Whose tags: the file's, a stream's or a chapter's.
+priv const OF_FILE: u32 = 0
+priv const OF_STREAM: u32 = 1
+priv const OF_CHAPTER: u32 = 2
+
+pub fn Input.open(path: str) -> Input needs { Av } fails { abb.core.AppError } { Input.open_with(path, Tags {})? }
+
+/// `options` may hold an account's decryption key: it is wiped here and never reported. An
+/// option FFmpeg did not take is a failure, since it would have been ignored in silence.
+pub fn Input.open_with(path: str, move options: Tags) -> Input needs { Av } fails { abb.core.AppError } {
+    let packed = pack_tags(options, "open the input")?
+    defer wipe(move options)
+    defer std.mem.volatile_zero(mut packed)
+    if holds_nul(std.bytes.of_str(path)) { fail nul_error("open the input") }
+    let left: Vec<u8> = Vec.filled(packed.len(), 0)
+    defer std.mem.volatile_zero(mut left)
+    let status = Status {}
+    let opened = Av.input_open(path, packed, mut left, mut status)
+    check("open the input", status.code)?
+    let .Some(handle) = opened else { fail av_failure("out of memory to open the input") }
+    errdefer Av.input_close(handle)
+    check("read the input's streams", Av.find_streams(handle))?
+    let ignored = names_of(left)
+    if !ignored.is_empty() { fail abb.core.failed("FFmpeg did not take the options $ignored") }
+    let facts = FileFacts {}
+    Av.file_facts(handle, mut facts)
+    Input {
+        format: c_text(Av.format_name(handle))
+        streams: [stream_at(handle, i) for i in 0..facts.streams]
+        tags: read_tags(handle, OF_FILE, 0)
+        duration_micros: known_time(facts.duration)
+        length_estimated: facts.length_estimated != 0
+        bit_rate: facts.bit_rate
+        best_audio: facts.best_audio
+        handle
+    }
+}
+
+pub fn Input.close(move input: Input) needs { Av } {
+    let Input { handle, .. } = input
+    Av.input_close(handle)
+}
+
+/// The audio FFmpeg would play.
+pub fn Input.best_audio(input: Input) -> Option<view Stream> {
+    if input.best_audio < 0 { return .None }
+    input.streams.get_view(input.best_audio.to_u64())
+}
+
+/// The codec's own configuration, such as AAC's AudioSpecificConfig.
+pub fn Input.extradata(input: Input, stream: u32) -> Option<Vec<u8>> needs { Av } {
+    let bytes = copy_blob(Av.extradata(input.handle, stream))
+    if bytes.is_empty() { .None } else { .Some(bytes) }
+}
+
+pub fn Input.picture(input: Input, stream: u32) -> Option<Vec<u8>> needs { Av } {
+    let bytes = copy_blob(Av.picture(input.handle, stream))
+    if bytes.is_empty() { .None } else { .Some(bytes) }
+}
+
+/// The first cover in the file.
+pub fn Input.cover(input: Input) -> Option<Vec<u8>> needs { Av } {
+    for stream in input.streams {
+        if input.picture(stream.index) is .Some(bytes) { return .Some(bytes) }
+    }
+    .None
+}
+
+pub fn Input.has_cover(input: Input) -> bool needs { Av } {
+    for stream in input.streams { if Av.picture(input.handle, stream.index).size > 0 { return true } }
+    false
+}
+
+pub fn Input.raw_chapters(input: Input) -> Vec<RawMark> needs { Av } {
+    let facts = FileFacts {}
+    Av.file_facts(input.handle, mut facts)
+    let marks: Vec<RawMark> = []
+    for i in 0..facts.chapters {
+        let raw = RawChapter {}
+        Av.chapter_get(input.handle, i, mut raw)
+        marks.push(RawMark {
+            id: raw.id, time_base: Rational.new(raw.tb_num, raw.tb_den), start: raw.start, end: raw.end
+            tags: read_tags(input.handle, OF_CHAPTER, i)
+        })
+    }
+    marks
+}
+
+/// Every packet the container's index lists for `stream`.
+pub fn Input.index(input: Input, stream: u32) -> Vec<IndexEntry> needs { Av } {
+    let entries: Vec<IndexEntry> = Vec.filled(Av.index_len(input.handle, stream).to_u64(), IndexEntry {})
+    if !entries.is_empty() { Av.index_read(input.handle, stream, mut entries) }
+    entries
+}
+
+/// Reads the next packet into `packet`; `false` at the end of the file.
+pub fn Input.read(input: Input, mut packet: Packet) -> bool needs { Av } fails { abb.core.AppError } {
+    Av.packet_clear(packet.handle)
+    let code = Av.read_packet(input.handle, packet.handle)
+    if code == AV_EOF { return false }
+    check("read a packet", code)?
+    load_packet(mut packet)
+    true
+}
+
+/// Reads on past damaged packets, and takes any other failure for the end of the file.
+pub fn Input.read_past_damage(input: Input, mut packet: Packet) -> bool needs { Av } {
+    while true {
+        Av.packet_clear(packet.handle)
+        let code = Av.read_packet(input.handle, packet.handle)
+        if code == AV_INVALID_DATA { continue }
+        if code < 0 { return false }
+        break
+    }
+    load_packet(mut packet)
+    true
+}
+
+priv fn stream_at(handle: FileHandle, index: u32) -> Stream needs { Av } {
+    let raw = RawStream {}
+    Av.stream_get(handle, index, mut raw)
+    Stream {
+        index
+        medium: match raw.medium {
+            0 => .Video
+            1 => .Audio
+            2 => .Data
+            4 => .Attachment
+            other => .Other(other)
+        }
+        time_base: Rational.new(raw.tb_num, raw.tb_den)
+        disposition: raw.disposition
+        codec: raw.codec
+        profile: raw.profile
+        sample_rate: raw.sample_rate
+        channels: std.num.max(raw.channels, 0).to_u32()
+        bit_rate: raw.bit_rate
+        duration: known_time(raw.duration)
+        start_time: known_time(raw.start_time)
+        initial_padding: raw.initial_padding
+        width: raw.width
+        height: raw.height
+        tags: read_tags(handle, OF_STREAM, index)
+    }
+}
+
+priv fn read_tags(handle: FileHandle, owner: u32, index: u32) -> Tags needs { Av } {
+    let none: Vec<u8> = []
+    let size = Av.tags_read(handle, owner, index, mut none)
+    if size == 0 { return Tags {} }
+    let bytes: Vec<u8> = Vec.filled(size, 0)
+    let _ = Av.tags_read(handle, owner, index, mut bytes)
+    unpack_tags(bytes)
+}
+
+priv fn wipe(move tags: Tags) {
+    for tag in mut tags.items { std.mem.volatile_zero(mut tag.value) }
+}

@@ -1,0 +1,75 @@
+namespace abb.remote
+
+/// Fetches a cover from a server that answers with `reply`: its bytes, or why not.
+priv fn cover_from(reply: Reply) -> Result<str, str> needs { Bridge, Cancel, std.sys.Clock, std.sys.Net, std.tasks.Tasks, std.Log } fails { std.sys.IoError } {
+    let (cover, _) = serving(port()?, [reply.clone()]) { base =>
+        let link = parse_link("$base/art.jpg?token=fake-secret")
+        if link is .Some(link) { try fetch_cover(.MetadataLookup, link) } else { Result<std.bytes.Bytes, abb.core.AppError>.Err(abb.core.failed("no link")) }
+    }
+    match cover { .Ok(bytes) => .Ok(lossy_text(bytes)), .Err(e) => .Err(if e.is_cancelled() { "cancelled" } else { e.message() }) }
+}
+
+priv fn picture(kind: str, body: str) -> Reply { raw("HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body") }
+
+test "a cover is fetched whole, or refused with the reason" {
+    let lines = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move lines)
+    provide { Machine, Cancel.WithTask, std.Log.Null, std.Log.Kept(lines.share()) } {
+        assert cover_from(picture("image/JPEG; charset=x", "bytes"))? == .Ok("bytes")
+        for (reply, part) in [
+            (picture("text/html", "x"), "Unsupported image format")
+            (picture("image/png", ""), "Image response was empty")
+            (status_reply("403 Forbidden", "{}"), "blocked the image request (HTTP 403)")
+            (status_reply("404 Not Found", "{}"), "Image request failed with status 404 Not Found")
+            (raw("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: ${MAX_COVER_BYTES + 1}\r\n\r\n"), TOO_LARGE)
+            (raw("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 100\r\nConnection: close\r\n\r\nhalf"), "Failed to read image data")
+        ] { assert cover_from(reply)? is .Err(message) && message.contains(part) }
+        // A server need not say how much it will send.
+        let endless = raw("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nConnection: close\r\n\r\n${std.text.repeat("x", MAX_COVER_BYTES + 1)}")
+        assert cover_from(endless)? is .Err(message) && message.contains(TOO_LARGE)
+        let logged = kept_lines(lines)
+        assert logged.contains("origin=http://127.0.0.1:") && !logged.contains("fake-secret") && !logged.contains("art.jpg")
+    }
+}
+
+test "covers come only over https from public addresses" {
+    provide { Bridge, Cancel.WithTask, std.Log.Null } {
+        for (url, part) in [
+            ("http://example.com/cover.jpg", "Only HTTPS URLs are supported")
+            ("https://", "Invalid URL")
+            ("https://169.254.169.254/latest/meta-data", "private or reserved")
+            ("https://[::1]/cover.jpg", "private or reserved")
+            ("https://[::ffff:127.0.0.1]/cover.jpg", "private or reserved")
+        ] { assert (try download_cover(url)) is .Err(e) && e.message().contains(part) }
+    }
+}
+
+test "a logged origin has no path, query or password" {
+    provide { Bridge } {
+        let .Some(link) = parse_link("https://user:secret@example.com:8443/art.jpg?token=abc") else { assert false; return }
+        assert link.origin() == "https://example.com:8443"
+    }
+}
+
+test "cover files are read up to a limit, and not when empty" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = std.path.join(dir.path(), "cover.png")
+        assert (try read_cover_file(path)) is .Err(_)
+        std.sys.Fs.write(path, b"")?
+        assert (try read_cover_file(path)) is .Err(e) && e.message().contains("empty")
+        std.sys.Fs.write(path, b"abc")?
+        assert lossy_text(read_cover_file(path)?) == "abc"
+        let fd = std.sys.Fs.open(path, .Append)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.truncate(fd, MAX_COVER_FILE_BYTES + 1)?
+        assert (try read_cover_file(path)) is .Err(e) && e.message().contains("32 MB")
+    }
+}
+
+test "a drop picks its first picture, whatever its case" {
+    assert dropped_cover_path(["/art/readme.txt", "/art/cover.PNG"]) == .Some("/art/cover.PNG")
+    assert dropped_cover_path(["/art/notes.txt", "/art/other.doc"]) == .Some("/art/notes.txt")
+    assert dropped_cover_path([]).is_none()
+}

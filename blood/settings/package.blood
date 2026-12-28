@@ -1,0 +1,13 @@
+/// `abb.settings`: ABB's saved settings: the file, its recovery, and the changes a person makes.
+Package {
+    name: "abb.settings"
+    deps: [
+        Dep { name: "abb.core", caps: [] }
+        Dep { name: "abb.contract", caps: [] }
+        Dep { name: "abb.media", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.files", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.remote", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "toml", caps: [], source: .Blood }
+    ]
+    caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler]
+}

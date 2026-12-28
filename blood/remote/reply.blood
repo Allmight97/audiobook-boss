@@ -1,0 +1,161 @@
+/// What ABB reads from Audible's replies about titles.
+namespace abb.remote
+
+/// Audible has spelled each of these in more than one way.
+const CONTENT_URL_KEYS: [str; 7] = ["content_url", "contentUrl", "download_url", "downloadUrl", "offline_url", "offlineUrl", "url"]
+const DRM_KEYS: [str; 3] = ["drm_type", "drmType", "drm"]
+const PDF_URL_KEYS: [str; 2] = ["pdf_url", "pdfUrl"]
+const LICENSE_RESPONSE_KEYS: [str; 2] = ["license_response", "licenseResponse"]
+const ASIN_KEYS: [str; 2] = ["asin", "Asin"]
+
+/// Cover widths in the order ABB prefers them, then whichever comes first.
+const IMAGE_KEYS: [str; 15] = ["500", "568", "1000", "1215", "882", "764", "732", "558", "536", "480", "348", "340", "252", "240", "120"]
+
+/// Whether a title can be fetched for this account.
+@derive(Copy, Eq, Show)
+pub enum Availability { Available, CatalogOnly, Revoked, ProviderUnavailable }
+
+@derive(Eq, Show)
+pub struct RemoteTitle {
+    pub title_id: str
+    pub title: str
+    pub authors: Vec<str>
+    pub narrators: Vec<str>
+    /// The provider's own address. The engine hands it on as a remote cover address.
+    pub cover_url: Option<str>
+    pub supplemental_pdf_available: bool
+    pub availability: Availability
+}
+
+pub fn Availability.acquirable(a: Availability) -> bool { a is .Available }
+
+pub fn Availability.label(a: Availability) -> str {
+    match a {
+        .Available => "Available"
+        .CatalogOnly => "Audible catalog title"
+        .Revoked => "Returned/refunded in Audible"
+        .ProviderUnavailable => "Unavailable from Audible"
+    }
+}
+
+pub fn Availability.detail(a: Availability) -> Option<str> {
+    match a {
+        .Available => .None
+        .CatalogOnly => .Some("Audible reports this title is not downloadable for this account.")
+        .Revoked => .Some("Audible reports this title is no longer playable or downloadable for this account.")
+        .ProviderUnavailable => .Some("Audible reports this title is not playable or downloadable for this account.")
+    }
+}
+
+/// What ABB names a title's folder and files after.
+@derive(Eq, Show, Default)
+pub struct TitleNames {
+    pub title: Option<str>
+    pub authors: Vec<str>
+    pub series: Option<str>
+    pub series_part: Option<str>
+    pub release_date: Option<str>
+}
+
+/// The titles on one page of a library reply. An entry without an identifier is left out.
+pub fn library_titles(page: std.json.Value) -> Vec<RemoteTitle> {
+    if titles_under(page, "items") is .Some(titles) { return titles }
+    titles_under(page, "products") ?? []
+}
+
+priv fn titles_under(page: std.json.Value, key: str) -> Option<Vec<RemoteTitle>> {
+    find_in_tree(page) { object, _ =>
+        if list_in(object, key) is .Some(items) {
+            let titles: Vec<RemoteTitle> = []
+            for item in items { if library_title(item) is .Some(title) { titles.push(title) } }
+            Option.Some(titles)
+        } else { Option.None }
+    }
+}
+
+priv fn library_title(item: std.json.Value) -> Option<RemoteTitle> {
+    let title_id = owned_text_in(item, "asin") ?? owned_text_in(item, "sku")?
+    .Some(RemoteTitle {
+        title_id
+        title: owned_text_in(item, "title") ?? "Untitled Audible title"
+        authors: person_names(item, "authors")
+        narrators: person_names(item, "narrators")
+        cover_url: cover_url_of(item)
+        supplemental_pdf_available: nearest_text(item, PDF_URL_KEYS).is_some()
+        availability: availability_of(item)
+    })
+}
+
+priv fn availability_of(item: std.json.Value) -> Availability {
+    if first_text(item, "status") == .Some("Revoked") { return .Revoked }
+    if first_bool(item, "is_playable") != .Some(false) { return .Available }
+    if first_bool(item, "is_ayce") == .Some(true) { .CatalogOnly } else { .ProviderUnavailable }
+}
+
+/// Each person is an object with a name, or the name itself.
+priv fn person_names(v: std.json.Value, key: str) -> Vec<str> {
+    let names: Vec<str> = []
+    if list_in(v, key) is .Some(people) {
+        for person in people {
+            if owned_text_in(person, "name") is .Some(name) { names.push(name) } else if person.as_str() is .Some(name) { names.push(name) }
+        }
+    }
+    names
+}
+
+priv fn cover_url_of(item: std.json.Value) -> Option<str> {
+    if first_text_of(item, ["image_url", "cover_url"]) is .Some(url) { .Some(url) } else { product_image(item) }
+}
+
+priv fn product_image(item: std.json.Value) -> Option<str> {
+    find_in_tree(item) { object, _ =>
+        if object.get_view("product_images") is .Some(images) { preferred_image(images) } else if object.get_view("productImages") is .Some(images) { preferred_image(images) } else { Option.None }
+    }
+}
+
+priv fn preferred_image(images: std.json.Value) -> Option<str> {
+    match images {
+        .Str { value } => .Some(value.clone())
+        .Object { values, .. } => {
+            for key in IMAGE_KEYS { if owned_text_in(images, key) is .Some(url) { return .Some(url) } }
+            for value in values.view_of() { if preferred_image(value) is .Some(url) { return .Some(url) } }
+            .None
+        }
+        .List { items } => {
+            for item in items.view_of() { if preferred_image(item) is .Some(url) { return .Some(url) } }
+            .None
+        }
+        _ => .None
+    }
+}
+
+pub fn title_names(reply: std.json.Value) -> TitleNames {
+    if reply.get_view("item") is .Some(item) { return names_of_product(item) }
+    if reply.get_view("product") is .Some(product) { return names_of_product(product) }
+    names_of_product(reply)
+}
+
+priv fn names_of_product(product: std.json.Value) -> TitleNames {
+    let names = TitleNames {
+        title: trimmed_text_in(product, "title")
+        authors: person_names(product, "authors")
+        release_date: trimmed_text_in(product, "release_date")
+        series: .None
+        series_part: .None
+    }
+    if list_in(product, "series") is .Some(series) && series.len() > 0 {
+        names.series = trimmed_text_in(series[0], "title")
+        names.series_part = trimmed_text_in(series[0], "sequence")
+    }
+    names
+}
+
+priv fn trimmed_text_in(v: std.json.Value, key: str) -> Option<str> {
+    if text_in(v, key) is .Some(found) { trimmed(found) } else { .None }
+}
+
+/// `text` without the white space around it, or nothing if that was all there was.
+priv fn trimmed(text: str) -> Option<str> {
+    let kept = abb.core.trim(text)
+    if kept.is_empty() { .None } else { .Some(kept.to_owned()) }
+}

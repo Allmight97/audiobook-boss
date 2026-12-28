@@ -1,0 +1,225 @@
+/// Exports and previews while they run, and the edits that reach their outputs.
+namespace abb.engine
+
+struct Export {
+    outputs: Vec<abb.jobs.TitleOutput>
+    /// The pictures shown while it runs.
+    artwork: Vec<abb.jobs.TitleArtwork>
+    ended: bool = false
+}
+
+/// An export's link to its record. Titles call it from several tasks.
+layer abb.jobs.Watch.Export(core: Core, id: str): abb.jobs.Watch needs { Outside } {
+    fn is_cancelled(title: u64) -> bool { core.look({ mut s => abb.work.is_stopped(s.work, id, title) }) }
+    fn progress(update: abb.jobs.TitleProgress) {
+        let now = now_ms()
+        core.note({ mut s => if (try abb.work.apply_progress(mut s.work, id, abb.session.work_progress(update), now)) is .Ok(news) { s.emit_work(.Some(news)) } })
+        core.note_awake()
+    }
+    fn begin_tags(title: u64) -> Option<abb.jobs.TagWork> { core.next_tags(id, title) }
+    fn finish_tags(title: u64, revision: u64, done: abb.jobs.TagWorkDone) { core.note({ mut s => let _ = s.with_output(id, title, { mut t => t.finish_write(revision, done) }) }) }
+    fn published(title: u64, path: str, identity: Option<abb.files.FileIdentity>) { core.note({ mut s => let _ = s.with_output(id, title, { mut t => t.publish(path, identity) }) }) }
+    fn ended(title: u64) { core.note({ mut s => let _ = s.with_output(id, title, { mut t => t.end() }) }) }
+}
+
+/// A preview's link to the session, which keeps its record. It writes no lasting output.
+layer abb.jobs.Watch.Preview(core: Core, id: str): abb.jobs.Watch needs { Outside } {
+    fn is_cancelled(title: u64) -> bool { core.look({ mut s => s.session.preview_cancelled(id, .Some(title)) }) }
+    fn progress(update: abb.jobs.TitleProgress) {
+        core.change({ mut s => s.session.preview_progress(id, update) })
+        core.note_awake()
+    }
+    fn begin_tags(_title: u64) -> Option<abb.jobs.TagWork> { .None }
+    fn finish_tags(_title: u64, _revision: u64, _done: abb.jobs.TagWorkDone) {}
+    fn published(_title: u64, _path: str, _identity: Option<abb.files.FileIdentity>) {}
+    fn ended(_title: u64) {}
+}
+
+/// Does `use_it` with a title of an export and shows what became of its edit. `.None` for an
+/// export that is no longer known.
+fn Inner.with_output<T: ?Discard>(mut s: Inner, id: str, title: u64, use_it: (mut abb.jobs.TitleOutput) -> T from { use_it }) -> Option<T> from { use_it } {
+    let .Some(export) = s.exports.remove(id) else { return .None }
+    if title >= export.outputs.len() {
+        s.exports.insert(id.clone(), export)
+        return .None
+    }
+    let before = export.outputs[title].update.clone()
+    let out = use_it(mut export.outputs[title])
+    let after = export.outputs[title].update.clone()
+    s.exports.insert(id.clone(), export)
+    if before != after {
+        let update = abb.work.set_output_update(mut s.work, id, title, after)
+        s.emit_work(update)
+    }
+    .Some(out)
+}
+
+/// Starts a planned export and frees the list. The titles keep taking edits.
+fn Core.begin_export(core: Core, draft: abb.session.Draft, plan: abb.jobs.BatchPlan) -> abb.session.Step needs { Outside } {
+    let request = draft.request
+    let begun: Result<Vec<abb.session.OutputEdit>, abb.core.AppError> = .Ok([])
+    let outputs = abb.jobs.title_outputs(request, plan) catch { e => return core.refuse_submission(draft, e) }
+    core.change({ mut s =>
+        begun = try {
+            if s.closing { fail abb.core.closing() }
+            let update = abb.work.accept_export(mut s.work, request.operation_id, draft.title, [recorded(title) for title in request.titles])?
+            s.forget_old_exports()
+            s.exports.insert(request.operation_id.clone(), Export { outputs: outputs.clone(), artwork: plan.artwork.clone() })
+            // The job limit stays as it is from the promise to the end.
+            abb.jobs.JobSlots.hold()
+            s.emit_work(.Some(update))
+            s.start(.Export { request: request.clone(), plan: plan.clone() })
+            s.session.link_exports(draft)
+        }
+    })
+    match begun {
+        .Ok(edits) => { let _ = core.offer_edits(edits) }
+        .Err(e) => return core.refuse_submission(draft, e)
+    }
+    core.step({ mut s => s.session.finish_export_submission(draft) })
+}
+
+priv fn Core.refuse_submission(core: Core, draft: abb.session.Draft, e: abb.core.AppError) -> abb.session.Step needs { Outside } {
+    core.step({ mut s => s.session.finish_submission(draft, abb.session.failed_submission(e)) })
+}
+
+priv fn recorded(title: abb.jobs.BatchTitle) -> abb.work.Title {
+    abb.work.Title {
+        input_id: title.input_id.clone()
+        source_ids: [source.file.input_id.clone() for source in title.sources]
+        anchor: title.sources[title.anchor].file.path.clone()
+        sources: [source.file.path.clone() for source in title.sources]
+    }
+}
+
+/// Ended exports whose titles have left the list, or were exported again, get no more edits.
+priv fn Inner.forget_old_exports(mut s: Inner) {
+    for id in s.exports.keys() {
+        let ended = if s.exports.get_view(id) is .Some(export) { export.ended } else { false }
+        if ended && !s.session.follows_export(id) { let _ = s.exports.remove(id) }
+    }
+}
+
+fn Core.run_export(core: Core, request: abb.jobs.BatchRequest, plan: abb.jobs.BatchPlan) needs { Outside } {
+    let id = request.operation_id
+    core.note({ mut s => if (try abb.work.mark_running(mut s.work, id, now_ms())) is .Ok(news) { s.emit_work(.Some(news)) } })
+    let result = provide { abb.jobs.Watch.Export(core, id) } { try abb.jobs.run_batch(request, plan, core.place.cache_dir) }
+    core.change({ mut s =>
+        abb.jobs.JobSlots.release()
+        if s.exports.remove(id) is .Some(export) {
+            export.artwork = []
+            export.ended = true
+            s.exports.insert(id.clone(), export)
+        }
+        match try abb.work.finish_export(mut s.work, id, result, now_ms()) {
+            .Ok(news) => {
+                if news.changed is .Some(operation) { s.session.export_finished(operation) }
+                s.emit_work(.Some(news))
+            }
+            .Err(e) => std.Log.error("Could not report the end of an export: ${e.message()}")
+        }
+    })
+    core.note_awake()
+}
+
+fn Core.run_preview(core: Core, draft: abb.session.Draft, plan: abb.jobs.BatchPlan) -> abb.session.Step needs { Outside } {
+    let admitted = false
+    core.change({ mut s =>
+        if s.closing { return }
+        abb.jobs.JobSlots.hold()
+        s.session.start_preview(draft, plan)
+        admitted = true
+    })
+    if !admitted { return core.refuse_submission(draft, abb.core.closing()) }
+    let result = provide { abb.jobs.Watch.Preview(core, draft.request.operation_id) } { try abb.jobs.run_batch(draft.request, plan, core.place.cache_dir) }
+    core.step({ mut s =>
+        abb.jobs.JobSlots.release()
+        s.session.finish_submission(draft, match result {
+            .Ok(done) => .PreviewFinished { result: done.clone() }
+            .Err(e) => abb.session.failed_submission(e)
+        })
+    })
+}
+
+/// Stops the running export of one title before it is exported again elsewhere.
+fn Core.stop_title(core: Core, draft: abb.session.Draft, output: abb.session.OutputRef) -> abb.session.Step needs { Outside } {
+    let id = output.operation_id
+    core.note({ mut s => if abb.work.item_of(s.work, id, output.index) is .Some(item) {
+        match try abb.work.cancel(mut s.work, id, .Some(item)) {
+            .Ok(news) => s.emit_work(.Some(news))
+            .Err(e) => std.Log.warn("Failed to cancel a title for restart: ${e.message()}")
+        }
+    } })
+    let published = core.wait_until({ mut s => match s.exports.get_view(id) {
+        .Some(export) if output.index < export.outputs.len() => export.outputs[output.index].settled()
+        _ => .Some(false)
+    } })
+    let stopped: abb.session.Stopped = .Update([])
+    core.change({ mut s => stopped = s.session.finish_stop(draft, published) })
+    match stopped {
+        .Step(next) => next.clone()
+        .Update(edits) => {
+            let outputs = core.offer_edits(edits)
+            core.step({ mut s => s.session.finish_submission(draft, .FinishedBeforeRestart { outputs }) })
+        }
+    }
+}
+
+/// Offers edits to the outputs of exports, and writes those whose file is out already.
+fn Core.offer_edits(core: Core, edits: Vec<abb.session.OutputEdit>) -> abb.contract.OutputEdits needs { Outside } {
+    if edits.is_empty() { return abb.contract.OutputEdits {} }
+    let replies = [(edit.clone(), core.offer_edit(edit)) for edit in edits]
+    let shown = abb.contract.OutputEdits {}
+    core.change({ mut s => shown = s.session.record_output_edits(replies) })
+    shown
+}
+
+priv fn Core.offer_edit(core: Core, edit: abb.session.OutputEdit) -> abb.session.EditReply needs { Outside } {
+    let at = edit.output
+    let taken: Option<Result<abb.jobs.UpdateReply, abb.core.AppError>> = .None
+    core.note({ mut s => taken = s.with_output(at.operation_id, at.index, { mut t => try t.update(edit.revision, edit.edit) }) })
+    match taken ?? return .NoOutput {
+        .Err(e) => {
+            std.Log.warn("Could not update the tags of an export: ${e.code.log_label()}")
+            .Failed
+        }
+        .Ok(.Unchanged) => .Unchanged
+        .Ok(.NoOutput) => .NoOutput
+        .Ok(.MovesOutput { from, to }) => .Moves { from: from.clone(), to: to.clone() }
+        .Ok(.Accepted { write_now, elsewhere }) => match if write_now { core.write_output(at, edit.revision) } else { abb.jobs.TagWrite.Written } {
+            .Written => .Updated { elsewhere }
+            .Superseded => .Superseded
+            .Failed(message) => .Failed
+        }
+    }
+}
+
+/// Writes tags into a finished output for as long as newer ones come. When another task is at it,
+/// that one writes these too, and the work list tells how it went.
+priv fn Core.write_output(core: Core, at: abb.session.OutputRef, revision: u64) -> abb.jobs.TagWrite needs { Outside } {
+    while core.next_tags(at.operation_id, at.index) is .Some(work) {
+        let done = abb.jobs.save_published(work)
+        core.note({ mut s => let _ = s.with_output(at.operation_id, at.index, { mut t => t.finish_write(work.revision, done) }) })
+    }
+    let end: Option<Option<abb.jobs.TagWrite>> = .None
+    core.note({ mut s => end = s.with_output(at.operation_id, at.index, { mut t => t.written(revision) }) })
+    (end ?? .None) ?? .Written
+}
+
+priv fn Core.next_tags(core: Core, id: str, title: u64) -> Option<abb.jobs.TagWork> needs { std.os.Libc } {
+    let work: Option<Option<abb.jobs.TagWork>> = .None
+    core.note({ mut s => work = s.with_output(id, title, { mut t => t.begin_write() }) })
+    work ?? .None
+}
+
+fn Core.keep_location(core: Core, work: abb.session.KeepLocation) -> abb.session.Step needs { Outside } {
+    let at = work.output
+    let kept: Option<Result<bool, abb.core.AppError>> = .None
+    core.note({ mut s => kept = s.with_output(at.operation_id, at.index, { mut t => try t.keep_location(work.revision) }) })
+    let result: Result<abb.jobs.TagWrite, abb.core.AppError> = match kept {
+        .None => .Err(abb.core.invalid_input("This export ended without an output."))
+        .Some(.Err(e)) => .Err(e.clone())
+        .Some(.Ok(write_now)) => .Ok(if write_now { core.write_output(at, work.revision) } else { .Written })
+    }
+    core.step({ mut s => s.session.finish_keep_location(work, result) })
+}

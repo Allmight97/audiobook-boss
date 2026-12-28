@@ -1,0 +1,255 @@
+/// Runs a planned batch: every title that may be written, a few at a time, each to its own end.
+namespace abb.jobs
+
+/// Turns a plan into files. Titles fail one by one; the batch as a whole fails only when the
+/// plan no longer holds, or when every title was cancelled. `plan` comes from [[plan_batch]] on
+/// the same request, which carries the user's answer when there were collisions. The caller has
+/// called `JobSlots.hold` before it promised the user this batch, and releases it afterwards.
+pub fn run_batch(request: BatchRequest, plan: BatchPlan, cache_dir: str) -> abb.contract.ProcessCommandResult
+    needs { Studio, Watch, JobSlots, KeepAwake, abb.files.OutputFolders } fails { abb.core.AppError }
+{
+    let result = try run_checked(request, plan, cache_dir)
+    if !request.preview { for i in 0..request.titles.len() { Watch.ended(i) } }
+    if result is .Err(e) && !e.is_cancelled() { std.Log.error("processing_request event=rejected ${error_labels(e)}") }
+    result?
+}
+
+priv struct Batch { request: BatchRequest, titles: Vec<PlannedTitle>, cache_dir: str }
+
+/// Which titles are still to be begun, and what became of the others.
+priv struct Board { begun: Vec<bool>, results: Vec<Option<abb.contract.ProcessResultEntry>> }
+
+priv fn run_checked(request: BatchRequest, plan: BatchPlan, cache_dir: str) -> abb.contract.ProcessCommandResult
+    needs { Studio, Watch, JobSlots, KeepAwake, abb.files.OutputFolders } fails { abb.core.AppError }
+{
+    if plan.titles.len() != request.titles.len() { fail abb.core.invalid_input("The plan belongs to another batch.") }
+    let batch = Batch { titles: refresh_outputs(request, plan)?, request: request.clone(), cache_dir: cache_dir.clone() }
+    let paths: Vec<Option<str>> = [if t.output.action.writes() { .Some(t.output.resolved_path.clone()) } else { .None } for t in batch.titles]
+    let folders = abb.files.OutputFolders.prepare(cache_dir, request.output_dir, paths)?
+    if batch.titles.all({ t => t.output.action is .SkipExisting }) {
+        abb.files.OutputFolders.close(move folders)
+        return sum_up([skipped_entry(i, skip_message(batch.titles[i].output) ?? "") for i in 0..batch.titles.len()])
+    }
+    let shared = std.sync.Mutex.new(move folders)
+    let entries = run_titles(batch, shared)
+    let folders = std.sync.Mutex.into_inner(move shared)
+    if entries.all({ e => e.status is .Success | .Skipped }) {
+        abb.files.OutputFolders.keep(mut folders)
+    } else {
+        abb.files.OutputFolders.clean_up(mut folders) catch { e => std.Log.warn("output_parent_cleanup status=terminal_cleanup_err err=${e.message()}") }
+    }
+    abb.files.OutputFolders.close(move folders)
+    let result = sum_up(entries)
+    if result.terminal_class is .Cancelled { fail abb.core.cancelled() }
+    result
+}
+
+/// Plans the outputs again on the disk as it is now, and lets the run go on only if they are
+/// what the user agreed to.
+priv fn refresh_outputs(request: BatchRequest, plan: BatchPlan) -> Vec<PlannedTitle> needs { std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    check_output_dir(request.output_dir, true)?
+    let policy = core_policy(plan.policy)
+    let sources: Vec<str> = []
+    for t in plan.titles { for s in t.sources { sources.push(s.path.clone()) } }
+    let ledger = abb.core.OutputLedger.new()
+    let titles = plan.titles.clone()
+    for t in mut titles {
+        t.output = ledger.refresh(t.output, policy, sources)?
+        check_companion_name(t.companions, t.output)?
+    }
+    let now = describe_plan(request, policy, titles)
+    log_outputs("process", request, now)
+    abb.core.check_output_review(request.reviewed, now.signature, policy, [t.output.clone() for t in titles])?
+    titles
+}
+
+priv fn run_titles(batch: Batch, folders: std.sync.Mutex<abb.files.RunFolders>) -> Vec<abb.contract.ProcessResultEntry>
+    needs { Studio, Watch, JobSlots, KeepAwake, abb.files.OutputFolders }
+{
+    let count = batch.titles.len()
+    let board = std.sync.Mutex.new(Board { begun: Vec.filled(count, false), results: [.None for _ in 0..count] })
+    for i in 0..count {
+        let .Some(message) = skip_message(batch.titles[i].output) else { continue }
+        Watch.progress(TitleProgress { title: i, stage: .Skipped, percentage: 100.0, message: message.clone() })
+        if !batch.request.preview { Watch.ended(i) }
+        board.with({ mut b => {
+            b.begun[i] = true
+            b.results[i] = .Some(skipped_entry(i, message))
+        } })
+    }
+    let workers = std.num.min(JobSlots.limit(), count)
+    // One more than there are workers: the last ends cancelled titles that no worker has begun,
+    // so that the user need not wait for a slot to see them go.
+    let _ = std.tasks.for_n_bounded(workers + 1, workers + 1, { n =>
+        if n == workers { end_cancelled(batch, board, folders) } else { work_through(batch, board, folders) }
+    })
+    let out: Vec<abb.contract.ProcessResultEntry> = []
+    board.with({ mut b => { for i in 0..count { out.push(b.results[i].clone() ?? failed_entry(i, .None, abb.core.failed("The title ended without a result."))) } } })
+    let Board { .. } = std.sync.Mutex.into_inner(move board)
+    out
+}
+
+priv fn work_through(batch: Batch, board: std.sync.Mutex<Board>, folders: std.sync.Mutex<abb.files.RunFolders>)
+    needs { Studio, Watch, JobSlots, KeepAwake, abb.files.OutputFolders }
+{
+    while board.with({ mut b => b.begin_next() }) is .Some(i) { end_title(batch, board, folders, i, run_title(batch, i)) }
+}
+
+const CANCEL_CHECK_NS: i64 = 50_000_000
+
+priv fn end_cancelled(batch: Batch, board: std.sync.Mutex<Board>, folders: std.sync.Mutex<abb.files.RunFolders>)
+    needs { std.sys.Clock, std.Log, Watch, abb.files.OutputFolders }
+{
+    loop {
+        let waiting = board.with({ mut b => [i for i in 0..b.begun.len() if !b.begun[i]] })
+        if waiting.is_empty() { return }
+        for i in waiting {
+            if Watch.is_cancelled(i) && board.with({ mut b => b.begin(i) }) {
+                end_title(batch, board, folders, i, Outcome.of_error(.None, abb.core.cancelled()))
+            }
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: CANCEL_CHECK_NS })
+    }
+}
+
+/// Answers `false` when someone else has begun the title.
+priv fn Board.begin(mut b: Board, title: u64) -> bool { !std.mem.replace(mut b.begun[title], true) }
+
+priv fn Board.begin_next(mut b: Board) -> Option<u64> {
+    for i in 0..b.begun.len() { if b.begin(i) { return .Some(i) } }
+    .None
+}
+
+/// How a title that was to be written came out.
+priv enum Outcome {
+    Published { job_id: str, message: str, path: str, companion_warning: Option<str>, warnings: Vec<str> }
+    Cancelled
+    Failed { job_id: Option<str>, error: abb.core.AppError }
+}
+
+priv fn Outcome.of_error(job_id: Option<str>, e: abb.core.AppError) -> Outcome {
+    if e.is_cancelled() { .Cancelled } else { .Failed { job_id: job_id.clone(), error: e.clone() } }
+}
+
+/// Settles the title's folders and tag edits, then tells the user.
+priv fn end_title(batch: Batch, board: std.sync.Mutex<Board>, folders: std.sync.Mutex<abb.files.RunFolders>, title: u64, outcome: Outcome)
+    needs { std.Log, Watch, abb.files.OutputFolders }
+{
+    folders.with({ mut run => {
+        abb.files.OutputFolders.end_title(mut run, title, outcome is .Published { .. }) catch {
+            e => std.Log.warn("output_parent_cleanup status=title_cleanup_err input_index=$title err=${e.message()}")
+        }
+    } })
+    if !batch.request.preview { Watch.ended(title) }
+    let entry = match outcome {
+        .Published { job_id, message, path, companion_warning, warnings } => abb.contract.ProcessResultEntry {
+            input_index: title, status: .Success, message: message.clone(), output_path: .Some(path.clone()), job_id: .Some(job_id.clone())
+            supplemental_warning: companion_warning.clone(), warnings: warnings.clone()
+        }
+        .Cancelled => {
+            let e = abb.core.cancelled()
+            Watch.progress(TitleProgress { title, stage: .Cancelled, percentage: 0.0, message: e.message() })
+            abb.contract.ProcessResultEntry { input_index: title, status: .Cancelled, message: e.message(), error: .Some(abb.contract.envelope(e)) }
+        }
+        .Failed { job_id, error } => {
+            Watch.progress(TitleProgress { title, job_id: job_id.clone(), stage: .Failed, percentage: 0.0, message: error.message() })
+            failed_entry(title, job_id, error)
+        }
+    }
+    board.with({ mut b => { b.results[title] = .Some(entry.clone()) } })
+}
+
+/// Waits for a slot, then does the title's work under a job id of its own.
+priv fn run_title(batch: Batch, i: u64) -> Outcome needs { Studio, Watch, JobSlots, KeepAwake } {
+    let ticket = match try wait_for_slot(i) { .Ok(t) => t, .Err(e) => return Outcome.of_error(.None, e) }
+    defer JobSlots.leave(ticket)
+    let title = batch.titles[i]
+    let job_id = match try new_id() { .Ok(id) => id, .Err(e) => return Outcome.of_error(.None, e) }
+    let names = JobNames { operation_id: batch.request.operation_id.clone(), job_id: job_id.clone(), title: i }
+    let started = std.sys.Clock.now()
+    log_job_started(names)
+    let checked = try check_target(title)
+    if checked is .Err(e) {
+        log_job_ended(names, .Some(e.clone()), (std.sys.Clock.now() - started) / 1_000_000)
+        return Outcome.of_error(.None, e)
+    }
+    log_decision(names, title, batch.request.titles[i].edit)
+    KeepAwake.begin()
+    defer KeepAwake.end()
+    let made = try make_title(title, names, batch.cache_dir)
+    let outcome = match made {
+        .Ok(done) => Outcome.Published {
+            job_id: job_id.clone(), message: done.message.clone(), path: title.output.resolved_path.clone()
+            companion_warning: companion_problem(title), warnings: done.warnings.clone()
+        }
+        .Err(e) => Outcome.of_error(.Some(job_id), e)
+    }
+    log_job_ended(names, if made is .Err(e) { .Some(e.clone()) } else { .None }, (std.sys.Clock.now() - started) / 1_000_000)
+    outcome
+}
+
+/// Fails before any work when the folder cannot take the file.
+priv fn check_target(title: PlannedTitle) needs { std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    let path = title.output.resolved_path
+    let folder = resolved(std.path.parent(path) ?? ".")
+    abb.media.check_output_target(std.path.join(folder, base_name(path)), title.audio.format)?
+}
+
+/// Puts the title's PDFs beside it. The book is finished either way, so a failure is a warning.
+priv fn companion_problem(title: PlannedTitle) -> Option<str> needs { std.sys.Fs, std.sys.Clock, std.Log, abb.files.Writers } {
+    try {
+        abb.files.publish_companions(title.output.kind, title.output.resolved_path, title.companions)?
+        .None
+    } catch {
+        e => {
+            std.Log.warn("supplemental_pdf_commit status=failed title_status=success")
+            .Some(e.message())
+        }
+    }
+}
+
+/// Why nothing is to be written for this output; `.None` when something is.
+priv fn skip_message(output: abb.core.OutputPlan) -> Option<str> {
+    let name = abb.core.path_for_display(output.requested_path)
+    match output.action {
+        .SkipExisting => .Some("Skipped existing output at '$name'")
+        .ReviewRequired => .Some("Skipped '$name' because the selected collision policy does not allow overwriting this output.")
+        .Write | .ReplaceExisting | .RenameNew => .None
+    }
+}
+
+priv fn skipped_entry(title: u64, message: str) -> abb.contract.ProcessResultEntry {
+    abb.contract.ProcessResultEntry { input_index: title, status: .Skipped, message: message.clone() }
+}
+
+priv fn failed_entry(title: u64, job_id: Option<str>, e: abb.core.AppError) -> abb.contract.ProcessResultEntry {
+    abb.contract.ProcessResultEntry { input_index: title, status: .Failed, message: e.message(), error: .Some(abb.contract.envelope(e)), job_id: job_id.clone() }
+}
+
+priv fn sum_up(entries: Vec<abb.contract.ProcessResultEntry>) -> abb.contract.ProcessCommandResult {
+    let summary = summarize([e.status for e in entries])
+    abb.contract.ProcessCommandResult { summary, terminal_class: classify(summary), results: entries.clone() }
+}
+
+pub fn summarize(statuses: Vec<abb.contract.ProcessResultStatus>) -> abb.contract.OperationResultSummary {
+    let out = abb.contract.OperationResultSummary { total: statuses.len() }
+    for status in statuses {
+        match status {
+            .Success => { out.succeeded += 1 }
+            .Skipped => { out.skipped += 1 }
+            .Cancelled => { out.cancelled += 1 }
+            .Failed => { out.failed += 1 }
+        }
+    }
+    out
+}
+
+pub fn classify(summary: abb.contract.OperationResultSummary) -> abb.contract.RunTerminalClass {
+    let classes: Vec<abb.contract.RunTerminalClass> = []
+    if summary.succeeded > 0 { classes.push(.Success) }
+    if summary.skipped > 0 { classes.push(.Skipped) }
+    if summary.cancelled > 0 { classes.push(.Cancelled) }
+    if summary.failed > 0 { classes.push(.Failed) }
+    if classes.is_empty() { return .Empty }
+    if classes.len() > 1 { .Mixed } else { classes[0] }
+}

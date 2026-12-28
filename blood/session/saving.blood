@@ -1,0 +1,147 @@
+/// Saving: what each file is owed, which files must wait, and what becomes of an edit that
+/// could not be written.
+namespace abb.session
+
+/// One press of Save. The engine writes `immediate` with [[save_items]], offers `outputs` to the
+/// exports, and hands both results to `finish_save`.
+pub struct SaveWork {
+    priv epoch: u64
+    pub immediate: Vec<SaveItem>
+    /// Edits now in the queue for files in use; the deferred writer takes them.
+    pub waiting: u64
+    priv held: u64
+    pub outputs: Vec<OutputEdit>
+    priv grouped: bool
+}
+
+/// Files that may not be written or deleted now, whoever uses them.
+fn State.busy(s: State, in_use: Set<str>) -> Set<str> {
+    let out = in_use.clone()
+    for path in s.submitting.sources() { out.insert(path.clone()) }
+    for path in s.staged.removing_paths() { out.insert(path.clone()) }
+    out
+}
+
+fn State.begin_save(mut s: State, in_use: Set<str>, temporary_root: str) -> Step {
+    if s.list.titles.is_empty() { return .Done(.Applied) }
+    if s.writes.save_running() {
+        s.status = .Some(.SaveAlreadyInProgress)
+        return .Done(.Applied)
+    }
+    if s.stage_form() is .Err(.DraftInvalid { .. }) {
+        s.status = .Some(.SaveInvalid)
+        return .Done(.Applied)
+    }
+    let grouped = s.list.titles.any { t => t.is_grouped() }
+    let items: Vec<SaveItem> = []
+    for t in s.list.titles {
+        if t.is_grouped() || !is_ready(t.file()) { continue }
+        if s.tags.pending(t.path()) is .Some(p) { items.push(SaveItem { path: t.path().to_owned(), patch: p.patch.clone(), revision: p.revision }) }
+    }
+    let outputs = s.output_edits(.None)
+    if items.is_empty() && outputs.is_empty() {
+        s.status = .Some(if grouped { .GroupedEditsKept } else { .NoPendingChanges })
+        return .Done(.Applied)
+    }
+    let busy = s.busy(in_use)
+    let routing = s.writes.route(move items, busy, temporary_root)
+    s.status = .Some(.PreparingSave)
+    .Save(SaveWork { epoch: s.epoch, immediate: routing.immediate.clone(), waiting: routing.waiting, held: routing.held, outputs, grouped })
+}
+
+/// What exports of the listed titles should hold now; of those in `only`, if given.
+pub fn State.output_edits(mut s: State, only: Option<Vec<str>>) -> Vec<OutputEdit> { s.exports.current_edits(s.tags, only) }
+
+/// Ends [[SaveWork]]. `written` is `.Ok(SaveResult {})` when nothing was to be written at once.
+pub fn State.finish_save(mut s: State, work: SaveWork, outputs: abb.contract.OutputEdits, written: Result<SaveResult, abb.core.AppError>) -> Step {
+    s.writes.release([item.path.clone() for item in work.immediate])
+    if work.epoch != s.epoch { return .Done(.Applied) }
+    let nothing = work.immediate.is_empty() && work.waiting == 0 && work.held == 0 && outputs == abb.contract.OutputEdits {}
+    if nothing {
+        s.status = .Some(if work.grouped { .GroupedEditsKept } else { .NoPendingChanges })
+        return .Done(.Applied)
+    }
+    match written {
+        .Err(e) => { s.status = .Some(.SaveFailed { error: abb.contract.envelope(e) }) }
+        .Ok(result) => {
+            let owner = s.cover_owner()
+            for outcome in result.outcomes {
+                if !outcome.written { continue }
+                s.record_written(outcome)
+                let still_edited = if s.tags.pending(outcome.item.path) is .Some(p) { p.patch.cover_art.is_some() } else { false }
+                if outcome.item.patch.cover_art.is_some() && !still_edited && owner == .Some(outcome.item.path.clone()) { s.cover.custom = false }
+            }
+            let sum = result.summary
+            s.status = .Some(.SaveComplete { succeeded: sum.succeeded, failed: sum.failed, cancelled: sum.cancelled, waiting: work.waiting, held: work.held, outputs })
+        }
+    }
+    .Done(.Applied)
+}
+
+priv fn State.record_written(mut s: State, outcome: WriteOutcome) {
+    let item = outcome.item
+    s.list.note_saved_names(item.path, item.patch)
+    if outcome.rewrite is .Some(rewrite) { s.list.note_rewrite(item.path, rewrite) }
+    s.exports.acknowledge(item.path, item.patch)
+    if item.patch.cover_art.is_some() { s.source_covers.record_write(item.path) }
+    if s.lists_source(item.path) { s.tags.commit_saved(item.path, item.patch, item.revision) }
+}
+
+/// Starts the one task that writes what waits. It then calls `next_deferred` until told to end.
+pub fn State.claim_deferred_writer(mut s: State) -> bool { !std.mem.replace(mut s.deferred_writer, true) }
+
+pub enum Deferred {
+    /// Nothing waits any more, and the claim is given up.
+    End
+    /// Every file is still in use. Ask again when one is freed.
+    Wait
+    /// Write these with [[save_items]] and hand the outcomes to `finish_deferred`.
+    Write(Vec<SaveItem>)
+}
+
+pub fn State.next_deferred(mut s: State, in_use: Set<str>) -> Deferred {
+    if !s.writes.has_waiting() {
+        s.deferred_writer = false
+        return .End
+    }
+    let busy = s.busy(in_use)
+    let ready = s.writes.take_ready(busy)
+    if ready.is_empty() { .Wait } else { .Write(ready) }
+}
+
+/// A task that ends early gives the claim back, or nothing would ever write the rest.
+pub fn State.release_deferred_writer(mut s: State) { s.deferred_writer = false }
+
+/// The outcomes of a deferred write that could not even start.
+pub fn failed_writes(items: Vec<SaveItem>) -> Vec<WriteOutcome> { [WriteOutcome { item: item.clone(), written: false } for item in items] }
+
+pub fn State.finish_deferred(mut s: State, results: Vec<WriteOutcome>) {
+    if results.is_empty() { return }
+    let written: u64 = 0
+    for outcome in results {
+        s.writes.finish_write(outcome.item, outcome.written)
+        if outcome.written {
+            s.record_written(outcome)
+            written += 1
+        }
+    }
+    s.restore_failed_writes()
+    let shown = results.any { outcome => s.bound.any { t => t.path == outcome.item.path } }
+    if shown { s.form.rehydrate(s.known_form()) }
+    s.status = .Some(.DeferredWritesFinished { written, failed: results.len() - written })
+}
+
+/// An edit whose write failed becomes an unsaved edit again, beneath anything newer, for as long
+/// as its file is listed.
+fn State.restore_failed_writes(mut s: State) {
+    for item in s.writes.failed() {
+        if !s.lists_source(item.path) { continue }
+        let merged = item.patch.clone()
+        let known = s.tags.pending_patch(item.path)
+        if known is .Some(newer) { merged.merge(newer) }
+        if known != .Some(merged.clone()) { s.tags.stage(item.path, merged) }
+    }
+}
+
+/// Files with a write still to come, for the question asked before quitting.
+pub fn State.waiting_writes(s: State) -> Vec<str> { s.writes.waiting_paths() }

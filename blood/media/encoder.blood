@@ -1,0 +1,254 @@
+/// FFmpeg's encoders and FAAC, opened for a title's settings and checked to have taken them.
+namespace abb.media
+
+@derive(Copy)
+enum Voice { Ffmpeg(CodecHandle), Faac(FaacHandle) }
+
+/// Takes samples laid out as `sound` says and gives packets.
+linear struct Encoder {
+    priv voice: Voice
+    priv frame: Frame
+    codec: i32
+    sound: Sound
+    /// The most samples it takes at once.
+    frame_size: u64
+    /// The clock of its packets.
+    time_base: Rational
+    /// What FAAC settled on; empty for the others.
+    faac: RawFaac
+    priv coded: Vec<u8>
+    priv coded_len: u64
+    priv made: i64
+    priv ended: bool
+}
+
+const FAAC_LC: u32 = 2
+const FAAC_HE: u32 = 5
+/// The frame that FFmpeg's and Apple's AAC encoders are fed when they name no size of their own.
+const AAC_FRAME: u64 = 1024
+
+/// Opens the encoder that `settings` name, which must not be `Auto`.
+priv fn open_encoder(settings: EncoderSettings, rate: u32, channels: u32, global_header: bool) -> Encoder needs { Av, std.Log } fails { abb.core.AppError } {
+    if settings.encoder is .Faac { return open_faac(settings, rate, channels)? }
+    let name = settings.encoder.codec_name()
+    let bit_rate = settings.bitrate_kbps.to_i64() * 1000
+    let options = match settings.encoder {
+        .Opus => Tags.from_pairs([("vbr", "on"), ("application", "audio")])
+        // Apple counts quality downwards: 0 is the best.
+        .AacAt => Tags.from_pairs([("aac_at_mode", "cvbr"), ("aac_at_quality", "0")])
+        _ => {
+            check_native_bitrate(settings.bitrate_kbps, rate, channels)?
+            Tags.from_pairs([("aac_coder", "nmr"), ("aac_nmr_speed", "${settings.native_aac_speed}"), ("aac_rc", "cbr")])
+        }
+    }
+    let format = match settings.encoder {
+        .Opus => SAMPLES_FLOAT
+        .AacAt => SAMPLES_S16
+        _ => SAMPLES_FLOAT_PLANAR
+    }
+    let request = RawCodec { bit_rate, mask: default_mask(channels), format, rate: rate.to_i32(), channels: channels.to_i32() }
+    let packed = pack_tags(options, "open the encoder")?
+    let left: Vec<u8> = Vec.filled(packed.len(), 0)
+    let status = Status {}
+    let compression: i32 = if settings.encoder is .Opus { 10 } else { -1 }
+    let opened = Av.encoder_open(name, request, compression, if global_header { 1 } else { 0 }, packed, mut left, mut status)
+    if status.code == 1 { fail abb.core.failed("Encoder '$name' not found") }
+    check("open the encoder", status.code) catch { e => fail abb.core.failed("Final open encoder failed: ${e.reason}") }
+    let .Some(handle) = opened else { fail av_failure("out of memory to open the encoder") }
+    errdefer Av.codec_free(handle)
+    let ignored = names_of(left)
+    if !ignored.is_empty() { std.Log.warn("encoder_config encoder=$name options_not_taken=$ignored") }
+    let raw = RawCodec {}
+    Av.codec_get(handle, mut raw)
+    if settings.encoder is .NativeAac { check_native_encoder(handle, raw, settings)? }
+    let frame_size = std.num.max(raw.frame_size, 0).to_u64()
+    if frame_size == 0 && settings.encoder is .Opus { fail abb.core.failed("opus reported no frame size and has no fixed frame quantum.") }
+    Encoder {
+        voice: .Ffmpeg(handle), frame: Frame.new()?, codec: raw.codec, sound: codec_sound(raw)
+        frame_size: if frame_size == 0 { AAC_FRAME } else { frame_size }, time_base: Rational.new(1, raw.rate)
+        faac: RawFaac {}, coded: [], coded_len: 0, made: 0, ended: false
+    }
+}
+
+/// FFmpeg may change what it was asked for without a word, and the title would sound worse.
+priv fn check_native_encoder(handle: CodecHandle, raw: RawCodec, settings: EncoderSettings) needs { Av } fails { abb.core.AppError } {
+    // `aac_coder` 2 is NMR; `aac_rc` 0 is constant bit rate.
+    for (name, expected) in [("aac_coder", 2i64), ("aac_nmr_speed", settings.native_aac_speed.to_i64()), ("aac_rc", 0)] {
+        let actual: i64 = 0
+        check("read an encoder option", Av.codec_option(handle, name, mut actual)) catch { e => fail abb.core.failed("NMR AAC cannot verify $name: ${e.reason}") }
+        if actual != expected { fail abb.core.failed("NMR AAC requires $name=$expected; opened encoder reports $actual") }
+    }
+    let target = raw.by_quality == 0
+    if !target || raw.bit_rate != settings.bitrate_kbps.to_i64() * 1000 {
+        fail abb.core.failed("Native AAC opened target differs from request: target_mode=$target bitrate=${raw.bit_rate}")
+    }
+}
+
+priv fn open_faac(settings: EncoderSettings, rate: u32, channels: u32) -> Encoder needs { Av } fails { abb.core.AppError } {
+    check_encoder_settings(settings)?
+    check_encoder_rate(.Faac, settings.faac_profile, .Explicit(rate))?
+    if channels != 1 && channels != 2 { fail abb.core.invalid_input("FAAC requires mono or stereo output.") }
+    let quality: u32 = if settings.bitrate_mode is .Vbr(q) { q.to_u32() } else { 0 }
+    let wanted = RawFaac {
+        rate, channels, quality
+        object_type: match settings.faac_profile { .Auto => 0, .AacLc => FAAC_LC, .HeAacV1 => FAAC_HE }
+        bit_rate: if quality > 0 { 0 } else { settings.bitrate_kbps.to_u32() * 1000 }
+        vbr: if quality > 0 { 1 } else { 0 }
+    }
+    let faac = wanted.clone()
+    let status = Status {}
+    let .Some(handle) = Av.faac_open(mut faac, mut status) else { fail abb.core.failed("FAAC open failed (status ${status.code}).") }
+    errdefer Av.faac_close(handle)
+    let high = faac.object_type == FAAC_HE
+    if !high && faac.object_type != FAAC_LC { fail abb.core.failed("FAAC returned an unsupported profile.") }
+    // FAAC clamps what it cannot do instead of refusing it, and ABB's trims rely on its delay.
+    let kept = (wanted.object_type == 0 || faac.object_type == wanted.object_type)
+        && faac.max_output > 0 && faac.bit_rate == wanted.bit_rate && (quality == 0 || faac.quality == quality)
+        && faac.frame_samples == (if high { 2048 } else { 1024 })
+        && faac.delay.to_i64() == (if high { HE_PRIMING } else { 1024 })
+    if !kept { fail abb.core.invalid_input("FAAC cannot honor the requested profile, rate, bitrate or quality. Choose a supported output configuration.") }
+    if faac.asc_size < 2 { fail abb.core.failed("FAAC returned no AAC stream configuration.") }
+    if (faac.asc[1] >> 3 & 15).to_u32() != channels { fail abb.core.failed("FAAC did not declare the requested output channels.") }
+    Encoder {
+        voice: .Faac(handle), frame: Frame.new()?, codec: CODEC_AAC
+        sound: Sound { format: SAMPLES_FLOAT, rate, channels, mask: default_mask(channels) }
+        frame_size: faac.frame_samples.to_u64(), time_base: Rational.new(1, rate.to_i32())
+        faac, coded: Vec.filled(faac.max_output.to_u64(), 0), coded_len: 0, made: 0, ended: false
+    }
+}
+
+fn Encoder.close(move encoder: Encoder) needs { Av } {
+    let Encoder { voice, frame, .. } = encoder
+    match voice {
+        .Ffmpeg(handle) => Av.codec_free(handle)
+        .Faac(handle) => Av.faac_close(handle)
+    }
+    frame.free()
+}
+
+/// FAAC's HE-AAC, whose packets past the end of the title carry the end of its sound.
+fn Encoder.keeps_postroll(encoder: Encoder) -> bool { encoder.voice is .Faac(_) && encoder.faac.object_type == FAAC_HE }
+
+/// The tag by which ABB later knows how much of the start to drop.
+fn Encoder.tool(encoder: Encoder) -> Option<str> {
+    if !(encoder.voice is .Faac(_)) { return .None }
+    .Some(if encoder.faac.object_type == FAAC_HE { HE_TOOL } else { "AudioBook Boss FAAC AAC-LC" })
+}
+
+/// Encodes `samples`, the first of which is number `pts` of the title.
+fn Encoder.send(mut encoder: Encoder, samples: [f32], pts: i64) needs { Av } fails { abb.core.AppError } {
+    match encoder.voice {
+        .Faac(handle) => encoder.coded_len = run_faac(handle, samples, mut encoder.coded)?
+        .Ffmpeg(handle) => {
+            fill_frame(mut encoder.frame, encoder.sound, samples, pts)?
+            check("encode audio", Av.send_frame(handle, .Some(encoder.frame.handle)))?
+        }
+    }
+}
+
+fn Encoder.send_end(mut encoder: Encoder) needs { Av } fails { abb.core.AppError } {
+    encoder.ended = true
+    match encoder.voice {
+        .Faac(handle) => encoder.coded_len = run_faac(handle, [], mut encoder.coded)?
+        .Ffmpeg(handle) => check("encode audio", Av.send_frame(handle, .None))?
+    }
+}
+
+/// Fills `packet`; `false` when the encoder wants more samples or is done.
+fn Encoder.receive(mut encoder: Encoder, mut packet: Packet) -> bool needs { Av } fails { abb.core.AppError } {
+    match encoder.voice {
+        .Ffmpeg(handle) => match received(Av.receive_packet(handle, packet.handle)) {
+            .Ready => {
+                load_packet(mut packet)
+                true
+            }
+            .NeedsInput | .Finished => false
+            .Broken(code) => fail av_error("encode audio", code)
+        }
+        .Faac(handle) => {
+            if encoder.coded_len == 0 { return false }
+            fill_packet(mut packet, encoder.coded[..encoder.coded_len])?
+            let length = encoder.faac.frame_samples.to_i64()
+            packet.pts = .Some(encoder.made * length - encoder.faac.delay.to_i64())
+            packet.dts = packet.pts
+            packet.duration = length
+            encoder.made += 1
+            encoder.coded_len = if encoder.ended { run_faac(handle, [], mut encoder.coded)? } else { 0 }
+            true
+        }
+    }
+}
+
+/// The size of the packet FAAC wrote to `out`, 0 when it has none yet. No samples asks for what
+/// is left inside.
+priv fn run_faac(handle: FaacHandle, samples: [f32], mut out: Vec<u8>) -> u64 needs { Av } fails { abb.core.AppError } {
+    let written = Av.faac_encode(handle, samples, mut out)
+    if written < 0 { fail abb.core.failed("FAAC encode failed (status $written).") }
+    written.to_u64()
+}
+
+test "the native encoder keeps the speed and bit rate it was asked for" {
+    provide { Av, std.Log.Null } {
+        for (speed, kbps) in [(0u8, 33u16), (4, 193)] {
+            let settings = EncoderSettings { native_aac_speed: speed, bitrate_kbps: kbps, channels: .Stereo }
+            let encoder = open_encoder(settings, 44100, 2, true)?
+            defer encoder.close()
+            let .Ffmpeg(handle) = encoder.voice else { return }
+            let raw = RawCodec {}
+            Av.codec_get(handle, mut raw)
+            check_native_encoder(handle, raw, settings)?
+            for name in ["aac_is", "aac_pns"] {
+                let value: i64 = 0
+                assert Av.codec_option(handle, name, mut value) >= 0 && value == 1
+            }
+            assert (try check_native_encoder(handle, raw, EncoderSettings { native_aac_speed: (speed + 1) % 5, ..settings })).is_err()
+            assert (try check_native_encoder(handle, raw, EncoderSettings { bitrate_kbps: kbps + 1, ..settings })).is_err()
+        }
+    }
+}
+
+test "FAAC refuses an HE bit rate it would clamp, and takes it for LC" {
+    provide { Av, std.Log.Null } {
+        let he = EncoderSettings { encoder: .Faac, bitrate_mode: .Abr, bitrate_kbps: 193, faac_profile: .HeAacV1 }
+        assert (try close_at_once(he)).is_err()
+        assert close_at_once(EncoderSettings { bitrate_kbps: 192, ..he })? == FAAC_HE
+        assert close_at_once(EncoderSettings { faac_profile: .AacLc, ..he })? == FAAC_LC
+        assert close_at_once(EncoderSettings { faac_profile: .Auto, ..he })? == FAAC_LC
+    }
+}
+
+fn close_at_once(settings: EncoderSettings) -> u32 needs { Av } fails { abb.core.AppError } {
+    let encoder = open_faac(settings, 32000, 2)?
+    defer encoder.close()
+    encoder.faac.object_type
+}
+
+test "FAAC's sound comes back from FAAD at the same level" {
+    provide { Av, std.Log.Null } {
+        let encoder = open_faac(EncoderSettings { encoder: .Faac, bitrate_mode: .Abr, bitrate_kbps: 128, faac_profile: .AacLc }, 44100, 2)?
+        defer encoder.close()
+        let packet = Packet.new()?
+        defer packet.free()
+        let asc = encoder.faac.asc[..encoder.faac.asc_size.to_u64()].to_vec()
+        let decoder = faad_open(.Some(asc))?
+        defer Av.faad_close(decoder)
+        let out: Vec<f32> = Vec.filled(faad_facts(decoder)?.max_output.to_u64() / 4, 0.0)
+        let decoded: Vec<f32> = []
+        for frame in 0u64..41 {
+            if frame < 40 {
+                let tone = [((frame * 1024 + i / 2).to_f64() * 2.0 * std.f64.PI * 441.0 / 44100.0).sin().to_f32() * 0.25 for i in 0u64..2048]
+                encoder.send(tone, 0)?
+            } else { encoder.send_end()? }
+            while encoder.receive(mut packet)? {
+                store_packet(mut packet)?
+                let unit = faad_unit(decoder, packet, mut out)?
+                append(mut decoded, out[..unit.written.to_u64() / 4])
+            }
+        }
+        let sum = 0.0
+        let steady = decoded[decoded.len() / 4..decoded.len() / 2]
+        for v in steady { sum += (v * v).to_f64() }
+        let level = (sum / steady.len().to_f64()).sqrt() / (0.25 * 0.70710678)
+        assert (level - 1.0).abs() < 0.1
+    }
+}

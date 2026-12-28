@@ -1,0 +1,243 @@
+/// Writing a media file. An output that is not finished removes its file.
+namespace abb.media
+
+@derive(Copy, Eq, Show)
+pub enum Muxer { Mp4, Matroska }
+
+pub fn Muxer.ffmpeg_name(muxer: Muxer) -> str { if muxer is .Mp4 { "mp4" } else { "matroska" } }
+
+@derive(Copy, Eq, Show)
+pub enum PictureKind { Jpeg, Png }
+
+/// Streams, chapters and tags go in before `start`; packets go in after it.
+pub linear struct Output {
+    priv handle: FileHandle
+    priv path: str
+    /// Some containers want the codec's configuration up front rather than in the packets.
+    pub global_header: bool
+}
+
+/// `muxer` is FFmpeg's name for the format, such as `mp4`.
+pub fn Output.create(path: str, muxer: str) -> Output needs { Av } fails { abb.core.AppError } {
+    if holds_nul(std.bytes.of_str(path)) || holds_nul(std.bytes.of_str(muxer)) { fail nul_error("create the output") }
+    let status = Status {}
+    let made = Av.output_new(path, muxer, mut status)
+    check("create the output", status.code)?
+    let .Some(handle) = made else { fail av_failure("out of memory to create the output") }
+    // A file that was already there stays if it cannot be opened for writing.
+    errdefer Av.output_free(handle)
+    check("open the output file", Av.output_open(handle))?
+    let facts = FileFacts {}
+    Av.file_facts(handle, mut facts)
+    Output { handle, path: path.clone(), global_header: facts.global_header != 0 }
+}
+
+/// Gives up: the unfinished file goes.
+pub fn Output.abandon(move output: Output) needs { Av, std.sys.Fs, std.Log } {
+    let Output { handle, path, .. } = output
+    let _ = Av.output_close(handle)
+    Av.output_free(handle)
+    std.sys.Fs.remove(path) catch {
+        e => if !(e.kind is .NotFound) { std.Log.warn("cannot remove the unfinished output ${abb.core.path_for_display(path)}: ${e.kind.message()}") }
+    }
+}
+
+/// Adds the `source` stream of `input` as it is, except for its tags and time base.
+pub fn Output.copy_stream(output: Output, input: Input, source: u32) -> u32 needs { Av } fails { abb.core.AppError } {
+    let index = new_stream(output)?
+    check("copy stream parameters", Av.stream_copy(output.handle, index, input.handle, source))?
+    index
+}
+
+/// Keeps a copied stream's clock, tags and flags. The new container picks its own codec tag.
+pub fn Output.match_stream(output: Output, index: u32, source: Stream) needs { Av } fails { abb.core.AppError } {
+    let raw = stream_of(output, index)
+    raw.tb_num = source.time_base.num
+    raw.tb_den = source.time_base.den
+    raw.disposition = source.disposition
+    raw.keep_codec_tag = 0
+    Av.stream_set(output.handle, index, raw)
+    write_tags(output, OF_STREAM, index, source.tags, true)?
+}
+
+pub fn Output.set_time_base(output: Output, index: u32, tick: Rational) needs { Av } {
+    let raw = stream_of(output, index)
+    raw.tb_num = tick.num
+    raw.tb_den = tick.den
+    Av.stream_set(output.handle, index, raw)
+}
+
+pub fn Output.set_frame_size(output: Output, index: u32, samples: i32) needs { Av } {
+    let raw = stream_of(output, index)
+    raw.frame_size = samples
+    Av.stream_set(output.handle, index, raw)
+}
+
+pub fn Output.set_picture_size(output: Output, index: u32, width: u32, height: u32) needs { Av } {
+    let raw = stream_of(output, index)
+    raw.width = width.to_i32()
+    raw.height = height.to_i32()
+    Av.stream_set(output.handle, index, raw)
+}
+
+pub fn Output.has_picture_size(output: Output, index: u32) -> bool needs { Av } {
+    let raw = stream_of(output, index)
+    raw.width > 0 && raw.height > 0
+}
+
+pub const OPUS_RATE: i32 = 48000
+
+/// Adds the stream that `encoder` will fill. Opus always counts at 48 kHz in a file, so an
+/// encoder running at another rate has its sample counts restated.
+fn Output.encoder_stream(output: Output, encoder: Encoder) -> u32 needs { Av } fails { abb.core.AppError } {
+    let index = new_stream(output)?
+    match encoder.voice {
+        .Ffmpeg(handle) => {
+            check("copy stream parameters", Av.stream_describe(output.handle, index, handle))?
+            if encoder.codec == CODEC_OPUS {
+                let raw = stream_of(output, index)
+                raw.initial_padding = raw.initial_padding * OPUS_RATE / raw.sample_rate
+                raw.frame_size = raw.frame_size * OPUS_RATE / raw.sample_rate
+                raw.sample_rate = OPUS_RATE
+                Av.stream_set(output.handle, index, raw)
+            }
+        }
+        .Faac(_) => {
+            let faac = encoder.faac
+            let raw = stream_of(output, index)
+            raw.medium = 1
+            raw.codec = CODEC_AAC
+            raw.profile = if faac.object_type == FAAC_HE { PROFILE_HE } else { PROFILE_LOW }
+            raw.sample_rate = faac.rate.to_i32()
+            raw.channels = faac.channels.to_i32()
+            raw.bit_rate = faac.bit_rate.to_i64()
+            raw.frame_size = faac.frame_samples.to_i32()
+            raw.initial_padding = faac.delay.to_i32()
+            Av.stream_set(output.handle, index, raw)
+            check("add an output stream", Av.extradata_set(output.handle, index, faac.asc[..faac.asc_size.to_u64()]))?
+        }
+    }
+    index
+}
+
+/// A cover for containers that keep it as a picture stream; `write_picture` fills it.
+pub fn Output.picture_stream(output: Output, kind: PictureKind, width: u32, height: u32) -> u32 needs { Av } fails { abb.core.AppError } {
+    let index = new_stream(output)?
+    let blank = stream_of(output, index)
+    let raw = RawStream {
+        medium: 0
+        codec: if kind is .Jpeg { CODEC_MJPEG } else { CODEC_PNG }
+        format: if kind is .Jpeg { PIXELS_YUVJ420P } else { PIXELS_RGBA }
+        width: width.to_i32()
+        height: height.to_i32()
+        tb_num: 1
+        tb_den: 1
+        disposition: blank.disposition | ATTACHED_PICTURE
+        ..blank
+    }
+    Av.stream_set(output.handle, index, raw)
+    index
+}
+
+const PIXELS_YUVJ420P: i32 = 12
+const PIXELS_RGBA: i32 = 26
+
+/// A file inside a Matroska file, which is how it keeps covers.
+pub fn Output.attachment(output: Output, codec: i32, data: [u8], tags: Tags) -> u32 needs { Av } fails { abb.core.AppError } {
+    let index = new_stream(output)?
+    Av.stream_set(output.handle, index, RawStream { medium: 4, codec, ..stream_of(output, index) })
+    check("add an output stream", Av.extradata_set(output.handle, index, data))?
+    write_tags(output, OF_STREAM, index, tags, true)?
+    index
+}
+
+pub fn Output.set_tags(output: Output, tags: Tags) needs { Av } fails { abb.core.AppError } {
+    write_tags(output, OF_FILE, 0, tags, true)?
+}
+
+pub fn Output.set_stream_tags(output: Output, index: u32, tags: Tags) needs { Av } fails { abb.core.AppError } {
+    write_tags(output, OF_STREAM, index, tags, true)?
+}
+
+pub fn Output.add_mark(output: Output, mark: RawMark) needs { Av } fails { abb.core.AppError } {
+    if mark.start > mark.end { fail av_failure("a chapter ends before it starts") }
+    let raw = RawChapter { id: mark.id, start: mark.start, end: mark.end, tb_num: mark.time_base.num, tb_den: mark.time_base.den }
+    check("add a chapter", Av.chapter_add(output.handle, raw, pack_tags(mark.tags, "add a chapter")?))?
+}
+
+/// Writes the header. An option the muxer did not take is a failure: it would change nothing.
+pub fn Output.start(output: Output, options: Tags) needs { Av } fails { abb.core.AppError } {
+    let packed = pack_tags(options, "write the output header")?
+    let left: Vec<u8> = Vec.filled(packed.len(), 0)
+    check("write the output header", Av.write_header(output.handle, packed, mut left))?
+    let ignored = names_of(left)
+    if !ignored.is_empty() { fail abb.core.failed("FFmpeg did not take the output options $ignored") }
+}
+
+/// Muxers settle a stream's clock when they start.
+pub fn Output.time_base(output: Output, index: u32) -> Rational needs { Av } {
+    let raw = stream_of(output, index)
+    Rational.new(raw.tb_num, raw.tb_den)
+}
+
+/// Adds a file tag after `start`; MP4 files write their tags last.
+pub fn Output.late_tag(output: Output, key: str, value: str) needs { Av } fails { abb.core.AppError } {
+    write_tags(output, OF_FILE, 0, Tags.from_pairs([(key.clone(), value.clone())]), false)?
+}
+
+/// Writes `packet`, whose times are in the stream's own clock, and empties it.
+pub fn Output.write(output: Output, mut packet: Packet) needs { Av } fails { abb.core.AppError } {
+    if packet.size == 0 && packet.raw.side_data == 0 { fail av_failure("refused to write a packet with no data") }
+    store_packet(mut packet)?
+    check("write a packet", Av.write_packet(output.handle, packet.handle))?
+}
+
+pub fn Output.write_picture(output: Output, stream: u32, data: [u8]) needs { Av } fails { abb.core.AppError } {
+    let packet = Packet.of(data)?
+    defer packet.free()
+    packet.stream = stream
+    packet.key = true
+    packet.pts = .Some(0)
+    packet.dts = .Some(0)
+    output.write(mut packet)?
+}
+
+/// Completes the file, which then needs `release` alone.
+pub fn Output.end(output: Output) needs { Av } fails { abb.core.AppError } {
+    check("write the output trailer", Av.write_trailer(output.handle))?
+    check("close the output file", Av.output_close(output.handle))?
+}
+
+/// Lets go of an output that has ended; the file stays.
+pub fn Output.release(move output: Output) needs { Av } {
+    let Output { handle, .. } = output
+    Av.output_free(handle)
+}
+
+/// Completes the file and keeps it, or removes it when it cannot be completed.
+pub fn Output.finish(move output: Output) needs { Av, std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    let ended = try output.end()
+    if ended is .Err(e) {
+        let reason = e.clone()
+        output.abandon()
+        fail reason
+    }
+    output.release()
+}
+
+priv fn new_stream(output: Output) -> u32 needs { Av } fails { abb.core.AppError } {
+    let index = Av.stream_new(output.handle)
+    check("add an output stream", index)?
+    index.to_u32()
+}
+
+priv fn stream_of(output: Output, index: u32) -> RawStream needs { Av } {
+    let raw = RawStream {}
+    Av.stream_get(output.handle, index, mut raw)
+    raw
+}
+
+priv fn write_tags(output: Output, owner: u32, index: u32, tags: Tags, replace: bool) needs { Av } fails { abb.core.AppError } {
+    let packed = pack_tags(tags, "set tags")?
+    check("set tags", Av.tags_write(output.handle, owner, index, if replace { 1 } else { 0 }, packed))?
+}

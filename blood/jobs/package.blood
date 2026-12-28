@@ -1,0 +1,13 @@
+/// `abb.jobs`: reads picked files into titles, and turns planned titles into finished audiobooks.
+Package {
+    name: "abb.jobs"
+    deps: [
+        Dep { name: "abb.core", caps: [] }
+        Dep { name: "abb.contract", caps: [] }
+        Dep { name: "abb.media", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.files", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.pictures", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler], allow_ffi: true }
+    ]
+    caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random]
+    ffi: Ffi { symbols: ["sysctlbyname"] }
+}

@@ -1,0 +1,114 @@
+/// Which AAC a stream holds, and which decoder reads it best.
+namespace abb.media
+
+@derive(Copy, Eq, Show)
+pub enum AacDecoder { Auto, Faad }
+
+/// The decoder a file was read with; an export uses the same one.
+@derive(Copy, Eq, Show)
+pub enum SourceDecoder { Default, Apple, Faad }
+
+pub fn SourceDecoder.id(decoder: SourceDecoder) -> str {
+    match decoder {
+        .Default => "default"
+        .Apple => "aac_at"
+        .Faad => "faad3"
+    }
+}
+
+pub fn SourceDecoder.label(decoder: SourceDecoder) -> str {
+    match decoder {
+        .Default => "FFmpeg default decoder"
+        .Apple => "Apple AAC"
+        .Faad => "FAAD3 (bundled)"
+    }
+}
+
+const PROFILE_HE_V2: i32 = 28
+
+/// The MPEG-4 audio object type an AudioSpecificConfig opens with.
+priv fn config_object_type(config: [u8]) -> Option<u32> {
+    if config.is_empty() { return .None }
+    let kind = (config[0] >> 3).to_u32()
+    if kind != 31 { return .Some(kind) }
+    if config.len() < 2 { return .None }
+    .Some(32 + ((config[0].to_u32() & 7) << 3 | config[1].to_u32() >> 5))
+}
+
+/// SBR is found in the packets, so FFmpeg's own finding comes before the configuration's.
+priv fn object_type(codec: i32, profile: i32, config: Option<Vec<u8>>) -> Option<u32> {
+    if codec != CODEC_AAC { return .None }
+    if profile == PROFILE_HE { return .Some(5) }
+    if profile == PROFILE_HE_V2 { return .Some(29) }
+    if config is .Some(bytes) && config_object_type(bytes) is .Some(kind) { return .Some(kind) }
+    // Main, LC, SSR, LTP, LD, ELD and USAC: FFmpeg counts them from 0.
+    if (profile >= 0 && profile <= 3) || profile == 22 || profile == 38 || profile == 41 { .Some((profile + 1).to_u32()) } else { .None }
+}
+
+priv fn is_he(kind: Option<u32>) -> bool { kind == .Some(5) || kind == .Some(29) }
+
+/// FAAD3 reads AAC-LC and HE-AAC; the rest stays with FFmpeg whatever was chosen.
+priv fn faad_reads(codec: i32, kind: Option<u32>, choice: AacDecoder) -> bool {
+    choice is .Faad && codec == CODEC_AAC && (kind.is_none() || kind == .Some(2) || is_he(kind))
+}
+
+/// Decoders worth trying, best first. Apple's reads xHE-AAC in full, FFmpeg's only in part.
+/// `window` is set when ABB trims HE-AAC itself, which works on whole access units only.
+priv fn decoder_choices(codec: i32, kind: Option<u32>, choice: AacDecoder, window: bool, apple: bool) -> Vec<SourceDecoder> {
+    if faad_reads(codec, kind, choice) { return [.Faad] }
+    if codec != CODEC_AAC || window || !apple { return [.Default] }
+    if kind == .Some(42) { [.Apple, .Default] } else { [.Default, .Apple] }
+}
+
+/// The codec as the user reads it.
+priv fn codec_label(codec: i32, kind: Option<u32>, profile: i32) -> Option<str> needs { Av } {
+    if codec == CODEC_AAC {
+        // FFmpeg's profile numbers are the object types less one.
+        return .Some(aac_label(kind) ?? aac_label(if profile >= 0 { .Some((profile + 1).to_u32()) } else { .None }) ?? "AAC")
+    }
+    let raw = c_text(Av.name_of(codec))
+    if raw.is_empty() || raw == "unknown" || raw == "unknown_codec" { return .None }
+    let common = "pcm_s16le pcm_s24le pcm_s32le pcm_f32le pcm_f64le".split(" ").contains(raw)
+    if common { return .Some(std.text.ascii_upper_str(raw.replace("_", " "))) }
+    .Some(std.text.ascii_upper_str(raw.replace("_", "-")))
+}
+
+priv fn aac_label(kind: Option<u32>) -> Option<str> {
+    match kind ?? 0 {
+        1 => .Some("AAC Main")
+        2 => .Some("AAC-LC")
+        5 => .Some("HE-AAC")
+        23 => .Some("AAC-LD")
+        29 => .Some("HE-AAC v2")
+        39 => .Some("AAC-ELD")
+        42 => .Some("USAC / xHE-AAC")
+        _ => .None
+    }
+}
+
+test "object types are read from the stream configuration" {
+    assert config_object_type([0x12, 0x12]) == .Some(2)
+    assert config_object_type([0xF9, 0x48, 0x44, 0x22]) == .Some(42)
+    assert config_object_type([]) == .None
+    assert config_object_type([0xF9]) == .None
+    assert object_type(CODEC_FLAC, -99, .Some([0x28, 0x00])) == .None
+}
+
+test "Apple's decoder goes first only for xHE-AAC" {
+    assert decoder_choices(CODEC_AAC, .Some(2), .Auto, false, true) == [.Default, .Apple]
+    assert decoder_choices(CODEC_AAC, .Some(2), .Auto, false, false) == [.Default]
+    assert decoder_choices(CODEC_AAC, .Some(42), .Auto, false, true) == [.Apple, .Default]
+    assert decoder_choices(CODEC_AAC, .Some(42), .Auto, false, false) == [.Default]
+    assert decoder_choices(CODEC_AAC, .Some(5), .Auto, true, true) == [.Default]
+}
+
+test "a chosen FAAD is the only candidate for what it decodes, and is never offered otherwise" {
+    // Unknown, LC, HE, HE v2; then Main, LD, ELD, USAC.
+    for profile in [-99i32, 1, 4, 28] {
+        assert decoder_choices(CODEC_AAC, object_type(CODEC_AAC, profile, .None), .Faad, false, true) == [.Faad]
+    }
+    for profile in [0i32, 22, 38, 41] {
+        assert !decoder_choices(CODEC_AAC, object_type(CODEC_AAC, profile, .None), .Faad, false, true).contains(.Faad)
+    }
+    assert decoder_choices(CODEC_MP3, .None, .Faad, false, true) == [.Default]
+}

@@ -1,0 +1,55 @@
+/// A fingerprint of everything a user's review of a run was based on.
+namespace abb.core
+
+pub struct SignedJob {
+    pub input_index: u64
+    pub sources: Vec<str>
+    /// The job's audio plan, one text per setting. Any change to one must change its text.
+    pub audio: Vec<str>
+    pub output: OutputPlan
+}
+
+/// Changes when any path, setting or collision does. `decoder` names the chosen AAC decoder.
+pub fn plan_signature(kind: OutputKind, policy: CollisionPolicy, decoder: str, jobs: Vec<SignedJob>) -> str {
+    let hasher = std.crypto.Sha256.new()
+    let put: Vec<str> = [label(kind), label(policy), decoder.clone()]
+    for job in jobs {
+        put.push("${job.input_index}")
+        put.push("${job.sources.len()}")
+        put.append_cloned(job.sources)
+        put.append_cloned(job.audio)
+        let output = job.output
+        put.push(output.requested_path.clone())
+        put.push(output.resolved_path.clone())
+        put.push(match output.rename {
+            .Free(path) => path.clone()
+            .Unneeded => "Unneeded"
+            .TooLong => "TooLong"
+            .Exhausted => "Exhausted"
+        })
+        put.push(label(output.kind))
+        put.push(label(output.action))
+        match output.collision {
+            .Some(c) => {
+                put.push(label(c.kind))
+                put.push(c.path.clone())
+                put.push(c.detail.clone())
+            }
+            .None => {
+                put.push("none")
+                put.push("")
+                put.push("")
+            }
+        }
+    }
+    // Each text goes in after its length, so that two lists never run together the same way.
+    for text in put {
+        let length: Vec<u8> = []
+        length.push_u64_le(text.len())
+        hasher.update(length)
+        hasher.update(text)
+    }
+    std.enc.hex_32(hasher.finish())
+}
+
+priv fn label<T: Show>(value: T) -> str { bare_name("$value") }

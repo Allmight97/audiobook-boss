@@ -1,0 +1,5 @@
+Package {
+    name: "abb.core"
+    caps: []
+    test_caps: [.Fs, .Env]
+}

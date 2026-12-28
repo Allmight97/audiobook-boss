@@ -1,0 +1,136 @@
+/// HE-AAC's true start and end. Containers and FFmpeg's reader disagree about SBR's own delay, so
+/// ABB trims the access units itself when the file says how much to trim.
+namespace abb.media
+
+/// The tag in files whose HE-AAC ABB made with FAAC. It vouches for the priming below; older
+/// files carry a tag of their own.
+priv const HE_TOOL: str = "AudioBook Boss FAAC HE-AAC timing-2"
+priv const HE_PRIMING: i64 = 2080
+
+priv fn he_tool_priming(tool: Option<str>) -> Option<i64> {
+    match tool ?? "" {
+        "AudioBook Boss FAAC HE-AAC timing-2" => .Some(HE_PRIMING)
+        "AudioBook Boss FAAC HE-AAC" => .Some(2079)
+        _ => .None
+    }
+}
+
+/// The samples of a stream that belong to the book, counted from its first coded sample.
+@derive(Copy, Eq, Show)
+struct HeWindow { start: i64, end: i64, rate: i32 }
+
+@derive(Copy, Eq, Show)
+struct Gapless { priming: i64, samples: i64, remainder: i64 }
+
+/// Reads iTunes' own note on padding, within the limits FFmpeg applies.
+priv fn itunes_gapless(value: str) -> Option<Gapless> {
+    let fields: Vec<i64> = []
+    for word in abb.core.split_words(value) {
+        if fields.len() == 4 { break }
+        let .Some(n) = hex_count(word) else { return .None }
+        fields.push(n)
+    }
+    // The first field says nothing, but iTunes writes it, and a missing or broken one is damage.
+    if fields.len() < 4 { return .None }
+    let gapless = Gapless { priming: fields[1], remainder: fields[2], samples: fields[3] }
+    let usable = gapless.priming > 0 && gapless.priming < 16384 && gapless.samples > 0
+        && gapless.samples <= MOST_SAMPLES && gapless.remainder <= MOST_SAMPLES
+    if usable { .Some(gapless) } else { .None }
+}
+
+const MOST_SAMPLES: i64 = 1 << 40
+
+/// At most 16 digits; a count past `i64` reads as its maximum, which no limit lets through.
+fn hex_count(word: str) -> Option<i64> {
+    if word.is_empty() || word.len() > 16 { return .None }
+    let n: u64 = 0
+    for c in std.bytes.of_str(word) {
+        let digit = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { return .None }
+        n = n << 4 | digit.to_u64()
+    }
+    .Some(std.num.min(n, std.i64.MAX.to_u64()).to_i64())
+}
+
+/// A tag copied from another file would trim the wrong audio. The container's length may count
+/// the padding or leave it out.
+priv fn agrees_with_duration(samples: i64, coded: i64, duration: i64) -> bool {
+    (duration - samples).abs() <= 2048 || (duration - coded).abs() <= 2048
+}
+
+/// The window to trim to, or `.None` to leave trimming to FFmpeg.
+priv fn he_window(input: Input, he: bool) -> Option<HeWindow> needs { std.Log } fails { abb.core.AppError } {
+    let tool = he_tool_priming(input.tags.text("encoder"))
+    if tool.is_none() && !he { return .None }
+    let note = input.tags.text("iTunSMPB")
+    if tool.is_none() && note.is_none() { return .None }
+    let gapless = if note is .Some(text) { itunes_gapless(text) } else { Option<Gapless>.None }
+    if tool.is_none() && gapless.is_none() {
+        std.Log.warn("he_gapless status=ignored reason=unreadable_itunsmpb")
+        return .None
+    }
+
+    let .Some(stream) = input.best_audio() else { fail abb.core.invalid_input("HE-AAC file has no audio stream.") }
+    let rate = stream.sample_rate
+    let duration = stream.duration ?? 0
+    if stream.codec != CODEC_AAC || rate <= 0 || (tool.is_some() && duration <= 0) {
+        fail abb.core.invalid_input("HE-AAC file has no valid playable sample interval.")
+    }
+    let output = Rational.new(1, rate)
+    let length = rescale(duration, stream.time_base, output)
+    if tool is .Some(priming) { return .Some(HeWindow.new(priming, length, rate)?) }
+    let .Some(note) = gapless else { return .None }
+    let priming = rescale(note.priming, stream.time_base, output)
+    let samples = rescale(note.samples, stream.time_base, output)
+    let coded = priming + samples + rescale(note.remainder, stream.time_base, output)
+    if duration <= 0 || !agrees_with_duration(samples, coded, length) {
+        std.Log.warn("he_gapless status=ignored reason=itunsmpb_disagrees_with_duration")
+        return .None
+    }
+    let window = HeWindow.new(priming, samples, rate)?
+    std.Log.info("he_gapless status=applied source=itunsmpb start_sample=${window.start} end_sample=${window.end}")
+    .Some(window)
+}
+
+fn HeWindow.new(priming: i64, samples: i64, rate: i32) -> HeWindow fails { abb.core.AppError } {
+    if samples <= 0 || samples > std.i64.MAX - priming { fail abb.core.invalid_input("HE-AAC playable interval is out of range.") }
+    HeWindow { start: priming, end: priming + samples, rate }
+}
+
+/// Marks the part of `packet` that lies outside the window for the decoder to drop.
+priv fn trim_to_window(window: HeWindow, mut packet: Packet, time_base: Rational) fails { abb.core.AppError } {
+    let .Some(pts) = packet.pts else { fail abb.core.invalid_input("HE-AAC packet has no timestamp.") }
+    let start = rescale(pts, time_base, Rational.new(1, window.rate))
+    let length = rescale(packet.duration, time_base, Rational.new(1, window.rate))
+    if start < 0 || length <= 0 || start > std.i64.MAX - length {
+        fail abb.core.invalid_input("HE-AAC packet has an invalid access-unit interval.")
+    }
+    let leading = std.num.clamp(window.start - start, 0, length)
+    let trailing = std.num.clamp(start + length - window.end, 0, length)
+    // A trim the reader left is replaced, since it counts the file's own idea of the edges.
+    if leading == 0 && trailing == 0 && packet.trim.is_none() && !packet.bad_trim { return }
+    packet.trim = .Some(Trim { start: leading.to_u32(), end: trailing.to_u32() })
+}
+
+test "only ABB's own FAAC HE-AAC tags vouch for a priming" {
+    assert he_tool_priming(.Some("AudioBook Boss FAAC HE-AAC")) == .Some(2079)
+    assert he_tool_priming(.Some(HE_TOOL)) == .Some(2080)
+    for other in ["AudioBook Boss FAAC AAC-LC", "FAAC"] { assert he_tool_priming(.Some(other.clone())) == .None }
+    assert he_tool_priming(.None) == .None
+}
+
+test "iTunSMPB gives priming and length as FFmpeg reads them" {
+    let apple = " 00000000 00000840 00000518 000000000006BAA8 00000000 00000000"
+    assert itunes_gapless(apple) == .Some(Gapless { priming: 0x840, samples: 0x6BAA8, remainder: 0x518 })
+    for unusable in [
+        "", "garbage", " 00000000 00000000 00000518 000000000006BAA8", " 00000000 00004000 0 1"
+        " 00000000 00000840 not-hex 000000000006BAA8", " 00000000 00000840 00000518", "0 840 0 ffffffffffffffff"
+    ] { assert itunes_gapless(unusable) == .None }
+}
+
+test "a length that does not fit the file leaves trimming to FFmpeg" {
+    let (priming, samples, remainder) = (0x840i64, 0x6BAA8i64, 0x518i64)
+    let coded = priming + samples + remainder
+    assert agrees_with_duration(samples, coded, samples) && agrees_with_duration(samples, coded, coded)
+    assert !agrees_with_duration(samples, coded, coded + 44100 * 60)
+    assert !agrees_with_duration(samples, coded, samples - 4096)
+}

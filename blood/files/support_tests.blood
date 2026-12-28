@@ -1,0 +1,220 @@
+/// Stand-ins for disks that misbehave.
+namespace abb.files
+
+priv bundle Machine = { std.sys.SystemEnv, std.sys.SystemFs, std.Log.Null }
+
+/// Fails the renames whose numbers are set in `errors`, counting from 1, and passes the rest on.
+pub layer std.sys.Fs.RenameFails(move errors: Vec<(u64, i32)>): std.sys.Fs needs { std.sys.Fs } {
+    let count: std.sync.Shared<std.sync.Atomic<u64>> = std.sync.Shared.new_atomic<u64>(0)
+
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        let n = count.with({ n => n.fetch_add(1, .SeqCst) + 1 })
+        for (at, code) in errors { if at == n { fail std.sys.io_of(code, from) } }
+        std.sys.Fs.rename(from, to)?
+    }
+    ..
+}
+
+/// Refuses to remove files whose name holds `part`.
+pub layer std.sys.Fs.RemoveFails(move part: str): std.sys.Fs needs { std.sys.Fs } {
+    fn remove(path: str) fails { std.sys.IoError } {
+        if path.contains(part) { fail std.sys.io(.Denied, path) }
+        std.sys.Fs.remove(path)?
+    }
+    ..
+}
+
+/// Refuses to sync folders.
+pub layer std.sys.Fs.DirSyncFails: std.sys.Fs needs { std.sys.Fs } {
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } { fail std.sys.io_of(std.os.EIO, "$dir") }
+    ..
+}
+
+/// Adds a byte to `victim`, as another program would, once a name that holds `part` is installed.
+pub layer std.sys.Fs.MeddlesAfter(move part: str, move victim: str): std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        std.sys.Fs.rename(from, to)?
+        if to.contains(part) {
+            let bytes = std.sys.Fs.read(victim)?
+            bytes.push(0)
+            std.sys.Fs.write(victim, bytes)?
+        }
+    }
+    ..
+}
+
+/// The same as soon as a file whose name holds `part` is opened for syncing.
+pub layer std.sys.Fs.MeddlesOnSync(move part: str, move victim: str): std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if path.contains(part) && how is .WriteOnly {
+            let bytes = std.sys.Fs.read(victim)?
+            bytes.push(0)
+            std.sys.Fs.write(victim, bytes)?
+        }
+        std.sys.Fs.open(path, how)?
+    }
+    ..
+}
+
+/// A disk whose locks answer `code`, as network volumes do.
+pub layer std.sys.Fs.LockFails(code: i32): std.sys.Fs needs { std.sys.Fs } {
+    fn lock(_fd: std.os.Fd, _how: std.os.FlockMode) fails { std.sys.IoError } { fail std.sys.io_of(code, "") }
+    ..
+}
+
+/// A volume without hard links.
+pub layer std.sys.Fs.LinkFails(code: i32): std.sys.Fs needs { std.sys.Fs } {
+    fn link_os(from: std.path.OsPath, _to: std.path.OsPath) fails { std.sys.IoError } { fail std.sys.io_of(code, "$from") }
+    ..
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn holds(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.read(path)? == std.bytes.of_str(text) } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn holds_bytes(path: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.read(path)? == bytes } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn names_in(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = [e.name.clone() for e in std.sys.Fs.list(dir)?]
+    out.sort()
+    out
+}
+
+priv const AUDIO: [u8; 24] = b"AUDIO-PAYLOAD-0123456789"
+priv const MP4_FORMAT: str = "mov,mp4,m4a,3gp,3g2,mj2"
+
+/// Stands in for FFmpeg. It reads MP4 boxes, and a toy format for everything else: a first line
+/// with the reader's name, `key=value` lines, an empty line and the audio.
+pub layer Media.Fake: Media needs { std.sys.Fs } {
+    fn probe(path: str) -> MediaInfo fails { abb.core.AppError } {
+        try {
+            if mp4tag.looks_like_mp4(path)? {
+                MediaInfo { format: MP4_FORMAT, streams: [StreamInfo { medium: .Audio }] }
+            } else {
+                toy_info(std.sys.Fs.read(path)?)
+            }
+        } catch { e => fail abb.core.AppError.from_io(e) }
+    }
+
+    fn audio_shape(path: str) -> abb.media.AudioShape fails { abb.core.AppError } {
+        let bytes = std.sys.Fs.read(path) catch { e => fail abb.core.AppError.from_io(e) }
+        let audio = toy_parts(bytes).1
+        abb.media.AudioShape { duration_micros: .Some(audio.len().to_i64() * 1000), length_estimated: false, streams: [(1, audio.len())] }
+    }
+
+    fn remux(from: str, to: str, plan: abb.media.RemuxPlan) fails { abb.core.AppError } {
+        try {
+            let audio = toy_parts(std.sys.Fs.read(from)?).1
+            let out = "${plan.muxer}\n"
+            for tag in plan.tags.items { out.push("${tag.name()}=${tag.text()}\n") }
+            if plan.cover is .Some(cover) { out.push("cover=${std.enc.hex_str(cover.bytes)}\n") }
+            out.push("\n")
+            let bytes = std.bytes.of_str(out)
+            bytes.push_bytes(audio)
+            std.sys.Fs.write(to, bytes)?
+        } catch { e => fail abb.core.AppError.from_io(e) }
+    }
+}
+
+/// Knows only that a picture starting with `bad` is damaged.
+pub layer Pictures.Fake: Pictures {
+    fn to_jpeg(picture: [u8], _fit: u32, _max_side: u32) -> Vec<u8> fails { abb.core.AppError } {
+        if picture.starts_with(b"bad") { fail abb.core.AppError.new(.ImageProcessingError, "Failed to decode image: bad") }
+        b"\xff\xd8\xffsmall".to_vec()
+    }
+    fn webp_size(_picture: [u8]) -> Option<(u32, u32)> { .None }
+}
+
+/// Cannot open anything.
+pub layer Media.Broken: Media needs { Media } {
+    fn probe(_path: str) -> MediaInfo fails { abb.core.AppError } { fail abb.core.AppError.new(.FfmpegError, "cannot open") }
+    ..
+}
+
+/// Loses a byte of audio in every copy.
+pub layer Media.Losing: Media needs { std.sys.Fs, Media } {
+    fn remux(from: str, to: str, plan: abb.media.RemuxPlan) fails { abb.core.AppError } {
+        Media.remux(from, to, plan)?
+        try {
+            let bytes = std.sys.Fs.read(to)?
+            bytes.truncate(bytes.len() - 1)
+            std.sys.Fs.write(to, bytes)?
+        } catch { e => fail abb.core.AppError.from_io(e) }
+    }
+    ..
+}
+
+priv fn toy_parts(bytes: Vec<u8>) -> (Vec<str>, Vec<u8>) {
+    let lines: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..bytes.len() {
+        if bytes[i] == '\n' {
+            if i == start { return (lines, bytes[i + 1..].to_vec()) }
+            lines.push(std.bytes.Bytes.from_vec(bytes[start..i].to_vec()).into_str_lossy())
+            start = i + 1
+        }
+    }
+    (lines, [])
+}
+
+priv fn toy_info(bytes: Vec<u8>) -> MediaInfo {
+    let (lines, _) = toy_parts(bytes)
+    let info = MediaInfo { format: lines.get_cloned(0) ?? "", streams: [StreamInfo { medium: .Audio }] }
+    for line in lines[1..] {
+        let at = line.find("=") ?? 0
+        let (key, value) = (line[..at].clone(), line[at + 1..].clone())
+        if key == "cover" {
+            info.streams.push(StreamInfo { medium: .Video, picture: .Some((std.enc.hex_decode_vec(value) ?? [])) })
+        } else {
+            info.tags.push(key, value)
+        }
+    }
+    info
+}
+
+priv fn boxed(kind: u32, parts: Vec<Vec<u8>>) -> Vec<u8> {
+    let content: Vec<u8> = []
+    for part in parts { content.push_bytes(part) }
+    let out: Vec<u8> = []
+    mp4tag.push_header(mut out, kind, content.len())
+    out.push_bytes(content)
+    out
+}
+
+/// Where the movie box goes in a made-up MP4: last, first with free space after it, or first
+/// with no room to grow.
+@derive(Copy, Eq, Show)
+priv enum Shape { MoovEnd, Roomy, Tight }
+
+priv fn titled(title: str) -> mp4tag.Tag {
+    let tag = mp4tag.Tag.new()
+    tag.set_text(mp4tag.TITLE, title)
+    tag
+}
+
+priv fn mp4(title: str, shape: Shape) -> Vec<u8> {
+    let list = boxed(mp4tag.META, [[0, 0, 0, 0], titled(title).encode()])
+    let moov = boxed(mp4tag.MOOV, [boxed(0x74657374, [b"offsets".to_vec()]), boxed(mp4tag.UDTA, [list])])
+    let ftyp = boxed(mp4tag.FTYP, [b"isom\x00\x00\x00\x00".to_vec()])
+    let mdat = boxed(mp4tag.MDAT, [AUDIO.to_vec()])
+    let parts: Vec<Vec<u8>> = match shape {
+        .MoovEnd => [ftyp, mdat, moov]
+        .Roomy => [ftyp, moov, boxed(mp4tag.FREE, [Vec.filled(64, 0u8)]), mdat]
+        .Tight => [ftyp, moov, mdat]
+    }
+    let out: Vec<u8> = []
+    for part in parts { out.push_bytes(part) }
+    out
+}
+
+priv fn has_audio(bytes: Vec<u8>) -> bool { std.bytes.find(bytes, 0, bytes.len(), AUDIO) < bytes.len() }
+
+priv fn title_of(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, mp4tag.TagError } {
+    mp4tag.read_tag_strict(path)?.texts(.Code(mp4tag.TITLE)).get_cloned(0) ?? ""
+}

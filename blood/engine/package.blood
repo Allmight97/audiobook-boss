@@ -1,0 +1,20 @@
+/// `abb.engine`: joins ABB's parts and answers the interface.
+Package {
+    name: "abb.engine"
+    deps: [
+        Dep { name: "abb.core", caps: [] }
+        Dep { name: "abb.contract", caps: [] }
+        Dep { name: "abb.media", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.files", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.pictures", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.remote", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.jobs", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random], allow_ffi: true }
+        Dep { name: "abb.settings", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.work", caps: [] }
+        Dep { name: "abb.session", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random], allow_ffi: true }
+        Dep { name: "abb.sources", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler], allow_ffi: true }
+    ]
+    caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random]
+    ffi: Ffi {}
+    test_caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random, .Net]
+}

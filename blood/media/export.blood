@@ -1,0 +1,63 @@
+/// Runs one title's audio plan in the job's own folder. The caller finishes the file's tags and
+/// moves it into place.
+namespace abb.media
+
+pub struct ExportJob {
+    pub plan: AudioPlan
+    /// In playing order, as they were probed for the plan.
+    pub sources: Vec<SourceAudio>
+    /// A new, empty folder for this job alone, which the caller removes afterwards.
+    pub folder: str
+    /// Goes into encoded titles. Kept audio leaves it out: a lone copy keeps the source's own.
+    pub dressing: Dressing
+    pub preview: bool = false
+}
+
+pub struct Exported {
+    pub path: str
+    /// Seconds of each source as they lie in the file, when audio was joined unchanged.
+    pub lengths: Vec<f64> = []
+    pub report: Option<EncodeReport> = .None
+}
+
+pub fn run_export(job: ExportJob) -> Exported
+    needs { Av, Job, SpareCores, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError }
+{
+    if job.sources.is_empty() { fail abb.core.invalid_input("No files to process") }
+    for source in job.sources {
+        let real = check_audio_path(source.path)?
+        check_fingerprint(std.sys.Fs.stat(real) catch { e => fail abb.core.AppError.from_io(e) }, source.facts.fingerprint)?
+    }
+    stop_if_cancelled()?
+    let path = std.path.join(job.folder, "merged.${job.plan.format.extension()}")
+    let .Encode(settings) = job.plan.handling else { return keep_audio(job, path)? }
+    let report = encode_title(EncodeJob {
+        sources: [SourceFile { path: s.path.clone(), decoder: s.facts.decoder, duration: s.facts.duration } for s in job.sources]
+        path: path.clone(), settings, sample_rate: job.plan.sample_rate
+        // A preview leaves out the chapters: they would point past its end.
+        dressing: if job.preview { Dressing { chapters: [], ..job.dressing.clone() } } else { job.dressing.clone() }
+        preview: job.preview
+    })?
+    Exported { path, report: .Some(report) }
+}
+
+/// The sources are copied first, so that nothing that happens to them later can reach the result.
+fn keep_audio(job: ExportJob, path: str) -> Exported needs { Av, Job, std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    if job.preview { fail abb.core.invalid_input("Previews need encoded audio. Choose encoding settings to preview this title.") }
+    check_keepable(job.sources)?
+    report_converting(0.0, "Preserving original audio...")
+    let count = job.sources.len()
+    let share = if count == 1 { 1.0 } else { 0.5 }
+    let copies: Vec<str> = []
+    for i in 0..count {
+        let folder = std.path.join(job.folder, "source-$i")
+        std.sys.Fs.make_dir_all(folder) catch { e => fail abb.core.AppError.from_io(e) }
+        let copy = std.path.join(folder, std.path.file_name(job.sources[i].path) ?? "source")
+        copy_source(job.sources[i].path, job.sources[i].facts.fingerprint, copy, share * i.to_f64() / count.to_f64(), share * (i + 1).to_f64() / count.to_f64())?
+        copies.push(copy)
+    }
+    if count == 1 { return Exported { path: copies[0].clone() } }
+    report_converting(0.5, "Joining original audio without re-encoding...")
+    let lengths = join_audio(copies, path)?
+    Exported { path: path.clone(), lengths }
+}

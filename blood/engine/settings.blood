@@ -1,0 +1,151 @@
+/// The settings' queue: one job makes the changes in line and tells whoever made each.
+namespace abb.engine
+
+@derive(Copy)
+enum SettingsAsker {
+    /// The settings dialog. A reset gives its lease back with the answer.
+    Dialog { ticket: abb.contract.Ticket, reset: bool }
+    /// A default changed on the main window.
+    Default(Asker)
+    /// A naming template being typed, which was answered at once.
+    Typing
+    /// The engine itself, which looks in `Inner.kept_answers`.
+    Engine
+}
+
+fn Core.begin_settings(core: Core, ticket: abb.contract.Ticket, move intent: abb.contract.SettingsIntent) needs { Desk } {
+    core.change({ mut s =>
+        if s.closing { return s.refuse_setting(ticket, abb.core.closing()) }
+        let reset = intent is .Reset
+        if reset {
+            // Nothing may use the indexer connection while the reset takes it away.
+            let refusal = core.leases.with({ q => match move try abb.sources.begin_reset(mut s.sources) {
+                .Ok(lease) => {
+                    drop_unsent(q.try_send(move lease))
+                    Option<abb.core.AppError>.None
+                }
+                .Err(e) => Option<abb.core.AppError>.Some(e.clone())
+            } })
+            if refusal is .Some(e) { return s.refuse_setting(ticket, e) }
+        }
+        let _ = s.submit(.Intent(intent), .Dialog { ticket, reset })
+    })
+}
+
+priv fn drop_unsent(move sent: Result<(), std.sync.SendError<abb.sources.ResetLease>>) {
+    match move sent {
+        .Ok(()) => {}
+        .Err(.Full { item }) | .Err(.Closed { item }) => abb.sources.drop_lease(move item)
+    }
+}
+
+priv fn Inner.refuse_setting(mut s: Inner, ticket: abb.contract.Ticket, e: abb.core.AppError) {
+    s.emit(.SettingsAnswered { ticket, reply: abb.contract.SettingsReply { outcome: .Rejected { error: abb.contract.envelope(e) }, snapshot: s.settings.snapshot() } })
+}
+
+/// Puts a change in line and answers its number.
+fn Inner.submit(mut s: Inner, move change: abb.settings.Change, move asker: SettingsAsker) -> u64 {
+    let id = abb.settings.submit(mut s.settings, move change)
+    s.askers.insert(id, asker)
+    if !s.settings_busy {
+        s.settings_busy = true
+        s.start(.Settings)
+    }
+    id
+}
+
+/// Saves a default that the person changed on the main window.
+fn Inner.remember(mut s: Inner, edit: abb.session.Remember, move asker: Asker) needs { Desk } {
+    let stamp = abb.settings.EditStamp { audio: edit.audio_edits, output: edit.output_edits }
+    if edit.encoder is .Some(defaults) {
+        let _ = s.submit(.Encoding { defaults, stamp }, .Default(asker))
+        return
+    }
+    let .Some(defaults) = edit.output.clone() else { return s.answer_now(.Some(asker), .Applied) }
+    if edit.typing {
+        let _ = s.submit(.Typed { defaults, stamp, submitted_ns: std.sys.Clock.now() }, .Typing)
+        s.answer_now(.Some(asker), .Applied)
+    } else { let _ = s.submit(.Output { defaults, stamp }, .Default(asker)) }
+}
+
+/// The job behind `Inner.settings_busy`.
+fn Core.change_settings(core: Core) needs { Outside } {
+    while true {
+        let next: abb.settings.Next = .Idle
+        let waiting = 0u64
+        core.change({ mut s =>
+            next = abb.settings.begin_next(mut s.settings, std.sys.Clock.now(), abb.jobs.JobSlots.locked())
+            s.apply_job_limit()
+            if next is .Idle { s.settings_busy = false }
+            if next is .Answered(answer) { core.tell(mut s, answer) }
+            waiting = s.askers.len()
+        })
+        match next {
+            .Idle => return
+            .WaitUntil(due) => core.pause_settings(due, waiting)
+            .Answered(_) => core.apply_keep_awake()
+            .Disk(work) => {
+                let done = abb.settings.run_disk(work)
+                core.change({ mut s =>
+                    if abb.settings.finish_disk(mut s.settings, done) is .Some(answer) { core.tell(mut s, answer) }
+                })
+                core.apply_keep_awake()
+            }
+        }
+    }
+}
+
+/// Until `due`, a newer change or the end.
+priv fn Core.pause_settings(core: Core, due: u64, waiting: u64) needs { Outside } {
+    while std.sys.Clock.now() < due && !core.is_closing() && core.look({ mut s => s.askers.len() }) == waiting {
+        std.sys.Clock.sleep(std.time.Duration { ns: LOOK_NS })
+    }
+}
+
+/// Jobs hold the limit under the engine's lock, so none can start between the check in
+/// `begin_next` and this.
+priv fn Inner.apply_job_limit(mut s: Inner) needs { Outside } {
+    let limit = s.settings.job_limit()
+    if abb.jobs.JobSlots.limit() == limit { return }
+    if (try abb.jobs.JobSlots.set_limit(limit)) is .Err(e) { std.Log.warn("The job limit was not set: ${e.message()}") }
+}
+
+priv fn Core.apply_keep_awake(core: Core) needs { Outside } {
+    abb.jobs.KeepAwake.set_enabled(core.look({ mut s => s.settings.current().keep_awake_while_working }))
+    core.note_awake()
+}
+
+priv fn Core.tell(core: Core, mut s: Inner, answer: abb.settings.Answer) needs { Outside } {
+    let .Some(asker) = s.askers.remove(answer.id) else { return }
+    match asker {
+        .Engine => { s.kept_answers.insert(answer.id, answer.outcome.clone()) }
+        .Typing => {
+            if answer.outcome is .Changed { reply, .. } { s.emit(.Settings(reply.snapshot.clone())) }
+        }
+        .Default(who) => if answer.outcome is .Changed { reply, .. } {
+            s.emit(.Settings(reply.snapshot.clone()))
+            s.answer(.Some(who), match reply.outcome {
+                .Applied => .Applied
+                .Rejected { error } => .Rejected { error: error.clone() }
+            })
+        } else { s.answer(.Some(who), .Applied) }
+        .Dialog { ticket, reset } => if answer.outcome is .Changed { reply, edits } {
+            if reset { core.end_reset(mut s, reply, edits) }
+            s.emit(.SettingsAnswered { ticket, reply: reply.clone() })
+        }
+    }
+}
+
+/// The session and the sources take the defaults, if the reset was made.
+priv fn Core.end_reset(core: Core, mut s: Inner, reply: abb.contract.SettingsReply, edits: abb.settings.EditStamp) needs { Outside } {
+    let applied = reply.outcome is .Applied
+    if applied {
+        s.session.adopt_reset(reply.snapshot.revision, reply.snapshot.startup_defaults, edits.audio, edits.output)
+        s.settle(steady_ms())
+        s.publish()
+    }
+    let .Ok(lease) = core.leases.with({ q => q.try_recv() }) else { return }
+    let connection: Option<abb.contract.IndexerConnection> = if applied { .Some(s.settings.current().indexer_connection.clone()) } else { .None }
+    let step = abb.sources.finish_reset(mut s.sources, move lease, connection)
+    if move step is .Slow(work) { s.start(.Source { work, asker: .None }) }
+}

@@ -1,0 +1,160 @@
+/// The form and the titles it stands for: staging what was typed, following the selection, and
+/// taking in tags as they are read.
+namespace abb.session
+
+@derive(Eq)
+struct BoundTitle { path: str, title_id: str, editable: bool }
+
+/// Why the selection or the list may not change now.
+enum GateBlock { SaveInProgress, Invalid(str) }
+
+/// Tags to read, with `read_all`. `finish_reads` takes the result.
+pub struct Reads { pub binding: u64, pub tickets: Vec<ReadTicket> }
+
+pub struct TagRead { ticket: ReadTicket, result: Result<abb.core.Metadata, abb.core.AppError> }
+
+pub fn read_all(reads: Reads) -> Vec<TagRead> needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.Log, abb.files.Media } {
+    let out: Vec<TagRead> = []
+    abb.files.for_each_in_order(reads.tickets, { ticket => TagRead { ticket: ticket.clone(), result: try read_tags(ticket.path) } }, { move read => {
+        out.push(read)
+        true
+    } })
+    out
+}
+
+fn GateBlock.outcome(block: GateBlock) -> abb.contract.SessionOutcome {
+    .DraftRejected { message: if block is .Invalid(message) { .Some(message.clone()) } else { .None } }
+}
+
+fn State.selected_titles(s: State) -> Vec<BoundTitle> {
+    let out: Vec<BoundTitle> = []
+    for i in s.list.selected_indices() {
+        let file = s.list.titles[i].file()
+        out.push(BoundTitle { path: file.path.clone(), title_id: file.input_id.clone(), editable: takes_edits(file) })
+    }
+    out
+}
+
+/// Makes what was typed an unsaved edit of every title the form stands for. Refuses values that
+/// a save could not write.
+fn State.stage_form(mut s: State) -> Result<(), abb.contract.SubmitRefusal> {
+    let typed = s.form.patch()
+    if !typed.is_actionable() { return .Ok(()) }
+    let targets = [t.path.clone() for t in s.bound if t.editable]
+    if targets.is_empty() { return .Err(.NoTarget) }
+    let checked = typed.validate()
+    if !checked.errors.is_empty() { return .Err(.DraftInvalid { message: checked.errors[0].message.clone() }) }
+    for path in targets { s.tags.stage(path, checked.patch) }
+    s.form.settle_edits()
+    .Ok(())
+}
+
+/// Must pass before the form turns to other titles, so that nothing typed is lost.
+fn State.gate(mut s: State) -> Option<GateBlock> {
+    if s.writes.save_running() { return .Some(.SaveInProgress) }
+    if s.bound.is_empty() || !s.form.is_dirty() { return .None }
+    match s.stage_form() {
+        .Ok(()) => { s.cover.custom = false }
+        .Err(.DraftInvalid { message }) => {
+            s.status = .Some(.DraftInvalid { message: message.clone() })
+            return .Some(.Invalid(message))
+        }
+        // Nothing here can take the edit, so there is nothing to keep it for.
+        .Err(_) => {}
+    }
+    .None
+}
+
+/// Turns the form to the titles that are selected now, and asks for the tags it lacks.
+fn State.rebind(mut s: State) -> Reads {
+    if s.list.titles.is_empty() {
+        s.reset_metadata()
+        return Reads { binding: s.binding, tickets: [] }
+    }
+    s.tags.retain_paths(s.list.source_paths())
+    s.restore_failed_writes()
+    let selected = s.selected_titles()
+    let same = selected.len() == s.bound.len() && !(selected.any { t => !s.bound.contains(t) })
+    s.bound = selected
+    let tickets: Vec<ReadTicket> = []
+    if !same {
+        s.binding += 1
+        s.status = .None
+        s.cover.rebind()
+        s.form = s.known_form()
+        for t in s.bound { if t.editable && s.tags.begin_read(t.path) is .Some(ticket) { tickets.push(ticket) } }
+    }
+    if s.cover_read() is .Some(ticket) && !(tickets.any { t => t.path == ticket.path }) { tickets.push(ticket) }
+    Reads { binding: s.binding, tickets }
+}
+
+/// The form as the tags known now would fill it.
+fn State.known_form(s: State) -> Form {
+    let known: Vec<abb.core.Metadata> = []
+    for t in s.bound {
+        let tags: Option<abb.core.Metadata> = if t.editable { s.tags.effective(t.path) } else { .None }
+        known.push(tags ?? abb.core.Metadata {})
+    }
+    match known.len() {
+        0 => empty_form()
+        1 => form_of_one(known[0])
+        _ => form_of_many(known, known.len())
+    }
+}
+
+fn State.label_of(s: State, path: str) -> str {
+    for t in s.list.titles { if t.path() == path { return t.file().label.clone() } }
+    path.clone()
+}
+
+/// Ends [[Reads]]. Every result that is still news counts, even if the form has moved on; only a
+/// failure for titles no longer shown is left unsaid.
+pub fn State.finish_reads(mut s: State, binding: u64, move reads: Vec<TagRead>) needs { std.Log } {
+    let cover_path = s.cover_read_target()
+    let failed: Vec<(str, abb.core.AppError)> = []
+    for read in reads {
+        match read.result {
+            .Ok(tags) => { let _ = s.tags.complete_read(read.ticket, tags) }
+            .Err(e) => {
+                s.tags.read_failed(read.ticket)
+                std.Log.warn("Failed to read metadata: ${e.message()}")
+                failed.push((read.ticket.path.clone(), e.clone()))
+            }
+        }
+    }
+    if binding != s.binding { return }
+    let unreadable: Vec<str> = []
+    for (path, e) in failed {
+        if s.tags.is_read(path) { continue }
+        if (s.bound.any { t => t.path == path }) { unreadable.push(s.label_of(path)) }
+        if cover_path == .Some(path.clone()) { s.cover.set_notice(.LoadFailed { error: abb.contract.envelope(e) }) }
+    }
+    if !unreadable.is_empty() { s.status = .Some(.TagReadFailed { label: unreadable[0].clone(), more: unreadable.len() - 1 }) }
+    s.form.rehydrate(s.known_form())
+}
+
+/// The list is empty, so whatever still runs for it no longer counts.
+fn State.reset_metadata(mut s: State) {
+    s.epoch += 1
+    s.binding += 1
+    s.tags.clear()
+    s.form = empty_form()
+    s.bound = []
+    s.cover.rebind()
+    s.status = .None
+}
+
+/// An edit meant for other titles than the form shows now is refused, not misplaced.
+fn State.set_field(mut s: State, binding: u64, field: abb.contract.MetadataField, move value: str) -> abb.contract.SessionOutcome {
+    if binding != s.binding { return .EditLost }
+    s.form.type_into(field, move value)
+    s.status = .None
+    .Applied
+}
+
+fn State.set_field_action(mut s: State, binding: u64, field: abb.contract.MetadataField, action: abb.contract.FieldAction) -> abb.contract.SessionOutcome {
+    if binding != s.binding { return .EditLost }
+    s.form.set_action(field, action)
+    s.status = .None
+    .Applied
+}

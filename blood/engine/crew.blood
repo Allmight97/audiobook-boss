@@ -1,0 +1,95 @@
+/// The work that runs beside the interface.
+namespace abb.engine
+
+enum Job {
+    /// The rest of an intent, from its first slow step.
+    Follow { step: abb.session.Step, asker: Option<Asker> }
+    Source { work: abb.sources.Work, asker: Option<Asker> }
+    /// The indexer connection is on its way into the settings under this number.
+    SaveConnection { work: abb.sources.SaveWork, change: u64, asker: Option<Asker> }
+    Plans(Vec<abb.session.PlanTicket>)
+    /// Fills the list from `Inner.arrivals`.
+    Import
+    /// Deletes downloads nobody needs.
+    Sweep
+    /// Saves edits that waited for their files.
+    WriteDeferred
+    /// Makes the changes the settings have in line.
+    Settings
+    Export { request: abb.jobs.BatchRequest, plan: abb.jobs.BatchPlan }
+    Covers(CoverLane)
+    ShutDown
+}
+
+/// One worker, until the engine stops.
+fn work(core: Core) needs { Outside } {
+    while true {
+        let .Ok(job) = core.jobs.with({ q => try q.recv() }) else { return }
+        core.look({ mut s =>
+            s.crew.queued -= 1
+            s.crew.busy += 1
+        })
+        core.run(move job)
+        core.note({ mut s => s.crew.busy -= 1 })
+    }
+}
+
+priv fn Core.run(core: Core, move job: Job) needs { Outside } {
+    match move job {
+        .Follow { step, asker } => core.follow(move step, asker)
+        .Source { work, asker } => core.run_source(move work, asker)
+        .SaveConnection { work, change, asker } => core.save_connection(work, change, asker)
+        .Plans(tickets) => core.resolve_plans(tickets)
+        .Import => core.fill_list()
+        .Sweep => core.sweep()
+        .WriteDeferred => core.write_deferred()
+        .Settings => core.change_settings()
+        .Export { request, plan } => core.run_export(request, plan)
+        .Covers(lane) => core.load_covers(lane)
+        .ShutDown => core.finish_shutdown()
+    }
+}
+
+priv fn Core.resolve_plans(core: Core, tickets: Vec<abb.session.PlanTicket>) needs { Outside } {
+    let plans = [(ticket.clone(), try abb.session.resolve_plan(ticket)) for ticket in tickets]
+    core.change({ mut s => for (ticket, result) in plans { s.session.finish_plan(ticket, result) } })
+}
+
+/// Work this short needs no hold: no computer falls asleep so soon, and asking the system for one
+/// starts a program, which takes longer than sending a release or saving a file.
+const LASTING_NS: u64 = 1_000_000_000
+
+/// Does `work`, and keeps the computer awake once it lasts.
+fn Core.awake_while(core: Core, work: () -> ()) needs { Outside } {
+    let over = std.sync.WaitFlag.new()
+    scope {
+        let hold = fork {
+            let lasts = !over.wait_timeout(LASTING_NS)
+            if lasts {
+                abb.jobs.KeepAwake.begin()
+                core.note_awake()
+            }
+            lasts
+        }
+        work()
+        over.notify_all()
+        if hold.join_ok() {
+            abb.jobs.KeepAwake.end()
+            core.note_awake()
+        }
+    }
+    std.sync.WaitFlag.close(move over)
+}
+
+/// Tells the interface when the computer refuses to stay awake, or no longer does.
+fn Core.note_awake(core: Core) needs { Outside } {
+    let problem = abb.jobs.KeepAwake.problem()
+    if core.look({ mut s => s.awake_problem == problem }) { return }
+    core.note({ mut s =>
+        if s.awake_problem != problem {
+            s.awake_problem = problem.clone()
+            let shown = abb.settings.set_keep_awake_warning(mut s.settings, problem)
+            s.emit(.Settings(shown))
+        }
+    })
+}

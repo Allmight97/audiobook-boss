@@ -1,0 +1,47 @@
+/// Web addresses, read by the parser that also connects. A check on an address and the request
+/// that follows then never disagree about which host it names.
+namespace abb.remote
+
+/// An address in its normal form.
+pub struct Link {
+    pub text: str
+    priv parts: LinkParts
+}
+
+pub fn parse_link(text: str) -> Option<Link> needs { Bridge } { read_link("", text) }
+
+/// Reads `next` as a page at `base` would: in full, or relative to it.
+pub fn Link.join(base: Link, next: str) -> Option<Link> needs { Bridge } { read_link(base.text, next) }
+
+priv fn read_link(base: str, text: str) -> Option<Link> needs { Bridge } {
+    let parts = LinkParts {}
+    let normal = Bridge.url_parse(std.bytes.of_str(base), std.bytes.of_str(text), mut parts)?
+    .Some(Link { text: taken_text(.Some(normal)), parts })
+}
+
+pub fn Link.scheme(l: Link) -> view str { l.text[..l.parts.scheme_end] }
+pub fn Link.host(l: Link) -> view str { l.text[l.parts.host_start..l.parts.host_end] }
+pub fn Link.path(l: Link) -> view str { l.text[l.parts.path_start..l.parts.path_end] }
+pub fn Link.query(l: Link) -> view str { l.text[l.parts.query_start..l.parts.query_end] }
+pub fn Link.has_host(l: Link) -> bool { l.parts.has_host == 1 }
+pub fn Link.is_https(l: Link) -> bool { l.scheme() == "https" }
+pub fn Link.is_web(l: Link) -> bool { l.is_https() || l.scheme() == "http" }
+
+pub fn Link.has_credentials(l: Link) -> bool {
+    l.parts.username_end > l.parts.username_start || l.parts.has_password == 1
+}
+
+/// Scheme, host and port. Safe to log, unlike the rest of an address.
+pub fn Link.origin(l: Link) -> str { "${l.scheme()}://${l.text[l.parts.host_start..l.parts.path_start]}" }
+
+/// `path` with `pairs` as an HTML form writes them.
+priv fn with_query(path: str, pairs: Vec<(str, str)>) -> str {
+    let out = path.clone()
+    for i in 0..pairs.len() {
+        out.push(if i == 0 { "?" } else { "&" })
+        std.url.encode_form(mut out, pairs[i].0)
+        out.push("=")
+        std.url.encode_form(mut out, pairs[i].1)
+    }
+    out
+}

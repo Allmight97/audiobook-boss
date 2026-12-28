@@ -1,0 +1,63 @@
+/// The account line both lanes share: whether the provider would let the person in.
+namespace abb.sources
+
+pub struct AccountWork {
+    pub lane: abb.contract.ProviderId
+    priv request: u64
+    priv base_url: Option<str>
+    /// What the intent comes to. A read that only follows a save cannot spoil the save's answer.
+    priv answer: abb.contract.SessionOutcome
+}
+
+priv fn begin_account_read(mut s: Sources, connection: abb.contract.IndexerConnection, move answer: abb.contract.SessionOutcome) -> AccountWork {
+    s.account_request += 1
+    s.remote.account_status = .Running
+    AccountWork { lane: s.remote.lane, request: s.account_request, base_url: connection.base_url.clone(), answer }
+}
+
+/// Reads the keyring. It starts nothing once ABB is closing.
+pub fn read_account(work: AccountWork) -> Result<abb.remote.AccountState, abb.core.AppError> needs { abb.remote.Vault, abb.remote.Cancel } {
+    try {
+        refuse_when_closing()?
+        match work.lane {
+            .Audible => abb.remote.account_state()?
+            .Indexer => abb.remote.indexer_state(work.base_url)?
+        }
+    }
+}
+
+pub fn finish_account(mut s: Sources, work: AccountWork, result: Result<abb.remote.AccountState, abb.core.AppError>) -> Step {
+    let follows_save = !(work.answer is .Applied)
+    if work.lane != s.remote.lane || work.request != s.account_request || s.audible.sign_in is .Disconnecting {
+        return .Done(if follows_save { work.answer.clone() } else { .Superseded })
+    }
+    s.remote.account_status = status_of(result)
+    changed(mut s)
+    let account = match result {
+        .Ok(found) => shown_account(s, account_of(work.lane, found))
+        .Err(e) => return .Done(if follows_save { work.answer.clone() } else { refusal(e) })
+    }
+    let ready = work.lane is .Audible && account.status is .Connected && !acquisition_busy(s)
+    s.remote.account = .Some(account)
+    if ready { begin_library(mut s) } else { .Done(work.answer.clone()) }
+}
+
+priv fn account_of(lane: abb.contract.ProviderId, found: abb.remote.AccountState) -> abb.contract.RemoteSourceAccountState {
+    abb.contract.RemoteSourceAccountState { provider_id: lane, status: if found.connected { .Connected } else { .NeedsAuth }, message: found.message.clone() }
+}
+
+/// Once Audible refused the sign-in, a keyring that still holds it does not make it good.
+priv fn shown_account(s: Sources, move account: abb.contract.RemoteSourceAccountState) -> abb.contract.RemoteSourceAccountState {
+    if !s.audible.sign_in_rejected || !(account.provider_id is .Audible) || !(account.status is .Connected) { return account }
+    abb.contract.RemoteSourceAccountState { status: .NeedsAuth, message: .Some(abb.remote.SIGN_IN_REJECTED), ..account }
+}
+
+/// Work that has not begun when ABB closes does not begin.
+priv fn refuse_when_closing() needs { abb.remote.Cancel } fails { abb.core.AppError } {
+    if abb.remote.Cancel.requested() { fail abb.core.closing() }
+}
+
+/// A request that ended because ABB is closing says that, not that it was cut off.
+priv fn told_closing<T>(move result: Result<T, abb.core.AppError>) -> Result<T, abb.core.AppError> needs { abb.remote.Cancel } {
+    if result.is_err() && abb.remote.Cancel.requested() { .Err(abb.core.closing()) } else { result }
+}

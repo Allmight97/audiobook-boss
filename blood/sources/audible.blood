@@ -1,0 +1,241 @@
+/// The Audible lane: signing in and out, the library, and which titles are chosen.
+namespace abb.sources
+
+const REFRESH_WHILE_BUSY: str = "Wait for the current Audible work before refreshing."
+const NO_PDF: str = "This title has no supplemental PDF."
+const NOT_ACQUIRABLE: str = "This title is not available for acquisition."
+
+priv struct AudibleLane {
+    sign_in: SignIn = .Idle
+    library_status: abb.contract.RemoteDraftStatus = .Idle
+    /// Only the reply to the latest load of the library counts.
+    library_request: u64 = 0
+    sign_in_rejected: bool = false
+    /// How the last download ended, until something newer is worth saying.
+    ending_line: Option<str> = .None
+}
+
+priv enum SignIn {
+    Idle
+    /// Waiting for the person to come back from Amazon's page.
+    AwaitingHandoff(abb.remote.PendingSignIn)
+    Completing
+    Failed(abb.contract.AppErrorEnvelope)
+    Disconnecting
+}
+
+priv fn audible_busy(s: Sources) -> bool {
+    s.audible.library_status is .Running || s.audible.sign_in is .Completing | .Disconnecting || acquisition_busy(s)
+}
+
+priv fn refuse_account_change(s: Sources) fails { abb.core.AppError } {
+    if s.audible.sign_in is .Completing | .Disconnecting { fail abb.core.invalid_input("Wait for the current account change to finish.") }
+}
+
+/// Signing in or out has to wait for a download and what it hands over.
+priv fn check_account_free(s: Sources) fails { abb.core.AppError } {
+    refuse_account_change(s)?
+    if acquisition_busy(s) { fail abb.core.invalid_input("Wait for the Audible acquisition and handoff before disconnecting.") }
+}
+
+priv fn check_can_sign_in(s: Sources) fails { abb.core.AppError } {
+    if !(s.remote.lane is .Audible) { fail abb.core.invalid_input("Indexer uses connection settings instead of browser auth.") }
+    check_account_free(s)?
+}
+
+priv fn drop_library_read(mut s: Sources) {
+    s.audible.library_request += 1
+    s.audible.library_status = .Idle
+}
+
+/// A sign-in makes any read under way answer a question nobody asks any more.
+priv fn drop_reads(mut s: Sources) {
+    s.account_request += 1
+    s.remote.account_status = .Idle
+    drop_library_read(mut s)
+}
+
+priv fn start_sign_in(mut s: Sources) -> Step needs { abb.remote.Bridge } fails { abb.core.AppError } {
+    check_can_sign_in(s)?
+    drop_reads(mut s)
+    s.audible.ending_line = .None
+    let (address, pending) = abb.remote.start_sign_in() catch { e => {
+        s.audible.sign_in = .Failed(abb.contract.envelope(e))
+        fail e
+    } }
+    s.audible.sign_in = .AwaitingHandoff(pending)
+    .Done(.RemoteAuthStarted { authorization: abb.contract.RemoteAuthStartResponse { authorization_url: address } })
+}
+
+priv fn begin_sign_in(mut s: Sources, given: Option<str>) -> Step fails { abb.core.AppError } {
+    check_can_sign_in(s)?
+    if !(s.audible.sign_in is .AwaitingHandoff(_)) { fail abb.core.invalid_input("Start Audible auth before completing the handoff.") }
+    drop_reads(mut s)
+    s.audible.ending_line = .None
+    let .AwaitingHandoff(pending) = std.mem.replace(mut s.audible.sign_in, SignIn.Completing) else { fail abb.core.failed("The sign-in is gone.") }
+    .Slow(.CompleteSignIn(SignInWork { given: given.clone(), pending }))
+}
+
+pub fn finish_sign_in(mut s: Sources, move answer: SignInAnswer) -> Step {
+    changed(mut s)
+    match move answer {
+        .SignedIn(account) => {
+            s.audible.sign_in = .Idle
+            s.audible.sign_in_rejected = false
+            s.remote.account = .Some(account_of(.Audible, account))
+            s.remote.account_status = .Succeeded
+            begin_library(mut s)
+        }
+        .TryAgain { pending, error } => {
+            s.remote.account_status = .Failed { error: abb.contract.envelope(error) }
+            s.audible.sign_in = .AwaitingHandoff(pending)
+            .Done(refusal(error))
+        }
+        .Failed(error) => {
+            s.audible.sign_in = .Failed(abb.contract.envelope(error))
+            .Done(refusal(error))
+        }
+    }
+}
+
+/// Shows an account whose sign-in Audible refused as one that has to sign in again.
+priv fn reject_sign_in(mut s: Sources) {
+    s.audible.sign_in_rejected = true
+    if s.remote.account.clone() is .Some(account) { s.remote.account = .Some(shown_account(s, account.clone())) }
+}
+
+priv fn begin_library(mut s: Sources) -> Step {
+    drop_library_read(mut s)
+    s.audible.library_status = .Running
+    s.audible.ending_line = .None
+    changed(mut s)
+    .Slow(.LoadLibrary { request: s.audible.library_request })
+}
+
+priv fn refresh_library(mut s: Sources) -> Step fails { abb.core.AppError } {
+    if !(s.remote.lane is .Audible) || audible_busy(s) { fail abb.core.invalid_input(REFRESH_WHILE_BUSY.clone()) }
+    begin_library(mut s)
+}
+
+priv fn library_wanted(s: Sources, request: u64) -> bool {
+    request == s.audible.library_request && s.remote.lane is .Audible && !(s.audible.sign_in is .Disconnecting)
+}
+
+/// A refused sign-in is only put in the keyring if the account is still the one that was asked.
+pub fn finish_library(mut s: Sources, request: u64, move answer: LibraryAnswer) -> Step {
+    if !library_wanted(s, request) { return .Done(.Superseded) }
+    match move answer {
+        .Loaded(titles) => {
+            show_library(mut s, [contract_title(title) for title in titles], [])
+            s.audible.library_status = .Succeeded
+            // The library came, so whatever went wrong before no longer stands in the way.
+            if s.audible.sign_in is .Failed(_) { s.audible.sign_in = .Idle }
+            if s.remote.account_status is .Failed { .. } { s.remote.account_status = .Idle }
+            applied()
+        }
+        .SignInRejected => .Slow(.SaveRejection { request })
+        .Failed(error) => {
+            s.audible.library_status = .Failed { error: abb.contract.envelope(error) }
+            changed(mut s)
+            .Done(refusal(error))
+        }
+    }
+}
+
+pub fn finish_rejection(mut s: Sources, request: u64, saved: Result<(), abb.core.AppError>) -> Step {
+    if !library_wanted(s, request) { return .Done(.Superseded) }
+    let error = abb.core.failed(if saved is .Err(e) { "${abb.remote.SIGN_IN_REJECTED} Also could not save that status: ${e.message()}" } else { abb.remote.SIGN_IN_REJECTED.clone() })
+    reject_sign_in(mut s)
+    s.audible.library_status = .Failed { error: abb.contract.envelope(error) }
+    changed(mut s)
+    .Done(refusal(error))
+}
+
+/// Keeps the choices that still make sense. A PDF is wanted until the person says otherwise.
+priv fn show_library(mut s: Sources, move titles: Vec<abb.contract.RemoteTitle>, move diagnostics: Vec<abb.contract.RemoteSourceDiagnostic>) {
+    let acquirable = Set.new<str>()
+    let pdfs = Map.new<str, bool>()
+    for title in titles {
+        if title.availability.acquirable { acquirable.insert(title.title_id.clone()) }
+        pdfs.insert(title.title_id.clone(), title.supplemental_pdf_available && (s.remote.include_pdf_by_title_id.lookup(title.title_id) ?? true))
+    }
+    s.remote.selected_title_ids.retain({ id => acquirable.contains(id) })
+    s.remote.include_pdf_by_title_id = pdfs
+    if s.library.titles != titles || s.library.diagnostics != diagnostics {
+        s.library = abb.contract.RemoteLibrarySnapshot { revision: s.library.revision + 1, titles, diagnostics }
+    }
+    changed(mut s)
+}
+
+priv fn begin_sign_out(mut s: Sources) -> Step fails { abb.core.AppError } {
+    if !(s.remote.lane is .Audible) { fail abb.core.invalid_input("That account is no longer the one shown. Try again.") }
+    check_account_free(s)?
+    s.audible.sign_in = .Disconnecting
+    drop_library_read(mut s)
+    s.account_request += 1
+    s.remote.account_status = .Running
+    let folders = [staged_folder(s.staging_root, d.shown.job.job_id) for d in s.downloads if !holds_files(d.shown.state)]
+    folders.sort()
+    .Slow(.SignOut(SignOutWork { staging_root: s.staging_root.clone(), folders }))
+}
+
+/// Without the sign-in the library and the last download are gone too; titles already handed over
+/// stay. When the keyring would not let go of it, everything stays as it was.
+pub fn finish_sign_out(mut s: Sources, answer: SignOutAnswer) -> Step {
+    s.audible.sign_in = .Idle
+    let result = answer.account.clone()
+    if answer.signed_out {
+        drop_library_read(mut s)
+        s.account_request += 1
+        s.audible.sign_in_rejected = false
+        s.audible.ending_line = .None
+        set_acquisition(mut s, { mut shown => shown.job = .None })
+        show_library(mut s, [], [])
+        s.remote.account = if result is .Ok(account) { .Some(account_of(.Audible, account)) } else { .None }
+        if answer.cleanup is .Some(e) { result = .Err(e.clone()) } else { s.downloads = [] }
+    }
+    s.remote.account_status = status_of(result)
+    changed(mut s)
+    if result is .Err(e) { .Done(refusal(e)) } else { applied() }
+}
+
+priv fn find_title(s: Sources, title_id: str) -> Option<view abb.contract.RemoteTitle> {
+    s.library.titles.get_view(s.library.titles.find_index({ title => title.title_id == title_id })?)
+}
+
+priv fn toggle_title(mut s: Sources, title_id: str) fails { abb.core.AppError } {
+    if !(find_title(s, title_id) is .Some(title) && title.availability.acquirable) { fail abb.core.invalid_input(NOT_ACQUIRABLE.clone()) }
+    if s.remote.selected_title_ids.contains(title_id) { s.remote.selected_title_ids.retain({ id => id != title_id }) } else { s.remote.selected_title_ids.push(title_id.clone()) }
+}
+
+priv fn toggle_pdf(mut s: Sources, title_id: str) fails { abb.core.AppError } {
+    if !(find_title(s, title_id) is .Some(title) && title.supplemental_pdf_available) { fail abb.core.invalid_input(NO_PDF.clone()) }
+    let wanted = s.remote.include_pdf_by_title_id.lookup(title_id) ?? false
+    s.remote.include_pdf_by_title_id.insert(title_id.clone(), !wanted)
+}
+
+priv fn check_can_acquire(s: Sources) fails { abb.core.AppError } {
+    refuse_account_change(s)?
+    if acquisition_busy(s) { fail abb.core.invalid_input("Wait for the current Audible acquisition to finish.") }
+}
+
+priv fn acquire_selected(mut s: Sources, around: Around) -> Step fails { abb.core.AppError } {
+    check_can_acquire(s)?
+    if !(s.remote.lane is .Audible) || s.remote.selected_title_ids.is_empty() { fail abb.core.invalid_input("Select Audible titles before acquiring.") }
+    let selections = [abb.remote.Selection { title_id: id.clone(), include_pdf: s.remote.include_pdf_by_title_id.lookup(id) ?? false } for id in s.remote.selected_title_ids]
+    claim_download(mut s, .Titles(selections), around)
+}
+
+priv fn acquire_pdf(mut s: Sources, title_id: str, around: Around) -> Step fails { abb.core.AppError } {
+    check_can_acquire(s)?
+    let .Some(title) = find_title(s, title_id) else { fail abb.core.invalid_input(NO_PDF.clone()) }
+    if !(s.remote.lane is .Audible) || !title.supplemental_pdf_available { fail abb.core.invalid_input(NO_PDF.clone()) }
+    if !title.availability.acquirable { fail abb.core.invalid_input(NOT_ACQUIRABLE.clone()) }
+    if !around.output_folder_set { fail abb.core.invalid_input("Choose an output folder before saving a Supplemental PDF.") }
+    claim_download(mut s, .Pdf { title_id: title_id.clone() }, around)
+}
+
+priv fn claim_download(mut s: Sources, move what: Wanted, around: Around) -> Step {
+    set_acquisition(mut s, { mut shown => shown.acquiring = true })
+    .Slow(.MakeFolder(DownloadWork { job_id: around.new_id.clone(), what, folder: staged_folder(s.staging_root, around.new_id) }))
+}

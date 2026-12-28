@@ -1,0 +1,159 @@
+/// HTTPS requests, made by the bridge and pulled from here so that a stop is noticed at once.
+namespace abb.remote
+
+/// The bridge keeps one client for each, with its own time limits and redirect rules.
+@derive(Copy, Eq, Show)
+priv enum Client { AudibleApi, Registration, AudioDownload, PdfDownload, Indexer, MetadataLookup, Cover }
+
+@derive(Copy, Eq, Show)
+pub enum HttpFault {
+    /// The request itself could not be made from what was given.
+    Invalid
+    /// Nothing was sent: no server answered at that address.
+    Connect
+    /// The server led somewhere the client may not go, or on for too long.
+    Redirect
+    Failed
+    Cancelled
+    NotHttps
+    NoHost
+    NotPublic
+}
+
+@derive(Eq, Show)
+pub struct HttpFailure {
+    pub fault: HttpFault
+    /// Never names the address, which can hold a signed link or a search.
+    pub reason: str
+}
+
+/// Whether whoever asked for the work still wants it. Every wait on a server asks this.
+pub shareable service Cancel default Cancel.WithTask { fn requested() -> bool; }
+
+/// Stops when the surrounding task is cancelled.
+pub layer Cancel.WithTask: Cancel { fn requested() -> bool { std.tasks.scope_cancelled() } }
+
+const PENDING: i32 = -1
+const POLL_MS: u64 = 100
+const CHUNK_BYTES: u64 = 65536
+
+/// One request and its answer.
+priv linear struct Exchange { h: HttpHandle }
+
+priv fn Client.code(c: Client) -> u32 {
+    match c {
+        .AudibleApi => 0
+        .Registration => 1
+        .AudioDownload => 2
+        .PdfDownload => 3
+        .Indexer => 4
+        .MetadataLookup => 5
+        .Cover => 6
+    }
+}
+
+priv fn fault_of(code: i64) -> HttpFault {
+    match code {
+        -2 => .Invalid
+        -3 => .Connect
+        -4 => .Redirect
+        -6 => .NotHttps
+        -7 => .NoHost
+        -8 => .NotPublic
+        _ => .Failed
+    }
+}
+
+/// The bridge frees the request on failure, so nothing is left to close.
+priv fn open_request(client: Client, method: str, url: str) -> Exchange needs { Bridge } fails { HttpFailure } {
+    let status: i32 = 0
+    match Bridge.http_new(client.code(), std.bytes.of_str(method), std.bytes.of_str(url), mut status) {
+        .Some(h) => Exchange { h }
+        .None => fail HttpFailure { fault: fault_of(status.to_i64()), reason: "the request could not be prepared" }
+    }
+}
+
+priv fn close_request(move x: Exchange) needs { Bridge } {
+    let Exchange { h } = move x
+    Bridge.http_free(h)
+}
+
+priv fn set_header(x: Exchange, name: str, value: [u8]) needs { Bridge } fails { HttpFailure } {
+    if Bridge.http_header(x.h, std.bytes.of_str(name), value) != 0 {
+        fail HttpFailure { fault: .Invalid, reason: "the $name header cannot be sent" }
+    }
+}
+
+/// Sends the request and waits for the answer's status. A `timeout_ms` of 0 keeps the client's own limit.
+priv fn send_request(x: Exchange, body: Option<[u8]> = .None, timeout_ms: u64 = 0) -> u32 needs { Bridge, Cancel } fails { HttpFailure } {
+    start_request(x, body, timeout_ms)
+    await_reply(x)?
+}
+
+/// Sends the request and goes on, so that several can be under way at once.
+priv fn start_request(x: Exchange, body: Option<[u8]> = .None, timeout_ms: u64 = 0) needs { Bridge } {
+    if body is .Some(bytes) { Bridge.http_body(x.h, bytes) }
+    Bridge.http_send(x.h, timeout_ms)
+}
+
+/// Waits for the status of a request that was started.
+priv fn await_reply(x: Exchange) -> u32 needs { Bridge, Cancel } fails { HttpFailure } {
+    loop {
+        let code = Bridge.http_wait(x.h, POLL_MS)
+        if code == 0 { return Bridge.http_status(x.h) }
+        if code != PENDING { fail failure_of(x, code.to_i64()) }
+        stop_if_cancelled()?
+    }
+}
+
+/// Reads more of the answer into `into`, replacing what it held. Returns false at the end.
+priv fn read_chunk(x: Exchange, mut into: std.bytes.Bytes) -> bool needs { Bridge, Cancel } fails { HttpFailure } {
+    into.resize(CHUNK_BYTES, 0)
+    loop {
+        stop_if_cancelled()?
+        let n = Bridge.http_read(x.h, mut into, POLL_MS)
+        if n >= 0 {
+            into.truncate(n.to_u64())
+            return n > 0
+        }
+        if n != PENDING.to_i64() { fail failure_of(x, n) }
+    }
+}
+
+priv fn read_body(x: Exchange) -> std.bytes.Bytes needs { Bridge, Cancel } fails { HttpFailure } {
+    let all = std.bytes.Bytes.new()
+    let chunk = std.bytes.Bytes.new()
+    while read_chunk(x, mut chunk)? { all.push_bytes(chunk) }
+    all
+}
+
+priv fn content_length(x: Exchange) -> Option<u64> needs { Bridge } {
+    let n = Bridge.http_content_length(x.h)
+    if n < 0 { .None } else { .Some(n.to_u64()) }
+}
+
+/// A header of the answer. One that is not plain text comes back empty.
+priv fn reply_header(x: Exchange, name: str) -> Option<str> needs { Bridge } {
+    let bytes = taken(Bridge.http_reply_header(x.h, std.bytes.of_str(name))?)
+    if bytes.view_of().find_index({ b => b < 0x20 && b != '\t' || b >= 0x7f }).is_some() { return .Some("") }
+    .Some(lossy_text(bytes))
+}
+
+/// Where the answer came from, after redirects.
+priv fn reply_url(x: Exchange) -> str needs { Bridge } { taken_text(Bridge.http_reply_url(x.h)) }
+
+/// A status as people read it, such as `404 Not Found`.
+priv fn status_text(status: u32) -> str needs { Bridge } { taken_text(Bridge.http_status_text(status)) }
+
+priv fn is_success(status: u32) -> bool { status >= 200 && status < 300 }
+priv fn is_redirect(status: u32) -> bool { status >= 300 && status < 400 }
+
+priv fn stop_if_cancelled() needs { Cancel } fails { HttpFailure } {
+    if Cancel.requested() { fail HttpFailure { fault: .Cancelled, reason: "cancelled" } }
+}
+
+priv fn failure_of(x: Exchange, code: i64) -> HttpFailure needs { Bridge } {
+    HttpFailure { fault: fault_of(code), reason: taken_text(Bridge.http_error(x.h)) }
+}
+
+priv fn is_header_value(bytes: [u8]) -> bool { bytes.find_index({ b => b < 0x20 && b != '\t' || b == 0x7f }).is_none() }

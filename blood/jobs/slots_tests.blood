@@ -1,0 +1,60 @@
+namespace abb.jobs
+
+priv layer Watch.Cancels(all: bool): Watch {
+    fn is_cancelled(title: u64) -> bool { all }
+    fn progress(update: TitleProgress) {}
+    fn begin_tags(title: u64) -> Option<TagWork> { .None }
+    fn finish_tags(title: u64, revision: u64, done: TagWorkDone) {}
+    fn published(title: u64, path: str, identity: Option<abb.files.FileIdentity>) {}
+    fn ended(title: u64) {}
+}
+
+test "the limit stays between one and sixteen" {
+    for (asked, got) in [(0u64, 1u64), (3, 3), (~0, 16)] {
+        provide { JobSlots.Live(asked) } { assert JobSlots.limit() == got }
+    }
+}
+
+test "titles start in turn, no more at once than there are slots" {
+    provide { JobSlots.Live(2) } {
+        let tickets = [JobSlots.enter() for _ in 0..4]
+        assert !JobSlots.try_start(tickets[1])
+        assert JobSlots.try_start(tickets[0]) && JobSlots.try_start(tickets[1]) && !JobSlots.try_start(tickets[2])
+        JobSlots.leave(tickets[2])
+        JobSlots.leave(tickets[0])
+        assert JobSlots.try_start(tickets[3])
+    }
+}
+
+test "the limit cannot change while a run is held, or a title works or waits" {
+    provide { JobSlots.Live(1) } {
+        JobSlots.hold()
+        assert JobSlots.locked() && (try JobSlots.set_limit(2)).is_err()
+        JobSlots.release()
+        let (first, second) = (JobSlots.enter(), JobSlots.enter())
+        assert JobSlots.try_start(first)
+        JobSlots.leave(first)
+        assert (try JobSlots.set_limit(2)).is_err() && JobSlots.limit() == 1
+        JobSlots.leave(second)
+        assert !JobSlots.locked() && JobSlots.set_limit(40)? == 16
+    }
+}
+
+test "spare slots go to a running title only while no other waits" {
+    provide { JobSlots.Live(3) } {
+        let first = JobSlots.enter()
+        assert JobSlots.try_start(first) && JobSlots.try_spare()
+        let second = JobSlots.enter()
+        assert !JobSlots.try_spare() && JobSlots.try_start(second)
+        JobSlots.leave(second)
+        JobSlots.give_spare()
+        assert JobSlots.try_spare() && JobSlots.try_spare() && !JobSlots.try_spare()
+    }
+}
+
+test "a cancelled title gives up its place in the queue" {
+    provide { std.sys.Host, JobSlots.Live(1), Watch.Cancels(true) } {
+        let .Err(e) = try wait_for_slot(0) else { fail abb.core.failed("it should not start") }
+        assert e.is_cancelled() && !JobSlots.locked()
+    }
+}

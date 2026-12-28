@@ -1,0 +1,112 @@
+/// The kinds of file ABB saves tags to, and what each can hold.
+namespace abb.files
+
+@derive(Eq, Show)
+pub enum Container {
+    Mp4
+    Matroska
+    Mp3
+    Adts
+    Wav
+    /// Anything else, by the first name of FFmpeg's reader.
+    Other(str)
+}
+
+const MP4_NAMES: [str; 6] = ["mov", "mp4", "m4a", "3gp", "3g2", "mj2"]
+const RAW_AAC_REFUSAL: str = "Raw AAC (.aac) files can't hold tags. Export the title to M4B to keep them."
+
+pub fn Container.of_format(name: str) -> Container {
+    let first = ""
+    for alias in name.split(",") {
+        for known in MP4_NAMES { if alias == known { return .Mp4 } }
+        if first.is_empty() { first = alias.clone() }
+    }
+    match first {
+        "matroska" => .Matroska
+        "mp3" => .Mp3
+        "aac" | "adts" => .Adts
+        "wav" => .Wav
+        _ => .Other(first)
+    }
+}
+
+/// The container ABB writes under a file extension.
+pub fn Container.of_extension(extension: str) -> Option<Container> {
+    match extension {
+        "m4b" | "m4a" => .Some(.Mp4)
+        "mka" => .Some(.Matroska)
+        _ => .None
+    }
+}
+
+/// The name of FFmpeg's writer.
+pub fn Container.muxer(c: Container) -> str {
+    match c {
+        .Mp4 => "mp4"
+        .Matroska => "matroska"
+        .Mp3 => "mp3"
+        .Adts => "adts"
+        .Wav => "wav"
+        .Other(name) => name.clone()
+    }
+}
+
+/// MP4 stores only where chapters start, so their ends read back as the next start.
+pub fn Container.stores_chapter_ends(c: Container) -> bool { !(c is .Mp4) }
+
+pub fn Container.is_flac(c: Container) -> bool { c is .Other(name) && name == "flac" }
+
+fn Container.album_sort_key(c: Container) -> str { if c is .Mp3 { ID3_ALBUM_SORT } else { MP4_ALBUM_SORT } }
+
+pub fn classify(path: str) -> Container needs { Media, std.Log } fails { abb.core.AppError } {
+    let format = Media.probe(path)?.format
+    let container = Container.of_format(format)
+    std.Log.info("metadata_route artifact=${artifact(path)} input_format=$format route=$container")
+    container
+}
+
+/// Refuses edits that the container would silently drop.
+pub fn refuse_unholdable(c: Container, plan: abb.core.WritePlan) fails { abb.core.AppError } {
+    let lost: Vec<str> = []
+    for op in plan.ops { if !(c is .Wav && wav_holds(op.field())) { lost.push(label(op.field())) } }
+    if plan.album_sort.is_some() { lost.push("title sort") }
+    if plan.cover.is_some() { lost.push("cover") }
+    if lost.is_empty() { return }
+    if c is .Adts { fail abb.core.invalid_file(RAW_AAC_REFUSAL.clone()) }
+    if c is .Wav {
+        let keep = if lost.len() == 1 { "it" } else { "them" }
+        fail abb.core.invalid_file("WAV files can't hold ${one_of(lost)}. Export the title to M4B to keep $keep.")
+    }
+}
+
+priv fn wav_holds(field: abb.core.TagField) -> bool {
+    match field {
+        .Text(f) => f is .Title | .Artist | .Album | .Genre | .Date | .Comment
+        .Position(f) => f is .Track
+    }
+}
+
+/// A field as the app's forms name it.
+priv fn label(field: abb.core.TagField) -> str {
+    match field {
+        .Text(.Title) => "title"
+        .Text(.Artist) => "author"
+        .Text(.Album) => "album"
+        .Text(.Composer) => "narrator"
+        .Text(.Genre) => "genre"
+        .Text(.Date) => "date"
+        .Text(.Comment) => "comment"
+        .Text(.Description) => "description"
+        .Text(.Series) => "series"
+        .Text(.SeriesPart) => "book number"
+        .Position(.Track) => "track number"
+        .Position(.Disk) => "disc number"
+    }
+}
+
+/// `a, b or c`.
+priv fn one_of(labels: Vec<str>) -> str {
+    let last = labels.len() - 1
+    if last == 0 { return labels[0].clone() }
+    "${std.text.join(labels[..last].to_vec(), ", ")} or ${labels[last]}"
+}

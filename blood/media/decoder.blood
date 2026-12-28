@@ -1,0 +1,157 @@
+/// A source's audio, decoded by FFmpeg or by FAAD3 behind one set of calls.
+namespace abb.media
+
+@derive(Copy)
+enum Backend { Ffmpeg(CodecHandle), Faad3(FaadHandle) }
+
+linear struct Decoder {
+    priv backend: Backend
+    priv pcm: FaadPcm
+    choice: SourceDecoder
+    name: str
+    codec: i32
+    profile: i32
+    bit_rate: i64
+    sound: Sound
+    /// The clock packets are timed by.
+    time_base: Rational
+    packets: u64
+    samples: u64
+    spent_ns: u64
+}
+
+/// The facts about the audio stream a decoder is chosen by.
+priv struct Source { path: str, stream: Stream, config: Option<Vec<u8>>, kind: Option<u32> }
+
+priv fn source_of(input: Input, path: str) -> Source needs { Av } fails { abb.core.AppError } {
+    let .Some(best) = input.best_audio() else {
+        fail abb.core.invalid_input("No audio stream found in input file: ${abb.core.path_for_display(path)}")
+    }
+    let stream = best.to_owned()
+    let config = input.extradata(stream.index)
+    let kind = object_type(stream.codec, stream.profile, config)
+    Source { path: path.clone(), stream, config, kind }
+}
+
+priv fn open_source(path: str) -> Input needs { Av } fails { abb.core.AppError } {
+    Input.open(path) catch { e => fail abb.core.failed("Failed to open input file '${abb.core.path_for_display(path)}': ${e.reason}") }
+}
+
+fn Decoder.open(input: Input, source: Source, choice: SourceDecoder) -> Decoder needs { Av } fails { abb.core.AppError } {
+    let stream = source.stream
+    if choice is .Faad {
+        let (handle, pcm) = faad_prepare(source.path, stream.index, source.config)?
+        let format = pcm.format
+        return Decoder {
+            backend: .Faad3(handle), choice, name: "faad3", codec: CODEC_AAC, profile: UNKNOWN_PROFILE
+            bit_rate: stream.bit_rate, time_base: stream.time_base
+            sound: Sound { format: SAMPLES_FLOAT, rate: format.rate, channels: format.channels, mask: format.mask.to_u64() }
+            pcm, packets: 0, samples: 0, spent_ns: 0
+        }
+    }
+    let apple = choice is .Apple
+    let status = Status {}
+    let opened = Av.decoder_open(input.handle, stream.index, if apple { "aac_at" } else { "" }, mut status)
+    let shown = abb.core.path_for_display(source.path)
+    if status.code == 1 && apple { fail abb.core.failed("Requested decoder 'aac_at' is not available") }
+    let what = if apple { "decoder 'aac_at'" } else { "audio decoder" }
+    if status.code == 1 { fail abb.core.failed("Failed to open $what for '$shown': cannot open the decoder: this FFmpeg build lacks the codec") }
+    check("open the decoder", status.code) catch { e => fail abb.core.failed("Failed to open $what for '$shown': ${e.reason}") }
+    let .Some(handle) = opened else { fail av_failure("out of memory to open the decoder") }
+    let raw = RawCodec {}
+    Av.codec_get(handle, mut raw)
+    Decoder {
+        backend: .Ffmpeg(handle), choice, name: c_text(Av.codec_name(handle)), codec: raw.codec, profile: raw.profile
+        bit_rate: raw.bit_rate, sound: codec_sound(raw), time_base: Rational.new(raw.tb_num, raw.tb_den)
+        pcm: FaadPcm {}, packets: 0, samples: 0, spent_ns: 0
+    }
+}
+
+const UNKNOWN_PROFILE: i32 = -99
+
+fn Decoder.close(move decoder: Decoder) needs { Av } {
+    let Decoder { backend, .. } = decoder
+    match backend {
+        .Ffmpeg(handle) => Av.codec_free(handle)
+        .Faad3(handle) => Av.faad_close(handle)
+    }
+}
+
+fn Decoder.is_ffmpeg(decoder: Decoder) -> bool { decoder.backend is .Ffmpeg(_) }
+
+/// Converts what this decoder gives to `out`.
+fn Decoder.resampler(mut decoder: Decoder, out: Sound) -> Resampler needs { Av, std.Log } fails { abb.core.AppError } {
+    let .Ffmpeg(handle) = decoder.backend else { return Resampler.open(decoder.sound, out, .None)? }
+    if decoder.sound.mask == 0 && decoder.sound.channels > 0 {
+        // Without speakers the frames would not match the resampler's input.
+        Av.decoder_default_layout(handle)
+        let raw = RawCodec {}
+        Av.codec_get(handle, mut raw)
+        if raw.mask != 0 { std.Log.info("Input declared no channel layout; defaulting for ${raw.channels} channel(s)") }
+        decoder.sound = codec_sound(raw)
+    }
+    Resampler.open(decoder.sound, out, .Some(handle))?
+}
+
+fn Decoder.send(mut decoder: Decoder, mut packet: Packet) needs { Av, std.sys.Clock } fails { abb.core.AppError } {
+    let started = std.sys.Clock.now()
+    defer decoder.count_time(started)
+    decoder.packets += 1
+    match decoder.backend {
+        .Faad3(handle) => faad_send(handle, mut decoder.pcm, packet)?
+        .Ffmpeg(handle) => {
+            store_packet(mut packet)?
+            check("decode audio", Av.send_packet(handle, .Some(packet.handle)))?
+        }
+    }
+}
+
+fn Decoder.send_end(mut decoder: Decoder) needs { Av } fails { abb.core.AppError } {
+    match decoder.backend {
+        .Faad3(_) => faad_end(mut decoder.pcm)
+        .Ffmpeg(handle) => check("decode audio", Av.send_packet(handle, .None))?
+    }
+}
+
+fn Decoder.receive(mut decoder: Decoder, mut frame: Frame) -> Received needs { Av, std.sys.Clock } fails { abb.core.AppError } {
+    let started = std.sys.Clock.now()
+    defer decoder.count_time(started)
+    match decoder.backend {
+        .Ffmpeg(handle) => {
+            let answer = received(Av.receive_frame(handle, frame.handle))
+            if !(answer is .Ready) { return answer }
+            load_frame(mut frame)
+        }
+        .Faad3(_) => {
+            let .Some(values) = faad_take(mut decoder.pcm) else { return if decoder.pcm.ended { .Finished } else { .NeedsInput } }
+            fill_frame(mut frame, decoder.sound, values, 0)?
+        }
+    }
+    decoder.samples += frame.samples
+    .Ready
+}
+
+fn Decoder.count_time(mut decoder: Decoder, started: u64) needs { std.sys.Clock } { decoder.spent_ns += std.sys.Clock.now() - started }
+
+fn Decoder.log_open(decoder: Decoder, label: str) needs { std.Log } {
+    let format = decoder.pcm.format
+    let faad = if decoder.is_ffmpeg() { "" } else {
+        " object_type=${format.object_type} frame_samples=${format.frame_samples} decoder_delay=${format.delay}"
+    }
+    std.Log.info("decode_open input=$label decoder=${decoder.name} rate=${decoder.sound.rate} channels=${decoder.sound.channels} format=${decoder.sound.format} bit_rate=${decoder.bit_rate}$faad")
+}
+
+fn Decoder.log_summary(decoder: Decoder, label: str) needs { std.Log } {
+    let seconds = decoder.samples.to_f64() / std.num.max(decoder.sound.rate, 1).to_f64()
+    let spent = decoder.spent_ns.to_f64() / 1000000000.0
+    let speed = if spent > 0.0 { seconds / spent } else { 0.0 }
+    let c = decoder.pcm.counts()
+    let trims = if decoder.is_ffmpeg() { "" } else {
+        " delay_trimmed=${c.delay_samples} skip_trimmed=${c.skipped_samples} padding_trimmed=${c.padding_samples} discarded_packets=${c.discarded_packets} concealed_frames=${c.concealed_frames} degraded_frames=${c.degraded_frames}"
+    }
+    std.Log.info("decode_summary input=$label decoder=${decoder.name} packets=${decoder.packets} emitted_samples=${decoder.samples} audio_s=${std.text.fmt_f64_fixed(seconds, 3)} decode_ms=${std.text.fmt_f64_fixed(spent * 1000.0, 1)} speed_x=${std.text.fmt_f64_fixed(speed, 1)}$trims")
+}
+
+pub fn codec_library_versions() -> str needs { Av } { "faac=${c_text(Av.faac_version())} faad=${c_text(Av.faad_version())}" }
+
+pub fn ffmpeg_version() -> str needs { Av } { c_text(Av.ffmpeg_version()) }

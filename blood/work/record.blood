@@ -1,0 +1,109 @@
+/// One operation as the interface sees it, and its items.
+namespace abb.work
+
+/// How many lines of its log an operation keeps.
+const LOG_LINES: u64 = 20
+
+priv fn pending(message: str) -> abb.contract.ProgressSnapshot { abb.contract.ProgressSnapshot { message: message.clone() } }
+
+priv fn new_item(operation_id: str, name: str, index: u64, path: str) -> abb.contract.ChildJobSnapshot {
+    abb.contract.ChildJobSnapshot {
+        child_job_id: "$name-$index"
+        operation_id: abb.contract.OperationId { id: operation_id.clone() }
+        label: std.path.file_name(abb.core.tidy_path(path)) ?? path.clone()
+        status: .Queued { position: 0, of: 0, cancel: .Unavailable }
+        progress: pending("Queued.")
+        source_path: .Some(path.clone())
+        input_index: .Some(index)
+    }
+}
+
+/// Counts the items and gives those still waiting their place in line.
+priv fn tally(mut o: abb.contract.OperationSnapshot) {
+    let counts = abb.contract.ChildCounts {}
+    for item in o.children {
+        match item.status {
+            .Queued { .. } => counts.queued += 1
+            .Running { .. } => counts.running += 1
+            .Completed { .. } => counts.completed += 1
+            .Skipped(_) => counts.skipped += 1
+            .Cancelled(_) => counts.cancelled += 1
+            .Failed(_) => counts.failed += 1
+        }
+    }
+    let place: u32 = 0
+    for i in 0..o.children.len() {
+        if o.children[i].status is .Queued { cancel, .. } {
+            place += 1
+            o.children[i].status = .Queued { position: place, of: counts.queued, cancel }
+        }
+    }
+    o.counts = counts
+}
+
+/// Adds a line unless it only repeats the last one.
+priv fn add_log(mut o: abb.contract.OperationSnapshot, message: str, stage: Option<abb.contract.WorkProgressStage> = .None, item: Option<str> = .None) {
+    let entry = abb.contract.OperationLogEntry { message: message.clone(), stage, child_job_id: item.clone() }
+    let n = o.log_tail.len()
+    if message.is_empty() || (n > 0 && o.log_tail[n - 1] == entry) { return }
+    o.log_tail.push(entry)
+    if o.log_tail.len() > LOG_LINES { o.log_tail = o.log_tail[o.log_tail.len() - LOG_LINES..].to_vec() }
+}
+
+priv fn is_finished(o: abb.contract.OperationSnapshot) -> bool { o.state is .Finished { .. } }
+
+priv fn is_cancelling(o: abb.contract.OperationSnapshot) -> bool {
+    match o.state {
+        .Accepted => false
+        .Active { status, .. } => status is .Cancelling
+        .Finished { cancel_requested, .. } => cancel_requested
+    }
+}
+
+priv fn started_at(o: abb.contract.OperationSnapshot) -> Option<i64> {
+    match o.state {
+        .Accepted => .None
+        .Active { started_at_ms, .. } | .Finished { started_at_ms, .. } => started_at_ms
+    }
+}
+
+/// Only an export's titles can be cancelled one by one; a save's files belong together.
+priv fn cancels_titles(o: abb.contract.OperationSnapshot) -> bool { o.kind is .ProcessingBatch }
+
+priv fn is_waiting_or_running(status: abb.contract.ChildJobStatus) -> bool { status is .Queued { .. } | .Running { .. } }
+
+priv fn cancel_of(status: abb.contract.ChildJobStatus) -> Option<abb.contract.TitleCancel> {
+    if status is .Queued { cancel, .. } | .Running { cancel, .. } { .Some(cancel) } else { .None }
+}
+
+/// The same status, with cancelling as `cancel` says while there is something to cancel.
+priv fn with_cancel(status: abb.contract.ChildJobStatus, cancel: abb.contract.TitleCancel) -> abb.contract.ChildJobStatus {
+    match status {
+        .Queued { position, of, .. } => .Queued { position, of, cancel }
+        .Running { started_at_ms, .. } => .Running { started_at_ms, cancel }
+        _ => status.clone()
+    }
+}
+
+/// When an item started and finished, as far as it has, and whether its cancel was asked for.
+priv fn end_so_far(status: abb.contract.ChildJobStatus) -> abb.contract.ChildEnd {
+    match status {
+        .Queued { cancel, .. } => abb.contract.ChildEnd { cancel_requested: cancel is .Requested }
+        .Running { started_at_ms, cancel } => abb.contract.ChildEnd { started_at_ms: .Some(started_at_ms), cancel_requested: cancel is .Requested }
+        .Completed { end, .. } | .Skipped(end) | .Cancelled(end) | .Failed(end) => end
+    }
+}
+
+priv fn output_of(status: abb.contract.ChildJobStatus) -> Option<str> {
+    if status is .Completed { output_path, .. } { output_path.clone() } else { .None }
+}
+
+/// The status of an item that ended as `result`, with the stage its progress shows.
+priv fn ended(result: abb.contract.ProcessResultStatus, end: abb.contract.ChildEnd, output_path: Option<str>) -> (abb.contract.ChildJobStatus, abb.contract.WorkProgressStage) {
+    match result {
+        .Success => (.Completed { end, output_path: output_path.clone() }, .Complete)
+        .Skipped => (.Skipped(end), .Complete)
+        .Cancelled => (.Cancelled(end), .Cancelled)
+        .Failed => (.Failed(end), .Failed)
+    }
+}

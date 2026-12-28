@@ -1,0 +1,52 @@
+/// Files in ABB's own staging folder. Each is written under a partial name and gets its own
+/// once it is whole.
+namespace abb.remote
+
+/// Waits before trying again to remove a file another program may be holding.
+const PURGE_WAITS_MS: [i64; 2] = [100, 400]
+
+priv fn partial_path(path: str) -> str {
+    if (try std.path.extension(path)).ok() is .Some(extension) && !extension.is_empty() { "$path.partial" } else { std.path.with_extension(path, "partial") ?? "$path.partial" }
+}
+
+priv fn new_staged_path(dir: str, extension: str) -> str needs { Bridge } fails { abb.core.AppError } {
+    std.path.join(dir, "${new_uuid()?.text()}.$extension")
+}
+
+priv fn new_item_dir(job_dir: str) -> str needs { Bridge, std.sys.Fs } fails { abb.core.AppError } {
+    let dir = std.path.join(std.path.join(job_dir, "items"), new_uuid()?.text())
+    std.sys.Fs.make_dir_all(dir) catch { e => fail abb.core.AppError.from_io(e) }
+    dir
+}
+
+priv fn remove_if_present(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let removed = try std.sys.Fs.remove(path)
+    if removed is .Err(e) && !(e.kind is .NotFound) { fail std.sys.io(e.kind, path) }
+}
+
+priv fn discard_file(path: str) needs { std.sys.Fs, std.Log } {
+    remove_if_present(path) catch { e => std.Log.warn("remote_source could not remove a staged file: ${e.kind.message()}") }
+}
+
+/// Starts over: whatever an earlier try left goes.
+priv fn new_partial(path: str) -> str needs { std.sys.Fs } fails { abb.core.AppError } {
+    let partial = partial_path(path)
+    remove_if_present(partial) catch { e => fail abb.core.AppError.from_io(e) }
+    partial
+}
+
+/// Gives the finished partial its name.
+priv fn commit_partial(partial: str, path: str) needs { std.sys.Fs, Cancel } fails { abb.core.AppError } {
+    check_running()?
+    let found = std.sys.Fs.exists(partial) catch { e => fail abb.core.failed("Staged partial output check failed before commit: ${e.kind.message()}") }
+    if !found { fail abb.core.failed("Staged partial output is missing before commit.") }
+    std.sys.Fs.rename(partial, path) catch { e => fail abb.core.failed("Staged output rename failed (same-directory required): ${e.kind.message()}") }
+}
+
+priv fn purge_file(path: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    for wait in PURGE_WAITS_MS {
+        if (try remove_if_present(path)).ok().is_some() { return }
+        std.sys.Clock.sleep(std.time.millis(wait))
+    }
+    remove_if_present(path)?
+}

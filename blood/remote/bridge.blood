@@ -1,0 +1,75 @@
+/// What stays in Rust, in `bridge/`: HTTPS, RSA, AES, random bytes and the system's secret store.
+/// Blood's own are unaudited, and these carry a person's Amazon sign-in.
+namespace abb.remote
+
+pub shareable extern service Bridge {
+    fn blob_len(b: Blob) -> u64 = "abb_blob_len"
+    fn blob_copy(b: Blob, mut out: [u8]) = "abb_blob_copy"
+    fn blob_free(b: Blob) = "abb_blob_free"
+    fn url_parse(base: [u8], link: [u8], mut parts: LinkParts) -> Option<Blob> = "abb_url_parse"
+    fn random(mut out: [u8]) -> i32 = "abb_random"
+    fn aes128_cbc_decrypt(key: [u8], iv: [u8], mut data: [u8]) -> i32 = "abb_aes128_cbc_decrypt"
+    fn rsa_open(pem: [u8], mut status: i32) -> Option<RsaKey> = "abb_rsa_open"
+    fn rsa_bits(key: RsaKey) -> u64 = "abb_rsa_bits"
+    fn rsa_sign_sha256(key: RsaKey, message: [u8]) -> Option<Blob> = "abb_rsa_sign_sha256"
+    fn rsa_free(key: RsaKey) = "abb_rsa_free"
+    fn http_new(kind: u32, method: [u8], url: [u8], mut status: i32) -> Option<HttpHandle> = "abb_http_new"
+    fn http_header(h: HttpHandle, name: [u8], value: [u8]) -> i32 = "abb_http_header"
+    fn http_body(h: HttpHandle, body: [u8]) = "abb_http_body"
+    fn http_send(h: HttpHandle, timeout_ms: u64) = "abb_http_send"
+    fn http_wait(h: HttpHandle, wait_ms: u64) -> i32 = "abb_http_wait"
+    fn http_read(h: HttpHandle, mut out: [u8], wait_ms: u64) -> i64 = "abb_http_read"
+    fn http_status(h: HttpHandle) -> u32 = "abb_http_status"
+    fn http_content_length(h: HttpHandle) -> i64 = "abb_http_content_length"
+    fn http_reply_header(h: HttpHandle, name: [u8]) -> Option<Blob> = "abb_http_reply_header"
+    fn http_reply_url(h: HttpHandle) -> Option<Blob> = "abb_http_reply_url"
+    fn http_error(h: HttpHandle) -> Option<Blob> = "abb_http_error"
+    fn http_free(h: HttpHandle) = "abb_http_free"
+    fn http_status_text(status: u32) -> Option<Blob> = "abb_http_status_text"
+    fn secret_get(service: [u8], key: [u8], mut status: i32) -> Option<Blob> = "abb_secret_get"
+    fn secret_set(service: [u8], key: [u8], value: [u8], mut status: i32) -> Option<Blob> = "abb_secret_set"
+    fn secret_delete(service: [u8], key: [u8], mut status: i32) -> Option<Blob> = "abb_secret_delete"
+    fn secrets_survive_restart() -> i32 = "abb_secrets_survive_restart"
+}
+
+/// Bytes the bridge owns until they are taken. It wipes them when they are freed.
+@repr(transparent) @derive(Copy)
+struct Blob { priv raw: u64 }
+
+@repr(transparent) @derive(Copy)
+struct RsaKey { priv raw: u64 }
+
+@repr(transparent) @derive(Copy)
+struct HttpHandle { priv raw: u64 }
+
+/// Copies the bridge's bytes and frees them.
+priv fn taken(b: Blob) -> std.bytes.Bytes needs { Bridge } {
+    defer Bridge.blob_free(b)
+    let n = Bridge.blob_len(b)
+    let out = std.bytes.Bytes.zeroed(n)
+    Bridge.blob_copy(b, mut out)
+    out
+}
+
+priv fn taken_text(b: Option<Blob>) -> str needs { Bridge } {
+    if b is .Some(blob) { lossy_text(taken(blob)) } else { "" }
+}
+
+/// Text as UTF-8, with a replacement character where it is not.
+pub fn lossy_text(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+/// Byte offsets into a normalised address.
+@repr(C)
+struct LinkParts {
+    scheme_end: u64 = 0
+    username_start: u64 = 0
+    username_end: u64 = 0
+    host_start: u64 = 0
+    host_end: u64 = 0
+    path_start: u64 = 0
+    path_end: u64 = 0
+    query_start: u64 = 0
+    query_end: u64 = 0
+    has_host: u64 = 0
+    has_password: u64 = 0
+}

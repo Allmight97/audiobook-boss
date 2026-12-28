@@ -1,0 +1,141 @@
+/// Telling from a download itself which kind of lock it has.
+namespace abb.remote
+
+/// Sample descriptions are small; anything longer is not worth reading.
+const MAX_SMALL_BOX: u64 = 65536
+const SAMPLE_DESCRIPTION_PATH: [str; 5] = ["trak", "mdia", "minf", "stbl", "stsd"]
+
+@derive(Eq, Show)
+priv struct ProtectedFileFacts {
+    major_brand: str
+    compatible_brands: Vec<str>
+    /// Unknown when the file has no readable sample descriptions.
+    drm: Option<DrmBoxes>
+}
+
+@derive(Copy, Eq, Show)
+priv struct DrmBoxes {
+    adrm: bool
+    aavd: bool
+}
+
+@derive(Copy)
+priv struct BoxSpan {
+    kind: u32
+    payload: u64
+    end: u64
+}
+
+priv struct BadBox { reason: str }
+
+priv fn box_kind(name: str) -> u32 { std.bytes.load_u32_be(std.bytes.of_str(name), 0) }
+
+priv fn protected_file_facts(path: str) -> ProtectedFileFacts needs { std.sys.Fs, std.Log } fails { BadBox } {
+    try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let ftyp_kind = box_kind("ftyp")
+        let moov_kind = box_kind("moov")
+        let top = child_boxes(fd, 0, std.sys.Fs.size(fd)?, [ftyp_kind, moov_kind])?
+        let ftyp = if top.find({ b => b.kind == ftyp_kind }) is .Some(b) { small_box(fd, b)? } else { std.bytes.Bytes.new() }
+        let drm: Option<DrmBoxes> = .None
+        if top.find({ b => b.kind == moov_kind }) is .Some(moov) {
+            drm = try { drm_boxes(sample_descriptions(fd, moov)?) } catch {
+                BadBox { reason } => log_unreadable(reason)
+                std.sys.IoError { kind, .. } => log_unreadable(kind.message())
+            }
+        }
+        file_facts(ftyp, drm)
+    } catch {
+        std.sys.IoError { kind, .. } => fail BadBox { reason: kind.message() }
+        _ => ?
+    }
+}
+
+priv fn log_unreadable(reason: str) -> Option<DrmBoxes> needs { std.Log } {
+    std.Log.warn("remote_source audible stage=protected_file_sample_descriptions_unreadable: $reason")
+    .None
+}
+
+priv fn file_facts(ftyp: [u8], drm: Option<DrmBoxes>) -> ProtectedFileFacts {
+    let brands: Vec<str> = []
+    let at: u64 = 8
+    while at + 4 <= ftyp.len() {
+        brands.push(brand_text(ftyp[at..at + 4]))
+        at += 4
+    }
+    ProtectedFileFacts { major_brand: if ftyp.len() >= 4 { brand_text(ftyp[..4]) } else { "" }, compatible_brands: brands, drm }
+}
+
+priv fn brand_text(brand: [u8]) -> str {
+    let out: str = ""
+    for b in brand { out.push_byte(if b >= 0x20 && b < 0x7f { b } else { '?' }) }
+    out
+}
+
+priv fn drm_boxes(descriptions: Vec<std.bytes.Bytes>) -> Option<DrmBoxes> {
+    .Some(DrmBoxes { adrm: descriptions.any({ d => mentions(d, "adrm") }), aavd: descriptions.any({ d => mentions(d, "aavd") }) })
+}
+
+/// The first four bytes are a version and flags, never a name.
+priv fn mentions(description: [u8], kind: str) -> bool { description.len() > 4 && holds(description[4..], kind) }
+
+priv fn file_has_lock(facts: ProtectedFileFacts, kind: DecryptKind) -> bool {
+    match kind {
+        .Aaxc => facts.major_brand == "aaxc"
+        .Aax => if facts.drm is .Some(drm) { drm.adrm } else { false }
+    }
+}
+
+priv fn sample_descriptions(fd: std.os.Fd, moov: BoxSpan) -> Vec<std.bytes.Bytes> needs { std.sys.Fs } fails { std.sys.IoError, BadBox } {
+    let level: Vec<BoxSpan> = [moov]
+    for name in SAMPLE_DESCRIPTION_PATH {
+        let kind = box_kind(name)
+        let next: Vec<BoxSpan> = []
+        for parent in level {
+            for child in child_boxes(fd, parent.payload, parent.end, [])? { if child.kind == kind { next.push(child) } }
+        }
+        level = next
+    }
+    let found: Vec<std.bytes.Bytes> = []
+    for description in level { found.push(small_box(fd, description)?) }
+    found
+}
+
+/// The boxes from `start` to `end`. Stops early once one of each kind in `wanted` was found.
+priv fn child_boxes(fd: std.os.Fd, start: u64, end: u64, wanted: Vec<u32>) -> Vec<BoxSpan> needs { std.sys.Fs } fails { std.sys.IoError, BadBox } {
+    let children: Vec<BoxSpan> = []
+    let at = start
+    while at < end && (wanted.is_empty() || !wanted.all({ kind => children.any({ child => child.kind == kind }) })) {
+        let head = std.bytes.Bytes.new()
+        let _ = std.sys.Fs.read_at(fd, at, 16, mut head)?
+        let .Some((kind, header, size)) = box_header(head) else { fail BadBox { reason: "no MP4 box at byte $at" } }
+        let size = size ?? end - at
+        if size > end - at { fail BadBox { reason: "MP4 box at byte $at runs past the end of its parent" } }
+        children.push(BoxSpan { kind, payload: at + header, end: at + size })
+        at += size
+    }
+    children
+}
+
+/// A box's kind, how long its header is, and its whole size unless it fills the rest.
+priv fn box_header(bytes: [u8]) -> Option<(u32, u64, Option<u64>)> {
+    if bytes.len() < 8 { return .None }
+    let size = std.bytes.load_u32_be(bytes, 0).to_u64()
+    let kind = std.bytes.load_u32_be(bytes, 4)
+    if size == 0 { return .Some((kind, 8, .None)) }
+    if size == 1 {
+        if bytes.len() < 16 { return .None }
+        let long = std.bytes.load_u64_be(bytes, 8)
+        return if long < 16 { .None } else { .Some((kind, 16, .Some(long))) }
+    }
+    if size < 8 { .None } else { .Some((kind, 8, .Some(size))) }
+}
+
+priv fn small_box(fd: std.os.Fd, span: BoxSpan) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let payload = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, span.payload, std.num.min(span.end - span.payload, MAX_SMALL_BOX), mut payload)?
+    payload
+}
+
+priv fn holds(bytes: [u8], text: str) -> bool { std.bytes.find(bytes, 0, bytes.len(), std.bytes.of_str(text)) < bytes.len() }

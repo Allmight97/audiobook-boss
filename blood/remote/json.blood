@@ -1,0 +1,130 @@
+/// Reading other people's JSON, whose shape is not promised.
+namespace abb.remote
+
+/// serde_json, which ABB used, stops at the same depth.
+const JSON_DEPTH: u64 = 127
+
+/// Where a value sits below the top of a reply.
+@derive(Eq, Show)
+pub enum PathStep { Key(str), Index(u64) }
+
+/// Reads JSON. A name given twice in one object keeps its first place and its last value.
+pub fn parse_json(bytes: [u8]) -> std.json.Value fails { std.json.Bad } {
+    without_repeats(std.json.decode_value_bytes(bytes, JSON_DEPTH)?)
+}
+
+priv fn without_repeats(v: std.json.Value) -> std.json.Value {
+    match v {
+        .List { items } => {
+            let kept = std.buf.new<std.json.Value>()
+            for item in items.view_of() { kept.push(without_repeats(item)) }
+            .List { items: kept }
+        }
+        .Object { keys, values } => {
+            let object = std.json.object()
+            for i in 0..keys.len() {
+                let first = true
+                for j in 0..i { if keys[j] == keys[i] { first = false } }
+                if !first { continue }
+                let last = i
+                for j in i + 1..keys.len() { if keys[j] == keys[i] { last = j } }
+                object.push(keys[i], without_repeats(values[last]))
+            }
+            object.finish()
+        }
+        _ => v.clone()
+    }
+}
+
+priv fn text_in(v: std.json.Value, key: str) -> Option<view str> {
+    if v.get_view(key) is .Some(found) { found.as_str_view() } else { .None }
+}
+
+priv fn owned_text_in(v: std.json.Value, key: str) -> Option<str> {
+    if text_in(v, key) is .Some(found) { .Some(found.to_owned()) } else { .None }
+}
+
+/// The value reached by one key after another.
+priv fn under(v: std.json.Value, keys: [str]) -> Option<view std.json.Value> {
+    if keys.is_empty() { return .Some(v) }
+    if v.get_view(keys[0]) is .Some(found) { under(found, keys[1..]) } else { .None }
+}
+
+priv fn text_under(v: std.json.Value, keys: [str]) -> Option<str> {
+    if under(v, keys) is .Some(found) { found.as_str() } else { .None }
+}
+
+priv fn list_in(v: std.json.Value, key: str) -> Option<[std.json.Value]> from { v } {
+    if v.get_view(key) is .Some(found) && found is .List { items } { .Some(items.view_of()) } else { .None }
+}
+
+/// Asks `probe` about each object, from the top down and in the order the reply gives them. An
+/// object comes before what it holds. `probe` also gets the way there.
+priv fn find_in_tree<T>(v: std.json.Value, probe: (std.json.Value, Vec<PathStep>) -> Option<T>) -> Option<T> {
+    let path: Vec<PathStep> = []
+    walk(v, mut path, probe)
+}
+
+priv fn walk<T>(v: std.json.Value, mut path: Vec<PathStep>, probe: (std.json.Value, Vec<PathStep>) -> Option<T>) -> Option<T> {
+    match v {
+        .Object { keys, values } => {
+            if probe(v, path) is .Some(found) { return .Some(found) }
+            for i in 0..keys.len() {
+                path.push(.Key(keys[i].clone()))
+                if walk(values[i], mut path, probe) is .Some(found) { return .Some(found) }
+                path.truncate(path.len() - 1)
+            }
+            .None
+        }
+        .List { items } => {
+            for i in 0..items.len() {
+                path.push(.Index(i))
+                if walk(items[i], mut path, probe) is .Some(found) { return .Some(found) }
+                path.truncate(path.len() - 1)
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+/// The first text under `key` anywhere in the reply.
+pub fn first_text(v: std.json.Value, key: str) -> Option<str> {
+    find_in_tree(v) { object, _ => owned_text_in(object, key) }
+}
+
+priv fn first_text_of(v: std.json.Value, keys: [str]) -> Option<str> {
+    for key in keys { if first_text(v, key) is .Some(found) { return .Some(found) } }
+    .None
+}
+
+priv fn first_bool(v: std.json.Value, key: str) -> Option<bool> {
+    find_in_tree(v) { object, _ => if object.get_view(key) is .Some(found) { found.as_bool() } else { .None } }
+}
+
+/// The first text that is not empty under any of `keys`, trying all of them on one object
+/// before going deeper.
+priv fn nearest_text(v: std.json.Value, keys: [str]) -> Option<str> {
+    find_in_tree(v) { object, _ => non_empty_text(object, keys) }
+}
+
+priv fn non_empty_text(object: std.json.Value, keys: [str]) -> Option<str> {
+    for key in keys { if text_in(object, key) is .Some(found) && !found.is_empty() { return .Some(found.to_owned()) } }
+    .None
+}
+
+priv fn json_text(text: str) -> std.json.Value { .Str { value: text.clone() } }
+priv fn json_flag(value: bool) -> std.json.Value { .Bool { value } }
+priv fn json_whole(n: i64) -> std.json.Value { .Number { value: std.json.Number { text: "$n" } } }
+
+priv fn json_texts(texts: [str]) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for text in texts { items.push(json_text(text)) }
+    .List { items }
+}
+
+priv fn json_object(fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let object = std.json.object()
+    for field in fields { object.push(field.0, field.1) }
+    object.finish()
+}

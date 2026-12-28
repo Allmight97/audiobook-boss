@@ -1,0 +1,159 @@
+/// Audible's own API, which wants every request signed with the device key from the sign-in.
+namespace abb.remote
+
+const SIGNING_ALGORITHM: str = "SHA256withRSA:1.0"
+const API_TIMEOUT_MS: u64 = 120000
+const API_HOST_PREFIX: str = "https://api.audible."
+
+pub const SIGN_IN_REJECTED: str = "Audible did not accept the saved sign-in. Sign in to Audible again."
+
+/// Why Audible did not do as asked.
+pub enum AudibleFailure {
+    /// The saved sign-in no longer works, so the account has to say so.
+    AuthRejected
+    Failed(abb.core.AppError)
+}
+
+pub fn AudibleFailure.into_error(move f: AudibleFailure) -> abb.core.AppError {
+    match move f {
+        .AuthRejected => abb.core.failed(SIGN_IN_REJECTED.clone())
+        .Failed(e) => e
+    }
+}
+
+/// Holds the device key, so it has to be closed.
+priv linear struct AudibleApi {
+    base_url: str
+    adp_token: str
+    key: RsaKey
+}
+
+/// What a request is for. A refusal means something else for one title than for the account.
+priv struct ApiCall {
+    stage: str
+    about_account: bool
+    /// Names the job and title in the log, or is empty.
+    log: str
+}
+
+priv fn account_call(stage: str) -> ApiCall { ApiCall { stage: stage.clone(), about_account: true, log: "" } }
+
+priv fn title_call(stage: str, about_account: bool, job_id: str, title_id: str) -> ApiCall {
+    ApiCall { stage: stage.clone(), about_account, log: " job_id=$job_id title_ref=${title_ref(title_id)}" }
+}
+
+priv fn ApiCall.log_fields(call: ApiCall) -> str { "request=${call.stage.replace(" ", "_")}${call.log}" }
+
+/// Says only which step failed: the cause can hold account details.
+priv fn withheld_failure(stage: str) -> abb.core.AppError {
+    abb.core.failed("Audible $stage failed. Provider-private details were withheld from UI and logs.")
+}
+
+priv fn open_api(auth: Auth) -> AudibleApi needs { Bridge, std.Log } fails { abb.core.AppError } {
+    open_api_at(auth, "$API_HOST_PREFIX${auth.domain}")?
+}
+
+priv fn open_api_at(auth: Auth, base_url: str) -> AudibleApi needs { Bridge, std.Log } fails { abb.core.AppError } {
+    if !is_header_value(std.bytes.of_str(auth.registration.adp_token)) { fail withheld_failure("device token") }
+    let status: i32 = 0
+    let .Some(key) = Bridge.rsa_open(std.bytes.of_str(auth.registration.device_private_key), mut status) else {
+        if status == -2 {
+            fail abb.core.failed("The saved Audible device key is shorter than 2048 bits, so ABB cannot sign Audible requests with it. Sign in to Audible again.")
+        }
+        fail withheld_failure("device key")
+    }
+    std.Log.info("remote_source audible stage=device_key key_bits=${Bridge.rsa_bits(key)}")
+    AudibleApi { base_url: base_url.clone(), adp_token: auth.registration.adp_token.clone(), key }
+}
+
+priv fn close_api(move api: AudibleApi) needs { Bridge } {
+    let AudibleApi { key, .. } = move api
+    Bridge.rsa_free(key)
+}
+
+priv fn marketplace_domain(api: AudibleApi) -> str { api.base_url.strip_prefix(API_HOST_PREFIX) ?? "non-audible-host" }
+
+priv fn api_get(api: AudibleApi, path: str, query: Vec<(str, str)>, call: ApiCall) -> std.json.Value needs { Bridge, Cancel, std.sys.Clock, std.Log } fails { AudibleFailure } {
+    ask_api(api, "GET", with_query(path, query), .None, call)?
+}
+
+priv fn api_post(api: AudibleApi, path: str, body: std.json.Value, call: ApiCall) -> std.json.Value needs { Bridge, Cancel, std.sys.Clock, std.Log } fails { AudibleFailure } {
+    ask_api(api, "POST", path, .Some(body.encode()), call)?
+}
+
+priv fn ask_api(api: AudibleApi, method: str, path: str, body: Option<str>, call: ApiCall) -> std.json.Value needs { Bridge, Cancel, std.sys.Clock, std.Log } fails { AudibleFailure } {
+    // The signature covers the address as it is sent, so take it in its normal form.
+    let .Some(link) = parse_link("${api.base_url}$path") else { fail .Failed(withheld_failure("${call.stage} construction")) }
+    let base = parse_link(api.base_url)
+    let same_server = base is .Some(base) && base.origin() == link.origin() && link.text.starts_with(api.base_url)
+    if !same_server { fail .Failed(withheld_failure("${call.stage} path")) }
+    let signed_path: view str = link.text[api.base_url.len()..]
+    let sent = body ?? ""
+    let bytes = std.bytes.of_str(sent)
+    let date = adp_date(std.sys.Clock.wall())
+    let .Some(signature) = signature_of(api, method, signed_path, bytes, date) else { fail .Failed(withheld_failure("request signing")) }
+    try {
+        let x = open_request(.AudibleApi, method, link.text)?
+        defer close_request(move x)
+        set_header(x, "x-adp-token", std.bytes.of_str(api.adp_token))?
+        set_header(x, "x-adp-alg", std.bytes.of_str(SIGNING_ALGORITHM))?
+        set_header(x, "x-adp-signature", std.bytes.of_str(signature))?
+        let status = send_request(x, if body.is_some() { .Some(bytes) } else { .None }, API_TIMEOUT_MS)?
+        std.Log.info("remote_source audible stage=api_reply ${call.log_fields()} http_status=$status")
+        // A refusal is known from its status, even when its body never fully arrives.
+        let reply = if is_success(status) { read_body(x)? } else { std.bytes.Bytes.new() }
+        read_api_reply(call, status, reply)?
+    } catch {
+        HttpFailure { fault: .Cancelled, .. } => fail .Failed(acquisition_cancelled())
+        HttpFailure { .. } => {
+            std.Log.warn("remote_source audible stage=api_request_failed ${call.log_fields()}")
+            fail .Failed(withheld_failure(call.stage))
+        }
+        _ => ?
+    }
+}
+
+priv fn read_api_reply(call: ApiCall, status: u32, body: [u8]) -> std.json.Value needs { std.Log } fails { AudibleFailure } {
+    if status == 401 || (status == 403 && call.about_account) { fail .AuthRejected }
+    if !is_success(status) {
+        fail .Failed(abb.core.failed("Audible ${call.stage} returned HTTP $status. Check application logs for sanitized acquisition facts."))
+    }
+    parse_json(body) catch {
+        std.json.Bad { .. } => {
+            std.Log.warn("remote_source audible stage=api_reply_failed ${call.log_fields()} failure=json_parse")
+            fail .Failed(withheld_failure("${call.stage} response parse"))
+        }
+    }
+}
+
+/// The `x-adp-signature` header: a signature over the request, then the date it covers.
+priv fn signature_of(api: AudibleApi, method: str, path: str, body: [u8], date: str) -> Option<str> needs { Bridge } {
+    let message = std.bytes.Bytes.with_capacity(method.len() + path.len() + date.len() + body.len() + api.adp_token.len() + 4)
+    message.push_str("$method\n$path\n$date\n")
+    message.push_bytes(body)
+    message.push_str("\n${api.adp_token}")
+    let signature = taken(Bridge.rsa_sign_sha256(api.key, message)?)
+    .Some("${std.enc.base64_str(signature, .Standard)}:$date")
+}
+
+/// The odd date Audible's own apps sign with: UTC with an offset and a `Z` as well.
+priv fn adp_date(now: std.time.Timestamp) -> str {
+    let ns = std.num.max(now.ns, 0)
+    let day = std.time.utc(std.time.Timestamp { ns })
+    let out = "${padded(day.date.year.to_u64(), 4)}-${padded(day.date.month.to_u64(), 2)}-${padded(day.date.day.to_u64(), 2)}T${padded(day.time.hour.to_u64(), 2)}:${padded(day.time.minute.to_u64(), 2)}:${padded(day.time.second.to_u64(), 2)}"
+    let fraction = (ns % 1000000000).to_u64()
+    if fraction != 0 {
+        out.push(".")
+        if fraction % 1000000 == 0 { out.push(padded(fraction / 1000000, 3)) } else if fraction % 1000 == 0 { out.push(padded(fraction / 1000, 6)) } else { out.push(padded(fraction, 9)) }
+    }
+    out.push("+00:00Z")
+    out
+}
+
+priv fn padded(n: u64, width: u64) -> str {
+    let digits = "$n"
+    let out: str = ""
+    for _ in digits.len()..width { out.push("0") }
+    out.push(digits)
+    out
+}

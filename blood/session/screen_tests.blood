@@ -1,0 +1,127 @@
+/// What the interface is told: covers and their addresses, and only the parts that changed.
+namespace abb.session
+
+fn Desk.set_cover(mut d: Desk, byte: u8) { let _ = d.state.apply_cover([byte])
+    d.settle() }
+
+test "several titles show a cover only when theirs match" {
+    provide { Quiet } {
+        let desk = two_books([0, 1])
+        assert desk.cover() == .Some([7, 7, 7])
+        assert desk.select([1])
+        desk.set_cover(9)
+        assert desk.select([0, 1])
+        assert desk.cover().is_none()
+    }
+}
+
+test "with nothing selected the first title's cover shows" {
+    provide { Quiet } {
+        let desk = two_books([])
+        assert desk.cover() == .Some([7, 7, 7])
+    }
+}
+
+test "saving one cover changes only that file's address" {
+    provide { Quiet } {
+        let desk = two_books([0])
+        let (alpha, beta) = (desk.source_cover("alpha"), desk.source_cover("beta"))
+        assert alpha.is_some() && beta.is_some()
+        desk.type_into(.Genre, "Mystery")
+        let _ = desk.save([], [])
+        assert desk.source_cover("alpha") == alpha
+        desk.set_cover(1)
+        let _ = desk.save([], [])
+        assert desk.source_cover("alpha") != alpha
+        assert desk.source_cover("beta") == beta
+    }
+}
+
+test "a file never offers an address it offered for another image" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        let offered: Vec<Option<str>> = [desk.source_cover("alpha")]
+        for byte in [1u8, 2u8] {
+            desk.set_cover(byte)
+            let _ = desk.save([], [])
+            let address = desk.source_cover("alpha")
+            assert !offered.contains(address)
+            offered.push(address)
+        }
+        desk.remove("alpha")
+        desk.import([Book { name: "alpha", tags: .Some(alpha_tags()) }])
+        assert desk.source_cover("alpha") == offered[2]
+    }
+}
+
+test "a cover written after its title was grouped gives the anchor a new address" {
+    provide { Quiet } {
+        let desk = two_books([0])
+        desk.set_cover(1)
+        let _ = desk.save(["alpha"], [])
+        assert desk.select([0, 1])
+        assert desk.change({ mut list => { let _ = list.group_selected() } })
+        let anchor = desk.source_cover("alpha")
+        desk.free_files([])
+        assert desk.written.len() == 1
+        assert desk.source_cover("alpha") != anchor
+    }
+}
+
+test "a cover changed while a save ran is still unsaved afterwards" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.set_cover(1)
+        let work = desk.begin_save([]).get()?
+        desk.set_cover(2)
+        let _ = desk.state.finish_save(work, abb.contract.OutputEdits {}, .Ok(save_result(desk.write(work.immediate, []))))
+        assert desk.metadata().cover.custom
+        assert desk.pending("alpha") is .Some(edit) && edit.cover_art == .Some(.Set([2]))
+        assert desk.cover() == .Some([2])
+    }
+}
+
+test "an update carries only the parts that changed" {
+    provide { Quiet } {
+        let desk = two_books([0])
+        let before = desk.state.revision()
+        desk.type_into(.Genre, "Mystery")
+        let typed = desk.state.update_since(.Some(before))
+        assert typed.metadata.is_some()
+        assert typed.titles.is_none() && typed.selection.is_none() && typed.lookup.is_none()
+        let settled = desk.state.revision()
+        desk.settle()
+        assert desk.state.revision() == settled
+        assert desk.select([1])
+        let selected = desk.state.update_since(.Some(settled))
+        assert selected.selection.is_some() && selected.metadata.is_some()
+        assert selected.titles.is_none()
+    }
+}
+
+test "the tag preview follows every value on screen" {
+    provide { Quiet } {
+        let desk = open_desk([Book { name: "alpha", tags: .Some(abb.core.Metadata {}) }], [0])
+        let typed: Vec<(abb.contract.MetadataField, str)> = [
+            (.Title, "  The Book  "), (.Author, " An Author "), (.Narrator, " A Reader "), (.Series, " Saga "), (.SeriesPart, " 2 ")
+            (.Subseries, " Arc "), (.SubseriesPart, " 3 "), (.Date, " 2021-05 "), (.Genre, " Fantasy "), (.Description, " Not previewed ")
+        ]
+        for (field, value) in typed { desk.type_into(field, value) }
+        assert desk.metadata().tags == abb.contract.TagPreview {
+            title: "The Book", album: "The Book", artist: "An Author", album_artist: "An Author", composer: "A Reader", series: "Saga", series_part: "2"
+            subseries: "Arc", subseries_part: "3", album_sort: "Saga 02 - The Book", year: "2021-05", genre: "Fantasy"
+        }
+    }
+}
+
+test "a keystroke or action for a form that was replaced changes nothing and says so" {
+    provide { Quiet } {
+        let desk = two_books([0])
+        let old = desk.state.binding
+        assert desk.select([1])
+        assert desk.apply(.SetField { binding: old, field: .Genre, value: "stray" }) is .Done(.EditLost)
+        assert desk.apply(.SetFieldAction { binding: old, field: .Genre, action: .Blank }) is .Done(.EditLost)
+        assert !desk.field(.Genre).dirty && desk.shown(.Genre) == "Horror"
+        assert desk.pending("alpha").is_none() && desk.pending("beta").is_none()
+    }
+}

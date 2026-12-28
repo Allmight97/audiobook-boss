@@ -1,0 +1,102 @@
+/// Between what `abb.remote` says and what the interface is told.
+namespace abb.sources
+
+priv fn contract_title(title: abb.remote.RemoteTitle) -> abb.contract.RemoteTitle {
+    abb.contract.RemoteTitle {
+        title_id: title.title_id.clone()
+        title: title.title.clone()
+        authors: title.authors.clone()
+        narrators: title.narrators.clone()
+        cover: if title.cover_url is .Some(url) { .Some(remote_cover(url)) } else { .None }
+        supplemental_pdf_available: title.supplemental_pdf_available
+        availability: abb.contract.RemoteTitleAvailability {
+            status: match title.availability {
+                .Available => .Available
+                .CatalogOnly => .CatalogOnly
+                .Revoked => .Revoked
+                .ProviderUnavailable => .ProviderUnavailable
+            }
+            acquirable: title.availability.acquirable()
+            label: title.availability.label()
+            detail: title.availability.detail()
+        }
+    }
+}
+
+/// The address the interface asks the engine for this cover by.
+priv fn remote_cover(url: str) -> str {
+    let address = "remote/0/"
+    std.url.encode_component(mut address, url)
+    address
+}
+
+priv fn contract_progress(p: abb.remote.Progress) -> abb.contract.AcquisitionProgress {
+    abb.contract.AcquisitionProgress {
+        stage: match p.stage {
+            .License => .License
+            .Download => .Download
+            .Decryption => .Decryption
+            .Validation => .Validation
+            .ImportHandoff => .ImportHandoff
+        }
+        percentage: p.percentage
+        message: p.message.clone()
+        bytes_downloaded: p.bytes_downloaded
+        bytes_total: p.bytes_total
+        current_title_id: p.title_id.clone()
+        position: if p.place is .Some(place) { .Some(abb.contract.ItemPosition { index: place.index, total: place.total }) } else { .None }
+    }
+}
+
+priv fn contract_diagnostic(d: abb.remote.Diagnostic) -> abb.contract.RemoteSourceDiagnostic {
+    let kind: abb.contract.RemoteAcquisitionFailureKind = match d.kind {
+        .AuthRequired => .AuthRequired
+        .ProtocolFailed => .ProviderPrivateProtocolFailed
+        .LicenseDenied => .LicenseDenied
+        .ProtectedUnsupported => .ProtectedUnsupported
+        .DownloadFailed => .DownloadFailed
+        .MaterializationFailed => .MaterializationFailed
+        .ProtectedSourcePurgeFailed => .ProtectedSourcePurgeFailed
+        .ValidationFailed => .ValidationFailed
+        .SupplementalPdfFailed => .SupplementalPdfFailed
+        .SupplementalPdfUnavailable => .SupplementalPdfUnavailable
+        .ReleaseSearchFailed => .ReleaseSearchFailed
+        .ReleaseGrabFailed => .ReleaseGrabFailed
+        .Cancelled => .Cancelled
+    }
+    abb.contract.RemoteSourceDiagnostic { kind, title_id: d.title_id.clone(), message: d.message.clone() }
+}
+
+priv fn remote_settings(connection: abb.contract.IndexerConnection) -> abb.remote.IndexerSettings {
+    abb.remote.IndexerSettings { base_url: connection.base_url.clone(), category_ids: connection.category_ids.clone() }
+}
+
+priv fn contract_release(r: abb.remote.Release) -> abb.contract.RemoteRelease {
+    abb.contract.RemoteRelease {
+        key: r.key.clone()
+        guid: r.guid.clone()
+        indexer_id: r.indexer_id
+        title: r.title.clone()
+        indexer: r.indexer.clone()
+        detail_url: r.detail_url.clone()
+        size_bytes: r.size_bytes
+        protocol: match r.protocol { .Usenet => .Usenet, .Torrent => .Torrent, .Unknown => .Unknown }
+        seeders: r.seeders
+        categories: [abb.contract.RemoteReleaseCategory { id: c.id, name: c.name.clone() } for c in r.categories]
+    }
+}
+
+priv fn remote_release(r: abb.contract.RemoteRelease) -> abb.remote.Release {
+    abb.remote.Release {
+        key: r.key.clone()
+        guid: r.guid.clone()
+        indexer_id: r.indexer_id
+        title: r.title.clone()
+        indexer: r.indexer.clone()
+        detail_url: r.detail_url.clone()
+        size_bytes: r.size_bytes
+        protocol: match r.protocol { .Usenet => .Usenet, .Torrent => .Torrent, .Unknown => .Unknown }
+        seeders: r.seeders
+        categories: [abb.remote.ReleaseCategory { id: c.id, name: c.name.clone() } for c in r.categories]
+    }
+}

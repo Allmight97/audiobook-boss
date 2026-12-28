@@ -1,0 +1,86 @@
+/// Turning a protected download into a book anyone can play.
+namespace abb.remote
+
+const UNLOCK_POLL_NS: u64 = 100000000
+
+/// What ABB needs from FFmpeg and its importer. The media and files packages provide it.
+pub shareable service MediaTools {
+    /// Copies the streams of the protected file `from` into a new MP4 at `to`, giving FFmpeg's
+    /// reader `options`. `report` hears the share done, from 0 to 1, and answers whether to go
+    /// on; a no fails with `ProcessingCancelled`. An `InternalError` reason reads on from "while",
+    /// such as `writing the header: …`. No reason or log line may repeat an option's value.
+    fn copy_unlocked(from: str, to: str, options: [DemuxerOption], report: f32 -> bool) fails { abb.core.AppError };
+    /// Fails unless ABB's own decoder can play the file's audio.
+    fn check_decodes(path: str) fails { abb.core.AppError };
+    /// Reads a file as an import would. Nothing means it was not accepted as audio.
+    fn accept(path: str) -> Option<AcceptedFile> fails { abb.core.AppError };
+}
+
+/// A file as the import list knows it.
+@derive(Eq, Show)
+pub struct AcceptedFile {
+    pub input_id: str
+    pub path: str
+}
+
+/// Unlocks `from` into `to` and removes `from`, whatever happens. The result tells the person if
+/// that last step failed.
+priv fn unlock_download(t: TitleJob, from: str, to: str, key: DecryptKey) -> Option<Diagnostic> needs { Cancel, MediaTools, Screen, std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    show_title(t, .Decryption, 0.0)
+    copy_checked(t, from, to, key) catch { e => {
+        discard_file(from)
+        if !e.is_cancelled() { std.Log.warn("remote_source audible stage=materialization_failed ${log_fields_of(t)} lane=${key.kind.label()}") }
+        fail e
+    } }
+    purge_file(from) catch { e => {
+        std.Log.warn("remote_source audible stage=materialization_staged_cleanup_failed ${log_fields_of(t)} attempts=${PURGE_WAITS_MS.len() + 1} error=${e.kind.message()}")
+        return .Some(Diagnostic {
+            kind: .ProtectedSourcePurgeFailed
+            title_id: .Some(t.title_id.clone())
+            message: "The book was decrypted and is ready to import, but its temporary encrypted source file could not be removed. AudioBook Boss will clean it up automatically the next time it starts."
+        })
+    } }
+    .None
+}
+
+priv fn copy_checked(t: TitleJob, from: str, to: str, key: DecryptKey) needs { Cancel, MediaTools, Screen, std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    check_running()?
+    refuse_other_lock(t, from, key.kind)?
+    let partial = new_partial(to)?
+    defer discard_file(partial)
+    copy_unlocked(t, from, partial, key)?
+    check_running()?
+    MediaTools.check_decodes(partial) catch { e => {
+        let name = std.path.file_name(partial) ?? partial
+        std.Log.warn("remote_source audible stage=decrypt_output_rejected ${log_fields_of(t)} error=${e.message().replace(name, "<partial>")}")
+        fail abb.core.failed("Audible decrypt did not produce decodable audio. Provider-private details were withheld from UI and logs.")
+    } }
+    commit_partial(partial, to)?
+}
+
+priv fn copy_unlocked(t: TitleJob, from: str, partial: str, key: DecryptKey) needs { Cancel, MediaTools, Screen, std.sys.Clock } fails { abb.core.AppError } {
+    let options = key.demuxer_options()
+    defer wipe_options(mut options)
+    let shown: f32 = 0.0
+    let next = std.sys.Clock.now()
+    MediaTools.copy_unlocked(from, partial, options, { done =>
+        let now = std.sys.Clock.now()
+        if done > shown && now >= next {
+            shown = done
+            next = now + UNLOCK_POLL_NS
+            show_title(t, .Decryption, done)
+        }
+        !Cancel.requested()
+    }) catch { e =>
+        fail if e.is_cancelled() { acquisition_cancelled() } else if e.code is .InternalError { abb.core.failed("Audible decrypt failed while ${e.reason}") } else { abb.core.failed("Audible decrypt failed: ${e.message()}") }
+    }
+}
+
+/// The license can name a lock the file does not have, and FFmpeg would then write noise.
+priv fn refuse_other_lock(t: TitleJob, path: str, kind: DecryptKind) needs { std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    let facts = protected_file_facts(path) catch { e => fail abb.core.failed("Audible decrypt failed while reading the download's format: ${e.reason}") }
+    std.Log.info("remote_source audible stage=protected_file_facts ${log_fields_of(t)} lane=${kind.label()} major_brand=${facts.major_brand} compatible_brands=${facts.compatible_brands} drm_boxes=${facts.drm}")
+    if file_has_lock(facts, kind) { return }
+    std.Log.warn("remote_source audible stage=decrypt_lane_mismatch ${log_fields_of(t)} lane=${kind.label()}")
+    fail abb.core.failed("Audible decrypt refused the download: its format does not match the ${kind.label()} license.")
+}

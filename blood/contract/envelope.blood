@@ -1,0 +1,29 @@
+/// Failures of ABB's own packages, as the interface shows them.
+namespace abb.contract
+
+pub fn envelope(e: abb.core.AppError) -> AppErrorEnvelope {
+    let code: AppErrorCode = match e.code {
+        .FileValidationFailed => .FileValidationFailed
+        .InvalidInput => .InvalidInput
+        .StaleIntent => .StaleIntent
+        .IoError => .IoError
+        .FfmpegError => .FfmpegError
+        .TempDirectoryCreationFailed => .TempDirectoryCreationFailed
+        .ResourceCleanupFailed => .ResourceCleanupFailed
+        .SecureStorageFailed => .SecureStorageFailed
+        .InternalError | .Closing | .AlreadyRunning => .InternalError
+        .ImageProcessingError => .ImageProcessingError
+        .ProcessingCancelled => .ProcessingCancelled
+    }
+    let category: AppErrorCategory = match e.code.category() {
+        .Validation => .Validation
+        .Conflict => .Conflict
+        .Cancellation => .Cancellation
+        .Toolchain => .Toolchain
+        .Processing => .Processing
+        .Resource => .Resource
+        .Io => .Io
+        .Internal => .Internal
+    }
+    AppErrorEnvelope { code, category, message: e.message(), detail: e.detail() }
+}

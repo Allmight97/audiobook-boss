@@ -1,0 +1,264 @@
+/// Finding a book's details online, at Audnexus and Audible and at Open Library.
+namespace abb.remote
+
+const DEFAULT_REGION: str = "us"
+const REGIONS: [str; 10] = ["au", "ca", "de", "es", "fr", "in", "it", "jp", "us", "uk"]
+const DEFAULT_RESULTS: u32 = 8
+const MAX_RESULTS: u32 = 20
+const AUDIBLE_GROUPS: str = "contributors,product_desc,product_attrs,product_extended_attrs,media,product_details,series"
+
+@derive(Copy, Eq, Show)
+pub enum LookupSource { Audnexus, OpenLibrary }
+
+@derive(Copy, Eq, Show)
+pub enum LookupIssue {
+    /// The identifier typed in was not found, so its text was searched for.
+    AsinTextSearchUsed
+    SourceFailed
+    /// Audnexus did not know some titles, so Audible's shorter entry stands in.
+    AudibleOnlyResults
+}
+
+@derive(Eq, Show)
+pub struct LookupNote {
+    pub issue: LookupIssue
+    pub source: LookupSource
+    pub message: str
+}
+
+@derive(Eq, Show)
+pub struct LookupResponse {
+    pub results: Vec<LookupResult>
+    pub notes: Vec<LookupNote>
+}
+
+/// Where each service is. Tests put their own server here.
+priv struct Endpoints {
+    audnexus: str
+    /// Without the ending that names the country.
+    audible: str
+    /// False for a test server, which has no countries.
+    audible_by_country: bool
+    open_library: str
+}
+
+/// Searches for `query`. It can hold an Audible identifier, or a region such as `[de]`.
+pub fn search_metadata(query: str, sources: Vec<LookupSource>, limit: Option<u32>) -> LookupResponse needs { Bridge, Cancel, std.Log } fails { abb.core.AppError } {
+    let at = Endpoints { audnexus: "https://api.audnex.us", audible: API_HOST_PREFIX, audible_by_country: true, open_library: "https://openlibrary.org" }
+    search_at(at, query, sources, limit)?
+}
+
+priv fn search_at(at: Endpoints, typed: str, sources: Vec<LookupSource>, most: Option<u32>) -> LookupResponse needs { Bridge, Cancel, std.Log } fails { abb.core.AppError } {
+    let query = abb.core.trim(typed).to_owned()
+    if query.len() < 3 { fail abb.core.invalid_input("Search query must be at least 3 characters.") }
+    let limit = std.num.min(std.num.max(most ?? DEFAULT_RESULTS, 1), MAX_RESULTS)
+    let market = region_of(query) ?? DEFAULT_REGION
+    let notes: Vec<LookupNote> = []
+    if sources.contains(.Audnexus) && asin_of(query) is .Some(asin) {
+        if finish_book(start_book(at, asin, market), title_ref(asin)) is .Some(result) { return LookupResponse { results: [result], notes } }
+        stop_lookup_if_cancelled()?
+        notes.push(LookupNote { issue: .AsinTextSearchUsed, source: .Audnexus, message: "Audnexus ASIN lookup failed, so ABB searched by title/author text instead." })
+    }
+    let text = without_regions(query)
+    if text.is_empty() { fail abb.core.invalid_input("Search query must include a title, author, or ASIN.") }
+
+    // Both services work at the same time; Audnexus needs a second round, so it is read first.
+    let open_library = if sources.contains(.OpenLibrary) { start_open_library(at, text, limit) } else { Option<Exchange>.None }
+    let audnexus: Option<Vec<LookupResult>> = if sources.contains(.Audnexus) { search_audnexus(at, text, market, limit, mut notes) } else { .Some([]) }
+    let library: Option<Vec<LookupResult>> = if sources.contains(.OpenLibrary) { finish_open_library(move open_library) } else {
+        drop_request(move open_library)
+        .Some([])
+    }
+    stop_lookup_if_cancelled()?
+    if audnexus.is_none() { notes.push(source_failed(.Audnexus)) }
+    if library.is_none() { notes.push(source_failed(.OpenLibrary)) }
+    let failures = notes.count({ note => note.issue is .SourceFailed })
+    if failures > 0 && failures == (if sources.contains(.Audnexus) { 1 } else { 0 }) + (if sources.contains(.OpenLibrary) { 1 } else { 0 }) {
+        fail abb.core.failed("All selected metadata sources failed. Please try again.")
+    }
+    LookupResponse { results: merge_results(audnexus ?? [], library ?? [], limit.to_u64()), notes }
+}
+
+priv fn stop_lookup_if_cancelled() needs { Cancel } fails { abb.core.AppError } {
+    if Cancel.requested() { fail abb.core.cancelled() }
+}
+
+priv fn source_failed(source: LookupSource) -> LookupNote {
+    LookupNote { issue: .SourceFailed, source, message: "One selected metadata source failed; ABB is showing available results." }
+}
+
+/// Starts a request, or returns nothing if it cannot be made.
+priv fn start_lookup(url: str) -> Option<Exchange> needs { Bridge } {
+    let x = (try open_request(.MetadataLookup, "GET", url)).ok()
+    if x is .Some(x) { start_request(x) }
+    x
+}
+
+priv fn drop_request(move started: Option<Exchange>) needs { Bridge } {
+    match move started {
+        .Some(x) => close_request(move x)
+        .None => {}
+    }
+}
+
+/// The answer to a request, or nothing if it failed. The log says why, without the search.
+priv fn finish_lookup(move started: Option<Exchange>, service: str) -> Option<std.bytes.Bytes> needs { Bridge, Cancel, std.Log } {
+    match move started {
+        .Some(x) => {
+            defer close_request(move x)
+            try {
+                let status = await_reply(x)?
+                let body = read_body(x)?
+                if is_success(status) { .Some(body) } else {
+                    std.Log.warn("$service returned status: ${status_text(status)}")
+                    .None
+                }
+            } catch { f => {
+                std.Log.warn("$service request failed: ${f.reason}")
+                .None
+            } }
+        }
+        .None => .None
+    }
+}
+
+priv fn start_book(at: Endpoints, asin: str, market: str) -> Option<Exchange> needs { Bridge } {
+    start_lookup(with_query("${at.audnexus}/books/$asin", [("region", market.clone())]))
+}
+
+priv fn finish_book(move x: Option<Exchange>, reference: str) -> Option<LookupResult> needs { Bridge, Cancel, std.Log } {
+    let body = finish_lookup(move x, "Audnexus")?
+    let book = (try std.json.decode_bytes<AudnexusBook>(body)).ok()
+    if book is .Some(book) { return .Some(result_of_book(book)) }
+    std.Log.warn("Audnexus response parse failed title_ref=$reference")
+    .None
+}
+
+/// Audible finds the titles and Audnexus describes them.
+priv fn search_audnexus(at: Endpoints, text: str, market: str, limit: u32, mut notes: Vec<LookupNote>) -> Option<Vec<LookupResult>> needs { Bridge, Cancel, std.Log } {
+    let server = if at.audible_by_country { "${at.audible}${country_ending(market)}" } else { at.audible.clone() }
+    let url = with_query("$server/1.0/catalog/products", [
+        ("response_groups", AUDIBLE_GROUPS)
+        ("products_sort_by", "Relevance")
+        ("num_results", "$limit")
+        ("image_sizes", "500,1024")
+        ("keywords", text.clone())
+    ])
+    let body = finish_lookup(start_lookup(url), "Audible search")?
+
+    let .Some(found) = (try std.json.decode_bytes<AudibleSearch>(body)).ok() else {
+        std.Log.warn("Audible response parse failed")
+        return .None
+    }
+    let books: Vec<Option<Exchange>> = []
+    for item in found.products { books.push(start_book(at, item.asin, market)) }
+    let results: Vec<LookupResult> = []
+    let missing = false
+    let i: u64 = 0
+    for book in move books {
+        let item = found.products[i]
+        if finish_book(move book, title_ref(item.asin)) is .Some(result) { results.push(result) } else {
+            missing = true
+            results.push(result_of_product(item))
+        }
+        i += 1
+    }
+    if missing { notes.push(LookupNote { issue: .AudibleOnlyResults, source: .Audnexus, message: "Some Audible results could not be enriched by Audnexus and are marked Audible-only." }) }
+    .Some(results)
+}
+
+priv fn start_open_library(at: Endpoints, text: str, limit: u32) -> Option<Exchange> needs { Bridge } {
+    start_lookup(with_query("${at.open_library}/search.json", [("q", text.clone()), ("fields", "key,title,author_name,cover_i,first_publish_year,description"), ("limit", "$limit")]))
+}
+
+priv fn finish_open_library(move x: Option<Exchange>) -> Option<Vec<LookupResult>> needs { Bridge, Cancel, std.Log } {
+    let body = finish_lookup(move x, "OpenLibrary")?
+    if (try std.json.decode_bytes<OpenLibrarySearch>(body)).ok() is .Some(found) { return .Some([result_of_doc(doc) for doc in found.docs]) }
+    std.Log.warn("OpenLibrary response parse failed")
+    .None
+}
+
+/// Audnexus comes first. A book it has too is not shown again from Open Library.
+priv fn merge_results(audnexus: Vec<LookupResult>, library: Vec<LookupResult>, limit: u64) -> Vec<LookupResult> {
+    let merged: Vec<LookupResult> = []
+    let entries = Set.new<str>()
+    let books = Set.new<str>()
+    for result in audnexus {
+        if !entries.insert(entry_key(result)) { continue }
+        if book_key(result) is .Some(key) { books.insert(key) }
+        merged.push(result.clone())
+    }
+    for result in library {
+        if !entries.insert(entry_key(result)) { continue }
+        if book_key(result) is .Some(key) && books.contains(key) { continue }
+        merged.push(result.clone())
+    }
+    merged.truncate(limit)
+    merged
+}
+
+priv fn entry_key(result: LookupResult) -> str { "${result.source_id}:${lowered(result.title)}" }
+
+/// Tells one book from another whoever lists it. Nothing if its title or authors are unknown.
+priv fn book_key(result: LookupResult) -> Option<str> {
+    let title = lowered(result.title)
+    let authors = [lowered(author) for author in result.authors if !abb.core.trim(author).is_empty()]
+    if title.is_empty() || authors.is_empty() { return .None }
+    authors.sort()
+    .Some("$title:${std.text.join(authors, "|")}")
+}
+
+priv fn lowered(text: str) -> str { std.text.lower(abb.core.trim(text).to_owned()) }
+
+/// A ten-character word that starts with B and has a digit, as Audible's identifiers do.
+priv fn asin_of(query: str) -> Option<str> {
+    let word: str = ""
+    let bytes = std.bytes.of_str(query)
+    for i in 0..=bytes.len() {
+        if i < bytes.len() && std.text.is_ascii_alnum(bytes[i]) {
+            word.push_byte(std.text.ascii_upper(bytes[i]) & 127)
+            continue
+        }
+        if word.len() == 10 { return if word.starts_with("B") && std.bytes.of_str(word).find_index({ b => std.text.is_ascii_digit(b) }).is_some() { .Some(word) } else { .None } }
+        word = ""
+    }
+    .None
+}
+
+/// The region in brackets at `at`, if there is one.
+priv fn region_at(query: str, at: u64) -> Option<str> {
+    let bytes = std.bytes.of_str(query)
+    if at + 4 > bytes.len() || bytes[at] != '[' || bytes[at + 3] != ']' || bytes[at + 1] >= 0x80 || bytes[at + 2] >= 0x80 { return .None }
+    let market = std.text.ascii_lower_str(query[at + 1..at + 3].clone())
+    for known in REGIONS { if known == market { return .Some(market) } }
+    .None
+}
+
+priv fn region_of(query: str) -> Option<str> {
+    for at in 0..query.len() { if region_at(query, at) is .Some(market) { return .Some(market) } }
+    .None
+}
+
+priv fn without_regions(query: str) -> str {
+    let kept: str = ""
+    let from: u64 = 0
+    for at in 0..query.len() {
+        if region_at(query, at).is_some() {
+            kept.push(query[from..at])
+            from = at + 4
+        }
+    }
+    kept.push(query[from..])
+    std.text.join(abb.core.split_words(kept), " ")
+}
+
+/// The end of Audible's address in a region.
+priv fn country_ending(market: str) -> str {
+    match market {
+        "au" => "com.au"
+        "jp" => "co.jp"
+        "uk" => "co.uk"
+        "ca" | "de" | "es" | "fr" | "in" | "it" => market.clone()
+        _ => "com"
+    }
+}

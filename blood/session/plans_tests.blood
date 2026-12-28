@@ -1,0 +1,72 @@
+/// When a title is planned again, and the size to expect.
+namespace abb.session
+
+priv fn said_no(message: str) -> Result<abb.contract.TitleAudioPlan, PlanFailure> { .Err(PlanFailure { message: message.clone() }) }
+
+priv fn listed_with(facts: abb.contract.ProbedAudio, intent: abb.contract.AudioIntent) -> Vec<Title> {
+    let set = WorkingSet {}
+    set.add_ready("alpha", facts)
+    set.set_audio_request("alpha", with_intent(intent))
+    set.titles.clone()
+}
+
+test "a title is planned again only when its request or sources change" {
+    let plans = Plans {}
+    let encode = listed_with(ready_audio(), .Encode)
+    let first = plans.refresh(encode)
+    assert first.len() == 1 && plans.plan("alpha") is .Pending
+    plans.finish(first[0], said_no("no"))
+    assert plans.refresh(encode).is_empty()
+    let second = plans.refresh(listed_with(ready_audio(), .Preserve))
+    plans.finish(first[0], said_no("late"))
+    assert plans.plan("alpha") is .Pending
+    plans.finish(second[0], said_no("current"))
+    assert plans.plan("alpha") == .Failed { message: "current", field: .None }
+    assert plans.refresh([]).is_empty()
+    assert plans.plan("alpha") is .Pending
+}
+
+test "a save changes no plan, and a new sample rate does" {
+    let facts = ready_audio()
+    facts.chapter_plan.source_fingerprint = "before"
+    let plans = Plans {}
+    let ticket = plans.refresh(listed_with(facts, .Auto))
+    plans.finish(ticket[0], .Ok(abb.contract.TitleAudioPlan { handling: .Preserve, sample_rate: 44100, channels: 2, source_codec: "AAC" }))
+    facts.size = 9999.0
+    facts.has_cover = true
+    facts.chapter_plan.source_fingerprint = "after the write"
+    let saved = listed_with(facts, .Auto)
+    set_tag_title(mut saved[0].sources[0].file, .Some("Saved Title"))
+    set_artist(mut saved[0].sources[0].file, .Some("Saved Author"))
+    assert plans.refresh(saved).is_empty()
+    assert plans.plan("alpha") is .Resolved { .. }
+    facts.sample_rate = .Some(22050)
+    assert plans.refresh(listed_with(facts, .Auto)).len() == 1
+    assert plans.plan("alpha") is .Pending
+}
+
+test "a group that needs a choice is not planned" {
+    let set = set_with(["a", "b"])
+    set.set_audio_request("b", with_intent(.Preserve))
+    set.select_all()
+    assert set.group_selected()
+    let plans = Plans {}
+    assert plans.refresh(set.titles).is_empty()
+    assert plans.plan("a") is .ChoiceRequired
+}
+
+priv fn sized(intent: abb.contract.AudioIntent, plan: abb.contract.TitlePlan, kbps: Option<u16>) -> Option<abb.contract.SizeEstimate> {
+    estimate_size(title_of([long_file("one", 100.0, 1000.0, 0), long_file("two", 50.0, 2000.0, 0)]), with_intent(intent), plan, kbps)
+}
+
+test "kept audio is estimated from the files, and encoded audio from its bit rate" {
+    assert sized(.Preserve, .Pending, .None) == .Some(.Bytes { bytes: 3000 })
+    assert sized(.Encode, .Pending, .Some(64)) == .Some(.Bytes { bytes: 150 * 64000 / 8 * 103 / 100 })
+    assert sized(.Encode, .Pending, .None) == .Some(.VariesWithAudio)
+}
+
+test "auto waits for its plan, and a file that cannot be read has no estimate" {
+    assert sized(.Auto, .Pending, .Some(64)).is_none()
+    assert sized(.Auto, comes_to(44100, 2), .Some(64)) == .Some(.Bytes { bytes: 3000 })
+    for intent in [abb.contract.AudioIntent.Preserve, abb.contract.AudioIntent.Encode] { assert estimate_size(title_of([failed_file("broken")]), with_intent(intent), .Pending, .Some(64)).is_none() }
+}

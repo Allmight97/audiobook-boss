@@ -1,0 +1,88 @@
+/// What an export does with files that changed since they were imported.
+namespace abb.jobs
+
+priv fn with_facts(source: BatchSource, facts: abb.contract.ProbedAudio) -> BatchSource {
+    let out = source.clone()
+    out.file.status = .Ready(facts.clone())
+    out
+}
+
+priv fn append(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    bytes.push_bytes(b"LIST\x04\x00\x00\x00INFO")
+    std.sys.Fs.write(path, bytes)?
+}
+
+test "a file is read again only when it or the decoder changed" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(dir.path(), "book.wav")
+        std.sys.Fs.write(path, wav(1, 10))?
+        let source = picked([path.clone()])[0].clone()
+        let facts = facts_of(source.file)?
+        let real = facts.duration
+        facts.duration = 1234.0
+        let old = with_facts(source, facts)
+        assert facts_of(sources_for_export([old.clone()], .Auto)?[0].file)?.duration == 1234.0
+        let faad = facts_of(sources_for_export([old.clone()], .Faad)?[0].file)?
+        assert faad.duration == real && faad.aac_decoder is .Faad
+        append(path)?
+        let now = facts_of(sources_for_export([old.clone()], .Auto)?[0].file)?
+        assert now.duration == real && now.chapter_plan.source_fingerprint != facts.chapter_plan.source_fingerprint
+    }
+}
+
+test "a changed file keeps the accepted CUE chapters while they fit" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(dir.path(), "book.wav")
+        std.sys.Fs.write(path, wav(1, 10))?
+        let source = picked([path.clone()])[0].clone()
+        let facts = facts_of(source.file)?
+        let accepted: Vec<abb.contract.ChapterSpec> = [abb.contract.ChapterSpec { title: .Some("Accepted"), start_ms: 0, end_ms: 1000 }]
+        facts.chapter_plan.chapters = accepted.clone()
+        facts.chapter_plan.from_cue = true
+        append(path)?
+        let now = facts_of(sources_for_export([with_facts(source, facts)], .Auto)?[0].file)?
+        assert now.chapter_plan.chapters == accepted && now.chapter_plan.from_cue
+        facts.chapter_plan.chapters[0].end_ms = 10_000
+        assert (try sources_for_export([with_facts(source, facts)], .Auto)).is_err()
+    }
+}
+
+test "a file that can no longer be read is named with the reason" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(dir.path(), "book.wav")
+        std.sys.Fs.write(path, wav(1, 10))?
+        let source = picked([path.clone()])[0].clone()
+        std.sys.Fs.write(path, b"not audio".to_vec())?
+        let .Failed { error } = picked([path.clone()])[0].file.status else { fail abb.core.failed("it was read") }
+        let .Err(e) = try sources_for_export([source], .Auto) else { fail abb.core.failed("it was accepted") }
+        assert e.message().contains("book.wav") && e.message().contains(error)
+    }
+}
+
+test "an import hands over tags, thumbnail and name without the cover itself" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(dir.path(), "book.wav")
+        std.sys.Fs.write(path, wav(1, 10))?
+        let out = std.path.join(dir.path(), "book.mka")
+        abb.files.Media.remux(path, out, abb.media.RemuxPlan { muxer: "matroska", tags: abb.media.Tags {} })?
+        abb.files.finalize_artifact(out, .Some(abb.core.Metadata { title: .Some("Covered"), artist: .Some("Ann"), cover_art: .Some(jpeg()) }), .None)?
+        let read: Vec<ReadFile> = []
+        inspect_files([out.clone(), std.path.join(dir.path(), "none.mp3")], .Auto, { move r => { read.push(move r); true } })
+        assert read.len() == 2 && read[1].file.status is .Failed { .. }
+        let tags = read[0].tags.clone() ?? abb.core.Metadata {}
+        assert tags.title == .Some("Covered") && tags.cover_art.is_none()
+        assert read[0].thumbnail is .Some(.Shown(_)) && read[0].identity.is_some()
+        let facts = facts_of(read[0].file)?
+        let file = read[0].file.clone()
+        assert facts.has_cover && file.tag_title == .Some("Covered") && file.artist == .Some("Ann")
+    }
+}

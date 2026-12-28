@@ -1,0 +1,170 @@
+/// News of running work, laid over its record.
+namespace abb.work
+
+@derive(Copy, Eq, Show)
+pub enum Step {
+    Analyzing
+    Converting
+    Writing
+    Ended(abb.contract.ProcessResultStatus)
+}
+
+/// News of one title of an export, or one file of a save.
+@derive(Eq, Show)
+pub struct Progress {
+    pub title: Option<u64> = .None
+    /// `.None` before the title has a job slot, and for saves.
+    pub job_id: Option<str> = .None
+    pub step: Step
+    pub percentage: f32 = 0.0
+    pub message: str = ""
+    pub eta_seconds: Option<f64> = .None
+}
+
+priv fn percent(given: f32) -> f32 {
+    if given.is_finite() { given.clamp(0.0, 100.0) } else { 0.0 }
+}
+
+/// Once a title has a job, news for it must carry that job.
+priv fn is_for(p: Progress, item: abb.contract.ChildJobSnapshot) -> bool {
+    if p.job_id.is_some() && item.job_id.is_some() { return p.job_id == item.job_id }
+    p.title.is_some() && p.title == item.input_index
+}
+
+priv fn stage_of(step: Step) -> abb.contract.WorkProgressStage {
+    match step {
+        .Analyzing => .Analyzing
+        .Converting => .Converting
+        .Writing => .Writing
+        .Ended(result) => ended(result, abb.contract.ChildEnd {}, .None).1
+    }
+}
+
+priv fn progress_item(mut item: abb.contract.ChildJobSnapshot, p: Progress, cancellable: bool, now_ms: i64) {
+    let end = end_so_far(item.status)
+    if p.job_id.is_some() { item.job_id = p.job_id.clone() }
+    if p.step is .Ended(result) {
+        if end.finished_at_ms.is_none() { end.finished_at_ms = .Some(now_ms) }
+        item.status = ended(result, end, output_of(item.status)).0
+    } else {
+        // A title is offered for cancelling on its own once it has a job to stop.
+        let offer: abb.contract.TitleCancel = if cancellable && p.job_id.is_some() { .Offered } else { .Unavailable }
+        item.status = .Running { started_at_ms: end.started_at_ms ?? now_ms, cancel: if end.cancel_requested { .Requested } else { offer } }
+    }
+    item.progress = abb.contract.ProgressSnapshot { stage: stage_of(p.step), percentage: percent(p.percentage), message: p.message.clone(), eta_seconds: p.eta_seconds }
+    item.message = .Some(p.message.clone())
+}
+
+/// Late news of a finished operation, or of an item it does not have, changes nothing.
+priv fn progress_operation(mut o: abb.contract.OperationSnapshot, p: Progress, now_ms: i64) {
+    if is_finished(o) { return }
+    let named: Option<str> = .None
+    for i in 0..o.children.len() {
+        if is_for(p, o.children[i]) {
+            progress_item(mut o.children[i], p, cancels_titles(o), now_ms)
+            named = .Some(o.children[i].child_job_id.clone())
+        }
+    }
+    if named.is_none() || is_cancelling(o) { return }
+    o.progress.message = p.message.clone()
+    if o.children.len() > 1 {
+        if o.progress.stage is .Pending | .Analyzing { o.progress.stage = .Converting }
+        o.progress.percentage = average(o.children)
+        // One title's estimate says nothing about the whole batch.
+        o.progress.eta_seconds = .None
+    } else {
+        o.progress.stage = stage_of(p.step)
+        o.progress.percentage = percent(p.percentage)
+        o.progress.eta_seconds = p.eta_seconds
+    }
+    add_log(mut o, p.message, .Some(stage_of(p.step)), named)
+}
+
+priv fn average(items: [abb.contract.ChildJobSnapshot]) -> f32 {
+    let sum: f32 = 0.0
+    for item in items { sum += if is_waiting_or_running(item.status) { percent(item.progress.percentage) } else { 100.0 } }
+    sum / items.len().to_f32()
+}
+
+/// How one item ended.
+priv struct ItemEnd {
+    index: u64
+    result: abb.contract.ProcessResultStatus
+    message: str
+    /// `.None` keeps what the item says.
+    cancel_requested: Option<bool> = .None
+    /// The time for an item that never said when it ended.
+    finished_at_ms: Option<i64> = .None
+    entry: Option<abb.contract.ProcessResultEntry> = .None
+}
+
+priv fn finish_operation(mut o: abb.contract.OperationSnapshot, status: abb.contract.FinishedStatus, message: str, cancelled: bool, ends: [ItemEnd], now_ms: i64) {
+    let stage: abb.contract.WorkProgressStage = match status {
+        .Completed | .Mixed => .Complete
+        .Cancelled => .Cancelled
+        .Failed => .Failed
+    }
+    o.state = .Finished { status, started_at_ms: started_at(o), finished_at_ms: now_ms, cancel_requested: cancelled || is_cancelling(o) }
+    o.cancellable = false
+    o.progress.stage = stage
+    o.progress.percentage = 100.0
+    o.progress.message = message.clone()
+    add_log(mut o, message, .Some(stage))
+    for e in ends {
+        for i in 0..o.children.len() {
+            if o.children[i].input_index == .Some(e.index) {
+                finish_item(mut o.children[i], e)
+                break
+            }
+        }
+    }
+    for e in ends {
+        let .Some(entry) = e.entry else { continue }
+        let .Some(warning) = entry.supplemental_warning else { continue }
+        for item in o.children {
+            if item.input_index == .Some(e.index) {
+                let id = item.child_job_id.clone()
+                add_log(mut o, warning, .None, .Some(id))
+                break
+            }
+        }
+    }
+}
+
+priv fn finish_item(mut item: abb.contract.ChildJobSnapshot, e: ItemEnd) {
+    let end = end_so_far(item.status)
+    if end.finished_at_ms.is_none() { end.finished_at_ms = e.finished_at_ms }
+    if e.cancel_requested is .Some(asked) { end.cancel_requested = asked }
+    let output_path = output_of(item.status)
+    if e.entry is .Some(entry) {
+        item.job_id = entry.job_id.clone()
+        item.supplemental_warning = entry.supplemental_warning.clone()
+        item.warnings = entry.warnings.clone()
+        output_path = entry.output_path.clone()
+    }
+    let (status, stage) = ended(e.result, end, output_path)
+    item.status = status
+    item.progress.stage = stage
+    item.progress.percentage = 100.0
+    item.progress.message = e.message.clone()
+    item.message = .Some(e.message.clone())
+}
+
+/// Skipped titles count as done; two different outcomes make a mixed end.
+priv fn status_of(s: abb.contract.OperationResultSummary) -> abb.contract.FinishedStatus {
+    let kinds: u64 = 0
+    for count in [s.succeeded, s.skipped, s.cancelled, s.failed] { if count > 0 { kinds += 1 } }
+    if kinds > 1 { return .Mixed }
+    if s.cancelled > 0 { .Cancelled } else if s.failed > 0 { .Failed } else { .Completed }
+}
+
+priv fn closing_words(s: abb.contract.OperationResultSummary) -> str {
+    if s.failed > 0 { return "Finished with ${s.succeeded} succeeded, ${s.failed} failed, ${s.skipped} skipped, ${s.cancelled} cancelled." }
+    if s.cancelled > 0 {
+        if s.skipped == 0 { return "Finished with ${s.succeeded} succeeded and ${s.cancelled} cancelled." }
+        if s.succeeded == 0 { return "Finished with ${s.skipped} skipped and ${s.cancelled} cancelled." }
+        return "Finished with ${s.succeeded} succeeded, ${s.skipped} skipped, ${s.cancelled} cancelled."
+    }
+    if s.skipped == 0 { return "Completed ${s.succeeded} item(s)." }
+    if s.succeeded == 0 { "Skipped ${s.skipped} item(s)." } else { "Finished with ${s.succeeded} succeeded and ${s.skipped} skipped." }
+}

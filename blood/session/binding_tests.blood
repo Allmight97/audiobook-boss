@@ -1,0 +1,199 @@
+/// The form and its titles.
+namespace abb.session
+
+test "keep after blank revokes the clear" {
+    provide { Quiet } {
+        let cases: Vec<(abb.contract.MetadataField, str)> = [(.Author, "Shared Author"), (.Title, "")]
+        for (field, shown) in cases {
+            let desk = two_books([0, 1])
+            desk.act(field, .Blank)
+            desk.act(field, .Keep)
+            assert desk.shown(field) == shown && !desk.field(field).dirty
+            desk.type_into(.Genre, "Mystery")
+            let _ = desk.save([], [])
+            assert desk.written == [(book_path("alpha"), genre_patch()), (book_path("beta"), genre_patch())]
+        }
+    }
+}
+
+test "blank clears the field and the album on every selected title" {
+    provide { Quiet } {
+        let desk = two_books([0, 1])
+        desk.act(.Title, .Blank)
+        let _ = desk.save([], [])
+        let cleared = abb.core.Patch { title: .Some(.Clear), album: .Some(.Clear) }
+        assert desk.written == [(book_path("alpha"), cleared.clone()), (book_path("beta"), cleared)]
+    }
+}
+
+test "a selected file that cannot be read takes no edit" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.list_files([broken_file("broken")])
+        assert desk.select([0, 1])
+        desk.type_into(.Genre, "Mystery")
+        let _ = desk.save([], [])
+        assert desk.written == [(book_path("alpha"), genre_patch())]
+        assert desk.pending("broken").is_none()
+    }
+}
+
+test "inherited values are neither rewritten nor checked again by an unrelated edit" {
+    provide { Quiet } {
+        let odd = alpha_tags()
+        odd.series_part = .Some("7/8")
+        let desk = open_desk([Book { name: "alpha", tags: .Some(odd) }], [0])
+        desk.type_into(.Genre, "Mystery")
+        let form = desk.metadata().form
+        assert form.series_part_warning is .Some(.Invalid { .. })
+        assert form.validation_message.is_some()
+        let _ = desk.save([], [])
+        assert desk.written == [(book_path("alpha"), genre_patch())]
+    }
+}
+
+test "staging reports edits that no title can carry" {
+    provide { Quiet } {
+        let desk = open_desk([], [])
+        desk.list_files([broken_file("broken")])
+        assert desk.select([0])
+        desk.type_into(.Title, "Orphan")
+        assert desk.state.stage_form() is .Err(.NoTarget)
+    }
+}
+
+test "keep after staging keeps the staged value and its edit" {
+    provide { Quiet } {
+        let desk = two_books([0, 1])
+        desk.type_into(.Genre, "Mystery")
+        assert desk.state.stage_form().is_ok()
+        desk.act(.Genre, .Blank)
+        desk.act(.Genre, .Keep)
+        assert desk.shown(.Genre) == "Mystery" && !desk.field(.Genre).dirty
+        for name in ["alpha", "beta"] { assert desk.pending(name) == .Some(genre_patch()) }
+    }
+}
+
+test "an invalid edit keeps the selection and the titles where they are" {
+    provide { Quiet } {
+        let desk = two_books([0])
+        desk.type_into(.Date, "soon")
+        assert !desk.select([1])
+        assert desk.apply(.RemoveTitles { title_ids: ["alpha"] }) is .Done(.DraftRejected { message: .Some(_) })
+        assert desk.state.list.titles.len() == 2
+        assert desk.state.list.selected_indices() == [0]
+        assert desk.shown(.Date) == "soon"
+        assert desk.metadata().status is .Some(.DraftInvalid { .. })
+    }
+}
+
+test "a file whose tags cannot be read is named beside its blank form" {
+    provide { Quiet } {
+        let desk = open_desk([Book { name: "alpha" }, Book { name: "beta" }], [0])
+        assert desk.metadata().status == .Some(.TagReadFailed { label: "alpha.m4b", more: 0 })
+        assert desk.select([0, 1])
+        assert desk.metadata().status == .Some(.TagReadFailed { label: "alpha.m4b", more: 1 })
+        let readable = alpha_desk()
+        assert readable.metadata().status == .None
+    }
+}
+
+test "a failed second read of tags that arrived reports nothing" {
+    provide { Quiet } {
+        let desk = open_desk([], [])
+        desk.list_files([read_file("alpha", .None)])
+        let first = desk.state.rebind()
+        assert first.tickets.len() == 1
+        desk.state.list.clear_selection()
+        let _ = desk.state.rebind()
+        desk.state.list.select_title("alpha", abb.contract.SelectionModifiers {})
+        let second = desk.state.rebind()
+        assert second.tickets.len() == 1
+        desk.state.finish_reads(desk.state.binding, [
+            TagRead { ticket: first.tickets[0].clone(), result: .Ok(alpha_tags()) }
+            TagRead { ticket: second.tickets[0].clone(), result: .Err(abb.core.failed("file busy")) }
+        ])
+        assert desk.metadata().status == .None
+        assert desk.shown(.Title) == "Alpha"
+    }
+}
+
+test "an edit typed while tags load survives their arrival" {
+    provide { Quiet } {
+        let desk = open_desk([], [])
+        desk.disk.insert(book_path("alpha"), alpha_tags())
+        desk.list_files([read_file("alpha", .None)])
+        desk.state.list.select_title("alpha", abb.contract.SelectionModifiers {})
+        let reads = desk.state.rebind()
+        assert !reads.tickets.is_empty()
+        desk.type_into(.Author, "Typed while loading")
+        desk.read(reads)
+        assert desk.shown(.Author) == "Typed while loading"
+        assert desk.shown(.Title) == "Alpha"
+    }
+}
+
+test "drafts survive grouping, reordering, a save and separation" {
+    provide { Quiet } {
+        let desk = two_books([0])
+        desk.type_into(.Title, "Alpha draft")
+        assert desk.select([1])
+        desk.type_into(.Title, "Beta draft")
+        assert desk.select([0, 1])
+        assert desk.change({ mut list => { let _ = list.group_selected() } })
+        assert desk.shown(.Title) == "Alpha draft"
+        desk.state.list.reorder_sources("alpha", 0, 1)
+        desk.bind()
+        assert desk.shown(.Title) == "Alpha draft"
+
+        desk.type_into(.Title, "Grouped title")
+        assert desk.save([], []).is_none()
+        assert desk.written.is_empty()
+        assert desk.metadata().status == .Some(.GroupedEditsKept)
+        assert (desk.pending("alpha") ?? genre_patch()).title == .Some(.Set("Grouped title"))
+
+        assert desk.change({ mut list => { let _ = list.ungroup("alpha") } })
+        assert desk.select([0])
+        assert desk.shown(.Title) == "Beta draft"
+        assert desk.select([1])
+        assert desk.shown(.Title) == "Grouped title"
+    }
+}
+
+test "the selection cannot change while a save runs" {
+    provide { Quiet } {
+        let desk = two_books([0])
+        desk.type_into(.Genre, "Mystery")
+        let work = desk.begin_save([]).get()?
+        assert desk.apply(.SelectAll) is .Done(.DraftRejected { message: .None })
+        let _ = desk.state.finish_save(work, abb.contract.OutputEdits {}, .Err(write_failed()))
+        assert desk.select([1])
+    }
+}
+
+test "reordering the selected titles keeps the form on them" {
+    provide { Quiet } {
+        let desk = two_books([0, 1])
+        desk.type_into(.Genre, "Mystery")
+        let binding = desk.state.binding
+        desk.state.list.reorder("alpha", 1)
+        desk.import([Book { name: "gamma", tags: .Some(beta_tags()) }])
+        assert desk.state.binding == binding
+        desk.type_into(.Date, "2003")
+        assert desk.field(.Genre).dirty
+        let _ = desk.save([], [])
+        for name in ["alpha", "beta"] { assert desk.on_disk(name).genre == .Some("Mystery") }
+        assert desk.on_disk("gamma").genre == .Some("Horror")
+    }
+}
+
+test "an edit for titles that are no longer shown is refused" {
+    provide { Quiet } {
+        let desk = two_books([0])
+        let old = desk.state.binding
+        assert desk.select([1])
+        assert desk.apply(.SetField { binding: old, field: .Title, value: "Lost" }) is .Done(.EditLost)
+        assert desk.apply(.SetFieldAction { binding: old, field: .Title, action: .Blank }) is .Done(.EditLost)
+        assert desk.shown(.Title) == "Beta"
+    }
+}

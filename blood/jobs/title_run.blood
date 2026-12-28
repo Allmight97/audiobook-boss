@@ -1,0 +1,196 @@
+/// One title from its plan to a published file, in a folder of its own that always goes away.
+namespace abb.jobs
+
+const WORKSPACE_PREFIX: str = ".abb-processing-"
+const WRITING: str = "Writing metadata..."
+
+/// A title in the making.
+priv struct TitleRun { title: PlannedTitle, names: JobNames, folder: str, warnings: Vec<str> = [] }
+
+/// A title that has its file.
+priv struct Finished { message: str, warnings: Vec<str> }
+
+/// Passes a job's news on under its title and id.
+priv layer abb.media.Job.OfTitle(title: u64, move job_id: str): abb.media.Job needs { Watch } {
+    fn is_cancelled() -> bool { Watch.is_cancelled(title) }
+    fn progress(update: abb.media.Progress) {
+        Watch.progress(TitleProgress {
+            title
+            job_id: .Some(job_id.clone())
+            stage: update.stage
+            percentage: percent(update.percentage)
+            message: update.message.clone()
+            current_file: update.current_file.clone()
+            eta_seconds: update.eta_seconds
+        })
+    }
+}
+
+priv fn percent(value: f64) -> f32 { if value.is_nan() { 0.0 } else { value.max(0.0).min(100.0).to_f32() } }
+
+priv fn report(stage: abb.media.Stage, percentage: f64, message: str) needs { abb.media.Job } {
+    abb.media.Job.progress(abb.media.Progress { stage, percentage, message: message.clone() })
+}
+
+priv fn stop_if_cancelled() needs { abb.media.Job } fails { abb.core.AppError } { if abb.media.Job.is_cancelled() { fail abb.core.cancelled() } }
+
+/// The folder that holds the workspaces of running titles.
+priv fn workspace_root(cache_dir: str) -> str { std.path.join(std.path.join(cache_dir, "processing"), "sessions") }
+
+priv fn open_workspace(cache_dir: str, job_id: str) -> str needs { std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    let root = workspace_root(cache_dir)
+    std.sys.Fs.make_dir_all(root) catch {
+        e => fail abb.core.AppError.new(.TempDirectoryCreationFailed, "Cannot create processing workspace '${abb.core.path_for_display(root)}': ${e.kind.message()}")
+    }
+    let folder = std.path.join(root, "$WORKSPACE_PREFIX$job_id")
+    std.sys.Fs.create_dir(folder) catch {
+        e => fail abb.core.AppError.new(.TempDirectoryCreationFailed, "Cannot create processing session workspace '${abb.core.path_for_display(folder)}': ${e.kind.message()}")
+    }
+    std.Log.info("processing_workspace kind=app-cache status=created session_dir=${abb.core.path_for_display(folder)}")
+    folder
+}
+
+/// Answers whether the folder is gone.
+priv fn close_workspace(folder: str) -> bool needs { std.sys.Fs, std.Log } {
+    try {
+        if std.sys.Fs.exists(folder)? { std.sys.Fs.remove_tree(folder)? }
+        true
+    } catch {
+        e => {
+            std.Log.error("media_cleanup status=failed dir=${abb.core.path_for_display(folder)} err=${e.kind.message()}")
+            false
+        }
+    }
+}
+
+/// Makes the title's file and gives it its name.
+priv fn make_title(title: PlannedTitle, names: JobNames, cache_dir: str) -> Finished
+    needs { Studio, Watch, JobSlots } fails { abb.core.AppError }
+{
+    provide { abb.media.Job.OfTitle(names.title, names.job_id.clone()), abb.media.SpareCores.Slots } { work_on(title, names, cache_dir)? }
+}
+
+priv fn work_on(title: PlannedTitle, names: JobNames, cache_dir: str) -> Finished
+    needs { Studio, Watch, abb.media.Job, abb.media.SpareCores } fails { abb.core.AppError }
+{
+    report(.Analyzing, 0.0, "Preparing audio job...")
+    let folder = open_workspace(cache_dir, names.job_id)?
+    defer { let _ = close_workspace(folder) }
+    stop_if_cancelled()?
+    let run = TitleRun { title: title.clone(), names: names.clone(), folder: folder.clone() }
+    let staged = match run.title.audio.handling {
+        .Encode(settings) => run.encode(settings)?
+        .Preserve => if run.title.sources.len() == 1 { run.keep()? } else { run.join()? }
+    }
+    stop_if_cancelled()?
+    let done = run.publish(staged)?
+    Finished { message: done, warnings: run.warnings.clone() }
+}
+
+/// The chapters, cover and tags that a file made from scratch gets.
+priv fn TitleRun.settle_tags(mut run: TitleRun, lengths: Vec<f64>) -> abb.files.OutputTags
+    needs { std.Log, abb.files.Media, abb.files.Pictures } fails { abb.core.AppError }
+{
+    let found = abb.files.collect_passthrough(run.title.passthrough_sources(lengths))
+    run.warnings = found.warnings.clone()
+    let policy = run.title.metadata.cover
+    let carried = policy.apply(if found.is_empty() { .None } else { .Some(found) })
+    let tags = abb.files.prepare_output_cover(.Some(run.title.metadata.effective.clone()), carried, policy)?
+    if tags.warning is .Some(warning) { run.warnings.push(warning.clone()) }
+    tags
+}
+
+priv fn TitleRun.export(run: TitleRun, move dressing: abb.media.Dressing) -> abb.media.Exported
+    needs { Studio, abb.media.Job, abb.media.SpareCores } fails { abb.core.AppError }
+{
+    abb.media.run_export(abb.media.ExportJob {
+        plan: run.title.audio.clone(), sources: run.title.sources.clone(), folder: run.folder.clone()
+        dressing, preview: run.title.output.kind is .Preview
+    })?
+}
+
+priv fn TitleRun.encode(mut run: TitleRun, settings: abb.media.EncoderSettings) -> str
+    needs { Studio, abb.media.Job, abb.media.SpareCores } fails { abb.core.AppError }
+{
+    let tags = run.settle_tags([])?
+    let preview = run.title.output.kind is .Preview
+    if preview { std.Log.info("Preview requested: total_seconds=${std.text.fmt_f64_fixed(abb.media.PREVIEW_SECONDS, 3)}") }
+    let chapters: Option<Vec<abb.core.Chapter>> = if tags.carried is .Some(c) { .Some(if preview { [] } else { c.chapters.clone() }) } else { .None }
+    let wanted = (tags.metadata.clone() ?? abb.core.Metadata {})
+    let dressing = abb.media.Dressing { tags: abb.files.encoded_tags(wanted), chapters: chapters.clone() ?? [], cover: cover_to_embed(wanted.cover_art) }
+    let (began_ns, began_wall_ns) = (std.sys.Clock.now(), std.sys.Clock.wall().ns)
+    let outcome = try run.export(dressing)
+    log_encoding(run.names, run.title, std.path.join(run.folder, "merged.${run.title.audio.format.extension()}"), EncodingRun { settings, began_ns, began_wall_ns, outcome: outcome.clone() })
+    let path = outcome?.path
+    stop_if_cancelled()?
+    // Only an MP4 needs more tags than the encoder could write.
+    let more = run.title.audio.format.muxer() is .Mp4
+    if more { report(.Writing, abb.media.WRITING_PERCENT, WRITING) }
+    let _ = abb.files.finish_tags(path, .Some(wanted), chapters)?
+    if more { report(.Writing, abb.media.FINALIZING_PERCENT, "Finalizing...") }
+    path
+}
+
+priv fn cover_to_embed(cover: Option<Vec<u8>>) -> Option<abb.media.Cover> {
+    let .Some(bytes) = cover else { return .None }
+    let .Some(kind) = abb.files.cover_format(bytes) else { return .None }
+    .Some(abb.media.Cover { bytes: bytes.clone(), kind, size: abb.files.cover_size(bytes, kind), required: true })
+}
+
+/// A lone file is copied whole, so tags that ABB does not know stay in it.
+priv fn TitleRun.keep(mut run: TitleRun) -> str needs { Studio, abb.media.Job, abb.media.SpareCores } fails { abb.core.AppError } {
+    let path = run.export(abb.media.Dressing {})?.path
+    stop_if_cancelled()?
+    let chapters = run.title.chapters[0].clone()
+    abb.files.remux_preserved(path, run.title.audio.format.extension(), chapters)?
+    if run.title.metadata.write is .Some(patch) {
+        report(.Writing, abb.media.WRITING_PERCENT, WRITING)
+        abb.files.save_edit(path, patch)?
+    }
+    abb.files.verify_chapters(path, chapters)?
+    path
+}
+
+priv fn TitleRun.join(mut run: TitleRun) -> str needs { Studio, abb.media.Job, abb.media.SpareCores } fails { abb.core.AppError } {
+    let made = run.export(abb.media.Dressing {})?
+    stop_if_cancelled()?
+    let tags = run.settle_tags(made.lengths)?
+    report(.Writing, abb.media.WRITING_PERCENT, "Writing title metadata and chapters...")
+    abb.files.finalize_artifact(made.path, tags.metadata, tags.carried)?
+    made.path
+}
+
+/// Gives the staged file its name and answers the sentence for the user. Edits made meanwhile go
+/// into the file first; those made during the move go in right after it.
+priv fn TitleRun.publish(run: TitleRun, staged: str) -> str needs { Studio, Watch, abb.media.Job } fails { abb.core.AppError } {
+    let output = run.title.output
+    let path = output.resolved_path
+    let exports = output.kind is .Final
+    log_observed(run.names, staged, path)
+    let cleaned = abb.files.with_output_lock(path, { =>
+        if exports { write_newest_tags(run.names.title, staged, false) }
+        stop_if_cancelled()?
+        abb.files.publish_output(staged, path, output.action)?
+        let cleaned = close_workspace(run.folder)
+        if exports {
+            let identity = identity_of(path)
+            if identity.is_none() { std.Log.warn("title_output status=identity_unreadable") }
+            Watch.published(run.names.title, path, identity)
+            if identity.is_some() { write_newest_tags(run.names.title, path, true) }
+        }
+        cleaned
+    })?
+    if abb.media.Job.is_cancelled() { std.Log.warn("Cancellation arrived after final output commit; reporting success for $path") }
+    std.Log.info("media_handoff stage=published job_id=${run.names.job_id} output_path=$path")
+    let said = abb.files.published_message(output.kind, path, !cleaned)
+    report(.Completed, 100.0, said.status)
+    said.result
+}
+
+/// Writes edits until none is newer. The caller holds the output's lock.
+priv fn write_newest_tags(title: u64, path: str, published: bool) needs { Studio, Watch } {
+    while Watch.begin_tags(title) is .Some(work) {
+        let failure = write_tags(work, path)
+        Watch.finish_tags(title, work.revision, TagWorkDone { failure, identity: if published { identity_of(path) } else { .None } })
+    }
+}

@@ -1,0 +1,93 @@
+namespace abb.files
+
+const PDF: str = "%PDF-1.7\nfirst"
+
+priv fn planned(path: str, text: str) -> CompanionPdf {
+    CompanionPdf { path: path.clone(), size_bytes: text.len(), sha256: abb.core.sha256_hex(std.bytes.of_str(text)) }
+}
+
+test "a companion PDF may be 100 MiB and not a byte more" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("source.pdf")?
+        put(path, PDF)?
+        let fd = std.sys.Fs.open(path, .ReadWrite)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.truncate(fd, 104857600)?
+        assert pdf_size(path)? == 104857600
+        std.sys.Fs.truncate(fd, 104857601)?
+        let out = try inspect_pdf(path)
+        assert out is .Err(e) && e.reason == "Supplemental PDF source exceeds the 100 MiB size limit."
+    }
+}
+
+test "only an unchanged PDF is published" {
+    provide { Machine, std.sys.Clock.Test, Writers.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (pdf, link, text, fake) = (dir.join("a.PDF")?, dir.join("link.pdf")?, dir.join("a.txt")?, dir.join("fake.pdf")?)
+        put(pdf, PDF)?
+        put(text, PDF)?
+        put(fake, "not a pdf")?
+        std.sys.Fs.symlink(pdf, link)?
+        let to = dir.join("out.pdf")?
+        for (source, expected, why) in [
+            (link, planned(link, PDF), "must be a regular file"), (text, planned(text, PDF), ".pdf extension")
+            (fake, planned(fake, "not a pdf"), "magic-byte"), (pdf.clone(), planned(pdf, "%PDF-1.7\nother"), "hash changed")
+            (pdf.clone(), planned(pdf, "short"), "size changed"),
+        ] {
+            let out = try publish_pdf(source, to, .Some(expected.clone()))
+            assert out is .Err(e) && e.reason.contains(why)
+        }
+        assert !std.sys.Fs.exists(to)?
+        assert publish_pdf(pdf, to, .Some(planned(pdf, PDF)))? == to && holds(to, PDF)
+        assert inspect_pdf(pdf)?.size_bytes == PDF.len()
+    }
+}
+
+test "a final book gets each of its PDFs under a free name, a preview none" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.Log.Null, Writers.Live } {
+        put("/one.pdf", PDF)?
+        put("/two.pdf", "%PDF-2")?
+        std.sys.Fs.make_dir_all("/out")?
+        let pdfs: Vec<CompanionPdf> = [planned("/one.pdf", PDF), planned("/two.pdf", "%PDF-2")]
+        publish_companions(.Preview, "/out/Book.m4b", pdfs)?
+        assert names_in("/out")? == []
+        publish_companions(.Final, "/out/Book.m4b", pdfs)?
+        assert holds("/out/Book - Supplemental PDF.pdf", PDF) && holds("/out/Book - Supplemental PDF (2).pdf", "%PDF-2")
+        assert names_in("/out")?.len() == 2
+        put("/two.pdf", "%PDF-3")?
+        let out = try publish_companions(.Final, "/out/Next.m4b", pdfs)
+        assert out is .Err(e) && e.reason == "Audiobook output 'Next.m4b' was created, but one or more requested Supplemental PDFs could not be committed: Supplemental PDF source hash changed before output commit."
+        assert holds("/out/Next - Supplemental PDF.pdf", PDF)
+    }
+}
+
+test "a numbered name that would be too long is refused" {
+    provide { Machine, std.sys.Clock.Test, Writers.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        put(dir.join("source.pdf")?, PDF)?
+        let taken = dir.join("${"a".repeat(251)}.pdf")?
+        put(taken, "existing")?
+        let out = try publish_pdf(dir.join("source.pdf")?, taken, .None)
+        assert out is .Err(e) && e.reason.contains("can be at most")
+        assert names_in(dir.path())?.len() == 2
+    }
+}
+
+test "a PDF on its own makes its folders, and takes them back when it is refused" {
+    provide { Library, std.sys.Clock.Test, Writers.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (cache, top) = (dir.join("cache")?, dir.path().clone())
+        put("$top/source.pdf", "not a pdf")?
+        let out = try publish_pdf_alone(cache, "$top/library", "$top/source.pdf", "$top/library/author/a.pdf", .None)
+        assert out is .Err(_)
+        assert !target_exists("$top/library") && records_left(cache)? == 0
+        put("$top/source.pdf", PDF)?
+        assert publish_pdf_alone(cache, "$top/library", "$top/source.pdf", "$top/library/author/a.pdf", .None)? == "$top/library/author/a.pdf"
+        assert holds("$top/library/author/a.pdf", PDF) && records_left(cache)? == 0
+    }
+}

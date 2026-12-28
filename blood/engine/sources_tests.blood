@@ -1,0 +1,132 @@
+/// The Audible and indexer panels, without an account and without a network.
+namespace abb.engine
+
+test "downloaded titles reach the list, and the download goes when they leave it" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            let folder = core.download(root, "B0FIXTURE", ["book"])?
+            core.until("the download is listed") { => core.titles().len() == 1 }
+            core.until("the panel tells") { => core.handoff() is .Some(.Titles(.Imported { count: 1 })) }
+            expect(core.titles()[0].anchor.path.starts_with(folder), "${core.titles()}")
+            expect(exists("$folder/book.wav"))
+            let _ = core.send(.ClearAll)
+            core.until("the download is gone") { => !exists(folder) }
+        } }?
+    }
+}
+
+test "a download with a broken file is refused whole" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            let folder = core.download(root, "B0FIXTURE", ["book", "broken"])?
+            core.until("the panel tells") { => core.handoff().is_some() }
+            expect(core.handoff() is .Some(.Titles(.Removed { .. })) && core.titles().is_empty(), "${core.handoff()}")
+            core.until("the download is gone") { => !exists(folder) }
+        } }?
+    }
+}
+
+test "a download stays while its export runs, and goes when that is done" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            let folder = core.download(root, "B0FIXTURE", ["book"])?
+            core.until("the download is listed") { => core.titles().len() == 1 }
+            core.type_in(.Title, "Downloaded")
+            core.type_in(.Author, "Author")
+            core.apply(.Save)
+            expect(core.metadata().status is .Some(.SaveComplete { failed: 0, .. }), "${core.metadata().status}")
+            let target = "$root/exports/Author/Downloaded"
+            make_folder(target)?
+            let id = abb.files.with_output_lock("$target/Downloaded.m4b") { => try {
+                let id = core.export("$root/exports")?
+                let _ = core.send(.ClearAll)
+                expect(exists("$folder/book.wav"))
+                id
+            } }?
+            expect(core.wait_for(id) is .Completed, "${core.operation(id).children}")
+            core.until("the download is gone") { => !exists(folder) }
+            expect(exists(core.output_of(id)))
+        } }?
+    }
+}
+
+test "without an account the library says so, and nothing is downloaded" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, _root =>
+            expect(core.send(.Remote { intent: .RefreshLibrary }) is .Rejected { .. } | .Applied)
+            expect(core.remote().account is .None || !(core.remote().account_status is .Succeeded), "${core.remote()}")
+            expect(core.send(.Remote { intent: .AcquireSelected }) is .Rejected { .. })
+            expect(core.send(.Remote { intent: .CompleteAuth { response_url_handoff_path: .None } }) is .Rejected { .. })
+            .Ok(())
+        }?
+    }
+}
+
+test "an indexer connection is saved with its key, in the settings and in the keyring" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root =>
+            core.connect("http://127.0.0.1:9")
+            let shown = core.remote().connection
+            expect(shown.base_url == "http://127.0.0.1:9" && shown.api_key_configured && !shown.api_key_entered && shown.save is .Succeeded, "$shown")
+            expect(core.settings_shown().settings.indexer_connection.base_url == .Some("http://127.0.0.1:9"))
+            let file = std.sys.Fs.read_text(files_under("$root/config")[0].clone()) ?? ""
+            expect(file.contains("127.0.0.1:9") && !file.contains("made-up"), "the key is never in the file")
+            let _ = core.send(.Remote { intent: .TestConnection })
+            expect(core.remote().connection.test_status is .Failed { .. } | .Answered { ok: false, .. }, "${core.remote().connection.test_status}")
+            let searched = core.send(.Remote { intent: .SearchReleases { author: "Author", title: "Title" } })
+            expect(!core.remote().indexer.searching && core.remote().indexer.releases.is_empty(), "$searched")
+            .Ok(())
+        }?
+    }
+}
+
+test "a shutdown ends a running download" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            let _ = core.start_download(root, "B0FIXTURE")?
+            expect(core.try_close(abb.contract.QuitConsent {}) is .Some(running) && running.acquisitions == 1)
+            expect(core.quit() is .Settled)
+        } }?
+    }
+}
+
+fn Core.remote(core: Core) -> abb.contract.RemoteUiSnapshot needs { Play } { core.shown().remote ?? abb.contract.RemoteUiSnapshot {} }
+
+fn Core.handoff(core: Core) -> Option<abb.contract.AcquisitionHandoff> needs { Play } {
+    if core.shown().remote_acquisition is .Some(part) && part.job is .Some(job) && job.state is .Done { ending: .Handoff { handoff } } { .Some(handoff.clone()) } else { .None }
+}
+
+fn around(id: str) -> abb.sources.Around { abb.sources.Around { connection: abb.contract.IndexerConnection {}, output_folder_set: true, new_id: id.clone() } }
+
+/// Stands for what only Audible can do: a library with one title, and a download of it that has
+/// its folder. Everything else is the engine's.
+fn Core.start_download(core: Core, root: str, title_id: str) -> str needs { Play } fails { abb.core.AppError } {
+    let title = abb.remote.RemoteTitle { title_id: title_id.clone(), title: title_id.clone(), authors: [], narrators: [], cover_url: .None, supplemental_pdf_available: false, availability: .Available }
+    core.change({ mut s =>
+        if move abb.sources.apply(mut s.sources, .RefreshLibrary, around("none")) is .Slow(.LoadLibrary { request }) { let _ = abb.sources.finish_library(mut s.sources, request, .Loaded([title.clone()])) }
+    })
+    core.apply(.Remote { intent: .ToggleTitle { title_id: title_id.clone() } })
+    let id = "job-$title_id"
+    let folder = "$root/cache/remote-source/sessions/$id"
+    core.change({ mut s =>
+        if move abb.sources.apply(mut s.sources, .AcquireSelected, around(id)) is .Slow(.MakeFolder(work)) { let _ = abb.sources.start_download(mut s.sources, work.clone(), .Ok(())) }
+    })
+    make_folder(folder)?
+    folder
+}
+
+fn Core.download(core: Core, root: str, title_id: str, names: Vec<str>) -> str needs { Play } fails { abb.core.AppError } {
+    let folder = core.start_download(root, title_id)?
+    let files: Vec<abb.remote.AcquiredFile> = []
+    for name in names {
+        let path = "$folder/$name.wav"
+        put(path, if name == "broken" { [1, 2, 3] } else { wav(5) })?
+        if name == "titled" { let _ = book(path, 5, "Downloaded")? }
+        files.push(abb.remote.AcquiredFile { input_id: "input-$name", title_id: title_id.clone(), path, size_bytes: 1 })
+    }
+    let work = abb.sources.DownloadWork { job_id: "job-$title_id", what: .Titles([]), folder: folder.clone() }
+    core.change({ mut s =>
+        if move abb.sources.finish_download(mut s.sources, work, .Arrived { content: .Titles { files: files.clone(), pdfs: [] }, diagnostics: [] }) is .Slow(next) { s.start(.Source { work: next, asker: .None }) }
+    })
+    folder
+}

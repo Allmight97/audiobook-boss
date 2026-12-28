@@ -1,0 +1,147 @@
+/// The tags, chapters and cover of the files ABB itself writes, before they are published.
+namespace abb.files
+
+/// What an output takes from its sources besides audio and tags.
+@derive(Default)
+pub struct Passthrough {
+    pub chapters: Vec<abb.core.Chapter> = []
+    pub cover: Option<Vec<u8>> = .None
+    /// Sentences for the user.
+    pub warnings: Vec<str> = []
+}
+
+pub fn Passthrough.is_empty(p: Passthrough) -> bool { p.chapters.is_empty() && p.cover.is_none() }
+
+/// The copy a save or an output needs. A cover the edit names is required and an edit that
+/// clears it removes every one; the sources' own cover is only a wish.
+pub fn remux_plan(
+    info: MediaInfo,
+    plan: Option<abb.core.WritePlan>,
+    carried: Option<Passthrough>,
+    output: Container,
+) -> abb.media.RemuxPlan needs { std.Log } fails { abb.core.AppError } {
+    let tags = if plan is .Some(p) { merged_tags(info.tags, p, output) } else { info.tags.clone() }
+    if output is .Mp4 && info.tags.find("encoder") is .Some(tool) { set_tag(mut tags, "encoding_tool", tool.value) }
+    let edit: Option<abb.core.PatchOp<Vec<u8>>> = if plan is .Some(p) { p.cover.clone() } else { .None }
+    let wish: Option<Vec<u8>> = if carried is .Some(c) { c.cover.clone() } else { .None }
+    let required = edit is .Some(.Set(_))
+    let picture: Option<Vec<u8>> = match edit { .Some(.Set(bytes)) => .Some(bytes.clone()), .Some(.Clear) => .None, .None => wish }
+    let drop_covers = edit.is_some()
+    let cover: Option<abb.media.Cover> = .None
+    if picture is .Some(bytes) && !bytes.is_empty() {
+        drop_covers = true
+        cover = try { .Some(embeddable(bytes, output, required)?) } catch {
+            e => {
+                if required { fail e }
+                std.Log.warn("metadata_cover source=passthrough decision=skip reason=${e.code.log_label()}")
+                .None
+            }
+        }
+    }
+    abb.media.RemuxPlan {
+        muxer: output.muxer()
+        tags
+        chapters: if carried is .Some(c) { .Some(c.chapters.clone()) } else { .None }
+        drop_covers
+        cover
+    }
+}
+
+priv fn embeddable(bytes: Vec<u8>, output: Container, required: bool) -> abb.media.Cover fails { abb.core.AppError } {
+    let .Some(format) = cover_format(bytes) else {
+        fail abb.core.failed("Unsupported cover art format (only JPEG and PNG are supported)")
+    }
+    let size = cover_size(bytes, format)
+    if size is .None && !(output is .Matroska) {
+        fail abb.core.failed("Cannot detect dimensions for ${if format is .Jpeg { "Jpeg" } else { "Png" }} cover art (${bytes.len()} bytes); skipping embedding")
+    }
+    abb.media.Cover { bytes: bytes.clone(), kind: format, size, required }
+}
+
+/// Rewrites ABB's own file at `path` through FFmpeg.
+priv fn rewrite(path: str, plan: Option<abb.core.WritePlan>, carried: Option<Passthrough>, output: Container) needs { std.sys.Fs, std.Log, Media } fails { abb.core.AppError } {
+    try {
+        let temp = save_sibling(path)?
+        defer remove_quiet(temp)
+        Media.remux(path, temp, remux_plan(Media.probe(path)?, plan, carried, output)?)?
+        install(temp, path)?
+    } catch {
+        std.sys.IoError { kind, path: at } => fail abb.core.AppError.from_io(std.sys.io(kind, at))
+        _ => ?
+    }
+}
+
+/// Writes the tags, chapters and cover of a freshly encoded output, and checks the chapters.
+pub fn finalize_artifact(path: str, m: Option<abb.core.Metadata>, carried: Option<Passthrough>) needs { std.sys.Fs, std.Log, Media } fails { abb.core.AppError } {
+    if m.is_none() && carried.is_none() { return }
+    let .Some(output) = Container.of_extension(std.path.extension(path) ?? "") else {
+        fail abb.core.invalid_input("Unsupported audiobook container.")
+    }
+    let plan: Option<abb.core.WritePlan> = if m is .Some(tags) { .Some(abb.core.WritePlan.from_metadata(tags)) } else { .None }
+    rewrite(path, plan, carried, output)?
+    let _ = finish_tags(path, m, if carried is .Some(c) { .Some(c.chapters.clone()) } else { .None })?
+}
+
+/// Adds the MP4 tags FFmpeg cannot write, then checks the chapters. Answers whether it wrote.
+pub fn finish_tags(path: str, m: Option<abb.core.Metadata>, chapters: Option<Vec<abb.core.Chapter>>) -> bool needs { std.sys.Fs, std.Log, Media } fails { abb.core.AppError } {
+    let wrote = false
+    if m is .Some(wanted) && classify(path)? is .Mp4 {
+        let plan = abb.core.WritePlan.from_metadata(wanted)
+        log_plan(plan, "mp4_native", artifact(path))
+        let tag = read_tag(path, true)?
+        apply_plan(mut tag, plan)?
+        write_tag(path, tag)?
+        wrote = true
+    }
+    if chapters is .Some(expected) { verify_chapters(path, expected)? }
+    wrote
+}
+
+/// Only for ABB's own unpublished files: a stop here may leave the file half written.
+priv fn write_tag(path: str, tag: mp4tag.Tag) needs { std.sys.Fs } fails { abb.core.AppError } {
+    let patch = plan_tag(path, tag)?
+    mp4tag.apply(path, patch) catch { e => fail abb.core.AppError.from_io(e) }
+}
+
+/// Brings a copy whose audio was kept as it was into the container of `extension`, with
+/// `chapters` in place of its own. Tags survive as they are where the container allows it.
+pub fn remux_preserved(path: str, extension: str, chapters: Vec<abb.core.Chapter>) needs { std.sys.Fs, std.sys.Clock, std.Log, Media } fails { abb.core.AppError } {
+    let .Some(output) = Container.of_extension(extension) else { fail abb.core.invalid_input("Unsupported audiobook container.") }
+    let info = Media.probe(path)?
+    let same = Container.of_format(info.format) == output
+    if same && first_chapter_difference(info.chapters, chapters, output.stores_chapter_ends()) is .None { return }
+    let carried = Passthrough { chapters: chapters.clone() }
+    if same && output is .Mp4 {
+        let tag = read_tag(path, false)?
+        if is_itunes_list(tag) {
+            rewrite(path, .None, .Some(carried), output)?
+            tag.set_audiobook()
+            write_tag(path, tag)?
+            return
+        }
+    }
+    let m = read_metadata(path)?
+    if same { m.cover_art = .None } else { carried.cover = info.cover() }
+    rewrite(path, .Some(abb.core.WritePlan.from_metadata(m)), .Some(carried), output)?
+    let _ = finish_tags(path, .Some(m), .None)?
+}
+
+/// Refuses an output whose chapters are not the ones the user accepted.
+pub fn verify_chapters(path: str, expected: Vec<abb.core.Chapter>) needs { std.Log, Media } fails { abb.core.AppError } {
+    if expected.is_empty() { return }
+    let info = Media.probe(path)?
+    let ends = Container.of_format(info.format).stores_chapter_ends()
+    let wrong = first_chapter_difference(info.chapters, expected, ends)
+    std.Log.info("metadata_chapters artifact=${artifact(path)} expected=${expected.len()} actual=${info.chapters.len()} matches=${wrong.is_none()}")
+    if wrong.is_some() { fail abb.core.invalid_input("Final output did not preserve the accepted chapter names and positions.") }
+}
+
+/// The first chapter that differs by name or time. Ends count only where the container stores them.
+pub fn first_chapter_difference(actual: Vec<abb.core.Chapter>, expected: Vec<abb.core.Chapter>, ends: bool) -> Option<u64> {
+    let both = std.num.min(actual.len(), expected.len())
+    for i in 0..both {
+        let (a, e) = (actual[i].clone(), expected[i].clone())
+        if (a.title ?? "") != (e.title ?? "") || a.start_ms != e.start_ms || (ends && a.end_ms != e.end_ms) { return .Some(i) }
+    }
+    if actual.len() == expected.len() { .None } else { .Some(both) }
+}

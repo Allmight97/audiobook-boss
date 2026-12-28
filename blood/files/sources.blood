@@ -1,0 +1,130 @@
+/// What a title keeps from the files it is made of: their chapters, one after another, and
+/// their cover.
+namespace abb.files
+
+/// One file of a title, with what is already known of it.
+pub struct SourceFile {
+    path: str
+    /// `.None` when the length is unknown.
+    seconds: Option<f64>
+    /// `.None` when the file's own chapters still have to be read.
+    chapters: Option<Vec<abb.core.Chapter>> = .None
+    has_cover: bool
+}
+
+pub struct JoinedFile { path: str, seconds: Option<f64>, chapters: u64 }
+
+pub struct JoinedChapters {
+    /// One chapter per file, when several files have none of their own.
+    synthetic: Vec<abb.core.Chapter>
+    warnings: Vec<str>
+    /// How many chapters the title will have.
+    count: u64
+}
+
+pub fn join_chapters(files: Vec<JoinedFile>) -> JoinedChapters {
+    let own: u64 = 0
+    for file in files { own += file.chapters }
+    let joined = JoinedChapters { synthetic: [], warnings: [], count: own }
+    if files.len() < 2 || own > 0 { return joined }
+    let at: i64 = 0
+    for file in files {
+        let .Some(seconds) = file.seconds else {
+            joined.warnings.push(no_length_warning(file.path))
+            continue
+        }
+        let end = at + milliseconds(seconds)
+        joined.synthetic.push(abb.core.Chapter { title: abb.core.file_stem(file.path), start_ms: at, end_ms: end })
+        at = end
+    }
+    joined.count = joined.synthetic.len()
+    joined
+}
+
+priv fn milliseconds(seconds: f64) -> i64 { (seconds * 1000.0).round().to_i64() }
+
+priv fn no_length_warning(path: str) -> str {
+    "${abb.core.path_for_display(path)} has no known length, so the chapters after it may start too early."
+}
+
+/// Gathers the chapters and the first cover of a title's files. A file that cannot be read
+/// gives neither; encoding it will say why.
+pub fn collect_passthrough(files: Vec<SourceFile>) -> Passthrough needs { Media, std.Log } {
+    let out = Passthrough {}
+    let offset: i64 = 0
+    let joined: Vec<JoinedFile> = []
+    for file in files {
+        let own = file.chapters.clone()
+        if own.is_none() || (file.has_cover && out.cover.is_none()) {
+            try {
+                let info = Media.probe(file.path)?
+                if own.is_none() { own = .Some(info.chapters.clone()) }
+                if out.cover.is_none() { out.cover = info.cover() }
+            } catch {
+                e => std.Log.warn("metadata_passthrough artifact=${artifact(file.path)} status=open_failed reason=${e.code.log_label()}")
+            }
+        }
+        let count: u64 = 0
+        if own is .Some(chapters) {
+            count = chapters.len()
+            for c in chapters {
+                out.chapters.push(abb.core.Chapter { title: c.title.clone(), start_ms: c.start_ms + offset, end_ms: c.end_ms + offset })
+            }
+        }
+        joined.push(JoinedFile { path: file.path.clone(), seconds: file.seconds, chapters: count })
+        if file.seconds is .Some(seconds) { offset += milliseconds(seconds) }
+    }
+    for i in 0..joined.len() {
+        if joined[i].seconds.is_none() && joined[i + 1..].any({ later => later.chapters > 0 }) {
+            out.warnings.push(no_length_warning(joined[i].path))
+        }
+    }
+    let made = join_chapters(joined)
+    for warning in made.warnings { out.warnings.push(warning.clone()) }
+    if !made.synthetic.is_empty() { out.chapters = made.synthetic.clone() }
+    out
+}
+
+/// The tags and passthrough an output is written with.
+pub struct OutputTags {
+    pub metadata: Option<abb.core.Metadata>
+    pub carried: Option<Passthrough>
+    /// A sentence for the user.
+    pub warning: Option<str> = .None
+}
+
+/// Settles on one cover and makes it ready to embed. A cover the user chose must work; one
+/// that only came along from a source is left out, with a warning, when it does not.
+pub fn prepare_output_cover(
+    metadata: Option<abb.core.Metadata>, carried: Option<Passthrough>, policy: CoverPolicy,
+) -> OutputTags needs { Pictures, std.Log } fails { abb.core.AppError } {
+    let out = OutputTags { metadata: metadata.clone(), carried: carried.clone() }
+    let wish: Option<Vec<u8>> = if carried is .Some(c) { c.cover.clone() } else { .None }
+    let chosen: Option<Vec<u8>> = if metadata is .Some(m) { m.cover_art.clone() } else { .None }
+    let picture = if chosen.is_some() { chosen } else { wish }
+    let .Some(bytes) = picture else { return out }
+    let m = (metadata ?? abb.core.Metadata {}).clone()
+    if bytes.is_empty() {
+        m.cover_art = .Some([])
+        out.metadata = .Some(m)
+        return out
+    }
+    out.carried = without_cover(carried)
+    m.cover_art = try { .Some(cover_for_write(bytes)?) } catch {
+        e => {
+            if policy is .Chosen { fail e }
+            std.Log.warn("cover_art_plan decision=drop_source_cover reason=prepare_failed error=${e.code.log_label()}")
+            out.warning = .Some("The source file's cover could not be used, so this audiobook has no cover.")
+            .None
+        }
+    }
+    out.metadata = .Some(m)
+    out
+}
+
+/// `.None` when nothing but the cover was carried.
+pub fn without_cover(carried: Option<Passthrough>) -> Option<Passthrough> {
+    let .Some(c) = carried else { return .None }
+    if c.chapters.is_empty() { return .None }
+    .Some(Passthrough { chapters: c.chapters.clone(), warnings: c.warnings.clone() })
+}

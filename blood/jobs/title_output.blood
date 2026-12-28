@@ -1,0 +1,261 @@
+/// The tags of one title of a running or finished export. The user may go on editing while the
+/// title is encoded, so the newest edit is written just before the file gets its name, and
+/// later ones into the finished file. Plain state: the engine keeps it under its lock.
+namespace abb.jobs
+
+pub struct TitleOutput {
+    priv plan: TitleOutputPlan
+    /// What the output holds, or will hold as things stand.
+    priv carried: Tags
+    priv wanted: Option<(u64, Tags)> = .None
+    /// The one write that runs now.
+    priv writing: Option<(u64, Tags)> = .None
+    priv phase: Phase = .Pending
+    /// What the latest accepted edit has come to, for the work list.
+    pub update: Option<abb.contract.OutputUpdate> = .None
+    priv newest: u64 = 0
+    priv moving: Option<MoveOffer> = .None
+    /// The user chose to keep the output where it is although this is where it would go now.
+    priv kept_location: Option<str> = .None
+}
+
+struct TitleOutputPlan {
+    anchor: str
+    sources: Vec<abb.files.SourceFile>
+    base: abb.core.Metadata
+    output_dir: str
+    naming: abb.core.Naming
+    extension: str
+    requested: str
+}
+
+/// The cover is what the edit says of it; `.None` stands for the source's own.
+@derive(Eq)
+priv struct Tags { text: abb.core.Metadata, cover: Option<abb.core.PatchOp<Vec<u8>>> }
+
+priv enum Phase {
+    Pending
+    Published { path: str, identity: Option<abb.files.FileIdentity> }
+    Ended
+}
+
+priv struct MoveOffer { revision: u64, tags: Tags, location: str }
+
+pub enum UpdateReply {
+    Unchanged
+    /// `write_now`: the file is out already, so the caller now runs [[save_published]] for as
+    /// long as `begin_write` has work. Otherwise the export will write it. `elsewhere`: the
+    /// title's name would now put it in another place, where it does not go.
+    Accepted { write_now: bool, elsewhere: bool }
+    /// Nothing was accepted: the edit would move the output. `keep_location` accepts it.
+    MovesOutput { from: str, to: str }
+    NoOutput
+}
+
+@derive(Eq, Show)
+pub enum TagWrite { Written, Superseded, Failed(str) }
+
+/// One write of tags, with all it takes.
+pub struct TagWork {
+    pub revision: u64
+    priv from: Tags
+    priv to: Tags
+    priv base_cover: Option<Vec<u8>>
+    priv sources: Vec<abb.files.SourceFile>
+    /// `.None` while the output has no name yet.
+    priv place: Option<(str, abb.files.FileIdentity)>
+}
+
+/// What came of a write: the message for the user when it failed, and the file as it is now.
+pub struct TagWorkDone { pub failure: Option<str>, pub identity: Option<abb.files.FileIdentity> }
+
+fn TitleOutputPlan.tags(plan: TitleOutputPlan, edit: Option<abb.core.Patch>) -> (Tags, str) fails { abb.core.AppError } {
+    let outcome = abb.files.plan_outcome(plan.base, edit)?
+    let text = outcome.effective.clone()
+    text.cover_art = .None
+    let location = abb.core.build_output_path(plan.output_dir, outcome.naming, plan.naming, .Some(plan.anchor.clone()), plan.extension)?
+    let cover: Option<abb.core.PatchOp<Vec<u8>>> = if edit is .Some(e) { e.cover_art.clone() } else { .None }
+    (Tags { text, cover }, location)
+}
+
+priv fn new_title_output(move plan: TitleOutputPlan, accepted: Option<abb.core.Patch>) -> TitleOutput fails { abb.core.AppError } {
+    let (carried, _) = plan.tags(accepted)?
+    TitleOutput { plan, carried }
+}
+
+/// Offers the whole edit of the title as it stands. Edits may arrive out of order; `revision`
+/// tells which is the newest.
+pub fn TitleOutput.update(mut t: TitleOutput, revision: u64, edit: abb.core.Patch) -> UpdateReply fails { abb.core.AppError } {
+    let (tags, location) = t.plan.tags(.Some(edit.clone()))?
+    if revision < t.newest { return .Unchanged }
+    t.newest = revision
+    let known = if t.wanted is .Some(w) { w.1 == tags } else { t.carried == tags }
+    if t.phase is .Ended { return .NoOutput }
+    if known { return .Unchanged }
+    let moved = location != t.plan.requested
+    if t.phase is .Pending && moved && t.kept_location != .Some(location.clone()) {
+        t.moving = .Some(MoveOffer { revision, tags, location: location.clone() })
+        return .MovesOutput { from: t.plan.requested.clone(), to: location }
+    }
+    t.moving = .None
+    t.accept(revision, move tags)
+    .Accepted { write_now: t.phase is .Published { .. }, elsewhere: moved }
+}
+
+/// Accepts the edit behind a `.MovesOutput`. Answers whether to write now, as `.Accepted` does.
+pub fn TitleOutput.keep_location(mut t: TitleOutput, revision: u64) -> bool fails { abb.core.AppError } {
+    if t.phase is .Ended { fail abb.core.invalid_input("This export ended without an output.") }
+    let .Some(offer) = t.moving.clone() else { fail abb.core.invalid_input("That location offer is no longer pending.") }
+    if offer.revision != revision || t.newest != revision {
+        fail abb.core.invalid_input("That location offer was replaced by a newer Save.")
+    }
+    t.moving = .None
+    t.kept_location = .Some(offer.location.clone())
+    t.accept(revision, offer.tags.clone())
+    t.phase is .Published { .. }
+}
+
+priv fn TitleOutput.accept(mut t: TitleOutput, revision: u64, move tags: Tags) {
+    t.wanted = .Some((revision, tags))
+    t.set_update(revision, .Waiting)
+}
+
+priv fn TitleOutput.set_update(mut t: TitleOutput, revision: u64, status: abb.contract.OutputUpdateStatus) {
+    t.update = .Some(abb.contract.OutputUpdate { revision, status: status.clone() })
+}
+
+/// The next write to do, or `.None` when there is none or another one still runs; whoever runs
+/// that one takes up what is wanted by then. `finish_write` must follow.
+pub fn TitleOutput.begin_write(mut t: TitleOutput) -> Option<TagWork> {
+    if t.writing.is_some() { return .None }
+    let .Some(wanted) = t.wanted.clone() else { return .None }
+    let place: Option<(str, abb.files.FileIdentity)> = .None
+    match t.phase {
+        .Pending => {}
+        .Ended => return .None
+        .Published { path, identity } => {
+            let .Some(known) = identity else {
+                t.fail_wanted("ABB could not capture this published output's identity; its tags cannot be safely updated.")
+                return .None
+            }
+            place = .Some((path.clone(), known))
+        }
+    }
+    t.writing = .Some(wanted.clone())
+    .Some(TagWork {
+        revision: wanted.0, from: t.carried.clone(), to: wanted.1.clone(), base_cover: t.plan.base.cover_art.clone()
+        sources: t.plan.sources.clone(), place
+    })
+}
+
+pub fn TitleOutput.finish_write(mut t: TitleOutput, revision: u64, done: TagWorkDone) {
+    let .Some(written) = t.writing.clone() else { return }
+    if written.0 != revision { return }
+    t.writing = .None
+    if done.identity.is_some() && t.phase is .Published { path, .. } {
+        let at = path.clone()
+        t.phase = .Published { path: at, identity: done.identity }
+    }
+    if done.failure.is_none() { t.carried = written.1.clone() }
+    let current = if t.wanted is .Some(w) { w.0 == revision } else { false }
+    if !current { return }
+    t.wanted = .None
+    t.set_update(revision, if done.failure is .Some(message) { .Failed { message: message.clone() } } else { .Applied })
+}
+
+priv fn TitleOutput.fail_wanted(mut t: TitleOutput, message: str) {
+    let .Some(wanted) = t.wanted.clone() else { return }
+    t.wanted = .None
+    t.set_update(wanted.0, .Failed { message: message.clone() })
+}
+
+/// What the write of `revision` came to; `.None` while it is still to be done.
+pub fn TitleOutput.written(t: TitleOutput, revision: u64) -> Option<TagWrite> {
+    let .Some(update) = t.update else { return .Some(.Superseded) }
+    if update.revision != revision { return .Some(.Superseded) }
+    match update.status {
+        .Applied => .Some(.Written)
+        .Failed { message } => .Some(.Failed(message.clone()))
+        .Waiting => .None
+        .NotApplied => .Some(.Failed("ABB could not confirm the tag update."))
+    }
+}
+
+/// The output has its name.
+pub fn TitleOutput.publish(mut t: TitleOutput, path: str, identity: Option<abb.files.FileIdentity>) {
+    t.phase = .Published { path: path.clone(), identity }
+    if identity.is_none() {
+        t.fail_wanted("The output was published, but ABB could not capture its identity. Its tags were not updated after publication.")
+    }
+}
+
+/// The title's part of the run is over. Without a published file its edits lead nowhere.
+pub fn TitleOutput.end(mut t: TitleOutput) {
+    if !(t.phase is .Pending) { return }
+    t.phase = .Ended
+    if t.wanted is .Some(w) {
+        let revision = w.0
+        t.wanted = .None
+        t.set_update(revision, .NotApplied)
+    }
+}
+
+/// `.None` while the title may still be published, then whether it was.
+pub fn TitleOutput.settled(t: TitleOutput) -> Option<bool> {
+    match t.phase {
+        .Pending => .None
+        .Published { .. } => .Some(true)
+        .Ended => .Some(false)
+    }
+}
+
+/// Writes into a finished output. It must still be the file that ABB wrote.
+pub fn save_published(work: TagWork) -> TagWorkDone
+    needs { std.sys.Fs, std.sys.Clock, std.Log, abb.files.Media, abb.files.Pictures, abb.files.Volume, abb.files.Writers }
+{
+    let .Some(place) = work.place else { return TagWorkDone { failure: .Some("ABB could not confirm the tag update."), identity: .None } }
+    let (path, known) = place
+    abb.files.with_output_lock(path) { =>
+        let now = identity_of(path)
+        if now != .Some(known) {
+            TagWorkDone { failure: .Some("The output changed since ABB wrote it."), identity: .None }
+        } else {
+            let failure = write_tags(work, path)
+            TagWorkDone { failure, identity: identity_of(path) }
+        }
+    }
+}
+
+priv fn identity_of(path: str) -> Option<abb.files.FileIdentity> needs { std.sys.Fs } { (try abb.files.FileIdentity.of(path)).ok() }
+
+/// Writes the work's tags into the file at `path`. Answers why not, if it could not.
+priv fn write_tags(work: TagWork, path: str) -> Option<str>
+    needs { std.sys.Fs, std.sys.Clock, std.Log, abb.files.Media, abb.files.Pictures, abb.files.Volume }
+{
+    try {
+        let patch = abb.core.Patch.between(work.from.text, work.to.text)
+        if work.from.cover != work.to.cover { patch.cover_art = .Some(work.cover_op()?) }
+        if patch.is_actionable() { abb.files.save_edit(path, patch)? }
+        .None
+    } catch {
+        e => {
+            std.Log.warn("title_output status=write_failed code=${e.code.log_label()}")
+            .Some(e.message())
+        }
+    }
+}
+
+fn TagWork.cover_op(work: TagWork) -> abb.core.PatchOp<Vec<u8>>
+    needs { std.Log, abb.files.Media, abb.files.Pictures } fails { abb.core.AppError }
+{
+    match work.to.cover {
+        .Some(.Set(bytes)) => .Set(abb.files.cover_for_write(bytes)?)
+        .Some(.Clear) => .Clear
+        // The edit took back its own cover, so the source's returns.
+        .None => {
+            let cover = if work.base_cover.is_some() { work.base_cover.clone() } else { abb.files.collect_passthrough(work.sources).cover }
+            let .Some(bytes) = cover else { return .Clear }
+            .Set(abb.files.cover_for_write(bytes) catch { e => fail abb.core.failed("Cannot prepare the source cover: ${e.message()}") })
+        }
+    }
+}

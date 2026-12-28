@@ -1,0 +1,53 @@
+/// The steps, against whatever engine is provided.
+namespace abb.indexer_probe
+
+/// A step the engine refused, or an answer without what the next step needs.
+@derive(Eq, Show)
+priv struct Stopped { step: str, reason: str }
+
+/// Tests, saves, searches `searches` times and sends the first release found to the indexer at
+/// `address`. The key is made up.
+fn run_steps(mut c: abb.cli.Client, address: str, searches: u64) needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { Stopped, std.sys.IoError } {
+    let _ = timed(mut c, "lane", .SelectLane { lane: .Indexer })?
+    let _ = timed(mut c, "edit", .EditConnection { base_url: .Some(address.clone()), category_ids: .None, api_key: .Some("0123456789abcdef0123456789abcdef") })?
+    let test_ms = timed(mut c, "test", .TestConnection)?
+    let save_ms = timed(mut c, "save", .SaveConnection)?
+    print_line("{\"step\":\"test\",\"ms\":$test_ms}")?
+    print_line("{\"step\":\"save\",\"ms\":$save_ms}")?
+    for n in 0..searches {
+        let ms = timed(mut c, "search", .SearchReleases { author: "Bench", title: "Book $n" })?
+        print_line("{\"step\":\"search\",\"ms\":$ms,\"releases\":${indexer().releases.len()}}")?
+    }
+    let releases = indexer().releases
+    if releases.is_empty() { fail Stopped { step: "grab", reason: "no release was found" } }
+    let ms = timed(mut c, "grab", .GrabRelease { key: releases[0].key.clone() })?
+    let state = indexer().release_grabs.lookup(releases[0].key) ?? abb.contract.ReleaseGrabSnapshot {}
+    let named = "${state.status}"
+    let word = named[(named.find(".") ?? 0) + 1..].clone()
+    print_line("{\"step\":\"grab\",\"ms\":$ms,\"state\":\"Some($word)\"}")?
+}
+
+/// How long the engine took to answer, in milliseconds with two decimals.
+fn timed(mut c: abb.cli.Client, step: str, move intent: abb.contract.RemoteUiIntent) -> str needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { Stopped } {
+    let started = std.sys.Clock.now()
+    let outcome = c.ask(.Remote { intent: move intent })
+    let ns = std.sys.Clock.now() - started
+    if outcome is .Rejected { error } { fail Stopped { step: step.clone(), reason: error.message.clone() } }
+    milliseconds(ns)
+}
+
+fn milliseconds(ns: u64) -> str {
+    let hundredths = (ns + 5000) / 10000
+    "${hundredths / 100}.${hundredths % 100 / 10}${hundredths % 10}"
+}
+
+fn indexer() -> abb.contract.IndexerWorkSnapshot needs { abb.contract.Engine } {
+    let remote = abb.contract.Engine.session_snapshot().remote ?? abb.contract.RemoteUiSnapshot {}
+    remote.indexer.clone()
+}
+
+fn print_line(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
+
+test "milliseconds keep two decimals" {
+    assert milliseconds(0) == "0.00" && milliseconds(1_234_999) == "1.23" && milliseconds(12_059_000) == "12.06"
+}

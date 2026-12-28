@@ -1,0 +1,336 @@
+/// The list on its own: names double as input ids.
+namespace abb.session
+
+priv fn set_with(names: Vec<str>) -> WorkingSet {
+    let set = WorkingSet {}
+    set.add(names, m4b_request())
+    set
+}
+
+fn WorkingSet.add(mut set: WorkingSet, names: Vec<str>, audio: abb.contract.TitleAudioRequest) {
+    let files: Vec<abb.jobs.ReadFile> = []
+    for n in names { files.push(read_file(n, .None)) }
+    set.take_in(files, audio)
+}
+
+priv fn with_intent(intent: abb.contract.AudioIntent) -> abb.contract.TitleAudioRequest {
+    let r = m4b_request()
+    r.intent = intent
+    r
+}
+
+fn WorkingSet.names(set: WorkingSet) -> Vec<str> { [t.id().to_owned() for t in set.titles] }
+fn WorkingSet.chosen(set: WorkingSet) -> Vec<str> { [t.id().to_owned() for t in set.titles if set.is_selected(t)] }
+fn WorkingSet.parts(set: WorkingSet, index: u64) -> Vec<str> { [s.file.input_id.clone() for s in set.titles[index].sources] }
+fn WorkingSet.intent(set: WorkingSet, id: str) -> abb.contract.AudioIntent { set.titles[set.index_of(id) ?? 99].request().intent }
+fn WorkingSet.undecided(set: WorkingSet) -> Vec<str> { [t.id().to_owned() for t in set.titles if t.choice_required] }
+
+priv fn plain() -> abb.contract.SelectionModifiers { abb.contract.SelectionModifiers {} }
+priv fn multi() -> abb.contract.SelectionModifiers { abb.contract.SelectionModifiers { multi: true } }
+priv fn range() -> abb.contract.SelectionModifiers { abb.contract.SelectionModifiers { range: true } }
+
+test "the first import selects a lone title, and duplicate paths collapse" {
+    let set = set_with(["only"])
+    assert set.names() == ["only"]
+    assert set.selection(0).selected_indices == [0]
+    let many = set_with(["a", "b", "a"])
+    assert many.names() == ["a", "b"]
+    assert many.selection(0).selected_indices.is_empty()
+}
+
+test "later imports append only unseen files and report duplicates" {
+    let set = set_with(["a", "b"])
+    set.select_title("b", plain())
+    set.add(["b", "c"], with_intent(.Encode))
+    assert set.names() == ["a", "b", "c"]
+    assert set.chosen() == ["b"]
+    assert set.intent("c") is .Encode
+    assert set.intent("a") is .Auto
+    set.add(["a"], m4b_request())
+    assert set.snapshot(0).notice is .Some(.DuplicatesOnly)
+    assert set.names() == ["a", "b", "c"]
+}
+
+test "selection supports single, toggle and range" {
+    let set = set_with(["a", "b", "c", "d"])
+    set.select_title("b", plain())
+    set.select_title("d", range())
+    assert set.selection(0).selected_indices == [1, 2, 3]
+    assert set.selection(0).selected_anchor == .Some(1)
+    assert set.selection(0).selected_lead == .Some(3)
+    set.select_title("c", multi())
+    assert set.selection(0).selected_indices == [1, 3]
+    set.select_title("a", multi())
+    assert set.selection(0).selected_indices == [0, 1, 3]
+    assert set.selection(0).selected_anchor == .Some(0)
+    set.clear_selection()
+    assert set.selection(0).selected_indices.is_empty()
+    assert set.selection(0).selected_anchor.is_none()
+    assert set.names() == ["a", "b", "c", "d"]
+}
+
+test "selecting an unknown title changes nothing" {
+    let set = set_with(["a", "b"])
+    set.select_title("a", plain())
+    set.select_title("nobody", plain())
+    assert set.chosen() == ["a"]
+    assert set.selection(0).selected_anchor == .Some(0)
+}
+
+test "removing a title above the anchor keeps shift-click extending from the same title" {
+    let set = set_with(["a", "b", "c", "d", "e"])
+    set.select_title("d", plain())
+    set.select_title("b", range())
+    assert set.chosen() == ["b", "c", "d"]
+    set.remove("a")
+    set.select_title("e", range())
+    assert set.chosen() == ["d", "e"]
+}
+
+test "reordering and sorting keep the selected titles selected" {
+    let set = set_with(["Part 10", "Part 2", "part 1"])
+    set.select_title("Part 2", plain())
+    set.toggle_sort()
+    assert set.names() == ["part 1", "Part 2", "Part 10"]
+    assert set.chosen() == ["Part 2"]
+    assert set.snapshot(0).sort_direction is .Ascending
+    assert set.snapshot(0).order_differs_from_import
+    set.toggle_sort()
+    assert set.names() == ["Part 10", "Part 2", "part 1"]
+    set.move_title("Part 2", .Up)
+    assert set.names() == ["Part 2", "Part 10", "part 1"]
+    assert set.chosen() == ["Part 2"]
+    assert set.snapshot(0).sort_direction is .None
+    set.reorder("Part 2", 2)
+    assert set.names() == ["Part 10", "part 1", "Part 2"]
+    assert set.chosen() == ["Part 2"]
+    set.restore_import_order()
+    assert set.names() == ["Part 10", "Part 2", "part 1"]
+    assert set.chosen() == ["Part 2"]
+    assert !set.snapshot(0).order_differs_from_import
+}
+
+test "a locked order blocks every mutation" {
+    let set = set_with(["a", "b", "c"])
+    set.select_title("a", plain())
+    set.select_title("b", multi())
+    set.set_locked(true)
+    set.move_title("a", .Down)
+    set.reorder("a", 2)
+    set.toggle_sort()
+    set.restore_import_order()
+    set.remove("a")
+    assert !set.clear_all()
+    assert !set.group_selected()
+    set.set_audio_request("a", with_intent(.Encode))
+    assert set.names() == ["a", "b", "c"]
+    assert set.intent("a") is .Auto
+    assert !set.selection(0).can_group
+}
+
+test "audio choices follow their title through reorder" {
+    let set = set_with(["a", "b", "c"])
+    set.set_audio_request("b", with_intent(.Preserve))
+    set.reorder("b", 0)
+    set.toggle_sort()
+    assert set.intent("b") is .Preserve
+}
+
+test "grouping keeps the first title as anchor and splitting restores the sources" {
+    let set = set_with(["a", "b", "c"])
+    set.select_title("a", plain())
+    assert !set.selection(0).can_group
+    set.select_title("c", multi())
+    assert set.selection(0).can_group
+    assert set.group_selected()
+    assert set.names() == ["a", "b"]
+    assert set.chosen() == ["a"]
+    assert set.parts(0) == ["a", "c"]
+    set.reorder_sources("a", 0, 1)
+    assert set.names() == ["a", "b"]
+    assert set.parts(0) == ["c", "a"]
+    set.add(["c"], m4b_request())
+    assert set.snapshot(0).notice is .Some(.DuplicatesOnly)
+    assert set.ungroup("a")
+    assert set.names() == ["c", "a", "b"]
+    assert set.chosen() == ["c", "a"]
+    assert !(set.titles.any { t => t.is_grouped() })
+}
+
+test "grouping titles with different audio choices asks for one" {
+    let set = set_with(["a", "b"])
+    set.set_audio_request("b", with_intent(.Preserve))
+    set.select_all()
+    assert set.group_selected()
+    assert set.undecided() == ["a"]
+    set.set_audio_request("a", with_intent(.Encode))
+    assert set.undecided().is_empty()
+    let same = set_with(["a", "b"])
+    same.select_all()
+    assert same.group_selected()
+    assert same.undecided().is_empty()
+}
+
+test "ungrouping returns each source its own audio choice and the anchor the group's" {
+    let set = set_with(["a", "b"])
+    set.set_audio_request("b", with_intent(.Preserve))
+    set.select_all()
+    assert set.group_selected()
+    set.set_audio_request("a", with_intent(.Encode))
+    assert set.ungroup("a")
+    assert set.intent("a") is .Encode
+    assert set.intent("b") is .Preserve
+    assert set.undecided().is_empty()
+}
+
+test "sorting and restoring keep both ends of a range" {
+    let set = set_with(["c", "a", "b"])
+    set.select_title("c", plain())
+    set.select_title("a", range())
+    set.toggle_sort()
+    assert set.selection(0).selected_lead == .Some(0)
+    set.restore_import_order()
+    assert set.selection(0).selected_lead == .Some(1)
+}
+
+fn WorkingSet.facts(set: WorkingSet, id: str) -> abb.contract.ProbedAudio { if set.titles[set.index_of(id) ?? 99].file().status is .Ready(f) { f.clone() } else { ready_audio() } }
+
+/// Lists a file as if its audio had been read as `facts`.
+fn WorkingSet.add_ready(mut set: WorkingSet, name: str, facts: abb.contract.ProbedAudio) {
+    let read = read_file(name, .None)
+    read.file.status = .Ready(facts.clone())
+    set.take_in([read], m4b_request())
+}
+
+test "a CUE choice confirms or ignores without touching other sources" {
+    let embedded: Vec<abb.contract.ChapterSpec> = [abb.contract.ChapterSpec { title: .Some("Embedded"), start_ms: 0, end_ms: 1000 }]
+    let facts = ready_audio()
+    facts.chapters = embedded.clone()
+    facts.chapter_plan = abb.contract.ChapterPlan { chapters: [abb.contract.ChapterSpec { title: .Some("From CUE"), start_ms: 0, end_ms: 500 }], from_cue: true, source_fingerprint: "1:1" }
+    facts.cue_source = .Some(abb.contract.CueSource { file_name: "cue.cue", status: .NeedsConfirmation, message: "", actions: cue_actions(.NeedsConfirmation) })
+    let set = WorkingSet {}
+    set.add_ready("cue", facts)
+    set.add(["plain"], m4b_request())
+    for _ in 0..2 {
+        set.choose_cue("cue", .ConfirmHundredths)
+        assert set.facts("cue").cue_source is .Some(cue) && cue.status is .Ready && cue.actions == [.Ignore]
+    }
+    set.choose_cue("cue", .Ignore)
+    assert set.facts("cue").cue_source is .Some(cue) && cue.status is .Ignored && cue.actions.is_empty()
+    assert !set.facts("cue").chapter_plan.from_cue
+    assert set.facts("cue").chapter_plan.chapters == embedded
+    assert set.facts("plain").cue_source.is_none()
+}
+
+test "a tag write moves a chapter plan only when the file was as inspected" {
+    let facts = ready_audio()
+    facts.chapter_plan.source_fingerprint = "10:1"
+    let set = WorkingSet {}
+    set.add_ready("saved", facts)
+    set.add_ready("changed", facts)
+    set.note_rewrite(book_path("saved"), Rewrite { before: "10:1", after: "20:2", after_bytes: 20 })
+    set.note_rewrite(book_path("changed"), Rewrite { before: "15:5", after: "25:6", after_bytes: 25 })
+    assert set.facts("saved").chapter_plan.source_fingerprint == "20:2"
+    assert set.facts("changed").chapter_plan.source_fingerprint == "10:1"
+}
+
+test "a removed download stays as finished history and leaves other rows alone" {
+    let set = set_with(["a", "b", "c"])
+    set.select_title("a", plain())
+    set.select_title("c", multi())
+    assert set.group_selected()
+    set.attach_companions("c", [abb.files.CompanionPdf { path: "/books/c.pdf", size_bytes: 128, sha256: "abc" }])
+    assert set.snapshot(0).titles[0].sources[1].companions == ["c.pdf"]
+    set.sources_removed([book_path("c"), "/books/c.pdf", book_path("b")])
+    let shown = set.snapshot(0)
+    assert shown.titles[1].anchor.status is .RemovedFinished
+    assert shown.titles[0].sources[0].file.status is .Ready(_)
+    assert shown.titles[0].sources[1].file.status is .RemovedFinished
+    assert shown.titles[0].sources[1].companions.is_empty()
+}
+
+test "a saved title and author rename the source, and clearing returns the file name" {
+    let set = set_with(["dune", "other"])
+    let before = set.titles_changes
+    set.note_saved_names(book_path("dune"), abb.core.Patch { title: .Some(.Set("  Dune  ")), artist: .Some(.Set(" Herbert ")) })
+    assert set.titles[0].file().label == "Dune"
+    assert set.titles[0].file().artist == .Some("Herbert")
+    assert set.titles[1].file().label == "other.m4b"
+    assert set.titles_changes > before
+    set.note_saved_names(book_path("dune"), abb.core.Patch { title: .Some(.Clear), artist: .Some(.Clear) })
+    assert set.titles[0].file().label == "dune.m4b"
+    assert set.titles[0].file().artist.is_none()
+}
+
+/// Whether the step moves titles without taking any away or choosing others.
+priv fn random_step(mut set: WorkingSet, mut rng: std.rand.Rng) -> bool {
+    let id = if set.titles.is_empty() { "nobody" } else { (set.names())[rng.below(set.titles.len())].clone() }
+    match rng.below(16) {
+        0 | 1 | 2 => {
+            let names = ["book-${rng.below(12)}" for _ in 0..rng.below(3) + 1]
+            set.add(names, m4b_request())
+        }
+        3 | 4 => set.select_title(id, abb.contract.SelectionModifiers { multi: rng.below(2) == 0, range: rng.below(2) == 0 })
+        5 => set.select_all()
+        6 => set.clear_selection()
+        7 => {
+            let was_anchor = set.selected_anchor == .Some(id.clone())
+            set.remove(id)
+            return !was_anchor
+        }
+        8 => {
+            set.move_title(id, if rng.below(2) == 0 { .Up } else { .Down })
+            return true
+        }
+        9 => {
+            set.reorder(id, rng.below(8))
+            return true
+        }
+        10 => {
+            if rng.below(2) == 0 { set.toggle_sort() } else { set.restore_import_order() }
+            return true
+        }
+        11 => { let _ = set.group_selected() }
+        12 => { let _ = set.ungroup(id) }
+        13 => set.reorder_sources(id, rng.below(4), rng.below(4))
+        14 => set.set_locked(rng.below(2) == 0)
+        _ => if rng.below(4) == 0 { let _ = set.clear_all() }
+    }
+    false
+}
+
+test "any sequence of changes keeps the list consistent" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    for _ in 0..40 {
+        let set = WorkingSet {}
+        for _ in 0..rng.below(60) {
+            let anchor = set.selection(0).selected_anchor
+            let anchor_id = if anchor is .Some(i) { (set.names())[i].clone() } else { "" }
+            let keeps = random_step(mut set, mut rng)
+            let shown = set.snapshot(0)
+            let selection = set.selection(0)
+            let sorted: Set<u64> = Set.new()
+            let last: Option<u64> = .None
+            for i in selection.selected_indices {
+                assert i < shown.titles.len() && (last.is_none() || (last ?? 0) < i)
+                last = .Some(i)
+                sorted.insert(i)
+            }
+            if selection.selected_anchor is .Some(i) { assert sorted.contains(i) }
+            if keeps && set.chosen().contains(anchor_id) { assert selection.selected_anchor is .Some(i) && (set.names())[i] == anchor_id }
+            let seen: Set<str> = Set.new()
+            let count: u64 = 0
+            for t in shown.titles {
+                let anchored = false
+                for s in t.sources {
+                    seen.insert(s.file.path.clone())
+                    count += 1
+                    if s.file.input_id == t.anchor.input_id { anchored = true }
+                }
+                assert anchored
+            }
+            assert seen.len() == count
+            for t in set.titles { assert t.is_grouped() || !t.choice_required }
+        }
+    }
+}

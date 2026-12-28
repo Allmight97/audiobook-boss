@@ -1,0 +1,93 @@
+/// One audiobook in the list: its files in playing order, and the audio choice it carries.
+namespace abb.session
+
+/// One imported file. It keeps its own audio choice so that separating a group gives it back.
+pub struct Source {
+    pub file: abb.contract.AudioFile
+    pub join: Option<abb.media.JoinShape> = .None
+    pub companions: Vec<abb.files.CompanionPdf> = []
+    pub request: abb.contract.TitleAudioRequest
+}
+
+pub struct Title {
+    pub sources: Vec<Source>
+    /// Which source names the title and carries its tags and its audio choice. It follows that
+    /// source when the sources are reordered.
+    pub anchor: u64 = 0
+    /// The joined titles had different audio choices, and the user has not picked one.
+    pub choice_required: bool = false
+}
+
+pub fn Title.id(t: Title) -> view str { t.sources[t.anchor].file.input_id }
+pub fn Title.file(t: Title) -> view abb.contract.AudioFile { t.sources[t.anchor].file }
+pub fn Title.path(t: Title) -> view str { t.sources[t.anchor].file.path }
+pub fn Title.request(t: Title) -> abb.contract.TitleAudioRequest { t.sources[t.anchor].request }
+pub fn Title.is_grouped(t: Title) -> bool { t.sources.len() > 1 }
+
+/// A download this title came from was removed after its export, so the row is only history.
+pub fn Title.is_finished(t: Title) -> bool { t.sources.any { s => s.file.status is .RemovedFinished } }
+
+pub fn Title.is_submittable(t: Title) -> bool { !t.is_finished() && is_ready(t.file()) }
+
+/// Answers whether a choice was still owed.
+fn Title.choose(mut t: Title, request: abb.contract.TitleAudioRequest) -> bool {
+    t.sources[t.anchor].request = request
+    std.mem.replace(mut t.choice_required, false)
+}
+
+/// One title of several. The first keeps its name and choice; nothing is chosen for the user when
+/// the choices differ.
+fn join_titles(move titles: Vec<Title>) -> Title {
+    let request = titles[0].request()
+    let anchor = titles[0].anchor
+    let required = titles.any { t => t.choice_required || t.request() != request }
+    let sources: Vec<Source> = []
+    for t in move titles { sources.append_move(move t.sources) }
+    Title { sources, anchor, choice_required: required }
+}
+
+fn split_title(move t: Title) -> Vec<Title> {
+    let out: Vec<Title> = []
+    for source in move t.sources { out.push(Title { sources: [move source] }) }
+    out
+}
+
+fn Title.reorder(mut t: Title, from: u64, to: u64) -> bool {
+    let count = t.sources.len()
+    if from == to || from >= count || to >= count { return false }
+    let anchored = t.id().to_owned()
+    move_item(mut t.sources, from, to)
+    t.anchor = t.sources.find_index { s => s.file.input_id == anchored } ?? 0
+    true
+}
+
+/// Both places must exist.
+fn move_item<T>(mut items: Vec<T>, from: u64, to: u64) {
+    if items.try_remove(from) is .Some(item) {
+        items.push(move item)
+        let at = items.len() - 1
+        while at > to {
+            items.swap(at, at - 1)
+            at -= 1
+        }
+    }
+}
+
+/// What the list shows for a title: a file that failed outranks one whose download is gone, and
+/// either outranks a source that is fine.
+fn shown_status(t: Title) -> abb.contract.AudioStatus {
+    for s in t.sources { if s.file.status is .Failed { .. } { return s.file.status.clone() } }
+    for s in t.sources { if s.file.status is .RemovedFinished { return .RemovedFinished } }
+    t.file().status.clone()
+}
+
+/// The title as a batch takes it, with the audio choice as the form resolves it.
+fn batch_title(t: Title, audio: abb.contract.TitleAudioRequest, move edit: Option<abb.core.Patch>) -> abb.jobs.BatchTitle {
+    abb.jobs.BatchTitle {
+        input_id: t.id().to_owned()
+        anchor: t.anchor
+        sources: [abb.jobs.BatchSource { file: s.file.clone(), join: s.join.clone(), companions: s.companions.clone() } for s in t.sources]
+        audio
+        edit
+    }
+}

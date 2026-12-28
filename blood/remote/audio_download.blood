@@ -1,0 +1,158 @@
+/// Downloading a title's audio, picking up where a broken connection left off.
+namespace abb.remote
+
+const DOWNLOAD_USER_AGENT: str = "Audible/671 CFNetwork/1240.0.4 Darwin/20.6.0"
+/// Tries in a row that bring nothing new before ABB gives up.
+const MAX_IDLE_TRIES: u64 = 5
+const RETRY_MS: i64 = 1000
+
+/// How far a download is, and what it is called in the log.
+priv struct Download {
+    /// Names the job, title and kind of file.
+    log: str
+    done: u64 = 0
+    total: Option<u64> = .None
+}
+
+/// Why a try ended early in a way that another try may mend.
+@derive(Copy, Eq, Show)
+priv enum Broken { Request, Read, Incomplete }
+
+priv fn Broken.label(why: Broken) -> str {
+    match why { .Request => "request", .Read => "read", .Incomplete => "incomplete" }
+}
+
+priv fn download_failure(step: str) -> abb.core.AppError {
+    abb.core.failed("Audible download $step failed. Provider-private details were withheld from UI and logs.")
+}
+
+/// Fetches `url` to `path`. Nothing is left there unless the whole file arrived.
+priv fn download_audio(t: TitleJob, url: str, path: str) needs { Bridge, Cancel, Screen, std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    let .Some(link) = parse_link(url) else { fail withheld_failure("download URL") }
+    if !link.is_https() { fail abb.core.invalid_input("Remote source download URL must use https.") }
+    download_link(t, link, path, RETRY_MS)?
+}
+
+/// `retry_ms` is the unit of the waits between tries.
+priv fn download_link(t: TitleJob, link: Link, path: str, retry_ms: i64) needs { Bridge, Cancel, Screen, std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    let log = "${log_fields_of(t)} extension=${(try std.path.extension(path)).ok() ?? "bin"}"
+    std.Log.info("remote_source audible stage=download_start $log")
+    let partial = new_partial(path)?
+    defer discard_file(partial)
+    let d = Download { log: log.clone() }
+    fetch_all(t, link, partial, mut d, retry_ms)?
+    commit_partial(partial, path)?
+    std.Log.info("remote_source audible stage=download_complete $log bytes=${d.done}")
+}
+
+priv fn fetch_all(t: TitleJob, link: Link, partial: str, mut d: Download, retry_ms: i64) needs { Bridge, Cancel, Screen, std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    let idle_tries: u64 = 0
+    let wait_ms = retry_ms
+    loop {
+        check_running()?
+        let before = d.done
+        let broken = try { fetch_more(t, link, partial, mut d)? } catch {
+            HttpFailure { fault: .Cancelled, .. } => fail acquisition_cancelled()
+            HttpFailure { fault: .Redirect, .. } | HttpFailure { fault: .Invalid, .. } => {
+                d.log_failure("redirect_policy", 0)
+                fail download_failure("request")
+            }
+            HttpFailure { .. } => .Some(Broken.Request)
+            std.sys.IoError { kind, path } => fail abb.core.AppError.from_io(std.sys.io(kind, path))
+            _ => ?
+        }
+        let .Some(why) = broken else { return }
+        if d.done > before {
+            idle_tries = 0
+            wait_ms = retry_ms
+        }
+        idle_tries += 1
+        wait_ms *= 2
+        if idle_tries >= MAX_IDLE_TRIES {
+            d.log_failure(why.label(), 0)
+            fail download_failure(why.label())
+        }
+        pause(wait_ms)?
+    }
+}
+
+/// Waits, but not past a stop.
+priv fn pause(ms: i64) needs { Cancel, std.sys.Clock } fails { abb.core.AppError } {
+    let left = ms
+    while left > 0 {
+        check_running()?
+        let step = std.num.min(left, 50)
+        std.sys.Clock.sleep(std.time.millis(step))
+        left -= step
+    }
+}
+
+/// One request for what is still missing. Returns nothing once the file is whole.
+priv fn fetch_more(t: TitleJob, link: Link, partial: str, mut d: Download) -> Option<Broken> needs { Bridge, Cancel, Screen, std.sys.Fs, std.Log } fails { abb.core.AppError, HttpFailure, std.sys.IoError } {
+    std.Log.info("remote_source audible stage=download_request_start ${d.log} bytes=${d.done}")
+    let x = open_request(.AudioDownload, "GET", link.text)?
+    defer close_request(move x)
+    set_header(x, "user-agent", std.bytes.of_str(DOWNLOAD_USER_AGENT))?
+    set_header(x, "range", std.bytes.of_str("bytes=${d.done}-"))?
+    let status = send_request(x)?
+    let secure = !link.is_https() || reply_url(x).starts_with("https:")
+    let total = check_download_reply(status, secure, d.done, content_length(x), reply_header(x, "content-range")) catch {
+        e => {
+            d.log_failure("status", status)
+            fail reply_failure(e)
+        }
+    }
+    if d.total.is_some() && total.is_some() && d.total != total {
+        d.log_failure("size_changed", status)
+        fail download_failure("size check")
+    }
+    if d.total.is_none() { d.total = total }
+    std.Log.info("remote_source audible stage=download_request_status ${d.log} http_status=$status bytes=${d.done} bytes_total=${d.total ?? 0}")
+    let whole = append_reply(t, x, partial, mut d)?
+    if !whole { return .Some(.Read) }
+    if d.done > 0 && d.done >= (d.total ?? 0) { .None } else { .Some(.Incomplete) }
+}
+
+priv fn reply_failure(e: BadDownloadReply) -> abb.core.AppError {
+    match e {
+        .NotHttps => abb.core.invalid_input("Remote source download redirect must use https.")
+        .ContentRange => download_failure("content range")
+        .Status(status) => abb.core.failed("Remote source download returned HTTP $status. Check application logs for sanitized acquisition facts.")
+    }
+}
+
+/// Appends the answer to the partial file. Returns false if the connection broke first.
+priv fn append_reply(t: TitleJob, x: Exchange, partial: str, mut d: Download) -> bool needs { Bridge, Cancel, Screen, std.sys.Fs, std.Log } fails { HttpFailure, std.sys.IoError } {
+    let fd = std.sys.Fs.open(partial, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let first = d.done == 0
+    let chunk = std.bytes.Bytes.new()
+    loop {
+        let more = read_chunk(x, mut chunk) catch {
+            HttpFailure { fault: .Cancelled, reason } => fail HttpFailure { fault: .Cancelled, reason }
+            HttpFailure { .. } => {
+                std.sys.Fs.sync(fd, .Stable)?
+                return false
+            }
+        }
+        if !more { break }
+        std.sys.Fs.write_all(fd, chunk)?
+        d.done += chunk.len()
+        if first {
+            first = false
+            std.Log.info("remote_source audible stage=download_progress_first_bytes ${d.log} bytes=${d.done} bytes_total=${d.total ?? 0}")
+        }
+        Screen.show(Progress { bytes_downloaded: .Some(d.done), bytes_total: d.total, ..stage_progress(.Download, share_of(d.done, d.total) ?? 0.2) }.of_title(t.title_id, t.place))
+    }
+    std.sys.Fs.sync(fd, .Stable)?
+    true
+}
+
+/// Unknown while the whole size is.
+priv fn share_of(done: u64, total: Option<u64>) -> Option<f32> {
+    if total is .Some(whole) && whole > 0 { .Some(done.to_f32() / whole.to_f32()) } else { .None }
+}
+
+priv fn Download.log_failure(d: Download, category: str, status: u32) needs { std.Log } {
+    std.Log.warn("remote_source audible stage=download_failed ${d.log} category=$category http_status=$status bytes=${d.done} bytes_total=${d.total ?? 0}")
+}

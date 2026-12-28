@@ -1,0 +1,171 @@
+/// What ABB asks Audible about titles: the library, a title's details and its license.
+namespace abb.remote
+
+const LIBRARY_PAGE_SIZE: u64 = 1000
+const MAX_LIBRARY_PAGES: u64 = 100
+const LIBRARY_GROUPS: str = "product_desc,product_attrs,contributors,media,pdf_url,product_details,customer_rights,is_visible,is_playable,is_downloaded,is_finished,is_archived,is_returnable,origin_asin"
+
+const NO_DOWNLOAD_URL: str = "Audible license response did not include a downloadable audio URL."
+const NOT_IMPORTABLE_AUDIO: str = "Audible's license reply points to a file that is not an M4B or M4A audiobook, so ABB cannot import it."
+const NO_DECRYPTION_KEY: str = "Audible's license reply for this title did not include the key needed to decrypt it."
+
+/// Every title in the account's library.
+pub fn load_library(auth: Auth) -> Vec<RemoteTitle> needs { Bridge, Cancel, std.sys.Clock, std.Log } fails { AudibleFailure } {
+    let api = try { open_api(auth)? } catch { e => fail .Failed(e) }
+    defer close_api(move api)
+    all_library_titles(api)?
+}
+
+priv fn all_library_titles(api: AudibleApi) -> Vec<RemoteTitle> needs { Bridge, Cancel, std.sys.Clock, std.Log } fails { AudibleFailure } {
+    let titles: Vec<RemoteTitle> = []
+    let seen = Set.new<str>()
+    let (count, added) = add_library_page(api, .None, mut titles, mut seen)?
+    std.Log.info("remote_source audible stage=library_page page=default titles=$count new_titles=$added")
+    if count < LIBRARY_PAGE_SIZE { return titles }
+    for page in 1..=MAX_LIBRARY_PAGES {
+        let (count, added) = add_library_page(api, .Some(page), mut titles, mut seen)?
+        std.Log.info("remote_source audible stage=library_page page=$page titles=$count new_titles=$added")
+        if !more_library_pages(page, count, added) { return titles }
+    }
+    fail .Failed(abb.core.failed("Audible library scan exceeded ABB's pagination safety limit of $MAX_LIBRARY_PAGES pages. No partial library was loaded."))
+}
+
+/// The first numbered page can repeat the one asked for without a number.
+priv fn more_library_pages(page: u64, count: u64, added: u64) -> bool { count >= LIBRARY_PAGE_SIZE && (page == 1 || added > 0) }
+
+/// Adds the titles of one page that are not there yet. Returns how many it had and how many were new.
+priv fn add_library_page(api: AudibleApi, page: Option<u64>, mut titles: Vec<RemoteTitle>, mut seen: Set<str>) -> (u64, u64) needs { Bridge, Cancel, std.sys.Clock, std.Log } fails { AudibleFailure } {
+    let reply = api_get(api, "/1.0/library", library_query(page), account_call("library request")) catch {
+        AudibleFailure.Failed(e) if !e.is_cancelled() => fail .Failed(abb.core.failed("An Audible library page could not be loaded. No partial library was loaded."))
+        _ => ?
+    }
+    add_new_titles(library_titles(reply), mut titles, mut seen)
+}
+
+priv fn add_new_titles(page: Vec<RemoteTitle>, mut titles: Vec<RemoteTitle>, mut seen: Set<str>) -> (u64, u64) {
+    let before = titles.len()
+    for title in page {
+        if seen.contains(title.title_id) { continue }
+        seen.insert(title.title_id.clone())
+        titles.push(title.clone())
+    }
+    (page.len(), titles.len() - before)
+}
+
+priv fn library_query(page: Option<u64>) -> Vec<(str, str)> {
+    let query: Vec<(str, str)> = [("num_results", "$LIBRARY_PAGE_SIZE"), ("response_groups", LIBRARY_GROUPS), ("sort_by", "-PurchaseDate")]
+    if page is .Some(number) { query.push(("page", "$number")) }
+    query
+}
+
+/// One title of one job, for the log and for progress.
+priv struct TitleJob {
+    job_id: str
+    title_id: str
+    place: TitlePlace
+}
+
+priv fn log_fields_of(t: TitleJob) -> str { "job_id=${t.job_id} title_ref=${title_ref(t.title_id)}" }
+
+priv fn look_up_title(api: AudibleApi, t: TitleJob, groups: str) -> std.json.Value needs { Bridge, Cancel, std.sys.Clock, std.Log } fails { Refusal } {
+    check_title_running()?
+    let reply = api_get(api, "/1.0/library/${t.title_id}", [("response_groups", groups.clone())], title_call("title lookup", true, t.job_id, t.title_id)) catch { f => fail refused_request(f) }
+    check_title_running()?
+    reply
+}
+
+priv fn check_title_running() needs { Cancel } fails { Refusal } {
+    check_running() catch { e => fail refused(.Cancelled, e) }
+}
+
+/// The address of a title's audio, and the key for it unless it is open. Holds a secret.
+priv linear struct License {
+    url: str
+    key: Option<DecryptKey>
+    offers_pdf: bool
+}
+
+priv fn wipe_key(move key: Option<DecryptKey>) {
+    match move key {
+        .Some(held) => held.wipe()
+        .None => {}
+    }
+}
+
+priv fn request_license(api: AudibleApi, t: TitleJob, lock: Option<VoucherLock>) -> License needs { Bridge, Cancel, std.sys.Clock, std.Log } fails { Refusal } {
+    check_title_running()?
+    std.Log.info("remote_source audible stage=license_request_start ${log_fields_of(t)} body=json domain=${marketplace_domain(api)} drm_types=Adrm,Mpeg")
+    let reply = api_post(api, license_path(t.title_id), license_request(), title_call("license request", false, t.job_id, t.title_id)) catch { f => fail refused_request(f) }
+    check_title_running()?
+    let facts = license_facts(reply)
+    std.Log.info("remote_source audible stage=license_reply ${log_fields_of(t)} ${license_reply_shape(reply, facts)}")
+    let license = plan_license(t, reply, facts, lock)
+    wipe_json(move reply)
+    match move license {
+        .Ok(license) => license
+        .Err(refusal) => fail refusal
+    }
+}
+
+priv fn license_path(title_id: str) -> str { "/1.0/content/$title_id/licenserequest" }
+
+priv fn license_request() -> std.json.Value {
+    json_object([
+        ("quality", json_text("High"))
+        ("response_groups", json_text("last_position_heard,pdf_url,content_reference,chapter_info"))
+        ("consumption_type", json_text("Download"))
+        ("tenant_id", json_text("Audible"))
+        ("spatial", json_flag(false))
+        ("supported_media_features", json_object([
+            ("drm_types", json_texts(["Adrm", "Mpeg"]))
+            ("codecs", json_texts(["mp4a.40.2"]))
+            ("chapter_titles_type", json_text("Tree"))
+            ("previews", json_flag(false))
+            ("catalog_samples", json_flag(false))
+        ]))
+    ])
+}
+
+/// How the license lets ABB have the title, or why it does not.
+priv fn plan_license(t: TitleJob, reply: std.json.Value, facts: LicenseFacts, lock: Option<VoucherLock>) -> Result<License, Refusal> needs { Bridge, std.Log } {
+    let strategy = choose_strategy(facts)
+    log_license_facts(t, facts, strategy)
+    if facts.denial is .Some(denial) {
+        return refuse_license(t, "license-denied throttled=${is_throttled(denial)}", .LicenseDenied, denial_message(denial))
+    }
+    let .Some(url) = facts.content_url else { return refuse_license(t, "provider_protocol_failed reason=missing_download_url", .ProtocolFailed, NO_DOWNLOAD_URL) }
+    let offers_pdf = facts.pdf_url.is_some()
+    match strategy {
+        .ImportReady => .Ok(License { url: url.clone(), key: .None, offers_pdf })
+        .Decrypt(kind) => match find_decrypt_key(reply, kind, t.title_id, lock) {
+            .Some(key) => {
+                std.Log.info("remote_source audible stage=license_material ${log_fields_of(t)} material_source=${key.source.label()}")
+                .Ok(License { url: url.clone(), key: .Some(key), offers_pdf })
+            }
+            .None => {
+                std.Log.warn("remote_source audible stage=license_material_extraction ${log_fields_of(t)} license_response_present=${facts.license_response_present} content_license_asin_present=${facts.asin_present} decrypt_context_present=${lock.is_some()} material_extracted=false")
+                .Err(Refusal { kind: .ProtectedUnsupported, message: NO_DECRYPTION_KEY })
+            }
+        }
+        .Dash => refuse_license(t, "dash-requires-materializer", .ProtectedUnsupported, "Audible returned dash-requires-materializer; Dash/Widevine materialization is not supported in this build.")
+        .ProtectedUnsupported => refuse_license(t, "protected-unsupported", .ProtectedUnsupported, "Audible returned protected-unsupported; ABB cannot materialize this lane in the current build.")
+        .Unusable => refuse_license(t, "provider-protocol-failed", .ProtocolFailed, NOT_IMPORTABLE_AUDIO)
+    }
+}
+
+priv fn refuse_license(t: TitleJob, lane: str, kind: FailureKind, message: str) -> Result<License, Refusal> needs { std.Log } {
+    std.Log.warn("remote_source audible stage=license_classification ${log_fields_of(t)} lane=$lane action=failed")
+    .Err(Refusal { kind, message: message.clone() })
+}
+
+priv fn denial_message(denial: Vec<DenialReason>) -> str {
+    if is_throttled(denial) { return "Audible is temporarily limiting downloads for this account. Disconnect and sign in to Audible again; if it still fails, try again in a day or two." }
+    if denial.is_empty() { return "Audible refused the license for this title without giving a reason." }
+    let reasons = std.text.join(["${reason.rejection_reason} (${reason.validation_type})" for reason in denial], ", ")
+    "Audible refused the license for this title: $reasons."
+}
+
+priv fn log_license_facts(t: TitleJob, facts: LicenseFacts, strategy: Strategy) needs { std.Log } {
+    let drm = if facts.drm is .Some(kind) { if kind.eq_ignore_ascii_case("widevine") { "widevine" } else { "present" } } else { "absent" }
+    std.Log.info("remote_source audible stage=license_classification ${log_fields_of(t)} content_url_present=${facts.content_url.is_some()} container=${facts.container} protection=${facts.protection} drm=$drm supplemental_pdf_present=${facts.pdf_url.is_some()} strategy=$strategy")
+}

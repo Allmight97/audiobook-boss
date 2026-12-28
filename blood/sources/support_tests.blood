@@ -1,0 +1,259 @@
+/// A keyring in memory, a small web server, and an engine that does one thing at a time.
+namespace abb.sources
+
+priv bundle Machine = { abb.remote.Bridge, abb.remote.Cancel.WithTask, std.sys.SystemEnv, std.sys.MemFs, std.sys.Clock.Live, std.sys.Net.Live, std.tasks.PoolTasks, std.Log.Null }
+
+/// The saved sign-in is made up, and its key signs nothing: no request can leave with it.
+const FAKE_SIGN_IN: str = r#"{"locale":{"country_code":"us","domain":"com","market_place_id":"AF2M0KC94RCEA"},"device_registration":{"device_serial":"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij0123","client_id":"41","adp_token":"{enc:fake-adp}{key:fake}{iv:fake}{name:fake}{serial:Mg==}","device_private_key":"-----BEGIN RSA PRIVATE KEY-----\nfake\n-----END RSA PRIVATE KEY-----\n","access_token":"Atna|fake-access","refresh_token":"Atnr|fake-refresh","expires":1793003600,"website_cookies":{"session-id":"000-0000000-0000000"},"store_authentication_cookie":"fake-store-cookie","device_info":{"device_type":"A2CZJZGLK2JJVM"},"customer_info":{"user_id":"amzn1.account.FAKE"}},"authorization_code":"ANfakecode","code_verifier":"fake-verifier"}"#
+const SIGN_IN_ENTRY: str = "audible.us.auth"
+
+priv struct Keys {
+    entries: Vec<(str, str)> = []
+    reads: u64 = 0
+    /// `reads`, `writes` or `deletes`, which then fail.
+    trouble: str = ""
+}
+
+priv fn keyring(entries: Vec<(str, str)> = [], trouble: str = "") -> std.sync.Shared<std.sync.Mutex<Keys>> {
+    std.sync.Shared.new_mutex<Keys>(Keys { entries: entries.clone(), trouble: trouble.clone() })
+}
+
+priv fn locked() -> abb.core.AppError { abb.remote.secure_storage_failed("keychain locked") }
+
+priv fn key_named(kept: std.sync.Shared<std.sync.Mutex<Keys>>, name: str) -> Option<str> {
+    std.sync.Shared.with_mutex(kept, { mut kept =>
+        let found: Option<str> = .None
+        for (known, value) in kept.entries { if known == name { found = .Some(value.clone()) } }
+        found
+    })
+}
+
+pub layer abb.remote.Vault.InMemory(move kept: std.sync.Shared<std.sync.Mutex<Keys>>): abb.remote.Vault {
+    fn get(key: str) -> Option<std.crypto.Secret<std.bytes.Bytes>> fails { abb.core.AppError } {
+        let trouble = std.sync.Shared.with_mutex(kept, { mut kept =>
+            kept.reads += 1
+            kept.trouble.clone()
+        })
+        if trouble == "reads" { fail locked() }
+        if key_named(kept, key) is .Some(value) { .Some(std.crypto.Secret.new(std.text.into_bytes(value.clone()))) } else { .None }
+    }
+    fn set(key: str, value: [u8]) fails { abb.core.AppError } {
+        let text = abb.remote.lossy_text(value)
+        let refused = std.sync.Shared.with_mutex(kept, { mut kept =>
+            if kept.trouble != "writes" {
+                kept.entries.retain({ entry => entry.0 != key })
+                kept.entries.push((key.clone(), text.clone()))
+            }
+            kept.trouble == "writes"
+        })
+        if refused { fail locked() }
+    }
+    fn delete(key: str) fails { abb.core.AppError } {
+        let refused = std.sync.Shared.with_mutex(kept, { mut kept =>
+            if kept.trouble != "deletes" { kept.entries.retain({ entry => entry.0 != key }) }
+            kept.trouble == "deletes"
+        })
+        if refused { fail locked() }
+    }
+    fn survives_restart() -> bool { true }
+}
+
+/// Keeps every log line, to show what is never in one.
+pub layer std.Log.Told(move lines: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.Log needs { std.Log } {
+    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
+    fn emit(_level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, msg: str, _fields: [std.log.Field]) { std.sync.Shared.with_mutex(lines, { mut lines => lines.push(msg.clone()) }) }
+    ..
+}
+
+/// ABB is closing.
+pub layer abb.remote.Cancel.Closing: abb.remote.Cancel { fn requested() -> bool { true } }
+
+/// Closes ABB from the question numbered `after`, counting from 0.
+pub layer abb.remote.Cancel.Later(after: u64): abb.remote.Cancel {
+    let asked: std.sync.Shared<std.sync.Atomic<u64>> = std.sync.Shared.new_atomic<u64>(0)
+    fn requested() -> bool { asked.with({ asked => asked.fetch_add(1, .SeqCst) }) >= after }
+}
+
+pub layer abb.remote.Screen.Dark: abb.remote.Screen { fn show(_progress: abb.remote.Progress) {} }
+
+/// No test gets as far as unlocking a book.
+pub layer abb.remote.MediaTools.None: abb.remote.MediaTools {
+    fn copy_unlocked(_from: str, _to: str, _options: [abb.remote.DemuxerOption], _report: f32 -> bool) fails { abb.core.AppError } { fail abb.core.failed("no media") }
+    fn check_decodes(_path: str) fails { abb.core.AppError } { fail abb.core.failed("no media") }
+    fn accept(_path: str) -> Option<abb.remote.AcceptedFile> fails { abb.core.AppError } { .None }
+}
+
+/// What the engine keeps for these panels.
+priv struct Desk {
+    s: Sources
+    connection: abb.contract.IndexerConnection
+    downloads_started: u64 = 0
+    output_folder_set: bool = true
+    /// What `load_library` comes to. The real one would ask Audible.
+    library: Vec<abb.remote.RemoteTitle> = []
+}
+
+priv fn no_connection() -> abb.contract.IndexerConnection { abb.contract.IndexerConnection { base_url: .None, category_ids: [3000, 3030] } }
+
+priv fn connection_to(base_url: str) -> abb.contract.IndexerConnection { abb.contract.IndexerConnection { base_url: .Some(base_url.clone()), category_ids: [3000, 3030] } }
+
+priv fn desk(connection: abb.contract.IndexerConnection = no_connection()) -> Desk {
+    Desk { s: new_sources(connection, "/cache/remote-source/sessions"), connection: connection.clone() }
+}
+
+/// Accepts an intent and leaves its work.
+priv fn begun(mut d: Desk, move intent: abb.contract.RemoteUiIntent) -> Step needs { abb.remote.Bridge } {
+    d.downloads_started += 1
+    apply(mut d.s, move intent, Around { connection: d.connection.clone(), output_folder_set: d.output_folder_set, new_id: "job-${d.downloads_started}" })
+}
+
+/// Does an intent with all its work.
+priv fn run(mut d: Desk, move intent: abb.contract.RemoteUiIntent) -> abb.contract.SessionOutcome needs { abb.remote.Bridge, abb.remote.Vault, abb.remote.Cancel, std.sys.Fs, std.sys.Clock, std.Log, std.tasks.Tasks } {
+    let step = begun(mut d, move intent)
+    settle(mut d, step)
+}
+
+/// Goes on until nothing is left to do.
+priv fn settle(mut d: Desk, move step: Step) -> abb.contract.SessionOutcome needs { abb.remote.Bridge, abb.remote.Vault, abb.remote.Cancel, std.sys.Fs, std.sys.Clock, std.Log, std.tasks.Tasks } {
+    match move step {
+        .Done(outcome) => outcome
+        .Slow(work) => {
+            let next = done(mut d, work)
+            settle(mut d, next)
+        }
+        .Answered { outcome, work } => {
+            let next = done(mut d, work)
+            let _ = settle(mut d, next)
+            outcome
+        }
+    }
+}
+
+priv fn done(mut d: Desk, move work: Work) -> Step needs { abb.remote.Bridge, abb.remote.Vault, abb.remote.Cancel, std.sys.Fs, std.sys.Clock, std.Log, std.tasks.Tasks } {
+    match move work {
+        .CompleteSignIn(w) => finish_sign_in(mut d.s, complete_sign_in(w))
+        .SignOut(w) => finish_sign_out(mut d.s, sign_out(w))
+        .ReadAccount(w) => finish_account(mut d.s, w, read_account(w))
+        .LoadLibrary { request } => finish_library(mut d.s, request, .Loaded(d.library.clone()))
+        .SaveRejection { request } => finish_rejection(mut d.s, request, save_rejection())
+        .FindKey(w) => finish_key_search(mut d.s, w, find_key(w))
+        .SaveConnection(w) => {
+            d.connection = w.connection.clone()
+            finish_save(mut d.s, w, save_key(w, .Applied))
+        }
+        .TestConnection(w) => finish_test(mut d.s, w, test_connection(w))
+        .Search(w) => finish_search(mut d.s, w, search_releases(w))
+        .SendRelease(w) => {
+            let result = send_release(w)
+            finish_send(mut d.s, w, result)
+        }
+        .MakeFolder(w) => {
+            let made = make_download_folder(w)
+            start_download(mut d.s, w, made)
+        }
+        .Download(w) => provide { abb.remote.Screen.Dark, abb.remote.MediaTools.None } {
+            let answer = download(w)
+            finish_download(mut d.s, w, answer)
+        }
+        .HandOff(job) => finish_handoff(mut d.s, job.job_id, handoff_when_closing(job))
+        .Purge { folder } => {
+            purge_folder(folder)
+            applied()
+        }
+    }
+}
+
+priv fn seen(d: Desk) -> abb.contract.RemoteUiSnapshot { remote_snapshot(d.s) }
+
+priv fn why(outcome: abb.contract.SessionOutcome) -> str { if outcome is .Rejected { error } { error.message.clone() } else { "" } }
+
+priv fn why_not(step: Step) -> str { if step is .Done(outcome) { why(outcome) } else { "" } }
+
+priv fn title(id: str, acquirable: bool = true, pdf: bool = true) -> abb.remote.RemoteTitle {
+    abb.remote.RemoteTitle { title_id: id.clone(), title: id.clone(), authors: [], narrators: [], cover_url: .None, supplemental_pdf_available: pdf, availability: if acquirable { .Available } else { .Revoked } }
+}
+
+/// Puts a library on show, as a load would.
+priv fn offer(mut d: Desk, titles: Vec<abb.remote.RemoteTitle>) {
+    let .Slow(.LoadLibrary { request }) = begin_library(mut d.s) else { return }
+    let _ = finish_library(mut d.s, request, .Loaded(titles.clone()))
+}
+
+/// Chooses titles and lets their download begin. Its work is returned.
+priv fn start_titles(mut d: Desk, ids: Vec<str>) -> Option<DownloadWork> needs { abb.remote.Bridge } {
+    offer(mut d, [title(id) for id in ids])
+    for id in ids { let _ = begun(mut d, .ToggleTitle { title_id: id.clone() }) }
+    started(mut d, .AcquireSelected)
+}
+
+priv fn started(mut d: Desk, move intent: abb.contract.RemoteUiIntent) -> Option<DownloadWork> needs { abb.remote.Bridge } {
+    let .Slow(.MakeFolder(work)) = begun(mut d, move intent) else { return .None }
+    let .Answered { outcome: _, work: .Download(work) } = start_download(mut d.s, work, .Ok(())) else { return .None }
+    .Some(work)
+}
+
+priv fn file(title_id: str, name: str = "book") -> abb.remote.AcquiredFile { abb.remote.AcquiredFile { input_id: "input-$name", title_id: title_id.clone(), path: "/staged/$name.m4b", size_bytes: 7 } }
+
+priv fn pdf(title_id: str) -> abb.remote.AcquiredPdf {
+    abb.remote.AcquiredPdf { asset_id: "asset-1", input_id: "input-book", title_id: title_id.clone(), path: "/staged/$title_id.pdf", file_name: "Supplemental PDF.pdf", size_bytes: 24, sha256: "def456" }
+}
+
+priv fn arrived(title_id: str) -> DownloadAnswer { .Arrived { content: .Titles { files: [file(title_id)], pdfs: [pdf(title_id)] }, diagnostics: [] } }
+
+/// Answers requests in turn, each with the status and body given for it.
+priv fn serving<T>(replies: Vec<(str, str)>, work: str -> T from { work }) -> (T, Vec<str>) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    let port = std.sys.Net.local_port(listener)?
+    let over = std.sync.Atomic.new(false)
+    scope {
+        let server = fork { serve(listener, replies, over) }
+        let result = work("http://127.0.0.1:$port")
+        over.store(true, .SeqCst)
+        match server.join() {
+            .Ok(requests) => (result, requests)
+            .Err(_) => (result, [])
+        }
+    }
+}
+
+const PATIENCE_NS: u64 = 20_000_000_000
+
+/// Returns the first line and the body of each request. A reply without a status never comes.
+priv fn serve(listener: std.os.Fd, replies: Vec<(str, str)>, over: std.sync.Atomic<bool>) -> Vec<str> needs { std.sys.Net, std.sys.Clock } {
+    let until = std.sys.Clock.now() + PATIENCE_NS
+    let requests: Vec<str> = []
+    while !over.load(.SeqCst) && std.sys.Clock.now() < until {
+        let client = std.sys.Net.accept(listener) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Clock.sleep(std.time.millis(2))
+                continue
+            }
+        }
+        defer std.sys.Net.close_quiet(move client)
+        let request = request_from(client)
+        let (status, body) = if requests.len() < replies.len() { replies[requests.len()].clone() } else { ("404 Not Found", "") }
+        requests.push(request)
+        while status.is_empty() && !over.load(.SeqCst) { std.sys.Clock.sleep(std.time.millis(2)) }
+        let _ = try std.sys.Net.send(client, std.bytes.of_str("HTTP/1.1 $status\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body"))
+    }
+    requests
+}
+
+priv fn request_from(client: std.os.Fd) -> str needs { std.sys.Net } {
+    let _ = try std.sys.Net.set_nonblocking(client, false)
+    let bytes = std.bytes.Bytes.new()
+    loop {
+        let more = (try std.sys.Net.recv_upto(client, mut bytes, 65536)).ok() ?? 0
+        let text = abb.remote.lossy_text(bytes.view_of())
+        let parts = text.split("\r\n\r\n")
+        if more == 0 { return text }
+        if parts.len() < 2 { continue }
+        let length: u64 = 0
+        for line in parts[0].split("\r\n") {
+            if std.text.ascii_lower_str(line).starts_with("content-length: ") { length = (try std.text.parse_u64(line[16..])).ok() ?? 0 }
+        }
+        if parts[1].len() >= length { return "${parts[0].split("\r\n")[0]} ${parts[1]}" }
+    }
+}

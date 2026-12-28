@@ -1,0 +1,121 @@
+/// Pictures' formats and sizes, and which cover a copy gets.
+namespace abb.files
+
+priv fn picture(parts: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for part in parts { out.push_bytes(part) }
+    out
+}
+
+priv fn number(value: u32, len: u64, big: bool) -> Vec<u8> {
+    [((value >> (8 * if big { len - 1 - i } else { i }).to_u32()) & 255).to_u8() for i in 0..len]
+}
+
+/// A TIFF header of 5 by 3 pixels, its sides as numbers of `size` bytes.
+priv fn tiff(big: bool, size: u64) -> Vec<u8> {
+    let parts: Vec<Vec<u8>> = [if big { b"MM\x00*".to_vec() } else { b"II*\x00".to_vec() }, number(8, 4, big), number(3, 2, big)]
+    for (tag, value) in [(259u32, 1u32), (256, 5), (257, 3)] {
+        parts.push(number(tag, 2, big))
+        parts.push(number(if size == 2 { 3 } else { 4 }, 2, big))
+        parts.push(number(1, 4, big))
+        parts.push(number(value, size, big))
+        parts.push(Vec.filled(4 - size, 0u8))
+    }
+    picture(parts)
+}
+
+priv fn png(w: u32, h: u32) -> Vec<u8> { picture([b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec(), number(w, 4, true), number(h, 4, true)]) }
+
+test "only JPEG and PNG can be embedded" {
+    assert cover_format(b"\xff\xd8\xff") == .Some(.Jpeg)
+    assert cover_format(b"\x89PNG\r\n\x1a\n") == .Some(.Png)
+    for other in [b"GIF89a".to_vec(), b"RIFF\x00\x00\x00\x00WEBP".to_vec(), b"\xff\xd8".to_vec(), []] { assert cover_format(other) == .None }
+}
+
+test "every picture an ID3 or FLAC tag may hold tells its size" {
+    let bmp = b"BM\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00".to_vec()
+    let jpeg = b"\xff\xd8\xff\xe0\x00\x04ab\xff\xc0\x00\x11\x08\x00\x03\x00\x05\x03\x01\x01".to_vec()
+    let known: Vec<Vec<u8>> = [
+        jpeg, png(5, 3), b"GIF89a\x05\x00\x03\x00".to_vec()
+        picture([bmp.clone(), number(40, 4, false), number(5, 4, false), number(0xfffffffd, 4, false)])
+        picture([bmp, number(12, 4, false), number(5, 2, false), number(3, 2, false), [0, 0]])
+        tiff(false, 2), tiff(false, 4), tiff(true, 2), tiff(true, 4)
+    ]
+    let short = tiff(false, 2)
+    short.truncate(short.len() - 4)
+    let astray = tiff(true, 4)
+    for i in 4..8u64 { astray[i] = 0xff }
+    provide { Pictures.Fake } {
+        for bytes in known { assert picture_size(bytes) == .Some((5, 3)) }
+        for bytes in [b"GIF89a\x00\x00\x03\x00".to_vec(), short, astray, b"not a picture".to_vec(), []] { assert picture_size(bytes) == .None }
+    }
+}
+
+test "a cover of any length and any damage is measured without a crash" {
+    let r = std.rand.seeded(7)
+    let samples: Vec<Vec<u8>> = [png(5, 3), tiff(true, 4), tiff(false, 2), b"\xff\xd8\xff\xe0\x00\x04ab\xff\xc0\x00\x11\x08\x00\x03\x00\x05\x03\x01\x01".to_vec(), b"BM\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x28\x00\x00\x00\x05\x00\x00\x00\x03\x00\x00\x00".to_vec()]
+    let measured: u64 = 0
+    provide { Pictures.Fake } {
+        for _ in 0..4000 {
+            let bytes = samples[r.below(samples.len())].clone()
+            for _ in 0..r.below(4) { bytes[r.below(bytes.len())] = r.below(256).to_u8() }
+            bytes.truncate(r.below(bytes.len() + 1))
+            if picture_size(bytes) is .Some((w, h)) { measured += if w > 0 && h > 0 { 1 } else { 5000 } }
+        }
+    }
+    assert measured > 100 && measured < 4000
+}
+
+priv fn chosen(move op: Option<abb.core.PatchOp<Vec<u8>>>, move carried: Option<Vec<u8>>) -> abb.media.RemuxPlan needs { std.Log } fails { abb.core.AppError } {
+    let plan = abb.core.WritePlan.from_patch(abb.core.Patch { title: .Some(.Set("T")), cover_art: op }, abb.core.Metadata {})?
+    remux_plan(MediaInfo { format: "mp3" }, .Some(plan), .Some(Passthrough { cover: carried }), .Mp3)?
+}
+
+test "a copy takes the chosen cover, then the source's, and a cleared one stays away" {
+    let (mine, theirs) = (png(1, 1), png(2, 2))
+    provide { std.Log.Null } {
+        let a = chosen(.Some(.Set(mine.clone())), .Some(theirs.clone()))?
+        assert a.drop_covers && (a.cover is .Some(c) && c.bytes == mine && c.required && c.size == .Some((1, 1)))
+        let b = chosen(.None, .Some(theirs.clone()))?
+        assert b.drop_covers && (b.cover is .Some(c) && c.bytes == theirs && !c.required)
+        let c = chosen(.Some(.Clear), .Some(theirs))?
+        assert c.drop_covers && c.cover is .None
+        let d = chosen(.None, .Some([]))?
+        assert !d.drop_covers && d.cover is .None
+    }
+}
+
+test "a cover nobody chose may be left out, a chosen one stops the save" {
+    provide { std.Log.Null } {
+        assert chosen(.None, .Some(b"no picture".to_vec()))?.cover is .None
+        let refused = try chosen(.Some(.Set(b"no picture".to_vec())), .None)
+        assert refused is .Err(e) && e.reason.contains("only JPEG and PNG")
+        let unsized = try chosen(.Some(.Set(b"\xff\xd8\xff".to_vec())), .None)
+        assert unsized is .Err(e) && e.reason.contains("dimensions for Jpeg")
+    }
+}
+
+priv fn named(pairs: [(str, str)], byte: u8) -> StreamInfo { StreamInfo { medium: .Video, tags: abb.media.Tags.from_pairs(pairs), picture: .Some([byte]) } }
+
+test "the front cover wins over an earlier picture" {
+    let back = named([("comment", "Cover (back)")], 1)
+    let front = named([("comment", FRONT_COVER.clone())], 2)
+    let attached = named([("filename", "cover.jpg"), ("mimetype", "image/jpeg")], 3)
+    let other = named([("filename", "cover.jpg"), ("mimetype", "text/plain")], 4)
+    assert MediaInfo { format: "mp3", streams: [back.clone(), front] }.cover() == .Some([2])
+    assert MediaInfo { format: "matroska", streams: [back.clone(), attached] }.cover() == .Some([3])
+    assert MediaInfo { format: "matroska", streams: [back, other] }.cover() == .Some([1])
+    assert MediaInfo { format: "mp3" }.cover() == .None
+}
+
+test "a small JPEG is embedded as it is, anything else is converted once" {
+    let small = b"\xff\xd8\xff\xc0\x00\x11\x08\x03\x20\x03\x20\x03\x01\x01".to_vec()
+    let wide = b"\xff\xd8\xff\xc0\x00\x11\x08\x03\x20\x03\x21\x03\x01\x01".to_vec()
+    provide { std.Log.Null, Pictures.Fake } {
+        assert cover_for_write(small)? == small
+        for bytes in [wide, png(5, 3)] { assert cover_for_write(bytes)? == b"\xff\xd8\xffsmall" }
+        assert thumbnail(small)? == b"\xff\xd8\xffsmall"
+        let huge = try thumbnail(Vec.filled(MAX_THUMBNAIL_INPUT + 1, 0u8))
+        assert huge is .Err(e) && e.reason.contains("10 MiB")
+    }
+}

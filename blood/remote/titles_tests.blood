@@ -1,0 +1,181 @@
+namespace abb.remote
+
+test "the nearest key wins and empty text is skipped" {
+    let v = json(r#"{"a":{"url":"","fallback":{"url":"generic"}},"b":{"content_url":"audio"}}"#)
+    assert nearest_text(v, ["content_url", "url"]) == .Some("generic")
+    assert nearest_text(v, ["content_url"]) == .Some("audio")
+}
+
+test "an audio address reports its path through a list" {
+    let facts = license_facts(json(r#"{"a":[{"x":1},{"url":"u"}]}"#))
+    assert facts.content_url == .Some("u")
+    assert url_key_path(facts) == "$$.a[1].url"
+}
+
+test "a library page is read under either list name" {
+    for key in ["items", "products"] {
+        let titles = library_titles(json("{\"response\":{\"$key\":[{\"asin\":\"B1\",\"title\":\"One\"},{\"sku\":\"S2\"},{\"title\":\"No id\"}]}}"))
+        assert [title.title_id.clone() for title in titles] == ["B1", "S2"]
+    }
+}
+
+test "a library title keeps its people, cover and PDF" {
+    let titles = library_titles(json(r#"{"items":[{"asin":"B1","title":"One","authors":[{"name":"A"},"B"],"narrators":[{"name":"N"}],"productImages":{"240":"https://example.test/small.jpg","500":"https://example.test/large.jpg"},"details":{"pdfUrl":"https://example.test/book.pdf"}}]}"#))
+    assert titles == [RemoteTitle { title_id: "B1", title: "One", authors: ["A", "B"], narrators: ["N"], cover_url: .Some("https://example.test/large.jpg"), supplemental_pdf_available: true, availability: .Available }]
+}
+
+test "an image address beats a cover address, which beats product images" {
+    for (fields, expected) in [
+        (r#""cover_url":"c","image_url":"i","product_images":{"500":"p"}"#, "i")
+        (r#""cover_url":"c","product_images":{"500":"p"}"#, "c")
+        (r#""product_images":{"500":"p"}"#, "p")
+    ] {
+        let titles = library_titles(json("{\"items\":[{\"asin\":\"B\",$fields}]}"))
+        assert titles[0].cover_url == .Some(expected.clone())
+    }
+}
+
+test "only an available title can be fetched" {
+    for (fields, expected, acquirable) in [
+        ("\"x\":1", Availability.Available, true)
+        (r#""is_playable":false,"is_listenable":true,"is_ayce":true"#, Availability.CatalogOnly, false)
+        (r#""is_playable":false"#, Availability.ProviderUnavailable, false)
+        (r#""status":"Revoked","is_playable":false"#, Availability.Revoked, false)
+    ] {
+        let titles = library_titles(json("{\"items\":[{\"asin\":\"B\",$fields}]}"))
+        assert titles[0].availability == expected
+        assert titles[0].availability.acquirable() == acquirable
+    }
+}
+
+test "names come from the book and its first series" {
+    let names = title_names(json(r#"{"item":{"title":"Book Two","authors":[{"asin":"A1","name":"Ann Author"},{"name":"Bo Writer"}],"series":[{"asin":"S1","title":"Saga","sequence":"2"},{"title":"Other Saga","sequence":"7"}],"release_date":"2021-03-04"}}"#))
+    assert names == TitleNames { title: .Some("Book Two"), authors: ["Ann Author", "Bo Writer"], series: .Some("Saga"), series_part: .Some("2"), release_date: .Some("2021-03-04") }
+    let sparse = title_names(json(r#"{"item":{"series":[{"title":"Saga","sequence":" "}],"title":" "}}"#))
+    assert sparse == TitleNames { title: .None, authors: [], series: .Some("Saga"), series_part: .None, release_date: .None }
+}
+
+test "file names are safe on disk and hide the identifier" {
+    assert title_ref("../../account-title") == "ab21299b04ed"
+    assert title_pdf_name(.Some("../../bad,title?"), "B000000001") == "bad - title - Supplemental PDF.pdf"
+    assert title_file_stem(.Some("Secure Love: Create a Relationship That Lasts a Lifetime"), "B000000001") == "Secure Love - Create a Relationship That Lasts a Lifetime"
+    assert title_file_stem(.Some("../"), "../../account-title") == "Audible ab21299b04ed"
+    assert title_file_stem(.None, "../../account-title") == "Audible ab21299b04ed"
+    assert book_file_name(.Some("../../account:title,?"), "../x") == "account - title.m4b"
+}
+
+test "a long title is cut between characters" {
+    assert title_file_stem(.Some("a${std.text.repeat("é", 100)}"), "B000000001") == "a${std.text.repeat("é", 89)}"
+}
+
+priv fn download_reply(status: u32, offset: u64, length: Option<u64>, range: Option<str>) -> Result<Option<u64>, BadDownloadReply> { try check_download_reply(status, true, offset, length, range) }
+
+test "a download reply has to continue where the file ends" {
+    assert download_reply(206, 4096, .Some(2048), .Some("bytes 4096-6143/8192")) == .Ok(.Some(8192))
+    assert download_reply(206, 4096, .Some(2048), .Some("bytes 4096-6143/*")) == .Ok(.Some(6144))
+    assert download_reply(206, 0, .Some(4096), .None) == .Ok(.Some(4096))
+    let ranges: Vec<Option<str>> = [.None, .Some("garbage"), .Some("bytes 4096-/8192"), .Some("bytes 0-6143/8192"), .Some("bytes 4097-6143/8192"), .Some("bytes 4096-4095/8192")]
+    for range in ranges { assert download_reply(206, 4096, .Some(4096), range) == .Err(.ContentRange) }
+}
+
+test "a whole reply counts only from the start and with a size" {
+    assert download_reply(200, 0, .Some(42), .None) == .Ok(.Some(42))
+    assert download_reply(200, 7, .Some(42), .None) == .Err(.Status(200))
+    assert download_reply(200, 0, .None, .None) == .Err(.Status(200))
+    assert (try check_download_reply(200, false, 0, .Some(42), .None)) == .Err(.NotHttps)
+}
+
+test "progress only goes forward and spans the whole job" {
+    let last: f32 = 0.0
+    let stages: [Stage; 5] = [.License, .Download, .Decryption, .Validation, .ImportHandoff]
+    for stage in stages {
+        for fraction in [0.0f32, 0.5f32, 1.0f32] {
+            let now = stage_progress(stage, fraction).percentage
+            assert now >= last && now <= 100.0
+            last = now
+        }
+    }
+    for (index, total, expected) in [(1u32, 2u32, 20.0f32), (2u32, 2u32, 70.0f32), (1u32, 1u32, 40.0f32)] {
+        let shown = stage_progress(.Download, 0.5).of_title("B1", TitlePlace { index, total })
+        assert std.f32.abs(shown.percentage - expected) < 0.001
+        assert shown.title_id == .Some("B1") && shown.place == .Some(TitlePlace { index, total })
+    }
+}
+
+priv fn box(kind: str, payload: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be((payload.len() + 8).to_u32())
+    out.push_str(kind)
+    out.push_bytes(payload)
+    out.into_vec()
+}
+
+priv fn joined(parts: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for part in parts { out.push_bytes(part) }
+    out
+}
+
+priv fn text_bytes(text: str) -> Vec<u8> { std.text.into_bytes(text.clone()).into_vec() }
+
+priv fn zeros(n: u64) -> Vec<u8> { [0u8 for _ in 0..n] }
+
+priv fn track(entry: Vec<u8>) -> Vec<u8> {
+    box("trak", box("mdia", box("minf", box("stbl", box("stsd", joined([[0, 0, 0, 0, 0, 0, 0, 1], entry.clone()]))))))
+}
+
+priv fn ftyp(brand: str) -> Vec<u8> { box("ftyp", std.bytes.of_str("$brand\u{0}\u{0}\u{0}\u{0}M4A ")) }
+
+priv fn aavd(children: Vec<u8>) -> Vec<u8> { box("aavd", joined([zeros(28), children.clone()])) }
+
+/// What a file of `parts`, padded to `length`, says of its lock.
+priv fn facts_of(parts: Vec<Vec<u8>>, length: u64 = 0) -> Option<ProtectedFileFacts> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let path = dir.join("book")?
+    std.sys.Fs.write(path, joined(parts))?
+    if length > 0 {
+        let fd = std.sys.Fs.open(path, .Append)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.truncate(fd, length)?
+    }
+    provide { std.Log.Null } { (try protected_file_facts(path)).ok() }
+}
+
+test "a lock is found in any track, behind any amount of audio" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let large = joined([[0, 0, 0, 1], text_bytes("mdat"), [0, 0, 0, 0, 0, 0, 16, 16], zeros(4096)])
+        assert facts_of([ftyp("aaxc"), large, box("moov", track(aavd([])))])? == .Some(ProtectedFileFacts { major_brand: "aaxc", compatible_brands: ["M4A "], drm: .Some(DrmBoxes { adrm: false, aavd: true }) })
+
+        let moov = box("moov", joined([track(box("jpeg", zeros(28))), track(aavd(box("adrm", zeros(56))))]))
+        let .Some(aax) = facts_of([ftyp("aax "), moov])? else { assert false; return }
+        assert aax.drm == .Some(DrmBoxes { adrm: true, aavd: true })
+        assert file_has_lock(aax, .Aax) && !file_has_lock(aax, .Aaxc)
+    }
+}
+
+test "a huge moov is walked, not read" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let size: u64 = 209715200
+        let .Some(facts) = facts_of([ftyp("aaxc"), [12, 128, 0, 0], text_bytes("moov")], ftyp("aaxc").len() + size)? else { assert false; return }
+        assert facts.major_brand == "aaxc" && facts.drm == .Some(DrmBoxes { adrm: false, aavd: false })
+    }
+}
+
+test "a damaged moov leaves the lock unknown, and no MP4 is an error" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let damaged = joined([[0, 0, 3, 232], text_bytes("trak"), zeros(8)])
+        let .Some(facts) = facts_of([ftyp("aaxc"), box("moov", damaged)])? else { assert false; return }
+        assert facts.major_brand == "aaxc" && facts.drm.is_none()
+        assert facts_of([text_bytes("not an mp4 file")])?.is_none()
+    }
+}
+
+test "box headers come short, large and open-ended" {
+    assert box_header([0, 0, 0, 24, 'f', 't', 'y', 'p']) == .Some((box_kind("ftyp"), 8, .Some(24)))
+    assert box_header([0, 0, 0, 1, 'm', 'd', 'a', 't', 0, 0, 0, 1, 42, 5, 242, 0]) == .Some((box_kind("mdat"), 16, .Some(5000000000)))
+    assert box_header([0, 0, 0, 0, 'm', 'd', 'a', 't']) == .Some((box_kind("mdat"), 8, .None))
+    assert box_header([0, 0, 0, 4, 'b', 'a', 'd', '!']).is_none()
+    assert box_header([0, 0, 0, 1, 'm', 'd', 'a', 't', 0, 0]).is_none()
+    assert box_header([0, 0]).is_none()
+}

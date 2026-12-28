@@ -1,0 +1,326 @@
+/// The record of running work, from acceptance to its place in the history.
+namespace abb.work
+
+priv fn title(path: str) -> Title { Title { input_id: "id of $path", source_ids: ["id of $path"], anchor: path.clone(), sources: [path.clone()] } }
+
+/// An export `e` of two titles, or a save `s` of two files.
+priv fn two_titles() -> Work needs { std.Log } fails { abb.core.AppError } {
+    let w = Work.new()
+    accept_export(mut w, "e", " Two books ", [title("/l/a.m4b"), title("/l/b.m4b")])?
+    w
+}
+
+priv fn two_files() -> Work needs { std.Log } {
+    let w = Work.new()
+    accept_save(mut w, "s", ["/l/a.m4b", "/l/b.m4b"])
+    w
+}
+
+priv fn operation(w: Work, id: str) -> abb.contract.OperationSnapshot fails { NotFound } {
+    for o in w.snapshot().operations { if o.operation_id.id == id { return o.clone() } }
+    fail NotFound {}
+}
+
+priv fn news(title: u64, step: Step, percentage: f32, message: str) -> Progress {
+    Progress { title: .Some(title), job_id: .Some("job-$title"), step, percentage, message: message.clone() }
+}
+
+priv fn results(statuses: [abb.contract.ProcessResultStatus]) -> abb.contract.ProcessCommandResult {
+    let r = abb.contract.ProcessCommandResult { summary: abb.contract.OperationResultSummary { total: statuses.len() } }
+    for i in 0..statuses.len() {
+        match statuses[i] {
+            .Success => r.summary.succeeded += 1
+            .Skipped => r.summary.skipped += 1
+            .Cancelled => r.summary.cancelled += 1
+            .Failed => r.summary.failed += 1
+        }
+        r.results.push(abb.contract.ProcessResultEntry { input_index: i, status: statuses[i], message: "item $i", job_id: .Some("job-$i") })
+    }
+    r
+}
+
+priv fn cancels(o: abb.contract.OperationSnapshot) -> Vec<Option<abb.contract.TitleCancel>> { [cancel_of(item.status) for item in o.children] }
+
+test "an accepted export waits in line under its own name" {
+    provide { std.Log.Null } {
+        let w = two_titles()?
+        let o = operation(w, "e")?
+        assert o.title == "Two books" && o.revision == 1 && o.sequence == 1 && o.cancellable && o.state is .Accepted
+        assert o.progress.message == "Accepted for background processing."
+        assert o.children[1].status == .Queued { position: 2, of: 2, cancel: .Unavailable }
+        assert o.children[0].label == "a.m4b" && o.children[0].child_job_id == "input-0" && o.children[0].input_id == .Some("id of /l/a.m4b")
+        assert item_of(w, "e", 1) == .Some("input-1") && item_of(w, "e", 2).is_none() && item_of(w, "x", 0).is_none()
+        let refused = try accept_export(mut w, "f", " \u{2003}", [title("/l/a.m4b")])
+        assert refused is .Err(_) && w.snapshot().operations.len() == 1
+        accept_save(mut w, "s", ["/l/a.m4b"])
+        assert operation(w, "s")?.title == "Metadata save (1 file)"
+    }
+}
+
+test "a pending cancel outlasts the start and late news" {
+    provide { std.Log.Null } {
+        let w = two_titles()?
+        let asked = cancel(mut w, "e", .None)?.changed
+        let .Some(o) = asked else { fail NotFound {} }
+        assert o.state == .Active { status: .Cancelling, started_at_ms: .None } && !o.cancellable
+        assert cancels(o) == [.Some(.Requested), .Some(.Requested)]
+        mark_running(mut w, "e", 250)?
+        apply_progress(mut w, "e", news(0, .Converting, 60.0, "Late"), 1000)?
+        o = operation(w, "e")?
+        assert o.state == .Active { status: .Cancelling, started_at_ms: .Some(250) }
+        assert o.progress.message == "Cancellation requested." && o.progress.stage is .Cleaning
+        assert o.children[0].status == .Running { started_at_ms: 1000, cancel: .Requested } && o.children[0].progress.message == "Late"
+        finish_export(mut w, "e", .Err(abb.core.cancelled()), 2000)?
+        o = operation(w, "e")?
+        assert o.state == .Finished { status: .Cancelled, started_at_ms: .Some(250), finished_at_ms: 2000, cancel_requested: true }
+        assert o.progress.message == "Processing was cancelled" && o.counts.cancelled == 2
+    }
+}
+
+test "news of one title moves the batch by its share" {
+    provide { std.Log.Null } {
+        let w = two_titles()?
+        mark_running(mut w, "e", 150)?
+        assert cancels(operation(w, "e")?) == [.Some(.Offered), .Some(.Offered)]
+        let p = news(0, .Converting, 25.0, "One")
+        p.eta_seconds = .Some(42.0)
+        apply_progress(mut w, "e", p, 1000)?
+        let o = operation(w, "e")?
+        assert o.progress.percentage == 12.5 && o.progress.stage is .Converting && o.progress.eta_seconds.is_none()
+        assert o.children[0].progress.eta_seconds == .Some(42.0) && o.children[1].status is .Queued { position: 1, of: 1, .. }
+        apply_progress(mut w, "e", news(0, .Ended(.Success), 100.0, "Done"), 14_150)?
+        apply_progress(mut w, "e", news(0, .Ended(.Success), 100.0, "Done"), 15_000)?
+        o = operation(w, "e")?
+        assert o.progress.percentage == 50.0 && o.progress.stage is .Converting && o.state is .Active { .. }
+        finish_export(mut w, "e", .Ok(results([.Success, .Skipped])), 20_000)?
+        o = operation(w, "e")?
+        // A title keeps its own times; one that never started has none.
+        assert o.children[0].status == .Completed { end: abb.contract.ChildEnd { started_at_ms: .Some(1000), finished_at_ms: .Some(14_150) }, output_path: .None }
+        assert o.children[1].status == .Skipped(abb.contract.ChildEnd {})
+    }
+}
+
+test "an export of one title shows what its title shows" {
+    provide { std.Log.Null } {
+        for (result, stage) in [(abb.contract.ProcessResultStatus.Success, abb.contract.WorkProgressStage.Complete), (.Failed, .Failed)] {
+            let w = Work.new()
+            accept_export(mut w, "e", "Book", [title("/l/a.m4b")])?
+            mark_running(mut w, "e", 150)?
+            let p = news(0, .Converting, 40.0, "Going")
+            p.eta_seconds = .Some(9.0)
+            apply_progress(mut w, "e", p, 200)?
+            assert operation(w, "e")?.progress.eta_seconds == .Some(9.0)
+            apply_progress(mut w, "e", news(0, .Ended(result), 100.0, "end"), 1000)?
+            let o = operation(w, "e")?
+            assert o.state is .Active { status: .Running, .. } && o.progress.stage == stage && o.progress.percentage == 100.0
+        }
+    }
+}
+
+test "odd percentages and news for nobody do no harm" {
+    provide { std.Log.Null } {
+        let w = two_titles()?
+        for (given, shown) in [(std.f32.NAN, 0.0f32), (std.f32.INFINITY, 0.0), (-3.0, 0.0), (140.0, 100.0)] {
+            apply_progress(mut w, "e", news(0, .Converting, given, "p"), 1)?
+            assert operation(w, "e")?.children[0].progress.percentage == shown
+        }
+        let before = operation(w, "e")?
+        // Title 0 has job-0 by now, so news of another job is not about it.
+        let stray = news(0, .Ended(.Failed), 1.0, "stray")
+        stray.job_id = .Some("job-9")
+        apply_progress(mut w, "e", stray, 2)?
+        assert operation(w, "e")?.children == before.children && operation(w, "e")?.revision == before.revision + 1
+        assert (try apply_progress(mut w, "x", stray, 2)) is .Err(_)
+    }
+}
+
+test "results settle every title and carry their warnings" {
+    provide { std.Log.Null } {
+        let w = two_titles()?
+        mark_running(mut w, "e", 150)?
+        cancel(mut w, "e", .Some("input-1"))?
+        let r = results([.Success, .Failed])
+        r.results[0].output_path = .Some("/o/a.m4b")
+        r.results[0].supplemental_warning = .Some("PDF was not saved")
+        finish_export(mut w, "e", .Ok(r), 300)?
+        let o = operation(w, "e")?
+        assert o.state is .Finished { status: .Mixed, finished_at_ms: 300, .. } && o.counts.completed == 1 && o.counts.failed == 1
+        assert o.children[0].status is .Completed { output_path: .Some("/o/a.m4b"), .. } && o.children[1].job_id == .Some("job-1")
+        assert o.children[0].supplemental_warning == .Some("PDF was not saved")
+        assert o.children[1].status == .Failed(abb.contract.ChildEnd { cancel_requested: true })
+        assert o.log_tail[o.log_tail.len() - 1] == abb.contract.OperationLogEntry { message: "PDF was not saved", child_job_id: .Some("input-0") }
+    }
+}
+
+test "an export that stops early keeps what was done" {
+    provide { std.Log.Null } {
+        let w = two_titles()?
+        mark_running(mut w, "e", 100)?
+        apply_progress(mut w, "e", news(0, .Ended(.Success), 100.0, "Done"), 150)?
+        finish_export(mut w, "e", .Err(abb.core.failed(TASK_DIED.clone())), 300)?
+        let o = operation(w, "e")?
+        assert o.state is .Finished { status: .Failed, .. } && o.progress.message == "Operation failed: The export stopped on an internal error."
+        assert o.children[0].status is .Completed { end: abb.contract.ChildEnd { finished_at_ms: .Some(150), .. }, .. }
+        assert o.children[1].status == .Failed(abb.contract.ChildEnd { finished_at_ms: .Some(300) })
+        assert o.children[1].progress.percentage == 100.0 && o.children[1].progress.stage is .Failed
+    }
+}
+
+test "the end of an operation says how its titles ended" {
+    provide { std.Log.Null } {
+        for (first, second, status, words) in [
+            (abb.contract.ProcessResultStatus.Success, abb.contract.ProcessResultStatus.Skipped, abb.contract.FinishedStatus.Mixed, "Finished with 1 succeeded and 1 skipped.")
+            (.Skipped, .Cancelled, .Mixed, "Finished with 1 skipped and 1 cancelled."), (.Skipped, .Skipped, .Completed, "Skipped 2 item(s).")
+            (.Success, .Success, .Completed, "Completed 2 item(s)."), (.Success, .Cancelled, .Mixed, "Finished with 1 succeeded and 1 cancelled.")
+            (.Cancelled, .Cancelled, .Cancelled, "Finished with 0 succeeded and 2 cancelled.")
+            (.Failed, .Success, .Mixed, "Finished with 1 succeeded, 1 failed, 0 skipped, 0 cancelled.")
+            (.Failed, .Failed, .Failed, "Finished with 0 succeeded, 2 failed, 0 skipped, 0 cancelled.")
+        ] {
+            let r = results([first, second])
+            assert status_of(r.summary) == status && closing_words(r.summary) == words
+        }
+        assert status_of(abb.contract.OperationResultSummary {}) is .Completed
+        assert closing_words(abb.contract.OperationResultSummary { total: 3, succeeded: 1, skipped: 1, cancelled: 1 }) == "Finished with 1 succeeded, 1 skipped, 1 cancelled."
+    }
+}
+
+test "news of a save touches only the file it names, and its end settles all" {
+    provide { std.Log.Null } {
+        let w = two_files()
+        mark_running(mut w, "s", 150)?
+        apply_progress(mut w, "s", Progress { title: .Some(1), step: .Writing, percentage: 50.0, message: "Writing b" }, 200)?
+        apply_progress(mut w, "s", Progress { title: .Some(0), step: .Ended(.Success), percentage: 100.0, message: "Saved a" }, 300)?
+        let o = operation(w, "s")?
+        assert o.children[0].status is .Completed { .. } && o.children[1].status == .Running { started_at_ms: 200, cancel: .Unavailable }
+        assert o.children[1].progress.percentage == 50.0 && o.children[1].message == .Some("Writing b")
+        let summary = abb.contract.OperationResultSummary { total: 2, succeeded: 1, failed: 1 }
+        finish_save(mut w, "s", summary, [SaveEnd { index: 0, result: .Success, message: "Saved" }, SaveEnd { index: 1, result: .Failed, message: "Failed" }], 400)?
+        o = operation(w, "s")?
+        assert o.state is .Finished { status: .Mixed, finished_at_ms: 400, .. } && !o.cancellable && o.children[1].status is .Failed(_)
+        assert o.children[0].message == .Some("Saved") && o.counts.completed == 1 && o.counts.failed == 1
+    }
+}
+
+test "one title is cancelled without its siblings, once" {
+    provide { std.Log.Null } {
+        let w = two_titles()?
+        mark_running(mut w, "e", 100)?
+        cancel(mut w, "e", .Some("input-0"))?
+        let lines = operation(w, "e")?.log_tail
+        assert lines[lines.len() - 1].message == "Cancellation requested for a.m4b."
+        assert is_stopped(w, "e", 0) && !is_stopped(w, "e", 1)
+        cancel(mut w, "e", .Some("input-0"))?
+        assert operation(w, "e")?.log_tail == lines
+        apply_progress(mut w, "e", news(0, .Converting, 40.0, "Late"), 120)?
+        let o = operation(w, "e")?
+        assert cancels(o) == [.Some(.Requested), .Some(.Offered)] && o.state is .Active { status: .Running, .. }
+        apply_progress(mut w, "e", news(0, .Ended(.Cancelled), 0.0, "Stopped"), 130)?
+        o = operation(w, "e")?
+        assert o.children[0].status is .Cancelled(_) && o.children[1].status is .Queued { .. } && o.state is .Active { status: .Running, .. }
+        assert (try cancel(mut w, "e", .Some("input-9"))) is .Err(_)
+        cancel(mut w, "e", .None)?
+        assert is_stopped(w, "e", 1)
+    }
+}
+
+test "a save is cancelled as a whole" {
+    provide { std.Log.Null } {
+        let w = two_files()
+        mark_running(mut w, "s", 100)?
+        assert cancels(operation(w, "s")?) == [.Some(.Unavailable), .Some(.Unavailable)]
+        assert (try cancel(mut w, "s", .Some("metadata-0"))) is .Err(_) && !is_stopped(w, "s", 0)
+        cancel(mut w, "s", .None)?
+        assert is_stopped(w, "s", 0)
+    }
+}
+
+test "cancelling what has finished changes nothing" {
+    provide { std.Log.Null } {
+        let w = two_titles()?
+        finish_export(mut w, "e", .Ok(results([.Success, .Success])), 20)?
+        let before = operation(w, "e")?
+        cancel(mut w, "e", .None)?
+        cancel(mut w, "e", .Some("input-0"))?
+        let after = operation(w, "e")?
+        assert after.state == before.state && after.children == before.children && after.log_tail == before.log_tail
+        // Whatever is left of an export that ended has nobody to work for.
+        assert is_stopped(w, "e", 0)
+    }
+}
+
+test "sources are held until the export ends, and read until their title does" {
+    provide { std.Log.Null } {
+        let w = two_titles()?
+        assert sources_in_use(w).len() == 2 && sources_held(w).len() == 2
+        apply_progress(mut w, "e", news(0, .Ended(.Success), 100.0, "Done"), 10)?
+        assert !sources_in_use(w).contains("/l/a.m4b") && sources_in_use(w).contains("/l/b.m4b") && sources_held(w).len() == 2
+        assert unfinished_exports(w) == ["e"]
+        finish_export(mut w, "e", .Ok(results([.Success, .Success])), 20)?
+        assert sources_held(w).is_empty() && sources_in_use(w).is_empty() && unfinished_exports(w).is_empty()
+        accept_save(mut w, "s", ["/l/a.m4b"])
+        assert sources_held(w).is_empty() && unfinished_exports(w).is_empty()
+    }
+}
+
+test "the log drops repeats and its oldest lines, not another title's words" {
+    provide { std.Log.Null } {
+        let w = two_titles()?
+        mark_running(mut w, "e", 100)?
+        for (title, words) in [(0u64, "chunk 1"), (0, "chunk 1"), (1, "chunk 1"), (0, ""), (0, "chunk 2")] { apply_progress(mut w, "e", news(title, .Converting, 10.0, words), 200)? }
+        assert [l.message.clone() for l in operation(w, "e")?.log_tail] == ["Processing started.", "chunk 1", "chunk 1", "chunk 2"]
+        for i in 0..40 { apply_progress(mut w, "e", news(0, .Converting, 10.0, "part $i"), 300)? }
+        let lines = operation(w, "e")?.log_tail
+        assert lines.len() == 20 && lines[0].message == "part 20" && lines[19].message == "part 39"
+    }
+}
+
+test "running work stays on show, and the twenty that finished last" {
+    provide { std.Log.Null } {
+        let w = Work.new()
+        accept_export(mut w, "long", "Long", [title("/l/a.m4b")])?
+        mark_running(mut w, "long", 100)?
+        for i in 2..=26 {
+            accept_export(mut w, "t$i", "Batch", [title("/l/f.m4b")])?
+            finish_export(mut w, "t$i", .Err(abb.core.failed("boom")), 100)?
+        }
+        assert w.snapshot().operations.len() == 21 && (try operation(w, "long")).is_ok()
+        finish_export(mut w, "long", .Err(abb.core.failed("late")), 10_000)?
+        assert w.snapshot().operations.len() == 20 && (try operation(w, "long")).is_ok()
+        for i in 2..=26 { assert (try operation(w, "t$i")).is_ok() == (i > 7) }
+    }
+}
+
+test "every update is newer than the last and puts running work first" {
+    provide { std.Log.Null } {
+        let w = two_titles()?
+        let first = finish_export(mut w, "e", .Err(abb.core.failed("boom")), 120)?
+        accept_save(mut w, "s", ["/l/n.m4b"])
+        accept_save(mut w, "q", ["/l/o.m4b"])
+        let second = mark_running(mut w, "s", 150)?
+        assert second.revision > first.revision && [o.id.clone() for o in second.order] == ["s", "q", "e"]
+        assert w.snapshot().order == second.order && w.snapshot().revision == second.revision
+        assert set_concurrency_locked(mut w, false).is_none()
+        let .Some(locked) = set_concurrency_locked(mut w, true) else { fail NotFound {} }
+        assert locked.concurrency_locked && locked.changed.is_none() && locked.revision == second.revision + 1 && w.snapshot().concurrency_locked
+    }
+}
+
+test "what became of an edit during an export reaches its title" {
+    provide { std.Log.Null } {
+        let w = two_titles()?
+        let told = abb.contract.OutputUpdate { revision: 3, status: .Applied }
+        let .Some(update) = set_output_update(mut w, "e", 1, .Some(told.clone())) else { fail NotFound {} }
+        let .Some(o) = update.changed else { fail NotFound {} }
+        assert o.children[1].output_update == .Some(told) && o.children[0].output_update.is_none()
+        assert set_output_update(mut w, "e", 5, .None).is_none() && set_output_update(mut w, "x", 0, .None).is_none()
+    }
+}
+
+test "the log line of an operation keeps its form and names no file" {
+    provide { std.Log.Null } {
+        let w = two_titles()?
+        cancel(mut w, "e", .None)?
+        let line = record("cancel_requested", operation(w, "e")?)
+        assert line == "work_operation event=cancel_requested operation_id=e kind=processing_batch status=cancelling total=2 succeeded=0 skipped=0 cancelled=0 failed=0"
+    }
+}

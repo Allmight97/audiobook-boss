@@ -1,0 +1,151 @@
+/// What the tests of real runs share: short sound files made byte by byte, and an engine's part
+/// of a run that notes what it was told.
+namespace abb.jobs
+
+bundle Machine = {
+    std.sys.Host, std.tasks.PoolTasks, std.os.Libc, std.Log.Null, abb.media.Av, abb.files.VolumeSys, abb.files.Volume.System,
+    abb.files.Pictures.Live, abb.files.Media.Ffmpeg, abb.files.Writers.Live, abb.files.OutputFolders.Live, abb.files.Thumbnails.Live,
+    SleepHold.Counting, KeepAwake.Live, Story.Live, Watch.Told,
+}
+
+/// Steers a run and remembers it.
+shareable service Story {
+    fn begin(outputs: Vec<TitleOutput>);
+    /// Cancels `title` once a progress message of title `on` contains `text`; at once if it is empty.
+    fn cancel(title: u64, on: u64, text: str);
+    /// Offers `edit` for title 0 once a progress message contains `text`.
+    fn edit_at(text: str, edit: abb.core.Patch);
+    fn note(update: TitleProgress);
+    fn notes() -> Vec<TitleProgress>;
+    fn ends() -> Vec<u64>;
+    fn output_update(title: u64) -> Option<abb.contract.OutputUpdate>;
+    fn is_cancelled(title: u64) -> bool;
+    fn begin_write(title: u64) -> Option<TagWork>;
+    fn finish_write(title: u64, revision: u64, done: TagWorkDone);
+    fn publish(title: u64, path: str, identity: Option<abb.files.FileIdentity>);
+    fn end(title: u64);
+}
+
+struct Told {
+    outputs: Vec<TitleOutput> = []
+    notes: Vec<TitleProgress> = []
+    ends: Vec<u64> = []
+    cancels: Vec<(u64, u64, str)> = []
+    edit: Option<(str, abb.core.Patch)> = .None
+}
+
+layer Story.Live: Story {
+    let told: std.sync.Shared<std.sync.Mutex<Told>> = std.sync.Shared.new_mutex(Told {})
+
+    fn begin(outputs: Vec<TitleOutput>) { told.with_mutex({ mut t => { t.outputs = outputs.clone(); t.notes = []; t.ends = [] } }) }
+    fn cancel(title: u64, on: u64, text: str) { told.with_mutex({ mut t => { t.cancels.push((title, on, text.clone())) } }) }
+    fn edit_at(text: str, edit: abb.core.Patch) { told.with_mutex({ mut t => { t.edit = .Some((text.clone(), edit.clone())) } }) }
+    fn note(update: TitleProgress) {
+        told.with_mutex({ mut t => {
+            t.notes.push(update.clone())
+            let due = if t.edit is .Some(e) { update.message.contains(e.0) } else { false }
+            if due && std.mem.take(mut t.edit) is .Some(e) {
+                let replied = try t.outputs[0].update(1, e.1)
+                assert replied is .Ok(.Accepted { .. })
+            }
+        } })
+    }
+    fn notes() -> Vec<TitleProgress> { told.with_mutex({ mut t => t.notes.clone() }) }
+    fn ends() -> Vec<u64> { told.with_mutex({ mut t => t.ends.clone() }) }
+    fn output_update(title: u64) -> Option<abb.contract.OutputUpdate> { told.with_mutex({ mut t => t.outputs[title].update.clone() }) }
+    fn is_cancelled(title: u64) -> bool {
+        told.with_mutex({ mut t =>
+            for (who, on, text) in t.cancels {
+                if who != title { continue }
+                if text.is_empty() || t.notes.any({ n => n.title == on && n.message.contains(text) }) { return true }
+            }
+            false
+        })
+    }
+    fn begin_write(title: u64) -> Option<TagWork> { told.with_mutex({ mut t => if t.outputs.is_empty() { .None } else { t.outputs[title].begin_write() } }) }
+    fn finish_write(title: u64, revision: u64, done: TagWorkDone) { told.with_mutex({ mut t => { t.outputs[title].finish_write(revision, done) } }) }
+    fn publish(title: u64, path: str, identity: Option<abb.files.FileIdentity>) { told.with_mutex({ mut t => { if !t.outputs.is_empty() { t.outputs[title].publish(path, identity) } } }) }
+    fn end(title: u64) { told.with_mutex({ mut t => { t.ends.push(title); if !t.outputs.is_empty() { t.outputs[title].end() } } }) }
+}
+
+layer Watch.Told: Watch needs { Story } {
+    fn is_cancelled(title: u64) -> bool { Story.is_cancelled(title) }
+    fn progress(update: TitleProgress) { Story.note(update) }
+    fn begin_tags(title: u64) -> Option<TagWork> { Story.begin_write(title) }
+    fn finish_tags(title: u64, revision: u64, done: TagWorkDone) { Story.finish_write(title, revision, done) }
+    fn published(title: u64, path: str, identity: Option<abb.files.FileIdentity>) { Story.publish(title, path, identity) }
+    fn ended(title: u64) { Story.end(title) }
+}
+
+/// Stands for the system's own tool.
+layer SleepHold.Counting: SleepHold { fn take() {}  fn let_go() {} }
+
+fn push_le(mut out: Vec<u8>, value: u32, len: u32) { for i in 0..len { out.push(((value >> (8 * i)) & 255).to_u8()) } }
+
+/// Silence at 22050 Hz, eight bits a sample.
+fn wav(channels: u32, tenths: u32) -> Vec<u8> {
+    let size = 2205 * tenths * channels
+    let out = b"RIFF".to_vec()
+    push_le(mut out, 36 + size, 4)
+    out.push_bytes(b"WAVEfmt ")
+    for (value, len) in [(16u32, 4u32), (1, 2), (channels, 2), (22050, 4), (22050 * channels, 4), (channels, 2), (8, 2)] { push_le(mut out, value, len) }
+    out.push_bytes(b"data")
+    push_le(mut out, size, 4)
+    out.push_bytes(Vec.filled(size.to_u64(), 128u8))
+    out
+}
+
+/// One black pixel.
+fn jpeg() -> Vec<u8> {
+    let head = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xdb\x00\x43\x00".to_vec()
+    head.push_bytes(Vec.filled(64, 1u8))
+    head.push_bytes(b"\xff\xc0\x00\x0b\x08\x00\x01\x00\x01\x01\x01\x11\x00")
+    head.push_bytes(b"\xff\xc4\x00\x14\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+    head.push_bytes(b"\xff\xc4\x00\x14\x10\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+    head.push_bytes(b"\xff\xda\x00\x08\x01\x01\x00\x00\x3f\x00\x3f\xff\xd9")
+    head
+}
+
+fn text(value: str) -> Option<abb.core.PatchOp<str>> { .Some(.Set(value.clone())) }
+
+fn named(title: str) -> abb.core.Patch { abb.core.Patch { title: text(title), album: text(title), artist: text("Author") } }
+
+/// The rows an import of `paths` makes, in that order.
+fn picked(paths: Vec<str>) -> Vec<BatchSource> needs { abb.media.Av, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log, abb.files.Media, abb.files.Thumbnails } {
+    let out: Vec<BatchSource> = []
+    inspect_files(paths, .Auto, { move read => { out.push(BatchSource { file: read.file.clone(), join: read.join.clone() }); true } })
+    out
+}
+
+fn facts_of(file: abb.contract.AudioFile) -> abb.contract.ProbedAudio fails { abb.core.AppError } {
+    let .Ready(facts) = file.status else { fail abb.core.failed("the file cannot be read: ${file.status}") }
+    facts.clone()
+}
+
+fn asked(intent: abb.contract.AudioIntent, settings: abb.media.EncoderSettings) -> abb.contract.TitleAudioRequest {
+    abb.contract.TitleAudioRequest { output: .M4b { settings: contract_settings(settings) }, intent }
+}
+
+fn native(kbps: u16) -> abb.media.EncoderSettings {
+    abb.media.EncoderSettings { encoder: .NativeAac, bitrate_mode: .Cbr, bitrate_kbps: kbps }
+}
+
+fn title_of(sources: Vec<BatchSource>, edit: abb.core.Patch, intent: abb.contract.AudioIntent) -> BatchTitle {
+    BatchTitle { input_id: sources[0].file.input_id.clone(), sources: sources.clone(), audio: asked(intent, native(64)), edit: .Some(edit.clone()) }
+}
+
+fn batch(titles: Vec<BatchTitle>, output_dir: str) -> BatchRequest {
+    BatchRequest { operation_id: "op", titles: titles.clone(), output_dir: output_dir.clone(), naming: abb.contract.OutputNamingConfig {}, decoder: .Auto }
+}
+
+fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+fn names_in(path: str) -> Vec<str> needs { std.sys.Fs } { let found = std.sys.Fs.list(path) ?? []; [e.name.clone() for e in found] }
+
+/// Plans and runs, as an engine does that has no collisions to ask about.
+fn plan_and_run(request: BatchRequest, cache: str) -> abb.contract.ProcessCommandResult
+    needs { Studio, Watch, Story, JobSlots, KeepAwake, abb.files.OutputFolders } fails { abb.core.AppError }
+{
+    let plan = plan_batch(request)?
+    Story.begin(if request.preview { [] } else { title_outputs(request, plan)? })
+    run_batch(request, plan, cache)?
+}

@@ -1,0 +1,197 @@
+/// A web server on this computer, and stand-ins for the services others provide.
+namespace abb.remote
+
+priv bundle Machine = { Bridge, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, std.tasks.PoolTasks }
+
+const GIVE_UP_NS: u64 = 20000000000
+
+/// One prepared answer, given to the first request whose path starts with `path`.
+priv struct Reply {
+    path: str = "/"
+    bytes: Vec<u8>
+    /// Sent a moment later.
+    rest: Vec<u8> = []
+    /// Leaves the connection open without another word.
+    hold: bool = false
+    /// Serves every such request instead of one.
+    again: bool = false
+    /// Has `{port}` where the server's own port belongs.
+    names_port: bool = false
+}
+
+@derive(Eq, Show)
+priv struct Request {
+    method: str
+    target: str
+    headers: Vec<(str, str)>
+    body: str
+}
+
+priv fn header_of(r: Request, name: str) -> Option<str> {
+    for (known, value) in r.headers { if known == name { return .Some(value.clone()) } }
+    .None
+}
+
+priv fn raw(text: str) -> Reply { Reply { bytes: std.text.into_bytes(text.clone()).into_vec() } }
+
+priv fn status_reply(status: str, body: str) -> Reply {
+    raw("HTTP/1.1 $status\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body")
+}
+
+priv fn ok_json(body: str) -> Reply { status_reply("200 OK", body) }
+
+priv fn port() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } { std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})? }
+
+/// Runs `work` against a server that gives out `replies`, and returns what it was asked.
+priv fn serving<T>(move listener: std.os.Fd, replies: Vec<Reply>, work: str -> T from { work }) -> (T, Vec<Request>) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks } {
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener) ?? 0
+    let done = std.sync.Atomic.new(false)
+    scope {
+        let server = fork { serve(listener, port, replies, done)? }
+        let result = work("http://127.0.0.1:$port")
+        done.store(true, .SeqCst)
+        match server.join() {
+            .Ok(requests) => (result, requests)
+            .Err(_) => (result, [])
+        }
+    }
+}
+
+priv fn serve(listener: std.os.Fd, port: u16, replies: Vec<Reply>, done: std.sync.Atomic<bool>) -> Vec<Request> needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(listener, true)?
+    let until = std.sys.Clock.now() + GIVE_UP_NS
+    let used = [false for _ in replies]
+    let requests: Vec<Request> = []
+    while !done.load(.SeqCst) && std.sys.Clock.now() < until {
+        let client = std.sys.Net.accept(listener) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Clock.sleep(std.time.millis(2))
+                continue
+            }
+        }
+        defer std.sys.Net.close_quiet(move client)
+        std.sys.Net.set_nonblocking(client, false)?
+        let .Some(request) = read_request(client) else { continue }
+        for i in 0..replies.len() {
+            if used[i] || !request.target.starts_with(replies[i].path) { continue }
+            used[i] = !replies[i].again
+            let _ = try answer(client, replies[i], port, done)
+            break
+        }
+        requests.push(request)
+    }
+    requests
+}
+
+priv fn answer(client: std.os.Fd, reply: Reply, port: u16, done: std.sync.Atomic<bool>) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    if reply.names_port { std.sys.Net.send(client, lossy_text(reply.bytes).replace("{port}", "$port"))? } else { std.sys.Net.send(client, reply.bytes)? }
+    if !reply.rest.is_empty() {
+        std.sys.Clock.sleep(std.time.millis(100))
+        std.sys.Net.send(client, reply.rest)?
+    }
+    while reply.hold && !done.load(.SeqCst) { std.sys.Clock.sleep(std.time.millis(2)) }
+}
+
+priv fn read_request(client: std.os.Fd) -> Option<Request> needs { std.sys.Net } {
+    let bytes = std.bytes.Bytes.new()
+    let end: u64 = 0
+    while end == 0 {
+        if (try std.sys.Net.recv_upto(client, mut bytes, 65536)).ok()? == 0 { return .None }
+        let at = std.bytes.find(bytes, 0, bytes.len(), b"\r\n\r\n")
+        if at < bytes.len() { end = at + 4 }
+    }
+    let head = lossy_text(bytes.view_of()[..end])
+    let lines = head.split("\r\n")
+    let first = lines[0].split(" ")
+    let headers: Vec<(str, str)> = []
+    for line in lines[1..] {
+        if (try line.split_once(": ")).ok() is .Some(pair) { headers.push((std.text.ascii_lower_str(pair.before), pair.after)) }
+    }
+    let request = Request { method: first[0].clone(), target: first[1].clone(), headers, body: "" }
+    let length = (try std.text.parse_u64(header_of(request, "content-length") ?? "0")).ok() ?? 0
+    while bytes.len() < end + length { if (try std.sys.Net.recv_upto(client, mut bytes, 65536)).ok()? == 0 { return .None } }
+    .Some(Request { body: lossy_text(bytes.view_of()[end..]), ..request })
+}
+
+pub struct MemoryVault {
+    entries: Vec<(str, str)> = []
+    reads: u64 = 0
+    writes: u64 = 0
+}
+
+/// Keeps secrets in memory. `trouble` can be `reads` or `writes`, which then fail.
+pub layer Vault.Memory(move kept: std.sync.Shared<std.sync.Mutex<MemoryVault>>, move trouble: str, lasting: bool): Vault {
+    fn get(key: str) -> Option<std.crypto.Secret<std.bytes.Bytes>> fails { abb.core.AppError } {
+        if trouble == "reads" { fail secure_storage_failed("Keychain access failed: locked") }
+        let found = std.sync.Shared.with_mutex(kept, { mut kept =>
+            kept.reads += 1
+            let found: Option<str> = .None
+            for (known, value) in kept.entries { if known == key { found = .Some(value.clone()) } }
+            found
+        })
+        if found is .Some(value) { .Some(std.crypto.Secret.new(std.text.into_bytes(value))) } else { .None }
+    }
+
+    fn set(key: str, value: [u8]) fails { abb.core.AppError } {
+        std.sync.Shared.with_mutex(kept, { mut kept => kept.writes += 1 })
+        if trouble == "writes" { fail secure_storage_failed("Keychain access failed: locked") }
+        let text = lossy_text(value)
+        std.sync.Shared.with_mutex(kept, { mut kept =>
+            kept.entries.retain({ entry => entry.0 != key })
+            kept.entries.push((key.clone(), text.clone()))
+        })
+    }
+
+    fn delete(key: str) fails { abb.core.AppError } { std.sync.Shared.with_mutex(kept, { mut kept => kept.entries.retain({ entry => entry.0 != key }) }) }
+
+    fn survives_restart() -> bool { lasting }
+}
+
+/// Keeps every log line, to show what is never in one.
+pub layer std.Log.Kept(move lines: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.Log needs { std.Log } {
+    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
+    fn emit(_level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, msg: str, _fields: [std.log.Field]) { std.sync.Shared.with_mutex(lines, { mut lines => lines.push(msg.clone()) }) }
+    ..
+}
+
+/// Keeps what a job showed.
+pub layer Screen.Kept(move shown: std.sync.Shared<std.sync.Mutex<Vec<Progress>>>): Screen {
+    fn show(progress: Progress) { std.sync.Shared.with_mutex(shown, { mut shown => shown.push(progress.clone()) }) }
+}
+
+pub layer Screen.Off: Screen { fn show(_progress: Progress) {} }
+
+/// Asks for a stop from the question numbered `after`, counting from 0.
+pub layer Cancel.After(after: u64): Cancel {
+    let asked: std.sync.Shared<std.sync.Atomic<u64>> = std.sync.Shared.new_atomic<u64>(0)
+    fn requested() -> bool { asked.with({ asked => asked.fetch_add(1, .SeqCst) }) >= after }
+}
+
+/// Unlocks by reversing the bytes. `refuse` can be `copy`, `decode` or `accept`.
+pub layer MediaTools.Fake(move refuse: str): MediaTools needs { std.sys.Fs } {
+    fn copy_unlocked(from: str, to: str, options: [DemuxerOption], report: f32 -> bool) fails { abb.core.AppError } {
+        assert !options.is_empty()
+        if !report(0.5) { fail abb.core.cancelled() }
+        if refuse == "copy" { fail abb.core.failed("reading a packet: broken") }
+        let bytes = std.sys.Fs.read(from) catch { e => fail abb.core.AppError.from_io(e) }
+        bytes.reverse()
+        std.sys.Fs.write(to, bytes) catch { e => fail abb.core.AppError.from_io(e) }
+    }
+    fn check_decodes(_path: str) fails { abb.core.AppError } { if refuse == "decode" { fail abb.core.failed("not audio") } }
+    fn accept(path: str) -> Option<AcceptedFile> fails { abb.core.AppError } { if refuse == "accept" { .None } else { .Some(AcceptedFile { input_id: "input-1", path: path.clone() }) } }
+}
+
+/// Every file below `dir`.
+priv fn files_under(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found: Vec<str> = []
+    for entry in std.sys.Fs.list(dir)? {
+        let path = std.path.join(dir, entry.name)
+        if entry.kind is .Dir { found.append_move(files_under(path)?) } else { found.push(path) }
+    }
+    found
+}
+
+priv fn json(text: str) -> std.json.Value { parse_json(std.bytes.of_str(text)) ?? std.json.Value.Null }
+
+priv fn job() -> TitleJob { TitleJob { job_id: "job-1", title_id: "B000000001", place: TitlePlace { index: 1, total: 1 } } }

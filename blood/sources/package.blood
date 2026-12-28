@@ -1,0 +1,12 @@
+/// `abb.sources`: the Audible and indexer panels, their downloads and what those leave on disk.
+Package {
+    name: "abb.sources"
+    deps: [
+        Dep { name: "abb.core", caps: [] }
+        Dep { name: "abb.contract", caps: [] }
+        Dep { name: "abb.remote", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.files", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler], allow_ffi: true }
+    ]
+    caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler]
+    test_caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Net]
+}

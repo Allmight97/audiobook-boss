@@ -1,0 +1,43 @@
+/// One writer at a time for each file ABB writes, whatever name it is reached by.
+namespace abb.files
+
+/// The files being written. One instance serves the whole program, or it protects nothing.
+pub shareable service Writers default Writers.Live {
+    fn claim(key: str) -> bool;
+    fn release(key: str);
+}
+
+pub layer Writers.Live: Writers {
+    let held: std.sync.Shared<std.sync.Mutex<std.Set<str>>> = std.sync.Shared.new_mutex(std.Set.new())
+
+    fn claim(key: str) -> bool { held.with_mutex({ mut keys => keys.insert(key.clone()) }) }
+    fn release(key: str) { held.with_mutex({ mut keys => { let _ = keys.remove(key) } }) }
+}
+
+const RETRY_NS: i64 = 5_000_000
+
+/// Runs `body` while no one else writes `path`, waiting for its turn first. Not re-entrant.
+pub fn with_output_lock<R>(path: str, body: () -> R from { body } fails E) -> R needs { std.sys.Fs, std.sys.Clock, Writers } fails E {
+    let key = lock_key(path)
+    while !Writers.claim(key) { std.sys.Clock.sleep(std.time.Duration { ns: RETRY_NS }) }
+    defer Writers.release(key)
+    body()?
+}
+
+priv fn lock_key(path: str) -> str needs { std.sys.Fs } {
+    let key = try { std.sys.Fs.resolve(path)? } catch { std.sys.IoError { .. } => beside_resolved_parent(path) }
+    if std.os.target() is .MacOs { abb.core.name_key(key) } else { key }
+}
+
+priv fn beside_resolved_parent(path: str) -> str needs { std.sys.Fs } {
+    try { std.path.join(std.sys.Fs.resolve(parent_of(path)?)?, name_of(path)?) } catch { std.sys.IoError { .. } => path.clone() }
+}
+
+/// What tells whether a file changed between two looks at it.
+@derive(Copy, Eq)
+pub struct FileIdentity { len: u64, modified_ns: i64 }
+
+pub fn FileIdentity.of(path: str) -> FileIdentity needs { std.sys.Fs } fails { std.sys.IoError } {
+    let st = stat_target(path)?
+    FileIdentity { len: st.len, modified_ns: st.modified.ns }
+}

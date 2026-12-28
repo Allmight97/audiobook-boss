@@ -1,0 +1,143 @@
+/// Which tags are read, written and dropped, and what each container can hold.
+namespace abb.files
+
+priv const SHOWN_LATIN: str = "Café"
+
+priv fn plan_of(move m: abb.core.Metadata) -> abb.core.WritePlan { abb.core.WritePlan.from_metadata(m) }
+
+priv fn all_with(keys: Vec<str>, value: str) -> abb.media.Tags {
+    let tags = abb.media.Tags {}
+    for key in keys { tags.push(key, value) }
+    tags
+}
+
+test "a new comment replaces every reader's comment and no technical record" {
+    for comment in [Option.Some(""), .Some("New"), .None] {
+        let source = abb.media.Tags.from_pairs([("comment-eng", "English"), ("comment-comment-fra", "French"), ("comment-reader note-eng", "Note"), ("comment-iTunSMPB-eng", "gapless"), ("comment-iTunNORM-eng", "level")])
+        let merged = merged_tags(source, plan_of(abb.core.Metadata { comment: comment.clone() }), .Mp4)
+        assert merged.text("comment-iTunSMPB-eng") == .Some("gapless")
+        assert merged.text("comment-iTunNORM-eng") == .Some("level")
+        for key in ["comment-eng", "comment-comment-fra", "comment-reader note-eng"] { assert merged.find(key).is_some() == comment.is_none() }
+        assert merged.text("comment") == if comment == .Some("New") { .Some("New") } else { .None }
+    }
+}
+
+test "clearing a field removes it under every name and in any case" {
+    let cases: Vec<(abb.core.Metadata, Vec<str>)> = [
+        (abb.core.Metadata { artist: .Some("") }, ["artist", "album_artist", "Album_Artist"])
+        (abb.core.Metadata { date: .Some("") }, ["date", "YEAR"])
+        (abb.core.Metadata { series: .Some(""), series_part: .Some("") }, ["series", "SHOW", "----:COM.APPLE.ITUNES:series", "Series-Part", "episode_sort", "----:com.apple.iTunes:SERIES-PART"])
+        (abb.core.Metadata { track: .Some(abb.core.Position { number: 0, total: .None }) }, ["track", "tracknumber", "trkn", "tracktotal", "totaltracks", "TOTALTRACK"])
+        (abb.core.Metadata { disk: .Some(abb.core.Position { number: 0, total: .None }) }, ["disc", "disk", "discnumber", "disknumber", "disctotal", "disktotal", "totaldiscs", "totaldisks"])
+    ]
+    for (m, keys) in cases {
+        let source = all_with(keys, "1")
+        source.push("title", "Keep")
+        let merged = merged_tags(source, plan_of(m.clone()), .Matroska)
+        for key in keys { std.r#test.assert_eq_str(key, merged.text(key) ?? "gone", "gone") }
+        assert merged.text("title") == .Some("Keep")
+    }
+}
+
+test "a sort title goes under the container's own key and stays when the edit has none" {
+    let source = abb.media.Tags.from_pairs([("Album-Sort", "Old"), ("SORT_ALBUM", "Older")])
+    let edit = plan_of(abb.core.Metadata { album_sort: .Some("New") })
+    let mp3 = merged_tags(source, edit, .Mp3)
+    assert mp3.items.len() == 2 && mp3.text("album-sort") == .Some("New") && mp3.text("media_type") == .Some("2")
+    assert merged_tags(source, edit, .Matroska).text("sort_album") == .Some("New")
+    let kept = merged_tags(source, plan_of(abb.core.Metadata { title: .Some("T") }), .Mp3)
+    assert kept.text("album-sort") == .Some("Old") && kept.text("sort_album") == .Some("Older")
+}
+
+test "text in an old encoding is shown as Latin-1 and kept byte for byte" {
+    let raw = b"Caf\xe9".to_vec()
+    let source = abb.media.Tags { items: [abb.media.Tag { key: std.bytes.of_str("title"), value: raw.clone() }] }
+    assert metadata_of_tags(source).title == .Some(SHOWN_LATIN.clone())
+    let merged = merged_tags(source, plan_of(abb.core.Metadata { genre: .Some("G") }), .Mp3)
+    assert (match merged.find("title") { .Some(tag) => tag.value == raw, .None => false })
+}
+
+test "encoded files get the literal audiobook tags" {
+    provide { std.Log.Null } {
+        let tags = encoded_tags(abb.core.Metadata {
+            title: .Some("Title"), artist: .Some("Author"), date: .Some("2021-05"), series: .Some("One"), subseries: .Some("Two")
+            series_part: .Some("1"), subseries_part: .Some("2"), album_sort: .Some("Sort"), track: .Some(abb.core.Position { number: 3, total: .Some(12) })
+        })
+        let want = [("title", "Title"), ("artist", "Author"), ("album_artist", "Author"), ("date", "2021-05"), ("year", "2021"), ("series", "One; Two"), ("series-part", "1; 2"), ("track", "3/12"), ("media_type", "2"), ("sort_album", "Sort")]
+        for (key, value) in want { std.r#test.assert_eq_str(key, tags.text(key) ?? "none", value) }
+        assert tags.items.len() == want.len()
+    }
+}
+
+test "every alias is read into its field" {
+    for field in TEXT_FIELDS {
+        if field is .Comment { continue }
+        for key in text_keys(field) {
+            let value = if field is .Date { "2020" } else { "v" }
+            assert metadata_of_tags(all_with([key.clone()], value)).text(field) == .Some(value.clone())
+        }
+    }
+}
+
+test "the comment shown is the plain one, then a language's, then a described one" {
+    let tags = abb.media.Tags.from_pairs([("comment-iTunPGAP-eng", "0"), ("comment-note", "Described"), ("comment-fra", "French"), ("comment-eng", "English")])
+    assert metadata_of_tags(tags).comment == .Some("English")
+    tags.push("COMMENT", "Plain")
+    assert metadata_of_tags(tags).comment == .Some("Plain")
+    assert metadata_of_tags(abb.media.Tags.from_pairs([("comment-iTunPGAP-eng", "0"), ("comment-", "x")])).comment == .None
+}
+
+test "a position takes its total inline or from a tag of its own, and needs a number" {
+    let cases: Vec<(Vec<(str, str)>, Option<(u32, Option<u32>)>)> = [
+        ([("track", "3/12")], .Some((3, .Some(12))))
+        ([("tracknumber", " 3 "), ("totaltracks", "9")], .Some((3, .Some(9))))
+        ([("trkn", "3/")], .Some((3, .None)))
+        ([("track", "4294967296")], .None)
+        ([("track", "/7")], .None)
+        ([("tracktotal", "7")], .None)
+    ]
+    for (pairs, want) in cases {
+        let got = metadata_of_tags(abb.media.Tags.from_pairs(pairs.view_of())).track
+        assert got == (if want is .Some((number, total)) { Option.Some(abb.core.Position { number, total }) } else { .None })
+    }
+}
+
+test "the plan log names every field in a fixed order and no value" {
+    let plan = plan_of(abb.core.Metadata { title: .Some("Secret"), artist: .Some(""), series_part: .Some("3"), track: .Some(abb.core.Position { number: 2, total: .None }), disk: .Some(abb.core.Position { number: 0, total: .None }) })
+    std.r#test.assert_eq_str("log", decisions(plan), "Title=set,Artist=clear,Album=preserve,Composer=preserve,Genre=preserve,Date=preserve,Comment=preserve,Description=preserve,Series=preserve,SeriesPart=set,Track=set,Disk=clear")
+}
+
+priv fn refusal(container: Container, patch: abb.core.Patch) -> str fails { abb.core.AppError } {
+    let plan = abb.core.WritePlan.from_patch(patch, abb.core.Metadata {})?
+    match try refuse_unholdable(container, plan) { .Ok(_) => "", .Err(e) => e.reason.clone() }
+}
+
+test "raw AAC refuses any edit and WAV only what it cannot hold" {
+    let aac = "Raw AAC (.aac) files can't hold tags. Export the title to M4B to keep them."
+    assert refusal(.Adts, abb.core.Patch { title: .Some(.Set("T")) })? == aac
+    assert refusal(.Adts, abb.core.Patch { album_sort: .Some(.Clear) })? == aac
+    assert refusal(.Adts, abb.core.Patch { cover_art: .Some(.Clear) })? == aac
+    let one = abb.core.Position { number: 1, total: .None }
+    assert refusal(.Wav, abb.core.Patch { title: .Some(.Set("T")), artist: .Some(.Set("A")), album: .Some(.Set("B")), genre: .Some(.Set("G")), date: .Some(.Set("2020")), comment: .Some(.Set("C")), track: .Some(.Set(one)) })? == ""
+    assert refusal(.Wav, abb.core.Patch { title: .Some(.Set("T")), description: .Some(.Set("D")), disk: .Some(.Set(one)) })? == "WAV files can't hold description or disc number. Export the title to M4B to keep them."
+    assert refusal(.Wav, abb.core.Patch { cover_art: .Some(.Clear) })? == "WAV files can't hold cover. Export the title to M4B to keep it."
+}
+
+test "a container goes by its reader's names or its extension" {
+    let cases: Vec<(str, Container)> = [("mov,mp4,m4a,3gp,3g2,mj2", .Mp4), ("mp4", .Mp4), ("matroska,webm", .Matroska), ("mp3", .Mp3), ("aac", .Adts), ("wav", .Wav), ("flac", .Other("flac"))]
+    for (name, want) in cases { assert Container.of_format(name) == want }
+    assert Container.of_extension("m4b") == .Some(.Mp4) && Container.of_extension("mka") == .Some(.Matroska) && Container.of_extension("xyz") == .None
+    assert Container.Matroska.stores_chapter_ends() && !Container.Mp4.stores_chapter_ends()
+}
+
+test "MP4 gets the series under both of its names, and refuses a number it cannot store" {
+    provide { std.Log.Null } {
+        let tag = mp4tag.Tag.new()
+        apply_plan(mut tag, plan_of(abb.core.Metadata { series: .Some("One"), series_part: .Some("1"), subseries: .Some("Two"), subseries_part: .Some("2") }))?
+        for (name, value) in [("series", "One; Two"), ("SERIES", "One; Two"), ("series-part", "1; 2"), ("SERIES-PART", "1; 2")] {
+            std.r#test.assert_eq_str(name, tag.texts(freeform(name)).get_cloned(0) ?? "none", value)
+        }
+        let huge = try apply_plan(mut tag, plan_of(abb.core.Metadata { track: .Some(abb.core.Position { number: 70000, total: .None }) }))
+        assert huge is .Err(e) && e.reason.contains("65535")
+    }
+}

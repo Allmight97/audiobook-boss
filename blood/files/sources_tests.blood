@@ -1,0 +1,118 @@
+namespace abb.files
+
+priv fn chapter(title: str, start_ms: i64, end_ms: i64) -> abb.core.Chapter {
+    abb.core.Chapter { title: .Some(title.clone()), start_ms, end_ms }
+}
+
+priv fn source(path: str, seconds: Option<f64>, chapters: Option<Vec<abb.core.Chapter>>) -> SourceFile {
+    SourceFile { path: path.clone(), seconds, chapters: chapters.clone(), has_cover: false }
+}
+
+test "several files without chapters get one each, and any real chapter stops that" {
+    let files = [
+        JoinedFile { path: "/b/one.m4b", seconds: .Some(1.5), chapters: 0 }, JoinedFile { path: "/b/two.m4b", seconds: .Some(2.0004), chapters: 0 }
+        JoinedFile { path: "/b/none.m4b", seconds: .None, chapters: 0 }, JoinedFile { path: "/b/three.m4b", seconds: .Some(0.25), chapters: 0 },
+    ].to_vec()
+    let joined = join_chapters(files)
+    assert joined.synthetic == [chapter("one", 0, 1500), chapter("two", 1500, 3500), chapter("three", 3500, 3750)]
+    assert joined.count == 3
+    assert joined.warnings == ["none.m4b has no known length, so the chapters after it may start too early."]
+    files[1].chapters = 4
+    let real = join_chapters(files)
+    assert real.synthetic.is_empty() && real.warnings.is_empty() && real.count == 4
+    let alone = join_chapters([JoinedFile { path: "a.m4b", seconds: .Some(1.0), chapters: 0 }])
+    assert alone.synthetic.is_empty() && alone.count == 0
+}
+
+test "chapters move by the length of the files before them, and a file without one is named" {
+    provide { std.sys.MemFs, std.Log.Null, Media.Fake } {
+        let one: Option<Vec<abb.core.Chapter>> = .Some([chapter("A", 0, 1000)])
+        let none: Option<Vec<abb.core.Chapter>> = .Some([])
+        let out = collect_passthrough([source("/one.m4b", .Some(1.2345), one), source("/two.m4b", .Some(90.0), one)])
+        assert out.chapters == [chapter("A", 0, 1000), chapter("A", 1235, 2235)] && out.warnings.is_empty()
+        let named = "one.m4b has no known length, so the chapters after it may start too early."
+        assert collect_passthrough([source("/one.m4b", .None, one), source("/two.m4b", .Some(90.0), one)]).warnings == [named.clone()]
+        assert collect_passthrough([source("/one.m4b", .None, one), source("/two.m4b", .Some(90.0), none)]).warnings.is_empty()
+        assert collect_passthrough([source("/two.m4b", .Some(90.0), one), source("/one.m4b", .None, one)]).warnings.is_empty()
+        // Neither file can be opened.
+        let lost = collect_passthrough([source("/one.m4b", .None, .None), source("/two.m4b", .Some(90.0), .None)])
+        assert lost.warnings == [named] && lost.chapters.len() == 1
+    }
+}
+
+test "the first cover among the files is kept" {
+    provide { std.sys.MemFs, std.Log.Null, Media.Fake } {
+        put("/a.mp3", "mp3\n\naudio")?
+        put("/b.mp3", "mp3\ncover=ffd8ff01\n\naudio")?
+        put("/c.mp3", "mp3\ncover=ffd8ff02\n\naudio")?
+        let files = [SourceFile { path: p.clone(), seconds: .Some(1.0), has_cover: true } for p in ["/a.mp3", "/b.mp3", "/c.mp3"]]
+        assert collect_passthrough(files).cover == .Some(b"\xff\xd8\xff\x01".to_vec())
+    }
+}
+
+test "a source's cover only fills a gap, and only a chosen one may stop the export" {
+    provide { Pictures.Fake, std.Log.Null } {
+        let carried = Passthrough { chapters: [chapter("A", 0, 1)], cover: .Some([1, 2, 3]) }
+        let titled = abb.core.Metadata { title: .Some("Known") }
+        let filled = prepare_output_cover(.Some(titled), .Some(carried.clone()), .Preserve)?
+        assert filled.metadata is .Some(m) && m.title == .Some("Known") && m.cover_art == .Some(b"\xff\xd8\xffsmall".to_vec())
+        assert filled.carried is .Some(c) && c.cover.is_none() && c.chapters.len() == 1
+        let cover_only = prepare_output_cover(.None, .Some(Passthrough { cover: .Some([1]) }), .Preserve)?
+        assert cover_only.metadata.is_some() && cover_only.carried.is_none()
+
+        let bad: Option<abb.core.Metadata> = .Some(abb.core.Metadata { cover_art: .Some(b"bad".to_vec()) })
+        let refused = try prepare_output_cover(bad, .Some(carried.clone()), .Chosen)
+        assert refused is .Err(e) && e.code is .ImageProcessingError
+        let dropped = prepare_output_cover(bad, .Some(carried.clone()), .Preserve)?
+        assert dropped.warning == .Some("The source file's cover could not be used, so this audiobook has no cover.")
+        assert dropped.metadata is .Some(m) && m.cover_art.is_none()
+        let nothing = prepare_output_cover(.None, .None, .Preserve)?
+        assert nothing.metadata.is_none() && nothing.carried.is_none()
+    }
+}
+
+priv fn set(text: str) -> Option<abb.core.PatchOp<str>> { .Some(.Set(text.clone())) }
+
+test "an export gets a sort title from its series unless the edit has one" {
+    let edit = abb.core.Patch { title: set("Sunreach"), series: set("Skyward"), series_part: set("2.5") }
+    let made = plan_outcome(abb.core.Metadata {}, .Some(edit.clone()))?
+    assert made.effective.album_sort == .Some("Skyward 02.5 - Sunreach")
+    assert made.write is .Some(p) && p.album_sort == set("Skyward 02.5 - Sunreach")
+    edit.album_sort = .Some(.Clear)
+    let cleared = plan_outcome(abb.core.Metadata {}, .Some(edit.clone()))?
+    assert cleared.effective.album_sort.is_none() && cleared.write is .Some(p) && p.album_sort == .Some(.Clear)
+    edit.album_sort = set("Custom")
+    assert plan_outcome(abb.core.Metadata {}, .Some(edit.clone()))?.effective.album_sort == .Some("Custom")
+    assert plan_outcome(abb.core.Metadata {}, .None)?.write.is_none()
+    let alone = plan_outcome(abb.core.Metadata { album_sort: .Some("Old") }, .Some(abb.core.Patch { title: set("Alone") }))?
+    assert alone.write is .Some(p) && p.album_sort.is_none() && alone.effective.album_sort == .Some("Old")
+}
+
+test "series numbers other tools wrote stay out of names until the user edits the series" {
+    let old = abb.core.Metadata { title: .Some("Old"), series: .Some("Series"), series_part: .Some("7/8"), subseries: .Some("Sub"), subseries_part: .Some("2/3") }
+    let patches: Vec<Option<abb.core.Patch>> = [.None, .Some(abb.core.Patch { title: set("Old") })]
+    for patch in patches {
+        let naming = plan_outcome(old, patch)?.naming
+        assert naming.title == .Some("Old") && naming.series == .Some("Series") && naming.series_part.is_none()
+        assert naming.subseries == .Some("Sub") && naming.subseries_part.is_none()
+    }
+    let refused = try plan_outcome(old, .Some(abb.core.Patch { series: set("Renamed") }))
+    assert refused is .Err(e) && e.message().contains("Series sequence")
+}
+
+test "a cleared cover does not come back from the source" {
+    let carried: Option<Passthrough> = .Some(Passthrough { cover: .Some([1]) })
+    let cleared = plan_outcome(abb.core.Metadata {}, .Some(abb.core.Patch { cover_art: .Some(.Clear) }))?
+    assert cleared.cover == .Cleared && cleared.cover.apply(carried).is_none()
+    let chosen = plan_outcome(abb.core.Metadata {}, .Some(abb.core.Patch { cover_art: .Some(.Set([1])) }))?
+    assert chosen.cover == .Chosen && chosen.cover.apply(carried).is_some()
+    assert plan_outcome(abb.core.Metadata {}, .None)?.cover == .Preserve
+}
+
+test "only a series edit reads the file it plans for" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.Log.Null, Media.Fake } {
+        assert !plan_for("/missing.m4b", abb.core.Patch { title: set("New") })?.series_touched
+        let read = try plan_for("/missing.m4b", abb.core.Patch { series: set("New") })
+        assert read is .Err(_)
+    }
+}

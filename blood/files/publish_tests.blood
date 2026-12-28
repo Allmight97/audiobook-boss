@@ -1,0 +1,201 @@
+namespace abb.files
+
+const REFUSED: str = "The destination refused the final file commit for 'book.m4b': "
+const TAKEN: str = "Output collision state changed for 'book.m4b'. Review collisions and try again."
+
+priv fn publish(action: abb.core.OutputAction) -> str needs { std.sys.Fs, std.sys.Clock, std.Log } {
+    try {
+        publish_output("/work/staged.m4b", "/out/book.m4b", action)?
+        "done"
+    } catch { e => e.reason.clone() }
+}
+
+priv fn staged() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/work")?
+    std.sys.Fs.make_dir_all("/out")?
+    put("/work/staged.m4b", "new")?
+}
+
+test "a new name gets the book by link, by copy, or over an empty placeholder" {
+    for (code, links) in [(0i32, true), (std.os.EXDEV, false), (std.os.EPERM, false), (std.os.ENOTSUP, false)] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, std.Log.Null } {
+            staged()?
+            if links {
+                assert publish(.Write) == "done"
+            } else {
+                provide { std.sys.Fs.LinkFails(code) } { assert publish(.RenameNew) == "done" }
+            }
+            assert holds("/out/book.m4b", "new") && holds("/work/staged.m4b", "new")
+            assert names_in("/out")? == ["book.m4b"]
+        }
+    }
+}
+
+test "a name that is taken, even by a dangling link, is never overwritten without a decision" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.Log.Null } {
+        staged()?
+        put("/out/book.m4b", "someone else's")?
+        for action in [abb.core.OutputAction.Write, abb.core.OutputAction.RenameNew] {
+            assert publish(action) == TAKEN
+        }
+        for action in [abb.core.OutputAction.SkipExisting, abb.core.OutputAction.ReviewRequired] {
+            assert publish(action).starts_with("Output commit is not allowed for 'book.m4b'")
+        }
+        // Another program takes the name after the check.
+        let linked = try link_new("/work/staged.m4b", "/out/book.m4b")
+        let filled = try fill_placeholder("/work/staged.m4b", "/out/book.m4b", { _ => () })
+        assert linked is .Err(e) && e.reason == TAKEN
+        assert filled is .Err(e) && e.reason == TAKEN
+        assert holds("/out/book.m4b", "someone else's") && names_in("/out")? == ["book.m4b"]
+    }
+    provide { Machine, std.sys.Clock.Test } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        put(dir.join("staged")?, "new")?
+        std.sys.Fs.symlink("missing.m4b", dir.join("book.m4b")?)?
+        let taken = try publish_output(dir.join("staged")?, dir.join("book.m4b")?, .Write)
+        assert taken is .Err(e) && e.reason.contains("Review collisions and try again")
+        assert std.sys.Fs.read_link(dir.join("book.m4b")?)? == "missing.m4b"
+    }
+}
+
+test "a placeholder another program wrote to stays as that program left it" {
+    provide { std.sys.MemFs, std.Log.Null } {
+        staged()?
+        let out = try fill_placeholder("/work/staged.m4b", "/out/book.m4b", { path =>
+            let wrote = try put(path, "theirs")
+            assert wrote is .Ok(_)
+        })
+        assert out is .Err(e) && e.reason.starts_with("${REFUSED}destination placeholder was modified")
+        assert holds("/out/book.m4b", "theirs") && holds("/work/staged.m4b", "new")
+        std.sys.Fs.remove("/out/book.m4b")?
+        provide { std.sys.Fs.RenameFails([(1, std.os.EIO)]) } {
+            let stuck = try fill_placeholder("/work/staged.m4b", "/out/book.m4b", { _ => () })
+            assert stuck is .Err(_)
+        }
+        assert names_in("/out")? == []
+    }
+}
+
+test "a staged book that is missing leaves no final name" {
+    provide { Machine, std.sys.Clock.Test } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.Fs.symlink("lost.m4b", dir.join("staged")?)?
+        let dangling = try publish_output(dir.join("staged")?, dir.join("book.m4b")?, .Write)
+        assert dangling is .Err(_)
+        let gone = try publish_copy(dir.join("gone")?, dir.join("book.m4b")?)
+        assert gone is .Err(e) && e.reason.starts_with("Staged output 'gone' is missing")
+        assert names_in(dir.path())? == ["staged"]
+    }
+}
+
+test "replacing works across disks and leaves both files alone when it fails" {
+    let long = "/out/${"a".repeat(200)}.m4b"
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.Log.Null } {
+        staged()?
+        put(long, "old")?
+        provide { std.sys.Fs.RenameFails([(1, std.os.EXDEV)]) } { publish_output("/work/staged.m4b", long, .ReplaceExisting)? }
+        assert holds(long, "new") && holds("/work/staged.m4b", "new")
+        assert names_in("/out")?.len() == 1
+        put("/out/book.m4b", "old")?
+        provide { std.sys.Fs.RenameFails([(1, std.os.EXDEV), (2, std.os.EACCES), (3, std.os.EACCES)]) } {
+            assert publish(.ReplaceExisting).starts_with(REFUSED)
+        }
+        assert holds("/out/book.m4b", "old") && holds("/work/staged.m4b", "new")
+        assert names_in("/out")?.len() == 2
+        assert publish(.ReplaceExisting) == "done"
+        assert holds("/out/book.m4b", "new") && !std.sys.Fs.exists("/work/staged.m4b")?
+    }
+}
+
+test "only this output's own stranded copies are cleared, and only after it is published" {
+    provide { Machine, std.sys.Clock.Test } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let book = dir.join("book.m4b")?
+        let ours = ".abb_${scratch_tag(book)?}_"
+        put(dir.join("${ours}0000-crashed")?, "stranded")?
+        put(dir.join(".abb_${scratch_tag("other.m4b")?}_0")?, "other")?
+        put(dir.join(".book.m4b")?, "user")?
+        std.sys.Fs.make_dir_all(dir.join("${ours}dir")?)?
+        std.sys.Fs.symlink(".book.m4b", dir.join("${ours}link")?)?
+        let gone = try publish_copy(dir.join("gone")?, book)
+        assert gone is .Err(_)
+        assert names_in(dir.path())?.len() == 5
+        put(dir.join("staged")?, "new")?
+        publish_output(dir.join("staged")?, book, .Write)?
+        let left = names_in(dir.path())?
+        assert left.len() == 6 && !left.contains("${ours}0000-crashed") && left.contains("${ours}link") && left.contains("${ours}dir")
+    }
+}
+
+priv layer std.sim.CutSweepTarget.Publish(action: abb.core.OutputAction, linkable: bool): std.sim.CutSweepTarget needs { std.sys.Fs, std.sys.Clock, std.Log } {
+    let done: std.sync.Shared<std.sync.Atomic<bool>> = std.sync.Shared.new_atomic<bool>(false)
+
+    fn setup() fails { std.sys.IoError } {
+        done.with({ d => d.store(false, .SeqCst) })
+        staged()?
+        std.sys.Fs.rename("/work/staged.m4b", "/work/source")?
+        if action is .ReplaceExisting { put("/out/book.m4b", "old")? }
+    }
+    fn run() fails { std.sys.IoError } {
+        let _ = copy_new("/work/source", "/work/staged.m4b")?
+        let out = if linkable { publish(action) } else { provide { std.sys.Fs.LinkFails(std.os.EXDEV) } { publish(action) } }
+        if out != "done" { fail std.sys.io(.Invalid, "") }
+        // Fails if the power went at a step whose failure is only logged.
+        put("/work/after", "")?
+        done.with({ d => d.store(true, .SeqCst) })
+    }
+    /// A published book survives. One cut short leaves the old book, no name or an empty
+    /// placeholder, never part of a book.
+    fn verify() -> bool fails { std.sys.IoError } {
+        if holds("/out/book.m4b", "new") { return true }
+        if done.with({ d => d.load(.SeqCst) }) { return false }
+        if action is .ReplaceExisting { return holds("/out/book.m4b", "old") }
+        !std.sys.Fs.exists("/out/book.m4b")? || holds("/out/book.m4b", "")
+    }
+}
+
+test "a power loss at any step of publishing leaves a whole book or none" {
+    for (action, linkable) in [(abb.core.OutputAction.Write, true), (abb.core.OutputAction.Write, false), (abb.core.OutputAction.ReplaceExisting, true)] {
+        provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Test, std.Log.Null, std.sim.CutSweepTarget.Publish(action, linkable) } {
+            let sweep = std.sim.sim_fs_cut_sweep()?
+            assert sweep.baseline() && sweep.edges() >= 3
+            std.r#test.assert_eq_str("$action linkable=$linkable", "${sweep.first_bad()} of ${sweep.edges()}", "(0, false) of ${sweep.edges()}")
+            assert sweep.passed()
+        }
+    }
+}
+
+test "every collision under every policy publishes to the planned name and nowhere else" {
+    provide { Machine, std.sys.Clock.Test } {
+        for policy in [abb.core.CollisionPolicy.Fail, abb.core.CollisionPolicy.ReplaceExisting, abb.core.CollisionPolicy.RenameNew, abb.core.CollisionPolicy.SkipExisting] {
+            for (on_disk, source, twice) in [("", "", false), ("book.m4b", "", false), ("Book.m4b", "", false), ("", "", true), ("book.m4b", "book.m4b", false), ("Book.m4b", "Book.m4b", false)] {
+                let dir = std.r#test.TempDir.new()?
+                defer std.r#test.TempDir.close_quiet(move dir)
+                let book = dir.join("book.m4b")?
+                let ledger = abb.core.OutputLedger.new()
+                if on_disk != "" { put(dir.join(on_disk)?, "old")? }
+                if twice { let _ = ledger.plan(book, .Final, .Fail, [])? }
+                let sources: Vec<str> = if source == "" { [] } else { [dir.join(source)?] }
+                let plan = ledger.plan(book, .Final, policy, sources)?
+                put(dir.join("staged")?, "new")?
+                let done = try publish_output(dir.join("staged")?, plan.resolved_path, plan.action)
+                assert done.is_ok() == plan.action.writes()
+                assert !plan.action.writes() || holds(plan.resolved_path, "new")
+                if on_disk != "" && !(plan.action is .ReplaceExisting) { assert holds(dir.join(on_disk)?, "old") }
+                if source != "" { assert !plan.action.writes() }
+                if plan.action is .ReplaceExisting { assert names_in(dir.path())? == [on_disk.clone()] }
+            }
+        }
+    }
+}
+
+test "the message for a published output names it and any files left behind" {
+    let clean = published_message(.Final, "/out/book.m4b", false)
+    assert clean.status == "Processing complete" && clean.result == "Successfully created audiobook: /out/book.m4b"
+    let left = published_message(.Preview, "/out/book.m4b", true)
+    assert left.status == "Output created; temporary cleanup needs attention"
+    assert left.result == "Successfully created preview: /out/book.m4b. $CLEANUP_WARNING"
+}

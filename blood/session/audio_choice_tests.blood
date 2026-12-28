@@ -1,0 +1,198 @@
+/// Audio choices against encoders that are made up, so that no build of them matters.
+namespace abb.session
+
+priv fn made_up(encoder_type: abb.contract.EncoderType, min: u16, max: u16, default_mode: abb.contract.BitrateMode, rates: Vec<u32>) -> abb.contract.EncoderConfigurationCapability {
+    abb.contract.EncoderConfigurationCapability { encoder_type, bitrate_kbps_min: min, bitrate_kbps_max: max, allowed_modes: [.Cbr], default_mode, explicit_sample_rates: rates.clone() }
+}
+
+priv fn known_caps() -> abb.contract.EncoderSettingsCapabilities {
+    let faac = made_up(.Faac, 16, 256, .Abr, [])
+    faac.allowed_modes = [.Abr, .Vbr]
+    faac.faac_profiles = [
+        abb.contract.FaacProfileCapability { profile: .Auto, explicit_sample_rates: [22050, 44100] }
+        abb.contract.FaacProfileCapability { profile: .HeAacV1, explicit_sample_rates: [44100] }
+    ]
+    abb.contract.EncoderSettingsCapabilities {
+        availability: abb.contract.EncoderAvailability { aac_at_available: false, native_aac_available: true, auto_encoder: .NativeAac }
+        encoder_types: [.Auto, .AacAt, .NativeAac, .Faac, .Opus]
+        encoder_configurations: [made_up(.NativeAac, 24, 320, .Cbr, [22050, 44100, 48000]), faac, made_up(.Opus, 6, 256, .VbrTarget, [48000])]
+        native_speed_max: 4
+        faac_quality_presets: [50, 100, 200]
+        faac_quality_default: 100
+        sample_rate_auto: true
+        explicit_sample_rates: [22050, 44100, 48000]
+        channel_options: [.Auto, .Mono, .Stereo]
+    }
+}
+
+priv fn caps() -> Option<abb.contract.EncoderSettingsCapabilities> { .Some(known_caps()) }
+
+/// The fresh choice after `edits` to the defaults.
+priv fn edited(edits: Vec<abb.contract.AudioEdit>) -> abb.contract.AudioChoice {
+    let choice = fresh_choice()
+    for edit in edits { let _ = edit_choice(mut choice, edit, caps(), .Defaults) }
+    choice
+}
+
+priv fn settings_of(choice: abb.contract.AudioChoice) -> abb.contract.EncoderSettings { output_settings(choice_request(choice, caps()).output) }
+
+test "fresh defaults are M4B, auto, native AAC at 65 kbps constant" {
+    let request = choice_request(fresh_choice(), caps())
+    assert request.intent is .Auto && request.output is .M4b { .. }
+    let settings = settings_of(fresh_choice())
+    assert settings.encoder_type is .NativeAac && settings.bitrate_kbps == 65 && settings.bitrate_mode is .Cbr
+}
+
+test "editing how audio is encoded selects encoding" {
+    assert edited([.Bitrate(96)]).intent is .Encode
+    let title = fresh_choice()
+    assert edit_choice(mut title, .Channels(.Auto), caps(), .Title) is .Same
+    assert title.intent is .Encode
+    assert edited([.Channels(.Auto)]).intent is .Auto
+    let format = fresh_choice()
+    assert edit_choice(mut format, .Format(.M4aOpus), caps(), .Title) is .Changed
+    assert format.intent is .Auto
+}
+
+test "AAC and Opus keep their own bit rates across format switches" {
+    let choice = edited([.Bitrate(96), .Format(.MkaOpus), .Bitrate(40)])
+    let opus = settings_of(choice)
+    assert opus.encoder_type is .Opus && opus.bitrate_kbps == 40 && opus.bitrate_mode is .VbrTarget
+    let _ = edit_choice(mut choice, .Format(.M4b), caps(), .Defaults)
+    assert settings_of(choice).encoder_type is .NativeAac && settings_of(choice).bitrate_kbps == 96
+}
+
+test "values outside the capabilities are refused and change nothing" {
+    let edits: Vec<abb.contract.AudioEdit> = [.Bitrate(500), .Encoder(.AacAt), .Encoder(.Opus), .NativeSpeed(9), .Quality(100), .SampleRate(.Explicit(8000))]
+    for edit in edits {
+        let choice = fresh_choice()
+        assert edit_choice(mut choice, edit, caps(), .Title) is .Refused
+        assert choice == fresh_choice()
+    }
+    let unknown = fresh_choice()
+    assert edit_choice(mut unknown, .Bitrate(96), .None, .Defaults) is .Refused
+}
+
+test "facts name the speed range and the bit rate the request carries" {
+    let facts = choice_facts(edited([.Bitrate(96)]), caps())
+    assert facts.bitrate_kbps == 96
+    assert facts.native_speed_options == [0, 1, 2, 3, 4]
+    let opus = choice_facts(edited([.Bitrate(96), .Format(.MkaOpus), .Bitrate(40)]), caps())
+    assert opus.bitrate_kbps == 40 && opus.codec_family is .Opus
+}
+
+test "FAAC quality owns the bit rate and has no estimate" {
+    let average = choice_facts(edited([.Encoder(.Faac)]), caps())
+    assert average.bitrate_mode is .Abr && average.estimate_kbps == .Some(65)
+    let quality = choice_facts(edited([.Encoder(.Faac), .RateControl(.Vbr), .Quality(200)]), caps())
+    assert quality.bitrate_mode == .Vbr(200) && quality.estimate_kbps.is_none()
+}
+
+test "a rate that only this encoder rejects is kept for the user to replace" {
+    let choice = edited([.SampleRate(.Explicit(22050)), .Encoder(.Faac), .FaacProfile(.HeAacV1)])
+    fit(mut choice, known_caps())
+    assert choice.sample_rate == .Explicit(22050)
+    let facts = choice_facts(choice, caps())
+    assert !facts.sample_rate_supported && facts.allowed_sample_rates == [44100]
+    assert choice_request(choice, caps()).sample_rate == .Explicit(22050)
+}
+
+test "saved defaults are fitted to the capabilities" {
+    let settings = contract_settings(abb.media.EncoderSettings {})
+    settings.bitrate_kbps = 900
+    settings.native_aac_speed = 12
+    let choice = choice_from_defaults(abb.contract.EncoderDefaults { intent: .Encode, settings, sample_rate: .Explicit(11025) }, caps())
+    assert choice.aac_bitrate_kbps == 320 && choice.native_speed == 4
+    assert choice.sample_rate is .Auto && choice.intent is .Encode
+}
+
+test "an Opus title keeps its bit rate off the AAC choice when it returns to M4B" {
+    let settings = contract_settings(abb.media.EncoderSettings {})
+    settings.encoder_type = .Opus
+    settings.bitrate_kbps = 12
+    let title = choice_for_title(fresh_choice(), abb.contract.TitleAudioRequest { output: .MkaOpus { settings }, intent: .Encode })
+    assert title.opus_bitrate_kbps == 12 && title.aac_bitrate_kbps == 65
+    assert edit_choice(mut title, .Format(.M4b), .None, .Title) is .Changed
+    let restored = output_settings(choice_request(title, .None).output)
+    assert restored.encoder_type is .NativeAac && restored.bitrate_kbps == 65
+}
+
+test "a title's choice is the defaults with its own request on top" {
+    let title = choice_for_title(edited([.Format(.M4aOpus), .Bitrate(48)]), with_intent(.Preserve))
+    assert title.format is .M4b && title.intent is .Preserve && title.opus_bitrate_kbps == 48
+}
+
+test "the encoders offered fit the format, and those missing from this build say so" {
+    let aac = choice_facts(fresh_choice(), caps()).encoder_options
+    assert !(aac.any { option => option.encoder is .Opus | .Auto })
+    assert aac.any { option => option.encoder is .AacAt && !option.available }
+    let opus = choice_facts(edited([.Format(.MkaOpus)]), caps())
+    assert opus.encoder_locked && opus.encoder_options.len() == 1 && opus.encoder_options[0].encoder is .Opus
+}
+
+priv fn planned(choice: abb.contract.AudioChoice, plan: abb.contract.TitlePlan) -> abb.contract.TitleAudio { title_audio(choice_view(choice, .None), plan, .None) }
+
+priv fn comes_to(sample_rate: u32, channels: u8) -> abb.contract.TitlePlan { .Resolved { plan: abb.contract.TitleAudioPlan { handling: .Preserve, sample_rate, channels, source_codec: "aac" } } }
+
+priv fn at_rate(hz: u32) -> abb.contract.AudioChoice { abb.contract.AudioChoice { sample_rate: .Explicit(hz), ..fresh_choice() } }
+
+priv fn rejected(field: abb.contract.AudioPlanField) -> abb.contract.TitlePlan { .Failed { message: "48000 Hz is not available", field: .Some(field) } }
+
+priv fn together(titles: Vec<abb.contract.TitleAudio>) -> abb.contract.SelectionAudio { selection_audio(titles) ?? abb.contract.SelectionAudio {} }
+
+test "auto reads one value when every title comes to the same, and waits for all of them" {
+    let a = planned(fresh_choice(), comes_to(44100, 2))
+    let b = planned(fresh_choice(), comes_to(44100, 1))
+    assert together([a.clone(), b.clone()]).auto_sample_rate.outcome == .Value { value: 44100 }
+    assert together([a.clone(), b.clone()]).auto_channels.outcome is .Differs
+    assert together([a, planned(fresh_choice(), .Pending)]).auto_sample_rate.outcome is .Unresolved
+    assert selection_audio([]).is_none()
+}
+
+test "a field that differs only in a later title is mixed" {
+    let auto = planned(fresh_choice(), comes_to(44100, 2))
+    let selection = together([auto.clone(), auto, planned(at_rate(48000), comes_to(48000, 2))])
+    assert selection.mixed == [.SampleRate]
+    assert selection.auto_sample_rate == abb.contract.AutoReading {}
+}
+
+test "a plan problem is reported whether or not the field is mixed" {
+    let broken = planned(at_rate(48000), rejected(.SampleRate))
+    let selection = together([planned(at_rate(48000), comes_to(48000, 2)), broken.clone()])
+    assert selection.auto_sample_rate.problem == .Some("48000 Hz is not available")
+    assert selection.auto_channels.problem.is_none()
+    let reading = together([broken, planned(at_rate(44100), rejected(.SampleRate))]).auto_sample_rate
+    assert reading.outcome is .Unresolved && reading.problem == .Some("48000 Hz is not available")
+    let stereo = planned(abb.contract.AudioChoice { channels: .Stereo, ..fresh_choice() }, rejected(.Channels))
+    assert together([stereo]).auto_channels.problem.is_some()
+}
+
+test "a title reads its own automatic values and problem" {
+    let reads = planned(fresh_choice(), comes_to(44100, 1))
+    assert reads.auto_sample_rate.outcome == .Value { value: 44100 } && reads.auto_channels.outcome == .Value { value: 1 }
+    let explicit = planned(at_rate(48000), comes_to(48000, 2))
+    assert explicit.auto_sample_rate == abb.contract.AutoReading {} && explicit.auto_channels.outcome == .Value { value: 2 }
+    let failed = planned(fresh_choice(), rejected(.SampleRate))
+    assert failed.auto_sample_rate.problem == .Some("48000 Hz is not available") && failed.auto_channels == abb.contract.AutoReading {}
+}
+
+test "a group warns of a downmix only when the user chose the channels" {
+    provide { Quiet } {
+        let desk = open_desk([], [])
+        for (name, channels) in [("first", 2u32), ("second", 6u32)] {
+            let facts = ready_audio()
+            facts.channels = .Some(channels)
+            desk.state.list.add_ready(name, facts)
+        }
+        assert desk.select([0, 1])
+        assert desk.change({ mut list => { let _ = list.group_selected() } })
+        assert !desk.warns_of_downmix("first")
+        let _ = desk.apply(.SetTitleAudio { title_ids: ["first"], edit: .Channels(.Stereo) })
+        assert desk.warns_of_downmix("first")
+    }
+}
+
+fn Desk.warns_of_downmix(mut d: Desk, id: str) -> bool {
+    d.settle()
+    if d.state.parts.audio.titles.get_view(id) is .Some(t) { t.facts.downmix_warning } else { false }
+}

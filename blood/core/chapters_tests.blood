@@ -1,0 +1,74 @@
+namespace abb.core
+
+const HEAD: str = "FILE \"a.mp3\" MP3\n"
+
+priv fn chapter(title: str, start_ms: i64, end_ms: i64) -> Chapter {
+    Chapter { title: .Some(title.clone()), start_ms, end_ms }
+}
+
+priv fn cue_refusal(text: str) -> str {
+    try {
+        let _ = parse_cue(text, 20000)?
+        "accepted"
+    } catch { e => e.message() }
+}
+
+test "CUE times are 75ths until one of them cannot be" {
+    let standard = parse_cue("${HEAD}TRACK 01 AUDIO\nTITLE \"Opening\"\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:13:74", 20000)?
+    assert standard.fractions is .Frames75
+    assert standard.chapters == [chapter("Opening", 0, 13987), Chapter { title: .None, start_ms: 13987, end_ms: 20000 }]
+    let pregap = parse_cue("${HEAD}TRACK 01 AUDIO\nINDEX 00 00:00:94\nINDEX 01 00:01:50", 20000)?
+    assert pregap.fractions is .Hundredths && pregap.chapters[0].start_ms == 1500
+    let long = parse_cue("${HEAD}TRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 42 AUDIO\nTITLE \"Chapter 42\"\nINDEX 01 580:52:94", 34852987)?
+    assert long.chapters[1] == chapter("Chapter 42", 34852940, 34852987)
+}
+
+test "the file named in a CUE sheet is only a label" {
+    for file in ["Dune: Book One.mp3", "C:\\Rips\\Dune.mp3", "../book.mp3"] {
+        assert parse_cue("\u{feff}FILE \"$file\" WAVE\r\nTRACK 01 AUDIO\r\nINDEX 01 00:00:00", 20000)?.file_name == file
+    }
+}
+
+test "CUE sheets that are unsafe or ambiguous are refused by line" {
+    let cases: Vec<(str, str)> = [
+        ("FILE \"b.mp3\" MP3", "line 2: multiple FILE")
+        ("TRACK 01 AUDIO", "line 2: missing INDEX 01")
+        ("TRACK 01 AUDIO\nINDEX 01 00:60:00", "line 3: seconds must be 0–59")
+        ("TRACK 01 AUDIO\nINDEX 01 00:00:100", "line 3: seconds must be 0–59")
+        ("TRACK 01 AUDIO\nINDEX 01 00:00:00\nINDEX 01 00:01:00", "line 4: duplicate")
+        ("TRACK 01 AUDIO\nINDEX 01 00:02:00\nTRACK 02 AUDIO\nINDEX 01 00:01:00", "line 5: chapter starts must increase")
+        ("TRACK 01 AUDIO\nINDEX 01 00:20:00", "line 3: chapter starts must increase and precede the audio end")
+        ("TRACK 01 AUDIO\nINDEX 01 9223372036854775807:00:00", "line 3: timestamp overflow")
+        ("TRACK 01 AUDIO\nPREGAP 00:02:00", "line 3: explicit gaps")
+        ("", "line 1: no AUDIO tracks")
+    ]
+    for (rest, reason) in cases { assert cue_refusal("$HEAD$rest").contains("CUE $reason") }
+}
+
+test "a file's own chapters are sorted and joined within a second" {
+    let repaired = normalize_embedded_chapters([chapter("Two", 5000, 10030), chapter("Marker", 4200, 4200), chapter("One", 0, 4990)], .Some(10000))?
+    assert repaired == [chapter("One", 0, 5000), chapter("Two", 5000, 10000)]
+    let kept = normalize_embedded_chapters([chapter("One", 0, 4990), chapter("Two", 5000, 90000)], .None)?
+    assert kept == [chapter("One", 0, 5000), chapter("Two", 5000, 90000)]
+}
+
+test "chapters beyond repair are refused by number and name" {
+    let cases: Vec<(Vec<Chapter>, str)> = [
+        ([chapter("One", 0, 5000), chapter("Epilogue", 10000, 12000)], "Chapter 2 “Epilogue” starts outside the audio.")
+        ([chapter("One", 0, 3000), chapter("Two", 5000, 10000)], "Chapter 1 “One” ends 2.0 s from where the next chapter starts.")
+        ([chapter("One", 0, 5000), chapter("Backwards", 6000, 4000)], "Chapter 2 “Backwards” ends before it starts.")
+    ]
+    for (chapters, reason) in cases {
+        let got = try {
+            let _ = normalize_embedded_chapters(chapters, .Some(10000))?
+            ""
+        } catch { e => e.reason.clone() }
+        assert got == reason
+    }
+}
+
+test "validation refuses overlaps and chapters past the end" {
+    validate_chapters([chapter("One", 0, 10), chapter("Two", 10, 20)], 20)?
+    assert (try validate_chapters([chapter("Prologue", 0, 2000)], 1000)) is .Err
+    assert (try validate_chapters([chapter("One", 0, 11), chapter("Two", 10, 20)], 20)) is .Err
+}

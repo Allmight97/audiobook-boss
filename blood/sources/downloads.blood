@@ -1,0 +1,239 @@
+/// Downloads from Audible: one at a time, from the claim to the end the person is told of.
+namespace abb.sources
+
+const CANCELLED: str = "Remote source acquisition was cancelled."
+/// Progress within a stage is shown at most this often.
+const PROGRESS_INTERVAL_NS: u64 = 100_000_000
+
+pub enum Wanted {
+    Titles(Vec<abb.remote.Selection>)
+    /// Only the PDF that goes with a title.
+    Pdf { title_id: str }
+}
+
+pub struct DownloadWork {
+    pub job_id: str
+    pub what: Wanted
+    pub folder: str
+}
+
+priv struct Download {
+    shown: abb.contract.AcquisitionSnapshot
+    /// Its files went before the title list had answered, so it is forgotten once that comes.
+    files_gone: bool = false
+    shown_at: Option<u64> = .None
+}
+
+/// What the title list gets.
+pub struct AcquiredJob {
+    pub job_id: str
+    pub content: Acquired
+}
+
+pub enum Acquired {
+    /// PDFs belong to files by title.
+    Titles { files: Vec<abb.remote.AcquiredFile>, pdfs: Vec<abb.remote.AcquiredPdf> }
+    Pdf { pdf: abb.remote.StagedPdf, names: abb.remote.TitleNames }
+}
+
+pub enum DownloadAnswer {
+    Arrived { content: Acquired, diagnostics: Vec<abb.remote.Diagnostic> }
+    Failed { diagnostics: Vec<abb.remote.Diagnostic> }
+    Cancelled
+}
+
+priv fn is_done(state: abb.contract.AcquisitionJobState) -> bool { state is .Done { .. } }
+
+/// Whether the title list has, or is about to have, files of this download.
+priv fn holds_files(state: abb.contract.AcquisitionJobState) -> bool {
+    match state {
+        .Running => false
+        .HandingOver => true
+        .Done { ending } => ending is .Handoff { handoff } && handoff is .Titles(titles) && titles is .Imported { .. }
+    }
+}
+
+priv fn index_of(s: Sources, job_id: str) -> Option<u64> { s.downloads.find_index({ d => d.shown.job.job_id == job_id }) }
+
+/// Whether the download is still wanted. The engine's `abb.remote.Cancel` for a download asks this.
+pub fn is_downloading(s: Sources, job_id: str) -> bool { index_of(s, job_id) is .Some(i) && s.downloads[i].shown.state is .Running }
+
+/// The downloads a quit would stop.
+pub fn running_downloads(s: Sources) -> Vec<str> { [d.shown.job.job_id.clone() for d in s.downloads if d.shown.state is .Running] }
+
+pub fn make_download_folder(work: DownloadWork) -> Result<(), abb.core.AppError> needs { abb.remote.Cancel, std.sys.Fs } {
+    try {
+        refuse_when_closing()?
+        make_folder(work.folder)?
+    }
+}
+
+pub fn start_download(mut s: Sources, move work: DownloadWork, made: Result<(), abb.core.AppError>) -> Step {
+    if made is .Err(e) {
+        set_acquisition(mut s, { mut shown => shown.acquiring = false })
+        return .Done(refusal(e))
+    }
+    let progress = contract_progress(abb.remote.stage_progress(.License, 0.0))
+    if work.what is .Pdf { title_id } {
+        progress.message = "Looking up the title for its Supplemental PDF."
+        progress.current_title_id = .Some(title_id.clone())
+    }
+    s.downloads.push(Download { shown: abb.contract.AcquisitionSnapshot { job: abb.contract.AcquisitionJob { job_id: work.job_id.clone(), progress } } })
+    show_download(mut s, s.downloads.len() - 1)
+    set_acquisition(mut s, { mut shown => shown.acquiring = false })
+    .Answered { outcome: .Applied, work: .Download(work) }
+}
+
+/// Puts a download in the acquisition part. How it ended is told once: showing it again does not
+/// bring back a line that something newer replaced.
+priv fn show_download(mut s: Sources, i: u64) {
+    let shown = s.downloads[i].shown.clone()
+    if shown.job.diagnostics.any({ d => d.kind is .AuthRequired }) {
+        reject_sign_in(mut s)
+        changed(mut s)
+    }
+    let told = s.acquisition.job is .Some(known) && is_done(known.state) && known.job.job_id == shown.job.job_id
+    if !told && ending_line(shown) is .Some(line) { s.audible.ending_line = .Some(line) }
+    set_acquisition(mut s, { mut part => part.job = .Some(shown.clone()) })
+}
+
+/// Shows how far a download is. `now` is `std.sys.Clock.now()`. A new stage shows at once, and
+/// progress of one that has ended does not show.
+pub fn show_progress(mut s: Sources, job_id: str, progress: abb.remote.Progress, now: u64) {
+    let .Some(i) = index_of(s, job_id) else { return }
+    if !(s.downloads[i].shown.state is .Running) { return }
+    let next = contract_progress(progress)
+    let new_stage = next.stage != s.downloads[i].shown.job.progress.stage
+    s.downloads[i].shown.job.progress = next
+    if !new_stage && s.downloads[i].shown_at is .Some(at) && now < at + PROGRESS_INTERVAL_NS { return }
+    s.downloads[i].shown_at = .Some(now)
+    show_download(mut s, i)
+}
+
+/// Fetches what was chosen into `folder`, which is gone again unless something arrived.
+pub fn download(work: DownloadWork) -> DownloadAnswer needs { abb.remote.Bridge, abb.remote.Vault, abb.remote.Cancel, abb.remote.MediaTools, abb.remote.Screen, std.sys.Fs, std.sys.Clock, std.Log, std.tasks.Tasks } {
+    settled(work.folder, try { fetch(work)? })
+}
+
+priv fn fetch(work: DownloadWork) -> DownloadAnswer needs { abb.remote.Bridge, abb.remote.Vault, abb.remote.Cancel, abb.remote.MediaTools, abb.remote.Screen, std.sys.Fs, std.sys.Clock, std.Log, std.tasks.Tasks } fails { abb.core.AppError } {
+    refuse_when_closing()?
+    let auth = abb.remote.stored_auth() catch { e => {
+        if e.code is .InvalidInput { return .Failed { diagnostics: [about_download(.AuthRequired, e.message())] } }
+        fail e
+    } }
+    match work.what {
+        .Titles(selections) => {
+            let abb.remote.Acquired { files, pdfs, diagnostics } = abb.remote.acquire_titles(auth, selections, work.job_id, work.folder)?
+            if files.is_empty() { .Failed { diagnostics } } else { .Arrived { content: .Titles { files, pdfs }, diagnostics } }
+        }
+        .Pdf { title_id } => match abb.remote.acquire_pdf(auth, title_id, work.job_id, work.folder)? {
+            .Saved { pdf, names } => .Arrived { content: .Pdf { pdf, names }, diagnostics: [] }
+            .Refused(why) => .Failed { diagnostics: [why] }
+        }
+    }
+}
+
+priv fn about_download(kind: abb.remote.FailureKind, move message: str) -> abb.remote.Diagnostic { abb.remote.Diagnostic { kind, title_id: .None, message } }
+
+/// Turns whatever came of `fetch` into an answer. A stop hides any other trouble, since it caused it.
+priv fn settled(folder: str, move fetched: Result<DownloadAnswer, abb.core.AppError>) -> DownloadAnswer needs { abb.remote.Vault, abb.remote.Cancel, std.sys.Fs, std.sys.Clock, std.Log } {
+    let answer: DownloadAnswer = match move fetched {
+        .Ok(answer) => answer
+        .Err(e) => if e.is_cancelled() { .Cancelled } else { .Failed { diagnostics: [about_download(.ProtocolFailed, e.message())] } }
+    }
+    if abb.remote.Cancel.requested() { answer = .Cancelled }
+    if !(answer is .Arrived { .. }) { purge_folder(folder) }
+    match move answer {
+        .Arrived { content, diagnostics } => .Arrived { content, diagnostics: keep_rejection(diagnostics) }
+        .Failed { diagnostics } => .Failed { diagnostics: keep_rejection(diagnostics) }
+        .Cancelled => .Cancelled
+    }
+}
+
+/// Remembers a refused sign-in. The person hears about it if that fails.
+priv fn keep_rejection(move diagnostics: Vec<abb.remote.Diagnostic>) -> Vec<abb.remote.Diagnostic> needs { abb.remote.Vault, abb.remote.Cancel, std.Log } {
+    if diagnostics.any({ d => d.kind is .AuthRequired }) && save_rejection() is .Err(e) {
+        diagnostics.push(about_download(.ProtocolFailed, "Could not save Audible sign-in status: ${e.message()}"))
+    }
+    diagnostics
+}
+
+pub fn finish_download(mut s: Sources, work: DownloadWork, move answer: DownloadAnswer) -> Step {
+    let .Some(i) = index_of(s, work.job_id) else { return unwanted(work, answer) }
+    if !(s.downloads[i].shown.state is .Running) { return unwanted(work, answer) }
+    match move answer {
+        .Arrived { content, diagnostics } => {
+            add_diagnostics(mut s.downloads[i], diagnostics)
+            let title_id = s.downloads[i].shown.job.progress.current_title_id.clone()
+            let progress = contract_progress(abb.remote.stage_progress(.ImportHandoff, 1.0))
+            if content is .Pdf { .. } {
+                progress.message = "Saving the Supplemental PDF."
+                progress.current_title_id = title_id
+            }
+            s.downloads[i].shown.job.progress = progress
+            s.downloads[i].shown.state = .HandingOver
+            show_download(mut s, i)
+            .Slow(.HandOff(AcquiredJob { job_id: work.job_id.clone(), content }))
+        }
+        .Failed { diagnostics } => {
+            add_diagnostics(mut s.downloads[i], diagnostics)
+            end(mut s.downloads[i], .Failed, "Acquisition failed.")
+            show_download(mut s, i)
+            applied()
+        }
+        .Cancelled => {
+            stop(mut s.downloads[i])
+            show_download(mut s, i)
+            applied()
+        }
+    }
+}
+
+/// Files that came in the moment the person cancelled go again.
+priv fn unwanted(work: DownloadWork, answer: DownloadAnswer) -> Step { if answer is .Arrived { .. } { .Slow(.Purge { folder: work.folder.clone() }) } else { applied() } }
+
+priv fn add_diagnostics(mut d: Download, more: Vec<abb.remote.Diagnostic>) { for diagnostic in more { d.shown.job.diagnostics.push(contract_diagnostic(diagnostic)) } }
+
+priv fn end(mut d: Download, move ending: abb.contract.JobEnding, message: str) {
+    d.shown.job.progress = abb.contract.AcquisitionProgress { stage: d.shown.job.progress.stage, percentage: 100.0, message: message.clone() }
+    d.shown.state = .Done { ending }
+}
+
+priv fn stop(mut d: Download) {
+    if !d.shown.job.diagnostics.any({ known => known.kind is .Cancelled }) { d.shown.job.diagnostics.push(abb.contract.RemoteSourceDiagnostic { kind: .Cancelled, message: CANCELLED }) }
+    end(mut d, .Cancelled, "Acquisition cancelled.")
+}
+
+/// Ends the download for the person at once. The one doing it notices, stops and cleans up. A
+/// download that has already arrived stays with the title list.
+priv fn cancel_download(mut s: Sources, job_id: str) fails { abb.core.AppError } {
+    let .Some(i) = index_of(s, job_id) else { fail abb.core.invalid_input("Remote acquisition job was not found.") }
+    if !(s.downloads[i].shown.state is .Running) { return }
+    stop(mut s.downloads[i])
+    show_download(mut s, i)
+}
+
+/// What the title list or `save_pdf` made of a download.
+pub struct HandoffOutcome {
+    pub handoff: abb.contract.AcquisitionHandoff
+    /// Titles that could not be used although others could.
+    pub diagnostics: Vec<abb.contract.RemoteSourceDiagnostic> = []
+}
+
+pub fn finish_handoff(mut s: Sources, job_id: str, outcome: HandoffOutcome) -> Step {
+    let .Some(i) = index_of(s, job_id) else { return applied() }
+    if !(s.downloads[i].shown.state is .HandingOver) { return applied() }
+    for diagnostic in outcome.diagnostics { s.downloads[i].shown.job.diagnostics.push(diagnostic.clone()) }
+    s.downloads[i].shown.state = .Done { ending: .Handoff { handoff: outcome.handoff.clone() } }
+    show_download(mut s, i)
+    if s.downloads[i].files_gone { drop_download(mut s, job_id) }
+    applied()
+}
+
+/// Forgets a download whose files `remove_download` took away.
+pub fn forget_download(mut s: Sources, job_id: str) {
+    let .Some(i) = index_of(s, job_id) else { return }
+    if s.downloads[i].shown.state is .HandingOver { s.downloads[i].files_gone = true } else { drop_download(mut s, job_id) }
+}
+
+priv fn drop_download(mut s: Sources, job_id: str) { s.downloads.retain({ d => d.shown.job.job_id != job_id }) }

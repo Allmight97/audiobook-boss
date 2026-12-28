@@ -1,0 +1,103 @@
+/// The online lookup: the titles it goes through, what it found, and what became of it.
+namespace abb.session
+
+@derive(Eq)
+struct QueuedTitle { title_id: str, path: str, label: str }
+
+pub struct Lookup {
+    open: bool = false
+    title_query: str = ""
+    author_query: str = ""
+    source: abb.contract.LookupSource = .Auto
+    apply_mode: abb.contract.LookupApplyMode = .Current
+    replace_cover: bool = false
+    status: Option<abb.contract.LookupStatus> = .None
+    queue: Vec<QueuedTitle> = []
+    index: u64 = 0
+    /// `.None` until something was searched for.
+    results: Option<Vec<abb.contract.OnlineMetadataResult>> = .None
+    /// Names the latest search or apply. Work for an older one no longer counts.
+    request: u64 = 0
+}
+
+fn Lookup.snapshot(l: Lookup, revision: u64) -> abb.contract.LookupSnapshot {
+    let position: Option<abb.contract.LookupQueuePosition> = .None
+    if l.current() is .Some(title) {
+        position = .Some(abb.contract.LookupQueuePosition { index: l.index, total: l.queue.len(), path: title.path.clone(), label: title.label.clone() })
+    }
+    let results = l.results.clone() ?? []
+    for r in mut results { r.cover = if r.cover_url is .Some(url) { .Some(remote_cover(url)) } else { .None } }
+    abb.contract.LookupSnapshot {
+        revision
+        open: l.open
+        title_query: l.title_query.clone()
+        author_query: l.author_query.clone()
+        source: l.source
+        apply_mode: l.apply_mode
+        replace_cover: l.replace_cover
+        status: l.status
+        queue_position: position
+        results
+        is_queue_mode: l.queue.len() > 1
+        has_searched: l.results.is_some()
+    }
+}
+
+/// Only a cover that a result names may be fetched for the interface.
+fn Lookup.offers_cover(l: Lookup, url: str) -> bool {
+    if l.results is .Some(found) { found.any { r => r.cover_url == .Some(url.clone()) } } else { false }
+}
+
+fn Lookup.current(l: Lookup) -> Option<QueuedTitle> { if l.index < l.queue.len() { .Some(l.queue[l.index].clone()) } else { .None } }
+
+fn Lookup.query(l: Lookup) -> str {
+    let parts = [abb.core.trim(p).to_owned() for p in [l.title_query.clone(), l.author_query.clone()] if !abb.core.trim(p).is_empty()]
+    std.text.join(parts, " ")
+}
+
+fn Lookup.supersede(mut l: Lookup) -> u64 {
+    l.request += 1
+    l.request
+}
+
+/// The user changed what to look for, so what was running counts no more.
+fn Lookup.query_changed(mut l: Lookup) {
+    l.supersede()
+    if l.status is .Some(.Searching) { l.status = .Some(.SearchSuperseded) }
+    if l.status is .Some(.Applying) { l.status = .Some(.ApplySuperseded) }
+}
+
+fn Lookup.close(mut l: Lookup) {
+    l.supersede()
+    l.open = false
+    if l.status is .Some(.Searching) | .Some(.Applying) { l.status = .None }
+}
+
+fn Lookup.open_with(mut l: Lookup, move queue: Vec<QueuedTitle>) {
+    l.supersede()
+    l.open = true
+    l.queue = move queue
+    l.index = 0
+    l.apply_mode = if l.queue.len() > 1 { .Queue } else { .Current }
+    l.replace_cover = false
+    l.results = .None
+    l.title_query = ""
+    l.author_query = ""
+    l.status = if l.queue.is_empty() { .Some(.NoValidTitle) } else { .None }
+}
+
+/// Asks for the title at `index` of the queue. `known` are its tags.
+fn Lookup.show_title(mut l: Lookup, index: u64, path: str, known: Option<abb.core.Metadata>) {
+    l.index = index
+    l.title_query = title_query(known, path)
+    l.author_query = author_query(known)
+    l.results = .None
+}
+
+fn Lookup.sources(l: Lookup) -> Vec<abb.contract.MetadataSource> {
+    match l.source {
+        .Auto => [.Audnexus, .Openlibrary]
+        .Audnexus => [.Audnexus]
+        .Openlibrary => [.Openlibrary]
+    }
+}

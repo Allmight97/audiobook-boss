@@ -1,0 +1,58 @@
+/// Looking at a saved file before it may replace, or stay as, the user's own.
+namespace abb.files
+
+const LENGTH_TOLERANCE_US: i64 = 500_000
+
+/// Where the audio data of an MP4 lies, from after each `mdat` header to its end.
+pub fn audio_ranges(path: str) -> Vec<(u64, u64)> needs { std.sys.Fs } fails { abb.core.AppError, std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let boxes = mp4tag.scan_strict(fd, std.sys.Fs.size(fd)?) catch { mp4tag.TagError.Invalid(m) => fail abb.core.invalid_file(m), mp4tag.TagError.Failed(m) => fail abb.core.failed(m), _ => ? }
+    [(b.content_offset(), b.end()) for b in boxes if b.kind == mp4tag.MDAT]
+}
+
+pub fn tag_failure(e: mp4tag.TagError) -> abb.core.AppError {
+    match e {
+        .Invalid(reason) => abb.core.invalid_file(reason.clone())
+        .Failed(reason) => abb.core.failed(reason.clone())
+    }
+}
+
+/// Refuses a saved MP4 whose audio data is not where it was, or that no longer opens.
+priv fn verify_mp4(path: str, expected: [(u64, u64)]) needs { std.sys.Fs, Media } fails { abb.core.AppError, std.sys.IoError } {
+    let shown = abb.core.path_for_display(path)
+    let actual = audio_ranges(path)?
+    if expected.is_empty() || actual.is_empty() { fail abb.core.invalid_file("MP4 '$shown' contains no mdat audio data boxes") }
+    if !actual.view_of().eq(expected) { fail abb.core.invalid_file("MP4 audio data ranges changed unexpectedly for '$shown'") }
+    if Media.probe(path)?.streams.is_empty() { fail abb.core.invalid_file("Saved MP4 '$shown' contains no playable streams") }
+}
+
+/// Refuses a remuxed copy that lost or gained audio against the original.
+pub fn check_saved_audio(original: str, saved: str) needs { Media } fails { abb.core.AppError } {
+    let was = Media.audio_shape(original)?
+    let now = Media.audio_shape(saved)?
+    let moved = stated_length(was) is .Some(a) && stated_length(now) is .Some(b) && (a - b > LENGTH_TOLERANCE_US || b - a > LENGTH_TOLERANCE_US)
+    if was.streams == now.streams && !moved { return }
+    let (before, after) = (totals(was), totals(now))
+    fail abb.core.invalid_file(
+        "The original '${abb.core.path_for_display(original)}' was kept unchanged: the saved copy's audio did not match it (length ${show_seconds(now.duration_micros)} vs ${show_seconds(was.duration_micros)}, audio streams ${now.streams.len()} vs ${was.streams.len()}, packets ${after.0} vs ${before.0}, payload bytes ${after.1} vs ${before.1})."
+    )
+}
+
+/// Packets and their bytes over all streams.
+priv fn totals(shape: abb.media.AudioShape) -> (u64, u64) {
+    let (packets, bytes) = (0u64, 0u64)
+    for (p, b) in shape.streams {
+        packets += p
+        bytes += b
+    }
+    (packets, bytes)
+}
+
+/// The length when the container states it. One that FFmpeg guesses from the bit rate changes
+/// with the size of the tags.
+priv fn stated_length(shape: abb.media.AudioShape) -> Option<i64> { if shape.length_estimated { .None } else { shape.duration_micros } }
+
+priv fn show_seconds(micros: Option<i64>) -> str {
+    if micros is .Some(us) { "${std.text.fmt_f64_fixed(us.to_f64() / 1000000.0, 1)} s" } else { "unknown" }
+}

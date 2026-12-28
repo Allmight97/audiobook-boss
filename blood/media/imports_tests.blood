@@ -1,0 +1,79 @@
+/// Finding audio and its PDFs in real folders, and what is refused there.
+namespace abb.media
+
+fn put(path: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, std.bytes.of_str(body))?
+}
+
+fn names(paths: Vec<str>) -> Vec<str> { [std.path.file_name(path) ?? "" for path in paths] }
+
+test "folders are searched to the bottom, each file is found once, and links are passed over" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = std.sys.Fs.resolve(dir.path())?
+        for name in ["Series 10/Book 10.m4b", "Series 2/Book 2.MP3", "Series 2/cover.jpg", "Series 2/Book.mp3", "Series 2/Über 10.wav", "Series 2/über 9.wav"] { put("$at/$name", "audio")? }
+        std.sys.Fs.symlink("$at/Series 10/Book 10.m4b", "$at/Series 2/Link.m4b")?
+        let found = find_audio([at.clone(), "$at/Series 2/Book 2.MP3", "$at/Series 2/cover.jpg"])
+        assert names(found.audio) == ["Book 2.MP3", "Book.mp3", "über 9.wav", "Über 10.wav", "Book 10.m4b"]
+        assert found.skipped.is_empty() && found.companions.is_empty()
+        let linked = find_audio(["$at/Series 2/Link.m4b", "$at/nothing.mp3"])
+        assert linked.audio.is_empty() && linked.skipped.len() == 2
+        assert linked.skipped[0].1.reason.starts_with("Symlinks are not supported")
+    }
+}
+
+test "one bad name does not stop the rest of a folder" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = std.sys.Fs.resolve(dir.path())?
+        put("$at/Bad\nName.mp3", "audio")?
+        put("$at/Disc 1/a.m4b", "audio")?
+        put("$at/Disc 2/b.m4b", "audio")?
+        let found = find_audio([at.clone()])
+        assert names(found.audio) == ["a.m4b", "b.m4b"]
+        assert found.skipped.len() == 1 && found.skipped[0].0 == "$at/Bad\nName.mp3"
+    }
+}
+
+test "PDFs go with the audio, and a file that only claims to be one is skipped" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = std.sys.Fs.resolve(dir.path())?
+        put("$at/Book/one.m4b", "audio")?
+        put("$at/Book/two.m4b", "audio")?
+        put("$at/Book/guide.pdf", "%PDF-1.7\nguide")?
+        put("$at/Book/bogus.pdf", "not a pdf")?
+        let folder = find_audio(["$at/Book"])
+        assert folder.companions.len() == 1 && names(folder.companions[0].audio) == ["one.m4b", "two.m4b"]
+        assert folder.companions[0].size_bytes == 14 && folder.companions[0].sha256 == abb.core.sha256_hex(b"%PDF-1.7\nguide")
+        assert folder.skipped.len() == 1 && folder.skipped[0].1.reason.contains("magic-byte validation")
+        assert find_audio(["$at/Book/one.m4b"]).companions.is_empty()
+        let both = find_audio(["$at/Book/guide.pdf", "$at/Book/one.m4b"])
+        assert both.companions.len() == 1 && names(both.companions[0].audio) == ["one.m4b"]
+        let alone = find_audio(["$at/Book/guide.pdf"])
+        assert alone == Found {}
+    }
+}
+
+test "audio paths must be real files with a known extension, and outputs must be writable" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = std.sys.Fs.resolve(dir.path())?
+        put("$at/a.m4b", "audio")?
+        std.sys.Fs.symlink("$at/a.m4b", "$at/link.txt")?
+        assert check_audio_path("$at/a.m4b")? == "$at/a.m4b"
+        assert (try check_audio_path("$at/link.txt")) is .Err(e) && e.reason.starts_with("Symlinks are not supported for audio")
+        assert (try check_audio_path("$at/a\n.m4b")) is .Err(e) && e.reason.contains("invalid characters")
+        assert (try check_audio_path(at)).is_err() && (try check_folder_path(at)).is_ok()
+        check_output_target("$at/out.m4b", .M4b)?
+        assert names(["$at/a.m4b"]) == ["a.m4b"] && std.sys.Fs.list(at)?.len() == 2
+        for (path, format) in [("$at/out.mp3", AudiobookFormat.M4b), ("$at/out", .M4b), ("$at/missing/out.m4b", .M4b), ("$at/out.m4b", .MkaOpus)] {
+            assert (try check_output_target(path, format)).is_err()
+        }
+    }
+}

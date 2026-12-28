@@ -1,0 +1,172 @@
+/// The lookup at work: search, apply a result to the title on screen, and go on to the next one.
+/// Each change of titles goes through the same gate as the user's own.
+namespace abb.session
+
+/// A search to run. `finish_search` takes what it found.
+pub struct Search {
+    pub query: str
+    pub sources: Vec<abb.contract.MetadataSource>
+    priv request: u64
+    priv after: Option<abb.contract.QueueStep>
+}
+
+/// The cover of a chosen result, to download from `url`. `finish_fetch` takes it.
+pub struct FetchCover { pub url: str, priv choice: ResultChoice }
+
+priv struct ResultChoice {
+    request: u64
+    binding: u64
+    result: abb.contract.OnlineMetadataResult
+    title: QueuedTitle
+    mode: abb.contract.LookupApplyMode
+    cover: Option<Vec<u8>> = .None
+    cover_failed: bool = false
+}
+
+/// The lookup turned the form to a title, whose tags are to be read. `finish_turn` goes on.
+pub struct LookupTurn { pub reads: Reads, priv selected: bool, priv request: u64, priv next: AfterTurn }
+
+priv enum AfterTurn {
+    Fill(ResultChoice)
+    Ask { index: u64, title: QueuedTitle, step: abb.contract.QueueStep }
+}
+
+fn State.open_lookup(mut s: State) -> Step {
+    let queue: Vec<QueuedTitle> = []
+    for i in s.ready_selected() {
+        let file = s.list.titles[i].file()
+        queue.push(QueuedTitle { title_id: file.input_id.clone(), path: file.path.clone(), label: file.label.clone() })
+    }
+    s.lookup.open_with(queue.clone())
+    if queue.is_empty() { return .Done(.Applied) }
+    s.lookup.show_title(0, queue[0].path, s.tags.effective(queue[0].path))
+    s.begin_search(.None)
+}
+
+/// `after` is what the queue did just before; the status tells both.
+fn State.begin_search(mut s: State, after: Option<abb.contract.QueueStep>) -> Step {
+    let request = s.lookup.supersede()
+    let query = s.lookup.query()
+    if query.is_empty() {
+        s.lookup.status = .Some(.QueryRequired { after })
+        return .Done(.Applied)
+    }
+    s.lookup.status = .Some(.Searching)
+    .Search(Search { query, sources: s.lookup.sources(), request, after })
+}
+
+/// Ends [[Search]]. `partial`: some of the sources failed.
+pub fn State.finish_search(mut s: State, work: Search, found: Result<Vec<abb.contract.OnlineMetadataResult>, abb.core.AppError>, partial: bool) -> Step needs { std.Log } {
+    if s.lookup.request != work.request { return .Done(.Superseded) }
+    match found {
+        .Ok(results) => {
+            std.Log.info("metadata_lookup outcome=found results=${results.len()} partial=$partial")
+            s.lookup.status = .Some(.Found { count: results.len(), partial, after: work.after })
+            s.lookup.results = .Some(results.clone())
+        }
+        .Err(e) => {
+            std.Log.error("Metadata lookup failed: ${e.message()}")
+            s.lookup.results = .None
+            s.lookup.status = .Some(.SearchFailed { after: work.after })
+        }
+    }
+    .Done(.Applied)
+}
+
+/// `revision` is the one whose results the user saw.
+fn State.choose_result(mut s: State, index: u64, revision: u64) -> Step {
+    let found = s.lookup.results.clone() ?? []
+    if s.parts.lookup.revision != revision || index >= found.len() { return .Done(.Superseded) }
+    let .Some(title) = s.lookup.current() else {
+        s.lookup.status = .Some(.NoTitleQueued)
+        return .Done(.Applied)
+    }
+    s.lookup.status = .Some(.Applying)
+    let choice = ResultChoice { request: s.lookup.supersede(), binding: s.binding, result: found[index].clone(), title, mode: s.lookup.apply_mode }
+    if s.lookup.replace_cover && choice.result.cover_url is .Some(url) { return .FetchCover(FetchCover { url: url.clone(), choice }) }
+    s.turn_for_choice(choice)
+}
+
+/// Ends [[FetchCover]]. The text of the result applies even when its cover could not be had.
+pub fn State.finish_fetch(mut s: State, work: FetchCover, move cover: Result<Vec<u8>, abb.core.AppError>) -> Step needs { std.Log } {
+    let choice = work.choice.clone()
+    match move cover {
+        .Ok(bytes) => { choice.cover = .Some(bytes) }
+        .Err(e) => {
+            std.Log.warn("Failed to load cover art from lookup: ${e.message()}")
+            choice.cover_failed = true
+        }
+    }
+    s.turn_for_choice(choice)
+}
+
+priv fn State.turn_for_choice(mut s: State, choice: ResultChoice) -> Step {
+    if s.lookup.request != choice.request || s.binding != choice.binding { return s.stop_lookup(choice.request) }
+    s.turn_to(choice.title, choice.request, .Fill(choice.clone()))
+}
+
+/// The user moved on, so nothing more is applied for `request`.
+priv fn State.stop_lookup(mut s: State, request: u64) -> Step {
+    if s.lookup.request == request && s.lookup.status is .Some(.Applying) { s.lookup.status = .Some(.ApplySuperseded) }
+    .Done(.Superseded)
+}
+
+/// Selects `title` as the user would. It stays unselected if it was removed, or if what is typed
+/// for another title cannot be kept.
+priv fn State.turn_to(mut s: State, title: QueuedTitle, request: u64, move next: AfterTurn) -> Step {
+    let listed = if s.list.index_of(title.title_id) is .Some(i) { s.list.titles[i].path() == title.path } else { false }
+    if !listed || s.gate().is_some() { return s.finish_turn(LookupTurn { reads: Reads { binding: s.binding, tickets: [] }, selected: false, request, next }) }
+    s.list.select_title(title.title_id, abb.contract.SelectionModifiers {})
+    let reads = s.rebind()
+    .TurnTo(LookupTurn { reads, selected: true, request, next })
+}
+
+/// Goes on after `finish_reads` took the tags of [[LookupTurn]].
+pub fn State.finish_turn(mut s: State, turn: LookupTurn) -> Step {
+    if s.binding != turn.reads.binding { return s.stop_lookup(turn.request) }
+    if s.lookup.request != turn.request { return .Done(.Superseded) }
+    match turn.next {
+        .Fill(choice) => {
+            let applied = turn.selected && s.fill_form(choice)
+            s.lookup.status = .Some(if !applied { .ApplyRejected } else if choice.mode is .Queue { .Applying } else { .Applied { cover_failed: choice.cover_failed } })
+            if !applied || !(choice.mode is .Queue) { return .Done(.Applied) }
+            s.next_title(turn.request, if choice.cover_failed { .AppliedWithoutCover } else { .Applied })
+        }
+        .Ask { index, title, step } => {
+            if !turn.selected {
+                s.lookup.status = .Some(.NextTitleRejected { cover_failed: step is .AppliedWithoutCover })
+                return .Done(.Applied)
+            }
+            s.lookup.show_title(index, title.path, s.tags.effective(title.path))
+            s.begin_search(.Some(step))
+        }
+    }
+}
+
+/// Types the result into the form, which must stand for the queued title alone.
+priv fn State.fill_form(mut s: State, choice: ResultChoice) -> bool {
+    let selected = s.selected_titles()
+    for titles in [s.bound.clone(), selected] {
+        if titles.len() != 1 || titles[0].path != choice.title.path || titles[0].title_id != choice.title.title_id { return false }
+    }
+    if s.writes.save_running() { return false }
+    s.form.apply_lookup(result_metadata(choice.result))
+    if choice.cover is .Some(bytes) && !bytes.is_empty() { let _ = s.apply_cover(bytes.clone()) }
+    true
+}
+
+fn State.skip_title(mut s: State) -> Step {
+    let request = s.lookup.supersede()
+    s.next_title(request, .Skipped)
+}
+
+priv fn State.next_title(mut s: State, request: u64, step: abb.contract.QueueStep) -> Step {
+    if s.lookup.queue.is_empty() { return .Done(.Applied) }
+    let index = s.lookup.index + 1
+    if index >= s.lookup.queue.len() {
+        s.lookup.status = .Some(.QueueComplete { cover_failed: step is .AppliedWithoutCover })
+        return .Done(.Applied)
+    }
+    let title = s.lookup.queue[index].clone()
+    s.turn_to(title.clone(), request, .Ask { index, title, step })
+}

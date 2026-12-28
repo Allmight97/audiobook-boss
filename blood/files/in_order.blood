@@ -1,0 +1,21 @@
+/// Reading many files at once while handing the results over in the order asked for.
+namespace abb.files
+
+const READS_AT_ONCE: u64 = 8
+
+/// Runs `work` on eight items at a time and gives each result to `deliver` in item order, eight
+/// by eight. Stops when `deliver` answers `false`.
+pub fn for_each_in_order<T: std.Shareable, U: std.Portable>(
+    items: [T],
+    work: T -> U from {},
+    deliver: (move U) -> bool,
+) needs { std.tasks.Tasks } {
+    let at: u64 = 0
+    while at < items.len() {
+        let end = std.num.min(at + READS_AT_ONCE, items.len())
+        for result in move std.tasks.par_map_dynamic(items[at..end], 1, work) {
+            if !deliver(move result) { return }
+        }
+        at = end
+    }
+}

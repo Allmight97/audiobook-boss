@@ -1,0 +1,9 @@
+Package {
+    name: "abb.pictures"
+    deps: [
+        Dep { name: "abb.core", caps: [] }
+        Dep { name: "abb.files", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "image", caps: [], source: .Blood }
+    ]
+    caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler]
+}

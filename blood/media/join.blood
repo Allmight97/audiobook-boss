@@ -1,0 +1,198 @@
+/// Copies compressed audio without decoding it, and joins files whose audio fits together.
+namespace abb.media
+
+/// What two sources must share for one to follow the other in a single stream.
+@derive(Eq)
+pub struct JoinShape {
+    pub config: Vec<u8>
+    pub time_base: Rational
+}
+
+fn incompatible(detail: str) -> abb.core.AppError { abb.core.invalid_input("Pass-through is unavailable: $detail.") }
+
+priv fn trimmed_join() -> abb.core.AppError { incompatible("a source has trimmed or padded audio frames") }
+
+fn too_long() -> abb.core.AppError { incompatible("the audio timeline is too long") }
+
+/// One stream's packets laid end to end. A gap, an overlap or a part-used frame would sound at a
+/// join, where nothing can trim it.
+@derive(Copy, Default)
+struct Timeline { end: i64 = 0, step: Option<i64> = .None }
+
+fn Timeline.advance(mut t: Timeline, start: i64, duration: i64, trimmed: bool) fails { abb.core.AppError } {
+    if start != t.end || duration <= 0 { fail incompatible("a source has priming, gaps, or overlapping timestamps") }
+    if trimmed || (t.step ?? duration) != duration { fail trimmed_join() }
+    if t.end > std.i64.MAX - duration { fail too_long() }
+    t.step = .Some(duration)
+    t.end += duration
+}
+
+fn Timeline.finish(t: Timeline, duration: i64) fails { abb.core.AppError } {
+    if t.end != duration { fail incompatible("a source's packet duration differs from its playable duration") }
+}
+
+fn join_stream(input: Input, path: str) -> (Stream, JoinShape) needs { Av } fails { abb.core.AppError } {
+    let sounds: u64 = 0
+    for stream in input.streams { if stream.medium is .Audio { sounds += 1 } }
+    if sounds != 1 { fail incompatible("each source must contain exactly one audio stream") }
+    if he_tool_priming(input.tags.text("encoder")).is_some() { fail incompatible("a source has encoder priming that must be removed at a join") }
+    let .Some(best) = input.best_audio() else { fail incompatible("an audio stream is missing") }
+    let stream = best.to_owned()
+    if stream.codec != CODEC_AAC {
+        let name = std.text.ascii_upper_str(c_text(Av.name_of(stream.codec)))
+        fail incompatible("merging without re-encoding currently supports AAC; '${abb.core.path_for_display(path)}' contains $name")
+    }
+    let .Some(config) = input.extradata(stream.index) else { fail incompatible("AAC configuration is missing") }
+    let shape = JoinShape { config, time_base: stream.time_base }
+    (stream, shape)
+}
+
+fn playable_duration(stream: Stream) -> i64 fails { abb.core.AppError } {
+    let duration = stream.duration ?? 0
+    if stream.start_time != .Some(0) || duration <= 0 { fail incompatible("a source has a shifted or unknown playable interval") }
+    duration
+}
+
+/// Whether the file's audio could be joined to another's. The container's index answers for most
+/// files; an index that ends early means the packets must be read.
+priv fn read_join(input: Input, path: str, index: Vec<IndexEntry>) -> JoinShape needs { Av } fails { abb.core.AppError } {
+    let (stream, shape) = join_stream(input, path)?
+    let duration = playable_duration(stream)?
+    let t = Timeline {}
+    for i in 0..index.len() {
+        let here = index[i]
+        let step = if i + 1 < index.len() { index[i + 1].timestamp - here.timestamp } else { t.step ?? duration }
+        t.advance(here.timestamp, step, here.discarded != 0)?
+    }
+    if t.end >= duration {
+        t.finish(duration)?
+        return shape
+    }
+    let again = Input.open(path)?
+    defer again.close()
+    let packet = Packet.new()?
+    defer packet.free()
+    let whole = Timeline {}
+    while again.read(mut packet)? { if packet.stream == stream.index { whole.take(packet)? } }
+    whole.finish(duration)?
+    shape
+}
+
+fn Timeline.take(mut t: Timeline, packet: Packet) fails { abb.core.AppError } {
+    let .Some(start) = packet.pts else { fail incompatible("a source has priming, gaps, or overlapping timestamps") }
+    if packet.dts != .Some(start) { fail incompatible("a source has priming, gaps, or overlapping timestamps") }
+    let trim = packet.trim ?? Trim {}
+    t.advance(start, packet.duration, packet.bad_trim || trim.start > 0 || trim.end > 0)?
+}
+
+/// Writes the audio of `sources` one after the other to the new file `path`. Answers the exact
+/// length of each in seconds, which places the chapters.
+pub fn join_audio(sources: Vec<str>, path: str) -> Vec<f64> needs { Av, Job, std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    if sources.is_empty() { fail incompatible("there are no sources") }
+    let shape = shape_of(sources[0])?
+    let output = Output.create(path, muxer_for_path(path)?.ffmpeg_name())?
+    let written = try join_into(output, sources, shape)
+    if written is .Err(e) {
+        let reason = e.clone()
+        output.abandon()
+        fail reason
+    }
+    output.finish()?
+    written?
+}
+
+fn shape_of(path: str) -> JoinShape needs { Av } fails { abb.core.AppError } {
+    let input = Input.open(path)?
+    defer input.close()
+    join_stream(input, path)?.1
+}
+
+fn join_into(output: Output, sources: Vec<str>, shape: JoinShape) -> Vec<f64> needs { Av, Job } fails { abb.core.AppError } {
+    let lengths: Vec<f64> = []
+    let offset: i64 = 0
+    let packet = Packet.new()?
+    defer packet.free()
+    for i in 0..sources.len() {
+        let input = Input.open(sources[i])?
+        defer input.close()
+        let (stream, found) = join_stream(input, sources[i])?
+        if found != shape { fail incompatible("Audio configurations differ") }
+        if i == 0 {
+            let _ = output.copy_stream(input, stream.index)?
+            output.set_time_base(0, shape.time_base)
+            output.start(Tags {})?
+        }
+        let duration = playable_duration(stream)?
+        if offset > std.i64.MAX - duration { fail too_long() }
+        let clock = output.time_base(0)
+        let t = Timeline {}
+        while input.read(mut packet)? {
+            if packet.stream != stream.index { continue }
+            stop_if_cancelled()?
+            t.take(packet)?
+            packet.pts = .Some((packet.pts ?? 0) + offset)
+            packet.dts = packet.pts
+            packet.stream = 0
+            packet.position = .None
+            packet.rescale(shape.time_base, clock)
+            output.write(mut packet)?
+        }
+        t.finish(duration)?
+        lengths.push(duration.to_f64() * (shape.time_base.num.to_f64() / shape.time_base.den.to_f64()))
+        offset += duration
+        report_converting(0.5 + 0.5 * (i + 1).to_f64() / sources.len().to_f64(), "Joining original audio without re-encoding...")
+    }
+    lengths
+}
+
+/// Copies the source at `from`, which `fingerprint` identifies, to the new file `to`. Reports
+/// progress from `begin` to `end`, fractions of the whole conversion.
+pub fn copy_source(from: str, fingerprint: str, to: str, begin: f64, end: f64) needs { Job, std.sys.Fs } fails { abb.core.AppError } {
+    let real = check_audio_path(from)?
+    copy_checked(real, fingerprint, to, begin, end) catch { std.sys.IoError { kind, path } => fail abb.core.AppError.from_io(std.sys.io(kind, path)), _ => ? }
+}
+
+fn copy_checked(from: str, fingerprint: str, to: str, begin: f64, end: f64) needs { Job, std.sys.Fs } fails { abb.core.AppError, std.sys.IoError } {
+    let source = std.sys.Fs.open(from, .Read)?
+    defer std.sys.Fs.close_quiet(move source)
+    let stat = std.sys.Fs.stat_fd(source)?
+    check_fingerprint(stat, fingerprint)?
+    let target = std.sys.Fs.open(to, .Truncate)?
+    defer std.sys.Fs.close_quiet(move target)
+    let at: u64 = 0
+    let shown: u64 = 0
+    let chunk = std.bytes.Bytes.new()
+    while true {
+        stop_if_cancelled()?
+        chunk.clear()
+        let count = std.sys.Fs.read_at(source, at, 1048576, mut chunk)?
+        if count == 0 { break }
+        std.sys.Fs.write_all(target, chunk)?
+        at += count
+        let percent = std.num.min(at * 100 / std.num.max(stat.len, 1), 100)
+        if percent > shown {
+            shown = percent
+            report_converting(begin + (end - begin) * percent.to_f64() / 100.0, "Preserving original audio...")
+        }
+    }
+    if at != stat.len { fail source_changed() }
+    check_fingerprint(std.sys.Fs.stat_fd(source)?, fingerprint)?
+    std.sys.Fs.sync(target, .Stable)?
+}
+
+/// Whether a title's sources, in order, can be written to one file without encoding.
+pub fn check_keepable(sources: Vec<SourceAudio>) fails { abb.core.AppError } {
+    for source in sources {
+        if !source.facts.preservation.is_copyable() { fail abb.core.invalid_input("Source audio is not a supported AAC or Opus container for preservation.") }
+    }
+    if sources.len() < 2 { return }
+    for i in 0..sources.len() {
+        let .Ok(shape) = sources[i].facts.join else {
+            if sources[i].facts.join is .Err(reason) { fail abb.core.invalid_input(reason.clone()) }
+            return
+        }
+        if i > 0 && sources[0].facts.join is .Ok(first) && (first != shape || sources[0].facts.sample_rate != sources[i].facts.sample_rate || sources[0].facts.channels != sources[i].facts.channels) {
+            fail incompatible("Audio configurations, sample rates, or channel layouts differ")
+        }
+    }
+}

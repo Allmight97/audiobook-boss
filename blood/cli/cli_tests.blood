@@ -1,0 +1,185 @@
+/// The program against a stand-in engine that answers as the real one does.
+namespace abb.cli
+
+struct Desk {
+    asked: Vec<str> = []
+    events: Vec<abb.contract.EngineEvent> = []
+    session: abb.contract.SessionUpdate = abb.contract.SessionUpdate {}
+    /// What a submission answers, one after the other.
+    submissions: Vec<abb.contract.SubmissionStatus> = []
+    /// Reported once a submission is accepted.
+    reports: Vec<abb.contract.OperationSnapshot> = []
+    cancelled: Vec<str> = []
+}
+
+fn Desk.answer(mut d: Desk, ticket: abb.contract.Ticket, name: str) {
+    d.asked.push(name.clone())
+    d.events.push(.SessionAnswered { ticket, reply: abb.contract.SessionReply { outcome: .Applied } })
+}
+
+fn Desk.submit(mut d: Desk) {
+    let status = d.submissions.remove(0) ?? abb.contract.SubmissionStatus.Cancelled
+    if status is .Submitted { .. } {
+        for report in std.mem.take(mut d.reports) { d.events.push(.WorkOperations(abb.contract.WorkOperationsUpdate { revision: report.revision, changed: .Some(report.clone()) })) }
+    }
+    let output = (d.session.output ?? abb.contract.OutputSnapshot {}).clone()
+    output.submission = .Some(status)
+    d.session.output = .Some(output)
+}
+
+layer StandIn(move start: Desk): abb.contract.Engine {
+    let desk: std.sync.Shared<std.sync.Mutex<Desk>> = std.sync.Shared.new_mutex(move start)
+
+    fn wake_fd() -> Option<i32> { .None }
+    fn next_event() -> Option<abb.contract.EngineEvent> { desk.with_mutex({ mut d => (try d.events.remove(0)).ok() }) }
+    fn begin_session(ticket: abb.contract.Ticket, move intent: abb.contract.SessionIntent) {
+        desk.with_mutex({ mut d => match intent {
+            .Import { .. } => d.answer(ticket, "Import")
+            .SelectAll => d.answer(ticket, "SelectAll")
+            .GroupSelected => d.answer(ticket, "GroupSelected")
+            .Save => d.answer(ticket, "Save")
+            .SetField { binding, value, .. } => d.answer(ticket, "SetField $binding $value")
+            .SetTitleAudio { title_ids, .. } => d.answer(ticket, "SetTitleAudio ${title_ids.len()}")
+            .Submit | .Preview | .ChooseCollisionPolicy { .. } => { d.submit(); d.answer(ticket, "Submit") }
+            .CancelCollisionReview { review_id } => d.answer(ticket, "CancelCollisionReview $review_id")
+            _ => d.events.push(.SessionAnswered { ticket, reply: abb.contract.SessionReply { outcome: .Superseded } })
+        } })
+    }
+    fn begin_settings(ticket: abb.contract.Ticket, move _intent: abb.contract.SettingsIntent) { desk.with_mutex({ mut d => d.events.push(.SettingsAnswered { ticket, reply: abb.contract.SettingsReply {} }) }) }
+    fn session_snapshot() -> abb.contract.SessionUpdate { desk.with_mutex({ mut d => d.session.clone() }) }
+    fn settings_snapshot() -> abb.contract.SettingsSnapshot { abb.contract.SettingsSnapshot {} }
+    fn list_work_operations() -> abb.contract.WorkOperationsSnapshot { abb.contract.WorkOperationsSnapshot {} }
+    fn cancel_work_operation(_id: abb.contract.OperationId, child: Option<str>) -> abb.contract.OperationSnapshot fails { abb.contract.AppErrorEnvelope } {
+        desk.with_mutex({ mut d => d.cancelled.push((child ?? "all").clone()) })
+        abb.contract.OperationSnapshot {}
+    }
+    fn load_cover(_address: str) {}
+    fn open_audio_files(_paths: Vec<str>) {}
+    fn quit_pressed() -> abb.contract.QuitPress { .Proceed }
+    fn close_for_quit(_consent: abb.contract.QuitConsent) -> Option<abb.contract.RunningWork> { .None }
+    fn begin_shutdown() { desk.with_mutex({ mut d => { d.asked.push("shutdown"); d.events.push(.ShutDown { outcome: .Settled }) } }) }
+}
+
+layer TagReader.Fixed: TagReader { fn read(_path: str) -> abb.core.Metadata fails { abb.core.AppError } { abb.core.Metadata { title: .Some("Book"), artist: .Some("Author") } } }
+
+fn title(name: str, ready: bool) -> abb.contract.TitleSnapshot {
+    let status: abb.contract.AudioStatus = if ready { .Ready(abb.contract.ProbedAudio { preservation: .Copyable(.Aac) }) } else { .Failed { error: "damaged" } }
+    abb.contract.TitleSnapshot { anchor: abb.contract.AudioFile { input_id: name.clone(), path: "/in/$name", status } }
+}
+
+fn imported() -> abb.contract.SessionUpdate {
+    abb.contract.SessionUpdate {
+        titles: .Some(abb.contract.TitlesSnapshot { titles: [title("a.m4b", true), title("b.mp3", false)] })
+        metadata: .Some(abb.contract.MetadataSnapshot { binding: 7, form: abb.contract.MetadataFormSnapshot { mode: .Multi, fields: [abb.contract.FieldSnapshot { field: .SeriesPart, value: "2", dirty: true }, abb.contract.FieldSnapshot { field: .Genre, value: "x", mixed: true }] } })
+        output: .Some(abb.contract.OutputSnapshot {})
+    }
+}
+
+fn child(move status: abb.contract.ChildJobStatus) -> abb.contract.ChildJobSnapshot { abb.contract.ChildJobSnapshot { child_job_id: "c", label: "Book", status } }
+
+fn report(revision: u64, state: abb.contract.OperationState, move status: abb.contract.ChildJobStatus) -> abb.contract.OperationSnapshot {
+    abb.contract.OperationSnapshot { operation_id: abb.contract.OperationId { id: "export" }, revision, state, children: [child(move status)] }
+}
+
+fn finished(status: abb.contract.FinishedStatus) -> abb.contract.OperationState { .Finished { status, started_at_ms: .None, finished_at_ms: 1, cancel_requested: false } }
+
+fn completed() -> abb.contract.ChildJobStatus { .Completed { end: abb.contract.ChildEnd {}, output_path: .Some("/out/Book.m4b") } }
+
+fn submitted() -> abb.contract.SubmissionStatus { .Submitted { operation_id: abb.contract.OperationId { id: "export" }, title: "Book", left_out: 0 } }
+
+/// How a run against `desk` ended, and what it printed.
+fn run_with(move desk: Desk, args: [str]) -> (Result<(), RunFailure>, str) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } fails { BadArguments, std.sys.IoError, std.Malformed } {
+    let o = parse(args)?
+    provide { std.sys.Stdio.Capture, StandIn(move desk), TagReader.Fixed } {
+        let result: Result<(), RunFailure> = .Ok(())
+        try { drive(o)? } catch {
+            RunFailure { message } => { result = .Err(stop(message.clone())) }
+            e => fail e
+        }
+        (result, std.sys.Stdio.CaptureControl.stdout_text()?)
+    }
+}
+
+test "arguments become options, and bad ones say why" {
+    let o = parse(["a.mp3", "--set", "series-part=2=3", "--format", "m4aOpus", "--bitrate", "64", "--on-collision", "skip", "--cancel-title", "2", "--during-export-set", "title=", "--during-export-reimport", "b", "--state-dir", "s"])?
+    assert o == Options { paths: ["a.mp3", "b"], edits: [Edit { field: .SeriesPart, value: "2=3" }], audio: [.Format(.M4aOpus), .Bitrate(64)], on_collision: .Some(.SkipExisting), cancel_title: .Some(2), late_steps: [.Set(Edit { field: .Title, value: "" }), .Reimport], state_dir: .Some("s") }
+    let refusals: Vec<(Vec<str>, str)> = [
+        ([], "give at least one file or folder to import")
+        (["a", "--set"], "--set needs <field>=<value>")
+        (["a", "--set", "title"], "--set needs <field>=<value>, got 'title'")
+        (["a", "--set", "mood=x"], "unknown field 'mood'")
+        (["a", "--out"], "--out needs a value")
+        (["a", "--bitrate", "70000"], "bad bitrate '70000'")
+        (["a", "--cancel-title", "0"], "bad title number '0'")
+        (["a", "--format", "M4b"], "unknown format 'M4b'")
+        (["a", "--loud"], "unknown option '--loud'")
+    ]
+    for (args, message) in refusals { assert (try parse(args)) == .Err(BadArguments { message: message.clone() }) }
+}
+
+test "the session prints as abb-dev prints it" {
+    assert session_text(imported()) == "Titles: 2\n  /in/a.m4b\n  /in/b.mp3  [invalid]\nForm (Multi):\n  SeriesPart: 2  *\n  Genre: (mixed)\nPending edits: false\n"
+}
+
+test "an export ends well only when each title did what was asked" {
+    let cancelled: abb.contract.ChildJobStatus = .Cancelled(abb.contract.ChildEnd {})
+    let two = report(1, finished(.Mixed), completed())
+    two.children.push(child(cancelled))
+    assert ended_as_asked(two, .Some(2)) && !ended_as_asked(two, .Some(1)) && !ended_as_asked(two, .None)
+}
+
+test "a save's failures are told" {
+    for (status, problem) in [
+        (abb.contract.MetadataStatus.DeferredWritesFinished { written: 1, failed: 2 }, Option<str>.Some("Save could not write 2 file(s)"))
+        (.DeferredWritesFinished { written: 1, failed: 0 }, .None)
+        (.SaveInvalid, .Some("Save was refused: the edits are invalid"))
+        (.SaveFailed { error: abb.contract.AppErrorEnvelope { message: "disk" } }, .Some("Save failed: disk"))
+    ] {
+        let session = imported()
+        session.metadata = .Some(abb.contract.MetadataSnapshot { status: .Some(status.clone()) })
+        assert save_problem(session) == problem
+    }
+}
+
+test "an export prints its end, its file and that file's tags" {
+    provide { std.sys.Host, std.os.Libc } {
+        let desk = Desk { session: imported(), submissions: [submitted()], reports: [
+            report(1, .Accepted, .Queued { position: 1, of: 1, cancel: .Unavailable })
+            report(3, finished(.Completed), completed())
+            // Reports can overtake each other; the newer one stands.
+            report(2, .Active { status: .Running, started_at_ms: .Some(1) }, .Running { started_at_ms: 1, cancel: .Offered })
+        ] }
+        let (result, printed) = run_with(move desk, ["a", "--merge", "--set", "title=T", "--bitrate", "64", "--save", "--export"])?
+        assert result == .Ok(())
+        assert printed.starts_with("Export: Completed\n  Book: Completed\n    /out/Book.m4b\n    title: Book\n    author: Author\nTitles: 2\n")
+    }
+}
+
+test "a collision without a policy is given back and stops the run" {
+    provide { std.sys.Host, std.os.Libc } {
+        let session = imported()
+        session.output = .Some(abb.contract.OutputSnapshot { collision_review: .Some(abb.contract.CollisionReview { review_id: 4, outputs: [abb.contract.PlannedOutput { resolved_path: "/out/Book.m4b" }] }) })
+        let (stopped, _) = run_with(Desk { session: session.clone(), submissions: [.ReviewRequired] }, ["a", "--export"])?
+        assert stopped == .Err(stop("these exports already exist; choose --on-collision: /out/Book.m4b"))
+        session.output = .Some(abb.contract.OutputSnapshot { collision_review: .Some(abb.contract.CollisionReview { review_id: 4 }) })
+        let (blocked, _) = run_with(Desk { session, submissions: [.ReviewRequired, .Blocked { message: "no" }] }, ["a", "--export", "--on-collision", "skip"])?
+        assert blocked == .Err(stop("not exported: Blocked { message: no }"))
+    }
+}
+
+test "a preview succeeds only when it rendered" {
+    provide { std.sys.Host, std.os.Libc } {
+        for (terminal_class, status, ended) in [(abb.contract.RunTerminalClass.Success, abb.contract.ProcessResultStatus.Success, Result<(), RunFailure>.Ok(())), (.Failed, .Failed, .Err(stop("the preview ended Failed")))] {
+            let result = abb.contract.ProcessCommandResult { terminal_class, results: [abb.contract.ProcessResultEntry { status, output_path: .Some("/p.m4b") }] }
+            let (got, printed) = run_with(Desk { session: imported(), submissions: [.PreviewFinished { result }] }, ["a", "--preview"])?
+            assert got == ended && printed.starts_with("Preview 0: ${word(status)} /p.m4b\n")
+        }
+    }
+}
+
+test "nothing imported is a failure" {
+    provide { std.sys.Host, std.os.Libc } {
+        let (result, printed) = run_with(Desk { session: abb.contract.SessionUpdate { titles: .Some(abb.contract.TitlesSnapshot {}) } }, ["a"])?
+        assert result == .Err(stop("nothing imported")) && printed == "Titles: 0\n"
+    }
+}

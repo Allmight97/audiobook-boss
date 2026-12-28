@@ -1,0 +1,112 @@
+/// The one failure type ABB's own packages raise, and how it is shown.
+namespace abb.core
+
+/// What went wrong. Every other property of an error, such as its category and the start of its
+/// message, follows from this.
+@derive(Copy, Eq, Show)
+pub enum ErrorCode {
+    FileValidationFailed
+    InvalidInput
+    /// The state an intent was made against has changed.
+    StaleIntent
+    IoError
+    FfmpegError
+    TempDirectoryCreationFailed
+    ResourceCleanupFailed
+    SecureStorageFailed
+    InternalError
+    ImageProcessingError
+    ProcessingCancelled
+    /// The engine refused new work because the app is quitting.
+    Closing
+    /// Another copy of ABB holds the cache folder.
+    AlreadyRunning
+}
+
+@derive(Copy, Eq, Show)
+pub enum ErrorCategory { Validation, Conflict, Cancellation, Toolchain, Processing, Resource, Io, Internal }
+
+@derive(Eq, Show)
+pub struct AppError {
+    pub code: ErrorCode
+    /// The cause alone. `message` adds what kind of failure it was.
+    pub reason: str
+}
+
+pub fn AppError.new(code: ErrorCode, move reason: str) -> AppError { AppError { code, reason } }
+
+pub fn invalid_input(move reason: str) -> AppError { AppError { code: .InvalidInput, reason } }
+
+pub fn invalid_file(move reason: str) -> AppError { AppError { code: .FileValidationFailed, reason } }
+
+pub fn failed(move reason: str) -> AppError { AppError { code: .InternalError, reason } }
+
+pub fn cancelled() -> AppError { AppError { code: .ProcessingCancelled, reason: "Processing was cancelled" } }
+
+pub fn closing() -> AppError { AppError { code: .Closing, reason: "ABB is closing." } }
+
+pub fn already_running(cache_dir: str) -> AppError {
+    AppError { code: .AlreadyRunning, reason: "another copy is using $cache_dir" }
+}
+
+/// Keeps the path out of the message, since messages reach logs and dialogs.
+pub fn AppError.from_io(e: std.sys.IoError) -> AppError {
+    AppError { code: .IoError, reason: e.kind.message() }
+}
+
+priv fn ErrorCode.prefix(code: ErrorCode) -> str {
+    match code {
+        .FileValidationFailed => "File validation failed: "
+        .InvalidInput => "Invalid input: "
+        .IoError => "IO operation failed: "
+        .FfmpegError => "FFmpeg error: "
+        .TempDirectoryCreationFailed => "Temporary directory creation failed: "
+        .ResourceCleanupFailed => "Resource cleanup failed: "
+        .SecureStorageFailed => "Secure storage failed: "
+        .InternalError | .Closing => "Operation failed: "
+        .ImageProcessingError => "Image processing error: "
+        .AlreadyRunning => "ABB is already running: "
+        .StaleIntent | .ProcessingCancelled => ""
+    }
+}
+
+/// The whole text shown to the user.
+pub fn AppError.message(e: AppError) -> str { "${e.code.prefix()}${e.reason}" }
+
+/// The system's or FFmpeg's own words, for the details line; other reasons are ABB's already.
+pub fn AppError.detail(e: AppError) -> Option<str> {
+    if e.code is .IoError | .FfmpegError { .Some(e.reason.clone()) } else { .None }
+}
+
+pub fn AppError.is_cancelled(e: AppError) -> bool { e.code is .ProcessingCancelled }
+
+pub fn ErrorCode.category(code: ErrorCode) -> ErrorCategory {
+    match code {
+        .FileValidationFailed | .InvalidInput => .Validation
+        .StaleIntent => .Conflict
+        .IoError => .Io
+        .FfmpegError => .Toolchain
+        .TempDirectoryCreationFailed | .ResourceCleanupFailed | .SecureStorageFailed => .Resource
+        .InternalError | .Closing | .AlreadyRunning => .Internal
+        .ImageProcessingError => .Processing
+        .ProcessingCancelled => .Cancellation
+    }
+}
+
+pub fn ErrorCode.log_label(code: ErrorCode) -> str {
+    match code {
+        .FileValidationFailed => "file_validation_failed"
+        .InvalidInput => "invalid_input"
+        .StaleIntent => "stale_intent"
+        .IoError => "io_error"
+        .FfmpegError => "ffmpeg_error"
+        .TempDirectoryCreationFailed => "temp_directory_creation_failed"
+        .ResourceCleanupFailed => "resource_cleanup_failed"
+        .SecureStorageFailed => "secure_storage_failed"
+        .InternalError | .Closing | .AlreadyRunning => "internal_error"
+        .ImageProcessingError => "image_processing_error"
+        .ProcessingCancelled => "processing_cancelled"
+    }
+}
+
+pub fn ErrorCategory.log_label(category: ErrorCategory) -> str { std.text.ascii_lower_str(bare_name("$category")) }

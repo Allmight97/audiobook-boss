@@ -1,0 +1,162 @@
+/// From an intent to its answer. What is quick happens at once under the lock and is answered
+/// there; the rest becomes a job, which answers when it is done.
+namespace abb.engine
+
+/// Who waits for an intent, and what the interface knew when it was made.
+@derive(Copy)
+struct Asker {
+    ticket: abb.contract.Ticket
+    revision: u64
+    published: u64
+    sources: abb.sources.Revisions
+}
+
+fn Core.begin_session(core: Core, ticket: abb.contract.Ticket, move intent: abb.contract.SessionIntent) needs { Desk } {
+    let id = new_id()
+    core.change({ mut s =>
+        let asker = Asker { ticket, revision: s.session.revision(), published: s.published, sources: abb.sources.revisions(s.sources) }
+        if s.closing {
+            if intent is .Submit | .Preview | .RestartTitle { .. } { s.session.refuse_closing() }
+            s.answer_now(.Some(asker), refused(abb.core.closing()))
+            return
+        }
+        let around = abb.session.Surroundings {
+            in_use: abb.work.sources_in_use(s.work)
+            temporary_root: core.place.staging_root.clone()
+            operation_id: id.clone()
+            decoder: s.decoder()
+        }
+        let step = s.session.apply(intent.clone(), around)
+        s.begin_step(move step, move asker, id)
+    })
+}
+
+fn refused(e: abb.core.AppError) -> abb.contract.SessionOutcome { .Rejected { error: abb.contract.envelope(e) } }
+
+priv fn Inner.begin_step(mut s: Inner, move step: abb.session.Step, move asker: Asker, id: str) needs { Desk } {
+    match move step {
+        .Done(outcome) => s.answer_now(.Some(asker), outcome)
+        .Remote(intent) => s.begin_source(move intent, move asker, id)
+        .Import(import) => s.arrive(.Picked { import, asker: .Some(asker) })
+        .Remember(edit) => s.remember(edit, move asker)
+        slow => s.start(.Follow { step: move slow, asker: .Some(asker) })
+    }
+}
+
+/// Answers from within the call. The interface gets what changed with the answer, not twice.
+fn Inner.answer_now(mut s: Inner, asker: Option<Asker>, move outcome: abb.contract.SessionOutcome) needs { std.sys.Clock } {
+    let .Some(a) = asker else { return }
+    s.settle(steady_ms())
+    let update = s.session.update_since(.Some(std.num.min(a.revision, a.published)))
+    s.published = s.session.revision()
+    s.send_answer(a, move outcome, move update)
+}
+
+/// Answers at the end of a job.
+fn Inner.answer(mut s: Inner, asker: Option<Asker>, move outcome: abb.contract.SessionOutcome) needs { std.sys.Clock } {
+    s.settle(steady_ms())
+    s.publish()
+    if asker is .Some(a) { s.send_answer(a, move outcome, s.session.update_since(.Some(a.revision))) }
+}
+
+priv fn Inner.send_answer(mut s: Inner, a: Asker, move outcome: abb.contract.SessionOutcome, move update: abb.contract.SessionUpdate) {
+    abb.sources.add_parts(s.sources, .Some(a.sources), mut update)
+    s.emit(.SessionAnswered { ticket: a.ticket, reply: abb.contract.SessionReply { outcome, update } })
+}
+
+/// Does the slow steps of an intent one after the other, up to its answer.
+fn Core.follow(core: Core, move first: abb.session.Step, asker: Option<Asker>) needs { Outside } {
+    let step = move first
+    while true {
+        step = match move step {
+            .Done(outcome) => {
+                core.change({ mut s => s.answer(asker, outcome.clone()) })
+                return
+            }
+            .Read(reads) => {
+                core.read_tags(reads)
+                .Done(.Applied)
+            }
+            .Plan(draft) => {
+                let planned = try abb.jobs.plan_batch(draft.request)
+                core.step({ mut s =>
+                    let next = s.session.finish_planning(draft.clone(), planned.clone())
+                    // Nobody is there to answer the review, and the list would stay locked for it.
+                    if s.closing { s.session.refuse_open_review() }
+                    next
+                })
+            }
+            .Export { draft, plan } => core.begin_export(draft, plan)
+            .Preview { draft, plan } => core.run_preview(draft, plan)
+            .StopTitle { draft, output } => core.stop_title(draft, output)
+            .KeepLocation(work) => core.keep_location(work)
+            .Save(work) => core.save(work)
+            .LoadCover(load) => {
+                let cover = match load.source {
+                    .File(path) => try { abb.files.cover_for_write(abb.remote.read_cover_file(path)?.into_vec())? }
+                    .Url(url) => core.whole_cover(url)
+                }
+                core.step({ mut s => s.session.finish_cover(load, cover.clone()) })
+            }
+            .Search(work) => core.search_books(work)
+            .FetchCover(work) => {
+                let cover = core.whole_cover(work.url)
+                core.step({ mut s => s.session.finish_fetch(work, cover.clone()) })
+            }
+            .TurnTo(turn) => {
+                core.read_tags(turn.reads)
+                core.step({ mut s => s.session.finish_turn(turn) })
+            }
+            // `begin_step` keeps these for itself.
+            .Remote(_) | .Import(_) | .Remember(_) => .Done(refused(abb.core.failed("Session work failed: a step came out of turn.")))
+        }
+    }
+}
+
+fn Core.read_tags(core: Core, reads: abb.session.Reads) needs { Outside } {
+    if reads.tickets.is_empty() { return }
+    let found = abb.session.read_all(reads)
+    core.change({ mut s => s.session.finish_reads(reads.binding, std.mem.take(mut found)) })
+}
+
+priv fn Core.search_books(core: Core, work: abb.session.Search) -> abb.session.Step needs { Outside } {
+    let sources = [wanted_source(source) for source in work.sources]
+    let found = try Web.search(work.query, sources, core.closing)
+    core.step({ mut s => match found {
+        .Ok(response) => {
+            let results: Vec<abb.contract.OnlineMetadataResult> = [shown_result(result) for result in response.results]
+            s.session.finish_search(work, .Ok(results), !response.notes.is_empty())
+        }
+        .Err(e) => s.session.finish_search(work, .Err(e.clone()), false)
+    } })
+}
+
+priv fn wanted_source(source: abb.contract.MetadataSource) -> abb.remote.LookupSource {
+    match source {
+        .Audnexus => .Audnexus
+        .Openlibrary => .OpenLibrary
+    }
+}
+
+priv fn shown_result(r: abb.remote.LookupResult) -> abb.contract.OnlineMetadataResult {
+    abb.contract.OnlineMetadataResult {
+        source: match r.source {
+            .Audnexus => .Audnexus
+            .OpenLibrary => .Openlibrary
+        }
+        source_id: r.source_id.clone()
+        title: r.title.clone()
+        authors: r.authors.clone()
+        narrators: r.narrators.clone()
+        series: r.series.clone()
+        series_part: r.series_part.clone()
+        subseries: r.subseries.clone()
+        subseries_part: r.subseries_part.clone()
+        description: r.description.clone()
+        published_date: r.published_date.clone()
+        duration_seconds: r.duration_seconds
+        cover_url: r.cover_url.clone()
+        cover: if r.cover_url is .Some(url) { .Some(abb.session.remote_cover(url)) } else { .None }
+        audible_only: r.audible_only
+    }
+}

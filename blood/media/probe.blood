@@ -1,0 +1,105 @@
+/// Reads an audio file for import: whether it plays, how long it is, and what may be done with it.
+namespace abb.media
+
+/// A file whose audio decodes.
+pub struct Probe {
+    /// The real path of the file.
+    pub path: str
+    pub size: u64
+    pub fingerprint: str
+    /// Seconds.
+    pub duration: f64
+    /// `duration` is FFmpeg's guess from the bit rate, and may be far off.
+    pub length_estimated: bool
+    /// The name shown for the kind of file, such as `M4A/M4B`.
+    pub format: str
+    /// FFmpeg's name for its reader.
+    pub container: str
+    pub bit_rate: Option<u32>
+    pub sample_rate: u32
+    pub channels: u32
+    pub codec_label: Option<str>
+    pub preservation: Preservation
+    /// What a file joined to this one must share, or why none can be.
+    pub join: Result<JoinShape, str>
+    /// The decoder that read the file. Exports use it again.
+    pub decoder: SourceDecoder
+    pub aac_decoder: AacDecoder
+    pub chapters: Vec<abb.core.Chapter>
+    pub tags: Tags
+    /// The first embedded picture's bytes.
+    pub cover: Option<Vec<u8>>
+}
+
+/// Probes the file at `path`. A save that was cut short must be repaired before this is called.
+pub fn probe(path: str, aac: AacDecoder) -> Probe needs { Av, std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    let real = check_audio_path(path)?
+    let stat = std.sys.Fs.stat(real) catch { e => fail abb.core.invalid_file("Cannot read file metadata: ${e.kind.message()}") }
+    let input = Input.open(real)?
+    let found = container_facts(input, real, stat) catch { e => { input.close(); fail e } }
+    let reading = read_audio(move input, real, aac, found.length_estimated)?
+    let duration = reading.seconds ?? found.duration
+    if duration <= 0.0 { fail abb.core.invalid_input("Audio file has invalid duration (0 seconds)") }
+    let trimmed = found.join.is_ok() && !reading.starts_untrimmed
+    let extension = std.text.ascii_lower_str(std.path.extension(real) ?? "")
+    Probe {
+        duration
+        length_estimated: found.length_estimated && reading.seconds.is_none()
+        bit_rate: reading.bit_rate
+        sample_rate: reading.rate
+        channels: reading.channels
+        codec_label: reading.codec_label.clone()
+        preservation: assess_preservation(extension, found.container, reading.codec)
+        join: if trimmed { .Err(trimmed_join().reason) } else { found.join.clone() }
+        decoder: reading.decoder
+        aac_decoder: aac
+        ..found
+    }
+}
+
+/// Everything that takes no decoding.
+fn container_facts(input: Input, path: str, stat: std.sys.Stat) -> Probe needs { Av } fails { abb.core.AppError } {
+    let .Some(stream) = input.best_audio() else { fail abb.core.invalid_input("No audio stream found") }
+    let index: Vec<IndexEntry> = if is_mp4_family(input.format) { input.index(stream.index) } else { [] }
+    if !index_fits(index, stat.len) { fail abb.core.invalid_input("MP4 audio is incomplete or truncated: invalid indexed audio byte range.") }
+    let micros = input.duration_micros ?? 0
+    let ticks = std.num.max(stream.duration ?? 0, 0)
+    Probe {
+        path: path.clone()
+        size: stat.len
+        fingerprint: source_fingerprint(stat)
+        duration: if micros > 0 { micros.to_f64() / 1000000.0 } else { ticks.to_f64() * stream.time_base.num.to_f64() / stream.time_base.den.to_f64() }
+        length_estimated: input.length_estimated
+        format: import_format(path)?
+        container: input.format.clone()
+        bit_rate: .None
+        sample_rate: 0
+        channels: 0
+        codec_label: .None
+        preservation: .NotCopyable(.None)
+        join: match try read_join(input, path, index) {
+            .Ok(shape) => .Ok(shape.clone())
+            .Err(e) => .Err(e.reason.clone())
+        }
+        decoder: .Default
+        aac_decoder: .Auto
+        chapters: input.chapters()
+        tags: input.tags.clone()
+        cover: input.cover()
+    }
+}
+
+/// A download that stopped early still has its whole index, and would play to a sudden end.
+fn index_fits(index: Vec<IndexEntry>, size: u64) -> bool {
+    for entry in index {
+        if entry.position < 0 || entry.size < 0 || entry.position > std.i64.MAX - entry.size.to_i64() { return false }
+        if (entry.position + entry.size.to_i64()).to_u64() > size { return false }
+    }
+    true
+}
+
+test "an index that points past the file's end is refused" {
+    let entry = IndexEntry { position: 100, size: 50 }
+    assert index_fits([entry], 150) && !index_fits([entry], 149)
+    assert !index_fits([IndexEntry { position: -1, ..entry }], 1000) && !index_fits([IndexEntry { size: -1, ..entry }], 1000)
+}

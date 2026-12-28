@@ -1,0 +1,116 @@
+/// The one preview run, from its start to the file it leaves to be opened.
+namespace abb.session
+
+priv fn run_result(entries: Vec<(abb.contract.ProcessResultStatus, str)>) -> abb.contract.ProcessCommandResult {
+    let results: Vec<abb.contract.ProcessResultEntry> = []
+    let statuses: Vec<abb.contract.ProcessResultStatus> = []
+    for (status, path) in entries {
+        results.push(abb.contract.ProcessResultEntry { input_index: results.len(), status, output_path: if path.is_empty() { .None } else { .Some(path.clone()) } })
+        statuses.push(status)
+    }
+    let summary = abb.jobs.summarize(statuses)
+    abb.contract.ProcessCommandResult { summary, terminal_class: abb.jobs.classify(summary), results }
+}
+
+test "only the single output of a preview opens" {
+    assert only_output(run_result([(.Success, "/p/a.m4b")])) == .Some("/p/a.m4b")
+    assert only_output(run_result([(.Success, "/p/a.m4b"), (.Success, "/p/b.m4b")])).is_none()
+    assert only_output(run_result([(.Success, "/p/a.m4b"), (.Failed, "")])) == .Some("/p/a.m4b")
+    assert only_output(run_result([(.Failed, "")])).is_none()
+}
+
+priv fn step_of(title: u64, stage: abb.media.Stage, percentage: f32) -> abb.jobs.TitleProgress {
+    abb.jobs.TitleProgress { title, job_id: .Some("job-$title"), stage, percentage, message: "at $percentage" }
+}
+
+/// Two titles in a preview that is running.
+priv fn running_desk() -> Desk needs { Quiet } {
+    let desk = two_books([0])
+    desk.set_folder()
+    if desk.submit(true) is .Some(draft) { desk.state.begin_preview_run(draft) }
+    desk
+}
+
+fn Desk.preview(mut d: Desk) -> abb.contract.PreviewSnapshot { d.output().preview_run ?? abb.contract.PreviewSnapshot {} }
+
+fn Desk.end_preview(mut d: Desk, result: abb.contract.ProcessCommandResult) needs { Quiet } {
+    if d.state.submitting.clone() is .Previewing(draft) { let _ = d.state.finish_submission(draft, .PreviewFinished { result: result.clone() }) }
+}
+
+test "a preview shows its titles as they go and opens its file once" {
+    provide { Quiet } {
+        let desk = running_desk()
+        assert desk.preview().cover == .Some(preview_cover("op-1"))
+        assert [c.label.clone() for c in desk.preview().operation.children] == ["alpha.m4b", "beta.m4b"]
+        desk.state.preview_progress("op-1", step_of(0, .Converting, 50.0))
+        desk.state.preview_progress("another", step_of(0, .Converting, 90.0))
+        assert desk.preview().operation.progress.percentage == 25.0
+        assert !desk.preview().open_ready
+        desk.end_preview(run_result([(.Success, "/p/a.m4b"), (.Failed, "")]))
+        assert desk.preview().open_ready
+        assert desk.preview().operation.state is .Finished { status, .. } && status is .Mixed
+        assert outcome_of(desk.apply(.TakePreviewOutput { run_id: "op-1" })) == .Some(.PreviewOutput { path: .Some("/p/a.m4b") })
+        assert outcome_of(desk.apply(.TakePreviewOutput { run_id: "op-1" })) == .Some(.PreviewOutput { path: .None })
+        assert !desk.preview().open_ready
+    }
+}
+
+test "a preview that never started has no cover" {
+    provide { Quiet } {
+        let desk = ready_desk()
+        assert desk.submit(true).is_some()
+        assert desk.preview().cover.is_none()
+        assert desk.state.preview_artwork("another").is_none()
+    }
+}
+
+test "a cancel that comes after the run returned opens nothing" {
+    provide { Quiet } {
+        for child in [Option<str>.None, .Some("input-0")] {
+            let desk = running_desk()
+            assert desk.apply(.CancelPreview { run_id: "op-1", child_job_id: child.clone() }) is .Done(.Applied)
+            desk.end_preview(run_result([(.Success, "/p/a.m4b")]))
+            assert !desk.preview().open_ready
+            assert desk.preview().operation.state is .Finished { cancel_requested, .. } && cancel_requested == child.is_none()
+            assert desk.apply(.TakePreviewOutput { run_id: "op-1" }) is .Done(.PreviewOutput { path: .None })
+        }
+    }
+}
+
+test "cancelling one title of a preview stops only that title" {
+    provide { Quiet } {
+        let desk = running_desk()
+        assert !desk.state.preview_cancelled("op-1", .Some(0))
+        let _ = desk.apply(.CancelPreview { run_id: "op-1", child_job_id: .Some("input-0") })
+        assert desk.state.preview_cancelled("op-1", .Some(0)) && !desk.state.preview_cancelled("op-1", .Some(1)) && !desk.state.preview_cancelled("op-1", .None)
+        assert desk.apply(.CancelPreview { run_id: "op-1", child_job_id: .Some("nobody") }) is .Done(.Rejected { .. })
+        let _ = desk.apply(.CancelPreview { run_id: "op-1", child_job_id: .None })
+        assert desk.state.preview_cancelled("op-1", .Some(1)) && desk.state.preview_cancelled("op-1", .None)
+    }
+}
+
+test "a preview cancelled while it is planned or reviewed ends cancelled" {
+    provide { Quiet } {
+        let desk = ready_desk()
+        let _ = desk.review(desk.submit(true).get()?)
+        assert desk.apply(.CancelPreview { run_id: "op-1", child_job_id: .None }) is .Done(.Applied)
+        assert desk.free()
+        assert desk.output().submission is .Some(.Cancelled)
+        assert desk.preview().operation.state is .Finished { status, .. } && status is .Cancelled
+        assert desk.preview().operation.progress.message == "Preview cancelled."
+
+        let planned = ready_desk()
+        assert planned.submit(true).is_some()
+        let _ = planned.apply(.CancelPreview { run_id: "op-1", child_job_id: .None })
+        assert planned.state.preview_cancelled("op-1", .None) && planned.locked()
+    }
+}
+
+test "a preview that failed keeps the words of its error" {
+    provide { Quiet } {
+        let desk = running_desk()
+        if desk.state.submitting.clone() is .Previewing(draft) { let _ = desk.state.finish_submission(draft, failed_submission(abb.core.failed("disk full"))) }
+        assert desk.preview().operation.progress.message == "Operation failed: disk full"
+        assert desk.preview().operation.children[0].status is .Failed(_)
+    }
+}

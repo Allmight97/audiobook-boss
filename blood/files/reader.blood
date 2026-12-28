@@ -1,0 +1,34 @@
+/// Reading a book's metadata from any file ABB imports.
+namespace abb.files
+
+/// The metadata of the file at `path`, after undoing whatever an interrupted save left there.
+pub fn read_metadata(path: str) -> abb.core.Metadata needs { std.sys.Fs, std.sys.Clock, std.Log, Media } fails { abb.core.AppError } {
+    if !target_exists(path) && !target_exists(displaced_name(path) ?? path) {
+        fail abb.core.invalid_file("File not found: ${abb.core.path_for_display(path)}")
+    }
+    let _ = recover(path)?
+    let is_mp4 = mp4tag.looks_like_mp4(path) catch { e => fail abb.core.AppError.from_io(e) }
+    if is_mp4 { metadata_of_tag(read_tag(path, false)?) } else { metadata_of_probe(path, Media.probe(path)?)? }
+}
+
+/// The metadata of a file that has been probed already.
+pub fn metadata_of_probe(path: str, info: MediaInfo) -> abb.core.Metadata needs { std.sys.Fs } fails { abb.core.AppError } {
+    if Container.of_format(info.format) is .Mp4 { return metadata_of_tag(read_tag(path, false)?) }
+    let m = metadata_of_tags(info.tags)
+    m.cover_art = info.cover()
+    m
+}
+
+/// A thumbnail of the file's cover, if it has one.
+pub fn read_cover_thumbnail(path: str) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Clock, std.Log, Media, Pictures } fails { abb.core.AppError } {
+    if read_metadata(path)?.cover_art is .Some(cover) { .Some(thumbnail(cover)?) } else { .None }
+}
+
+/// An MP4's tag list. `strict` refuses a damaged one, as a save must so as not to drop the rest.
+priv fn read_tag(path: str, strict: bool) -> mp4tag.Tag needs { std.sys.Fs } fails { abb.core.AppError } {
+    try { if strict { mp4tag.read_tag_strict(path)? } else { mp4tag.read_tag(path)? } } catch {
+        std.sys.IoError { kind, path: at } => fail abb.core.AppError.from_io(std.sys.io(kind, at))
+        mp4tag.TagError.Invalid(reason) => fail abb.core.invalid_file(reason)
+        mp4tag.TagError.Failed(reason) => fail abb.core.failed(reason)
+    }
+}

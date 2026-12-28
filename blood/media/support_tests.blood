@@ -1,0 +1,61 @@
+/// Media files for the tests, made by the pinned FFmpeg command line.
+namespace abb.media
+
+priv bundle Disk = { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, Av, std.Log.Null }
+priv bundle Rig = { Disk, Job.Alone }
+
+fn tool(name: str) -> str needs { std.sys.Env } {
+    let set = std.sys.Env.var("ABB_FFMPEG") ?? ""
+    if name == "ffmpeg" && !set.is_empty() { return set }
+    std.path.join(std.sys.Env.var("HOME") ?? "/root", ".local/share/audiobook-boss/bin/$name")
+}
+
+/// Runs FFmpeg with `args`, split at spaces; `@` stands for `dir`.
+priv fn ffmpeg(dir: str, args: str) needs { std.sys.Env, std.sys.Process } {
+    let cmd = std.sys.command(tool("ffmpeg"))
+    for arg in std.text.split("-hide_banner -loglevel error -y -bitexact $args", " ") { std.sys.arg(mut cmd, arg.replace("@", dir)) }
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    assert ran.is_some()
+}
+
+/// A tone that changes, so that shifted or swapped sound shows. `channels` are 1 or 2.
+priv fn tone(channels: u32, seconds: u32) -> str {
+    let left = "0.3*sin(2*PI*(220+30*sin(2*PI*t))*t)"
+    let voices = if channels == 1 { left } else { "$left|0.2*sin(2*PI*950*t)" }
+    "-f lavfi -i aevalsrc=$voices:s=44100:d=$seconds"
+}
+
+/// The left channel as FFmpeg decodes it.
+priv fn samples_of(path: str) -> Vec<f32> needs { Av, std.sys.Clock } fails { abb.core.AppError } {
+    let out: Vec<f32> = []
+    let input = Input.open(path)?
+    defer input.close()
+    let decoder = Decoder.open(input, source_of(input, path)?, .Default)?
+    defer decoder.close()
+    let packet = Packet.new()?
+    defer packet.free()
+    let frame = Frame.new()?
+    defer frame.free()
+    let more = true
+    while more {
+        more = input.read(mut packet)?
+        if more && packet.stream != input.best_audio.to_u32() { continue }
+        if more { decoder.send(mut packet)? } else { decoder.send_end()? }
+        while decoder.receive(mut frame)? is .Ready { append(mut out, frame.floats()?) }
+    }
+    out
+}
+
+/// Encodes `sources` with FFmpeg's own AAC encoder unless `settings` say otherwise.
+priv fn encode(sources: Vec<str>, path: str, settings: EncoderSettings, dressing: Dressing) -> EncodeReport
+    needs { Av, Job, SpareCores, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError }
+{
+    let files: Vec<SourceFile> = []
+    for source in sources {
+        let found = probe(source, .Auto)?
+        files.push(SourceFile { path: found.path.clone(), decoder: found.decoder, duration: found.duration })
+    }
+    encode_title(EncodeJob { sources: files, path: path.clone(), settings, sample_rate: if settings.encoder is .Opus { 48000 } else { 44100 }, dressing: dressing.clone(), preview: false })?
+}
+
+priv fn chapter(start_ms: i64, end_ms: i64, title: str) -> abb.core.Chapter { abb.core.Chapter { title: .Some(title.clone()), start_ms, end_ms } }

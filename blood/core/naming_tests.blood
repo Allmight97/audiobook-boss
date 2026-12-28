@@ -1,0 +1,84 @@
+namespace abb.core
+
+priv fn dune() -> NamingFields {
+    NamingFields {
+        title: .Some("Dune"), artist: .Some("Frank Herbert"), date: .Some("1965"), series: .Some("Dune Saga")
+        series_part: .Some("1"), subseries: .Some("Discovery"), subseries_part: .Some("1")
+    }
+}
+
+priv fn templated(template: str) -> Naming { Naming { preset: .CustomTemplate, custom_template: .Some(template.clone()) } }
+
+priv fn named(fields: NamingFields, naming: Naming, extension: str) -> str {
+    try { build_output_path("/out", fields, naming, .None, extension)? } catch { e => e.message() }
+}
+
+test "the default layout is author, series, subseries and book" {
+    assert named(dune(), Naming {}, "m4b") == "/out/Frank Herbert/Dune Saga/Part 1 - Discovery/Book 1 - Dune/Book 1 - Dune.m4b"
+    let film = NamingFields {
+        title: .Some("The Motion Picture"), artist: .Some("Gene Roddenberry"), series: .Some("Star Trek")
+        series_part: .Some("1"), date: .Some("1979-12")
+    }
+    assert named(film, Naming { include_year: true }, "m4b")
+        == "/out/Gene Roddenberry/Star Trek/Book 1 - 1979 - The Motion Picture/Book 1 - 1979 - The Motion Picture.m4b"
+}
+
+test "a subseries that already says its part is not numbered twice" {
+    let fields = dune()
+    fields.subseries = .Some("Part 2 - Rogue Castes")
+    assert named(fields, Naming {}, "m4b").contains("/Part 2 - Rogue Castes/")
+}
+
+test "the file's extension follows every preset, and replaces only one old suffix" {
+    let cases: Vec<(str, str, str)> = [
+        ("{title}", "m4a", "Dune.m4a"), ("{title}.m4b", "m4a", "Dune.m4a"), ("{title}.M4B", "mka", "Dune.mka")
+        ("{title}.m4a", "m4a", "Dune.m4a.m4a"), ("{title}.m4b.m4b", "m4b", "Dune.m4b.m4b")
+    ]
+    for (template, extension, name) in cases { assert named(dune(), templated(template), extension) == "/out/$name" }
+    assert named(dune(), Naming {}, "mka").ends_with("/Book 1 - Dune.mka")
+}
+
+test "metadata of only dots never becomes a folder step" {
+    let fields = NamingFields { title: .Some("."), artist: .Some(".."), series: .Some("..") }
+    assert named(fields, Naming {}, "m4b") == "/out/_/_/_/_.m4b"
+    assert named(fields, templated("{series}\\..\\{title}"), "m4b") == "/out/_/_/_.m4b"
+}
+
+test "a template cannot leave the output folder" {
+    for template in ["../escape/{title}", "a/../{title}", "./{title}"] {
+        assert named(dune(), templated(template), "m4b").contains("path traversal")
+    }
+    assert named(dune(), templated("/{author}/{title}"), "m4b").contains("relative path")
+}
+
+test "a template fills known tokens and refuses the rest" {
+    assert named(dune(), templated("{author}/{series}/{title}-{seriesPart}-{year}"), "m4b") == "/out/Frank Herbert/Dune Saga/Dune-1-1965.m4b"
+    assert named(dune(), templated("{ title}"), "m4b").contains("Unknown template token '{ title}'. Allowed tokens: {author},")
+    assert named(dune(), templated("{title"), "m4b").contains("unclosed token '{...}'")
+    assert named(dune(), templated("{}"), "m4b").contains("empty token '{}'")
+    assert named(dune(), Naming { preset: .CustomTemplate }, "m4b").contains("requires customTemplate")
+}
+
+test "an empty token takes its slash with it, and a nameless file is refused" {
+    let fields = NamingFields { title: .Some("Dune"), artist: .Some("Frank Herbert") }
+    assert named(fields, templated("{series}/{title}"), "m4b") == "/out/Dune.m4b"
+    assert named(fields, templated("{title}/???"), "m4b").contains("empty output path")
+}
+
+test "forbidden characters become spaces, and authors keep their commas" {
+    let fields = NamingFields { title: .Some("What: If?  \u{3000}A/B, C"), artist: .Some("A, B") }
+    assert named(fields, Naming {}, "m4b") == "/out/A, B/What - If A B - C/What - If A B - C.m4b"
+}
+
+test "a book without a title is named after its source" {
+    assert build_output_path("/out", NamingFields {}, templated("{title}"), .Some("/in/Vol. 2.mp3"), "m4b")? == "/out/Vol. 2.m4b"
+    assert named(NamingFields { title: .Some(" ") }, Naming {}, "m4b") == "/out/Unknown Author/Untitled/Untitled.m4b"
+}
+
+test "a series number with a slash is refused unless dropped as an old tag" {
+    let fields = dune()
+    fields.series_part = .Some("1/5")
+    assert named(fields, Naming {}, "m4b") == "Invalid input: Series sequence must not include '/'. Use a plain number like 24."
+    fields.drop_invalid_parts()
+    assert fields.series_part == .None && fields.subseries_part == .Some("1")
+}

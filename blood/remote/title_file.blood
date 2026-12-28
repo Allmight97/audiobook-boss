@@ -1,0 +1,35 @@
+/// Names for a downloaded title, which must be safe on disk and in the log.
+namespace abb.remote
+
+const MAX_STEM_BYTES: u64 = 180
+
+/// Stands in for a title's identifier in logs, so a log does not tell what someone bought.
+pub fn title_ref(title_id: str) -> str { abb.core.sha256_hex(std.bytes.of_str(title_id))[..12].clone() }
+
+pub fn title_file_stem(title: Option<str>, title_id: str) -> str {
+    let stem = if title is .Some(name) { cut_stem(safe_stem(name)) } else { "" }
+    if stem.is_empty() { "Audible ${title_ref(title_id)}" } else { stem }
+}
+
+pub fn title_pdf_name(title: Option<str>, title_id: str) -> str { "${title_file_stem(title, title_id)} - Supplemental PDF.pdf" }
+
+priv fn safe_stem(title: str) -> str {
+    let spaced: str = ""
+    for c in title.chars() {
+        let scalar: u32 = c
+        match scalar {
+            ':' | ',' => spaced.push(" - ")
+            '/' | '\\' | '*' | '?' | '"' | '<' | '>' | '|' => spaced.push(" ")
+            _ => if scalar < 0x20 || (scalar >= 0x7f && scalar < 0xa0) { spaced.push(" ") } else { spaced.push_char(c) }
+        }
+    }
+    without_edge_marks(std.text.join(abb.core.split_words(spaced), " "))
+}
+
+priv fn without_edge_marks(stem: str) -> str { stem.trim_bytes({ b => b == '.' || b == ' ' || b == '-' }) }
+
+priv fn cut_stem(stem: str) -> str {
+    if stem.len() <= MAX_STEM_BYTES { return stem.clone() }
+    let kept: view str = stem[..stem.floor_char_boundary(MAX_STEM_BYTES)]
+    without_edge_marks(abb.core.trim(kept))
+}

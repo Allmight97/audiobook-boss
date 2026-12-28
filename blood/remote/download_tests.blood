@@ -1,0 +1,138 @@
+namespace abb.remote
+
+const BOOK_LEN: u64 = 1000
+
+priv fn book_bytes() -> Vec<u8> { [(i % 251).to_u8() for i in 0..BOOK_LEN] }
+
+/// The book from `start`, cut to `sent` bytes, as a server that keeps to the range gives it.
+priv fn part(start: u64, sent: u64, range: str) -> Reply {
+    let head = "HTTP/1.1 206 Partial Content\r\nContent-Length: ${BOOK_LEN - start}\r\n${if range.is_empty() { "" } else { "Content-Range: $range\r\n" }}Connection: close\r\n\r\n"
+    let bytes = text_bytes(head)
+    bytes.push_bytes(book_bytes()[start..start + sent])
+    Reply { bytes }
+}
+
+priv fn segment(start: u64, sent: u64) -> Reply { part(start, sent, "bytes $start-${BOOK_LEN - 1}/$BOOK_LEN") }
+
+priv fn hang_up() -> Reply { Reply { bytes: [] } }
+
+priv struct Fetched {
+    /// The error, or nothing.
+    failure: str
+    bytes: Vec<u8>
+    files: u64
+    ranges: Vec<str>
+}
+
+/// Downloads from a server that answers with `replies`.
+priv fn fetch_book(replies: Vec<Reply>) -> Fetched needs { Bridge, Cancel, Screen, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.tasks.Tasks, std.Log } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let path = std.path.join(dir.path(), "book.aaxc")
+    let (failure, requests) = serving(port()?, replies) { base =>
+        let link = parse_link("$base/book.aaxc")
+        if link is .Some(link) { failure_text(try download_link(job(), link, path, 0)) } else { "no link" }
+    }
+    for request in requests { assert header_of(request, "user-agent") == .Some(DOWNLOAD_USER_AGENT) }
+    let files = files_under(dir.path())?
+    Fetched {
+        failure
+        bytes: if files.contains(path) { std.sys.Fs.read(path)? } else { [] }
+        files: files.len()
+        ranges: [header_of(request, "range") ?? "" for request in requests]
+    }
+}
+
+priv fn failure_text(result: Result<(), abb.core.AppError>) -> str { match result { .Ok(()) => "", .Err(e) => if e.is_cancelled() { "cancelled" } else { e.message() } } }
+
+test "a broken download goes on where it stopped" {
+    provide { Machine, Cancel.WithTask, Screen.Off, std.Log.Null } {
+        let got = fetch_book([segment(0, 400), hang_up(), segment(400, 600)])?
+        assert got.failure == "" && got.bytes == book_bytes() && got.files == 1
+        assert got.ranges == ["bytes=0-", "bytes=400-", "bytes=400-"]
+    }
+}
+
+test "every try that brings bytes starts the count of tries again" {
+    provide { Machine, Cancel.WithTask, Screen.Off, std.Log.Null } {
+        let replies = [segment(100 * i, 100) for i in 0..MAX_IDLE_TRIES + 1]
+        replies.push(segment(600, 400))
+        let got = fetch_book(replies)?
+        assert got.failure == "" && got.bytes == book_bytes()
+    }
+}
+
+test "a file that changed between tries is refused" {
+    provide { Machine, Cancel.WithTask, Screen.Off, std.Log.Null } {
+        let got = fetch_book([segment(0, 400), part(400, 600, "bytes 400-999/1001")])?
+        assert got.failure.contains("size") && got.files == 0
+    }
+}
+
+test "bytes that do not say where they belong are refused" {
+    provide { Machine, Cancel.WithTask, Screen.Off, std.Log.Null } {
+        for range in ["", "bytes garbage"] {
+            let got = fetch_book([segment(0, 400), part(400, 600, range)])?
+            assert got.failure.contains("content range") && got.files == 0
+            assert got.ranges == ["bytes=0-", "bytes=400-"]
+        }
+    }
+}
+
+test "tries that bring nothing end without a file" {
+    provide { Machine, Cancel.WithTask, Screen.Off, std.Log.Null } {
+        let got = fetch_book([segment(0, 100), hang_up(), hang_up(), hang_up(), hang_up(), hang_up()])?
+        assert got.failure.contains("request") && got.files == 0
+        assert got.ranges == ["bytes=0-", "bytes=100-", "bytes=100-", "bytes=100-", "bytes=100-"]
+    }
+}
+
+test "a refusal by the server is final" {
+    provide { Machine, Cancel.WithTask, Screen.Off, std.Log.Null } {
+        let got = fetch_book([status_reply("403 Forbidden", "{}")])?
+        assert got.failure.contains("HTTP 403") && got.files == 0 && got.ranges.len() == 1
+    }
+}
+
+test "a stop in the middle leaves no file" {
+    provide { Machine, Cancel.After(8), Screen.Off, std.Log.Null } {
+        let half = segment(0, 300)
+        let got = fetch_book([Reply { hold: true, ..half }])?
+        assert got.failure == "cancelled" && got.files == 0
+    }
+}
+
+test "a stop does not wait for the next try" {
+    provide { std.sys.Clock.Live, Cancel.After(2) } {
+        let started = std.sys.Clock.now()
+        assert failure_text(try pause(10000)) == "cancelled"
+        assert std.sys.Clock.now() - started < 1000000000
+    }
+}
+
+test "a plain address is refused before anything is asked or said" {
+    let lines = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move lines)
+    provide { Machine, Cancel.WithTask, Screen.Off, std.Log.Null, std.Log.Kept(lines.share()) } {
+        let failure = failure_text(try download_audio(job(), "http://provider.example/book.m4b?token=fake-secret", "/nowhere/book.m4b"))
+        assert failure.contains("must use https") && !failure.contains("fake-secret")
+        assert !kept_lines(lines).contains("fake-secret")
+    }
+}
+
+test "a file is under its partial name until it is whole" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.Log.Null, Cancel.WithTask } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = std.path.join(dir.path(), "Book.m4b")
+        assert partial_path(path) == "$path.partial"
+        std.sys.Fs.write(partial_path(path), b"stale")?
+        let partial = new_partial(path)?
+        assert files_under(dir.path())?.is_empty()
+        assert failure_text(try commit_partial(partial, path)).contains("missing before commit")
+        std.sys.Fs.write(partial, b"whole")?
+        commit_partial(partial, path)?
+        assert files_under(dir.path())? == [path]
+    }
+    provide { std.sys.SystemFs, Cancel.After(0) } { assert failure_text(try commit_partial("/nowhere/a", "/nowhere/b")) == "cancelled" }
+}

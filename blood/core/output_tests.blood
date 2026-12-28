@@ -1,0 +1,82 @@
+namespace abb.core
+
+test "every collision under every policy has its pinned action" {
+    let rows: Vec<(CollisionKind, bool, Vec<OutputAction>)> = [
+        (.ExistingFile, false, [.ReviewRequired, .ReplaceExisting, .RenameNew, .SkipExisting])
+        (.ExistingFile, true, [.ReviewRequired, .RenameNew, .RenameNew, .SkipExisting])
+        (.BatchDuplicate, false, [.ReviewRequired, .RenameNew, .RenameNew, .SkipExisting])
+        (.BatchDuplicate, true, [.ReviewRequired, .RenameNew, .RenameNew, .SkipExisting])
+        (.CaseInsensitiveMatch, false, [.ReviewRequired, .ReplaceExisting, .RenameNew, .SkipExisting])
+        (.CaseInsensitiveMatch, true, [.ReviewRequired, .RenameNew, .RenameNew, .SkipExisting])
+        (.SourceDestinationOverlap, false, [.ReviewRequired, .ReviewRequired, .ReviewRequired, .ReviewRequired])
+        (.CanonicalPathOverlap, true, [.ReviewRequired, .ReviewRequired, .ReviewRequired, .ReviewRequired])
+    ]
+    let policies: Vec<CollisionPolicy> = [.Fail, .ReplaceExisting, .RenameNew, .SkipExisting]
+    for (kind, claimed, actions) in rows {
+        for i in 0..policies.len() { assert resolve_action(.Some(kind), claimed, policies[i]) == actions[i] }
+    }
+    for policy in policies { assert resolve_action(.None, false, policy) == OutputAction.Write }
+}
+
+test "a rename that cannot be made refuses every choice that would rename" {
+    let too_long = CollisionChoices { rename: .Some(.TooLong) }
+    let both_exhausted = CollisionChoices { replace: .Some(.Exhausted), rename: .Some(.Exhausted) }
+    assert output_choices(.Some(.ExistingFile), false, .TooLong) == too_long
+    assert output_choices(.Some(.CaseInsensitiveMatch), true, .Exhausted) == both_exhausted
+    assert output_choices(.Some(.BatchDuplicate), false, .Exhausted) == both_exhausted
+    assert output_choices(.Some(.BatchDuplicate), false, .Free("book-1.m4b")) == CollisionChoices {}
+    // The first refusal of any title is the one kept.
+    assert CollisionChoices {}.merge(too_long).merge(both_exhausted) == CollisionChoices { replace: .Some(.Exhausted), rename: .Some(.TooLong) }
+}
+
+test "previews and companion PDFs are named after the book" {
+    for extension in ["m4b", "m4a", "mka"] {
+        assert output_path("/tmp/Vol. 2.$extension", .Preview)? == "/tmp/Vol. 2.preview.$extension"
+    }
+    assert output_path("/tmp/Book", .Final)? == "/tmp/Book"
+    assert (try output_path("/tmp/Book", .Preview)) is .Err
+    assert supplemental_pdf_path("/out/Vol. 2.m4b") == "/out/Vol. 2 - Supplemental PDF.pdf"
+}
+
+test "names are measured the way the output disk counts them" {
+    assert name_fits("本".repeat(100)) == !std.os.linux()
+    assert name_fits("a".repeat(255)) && !name_fits("本".repeat(256))
+    assert utf16_len("a本🧙") == 4
+    check_supplemental_pdf_name("/out/${"a".repeat(232)}.m4b")?
+    assert (try check_supplemental_pdf_name("/out/${"a".repeat(233)}.m4b")) is .Err
+    let long = try {
+        check_output_name_lengths("/out/${"é".repeat(256)}/b.m4b")?
+        ""
+    } catch { e => e.message() }
+    assert long.contains("The output name \"${"é".repeat(60)}…\" would be")
+    assert long.contains("a name can be at most 255. Shorten the title")
+}
+
+priv fn one(sources: Vec<str>, bitrate: str, output: OutputPlan) -> Vec<SignedJob> {
+    [SignedJob { input_index: 0, sources: sources.clone(), audio: ["M4b", bitrate.clone()], output: output.clone() }]
+}
+
+test "a signature covers everything a review was based on" {
+    let output = OutputPlan {
+        kind: .Final, requested_path: "/out/A.m4b", resolved_path: "/out/A.m4b", rename: .Unneeded
+        choices: CollisionChoices {}, collision: .None, action: .Write
+    }
+    let collided = output.clone()
+    collided.collision = .Some(Collision { kind: .ExistingFile, path: "/out/A.m4b", detail: "" })
+    let moved = output.clone()
+    moved.resolved_path = "/out/B.m4b"
+    let job = one(["/in/a"], "65", output)
+    let signatures = [
+        plan_signature(.Final, .Fail, "Auto", job)
+        plan_signature(.Preview, .Fail, "Auto", job)
+        plan_signature(.Final, .ReplaceExisting, "Auto", job)
+        plan_signature(.Final, .Fail, "", job)
+        plan_signature(.Final, .Fail, "Auto", one(["/in/a", "/in/b"], "65", output))
+        plan_signature(.Final, .Fail, "Auto", one(["/in/a"], "96", output))
+        plan_signature(.Final, .Fail, "Auto", one(["/in/a"], "65", collided))
+        plan_signature(.Final, .Fail, "Auto", one(["/in/a"], "65", moved))
+    ]
+    let seen: Set<str> = Set.new()
+    for signature in signatures { assert seen.insert(signature.clone()) }
+    assert plan_signature(.Final, .Fail, "Auto", job) == signatures[0]
+}

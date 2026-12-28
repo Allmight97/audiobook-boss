@@ -1,0 +1,79 @@
+/// What each intent does at once, and the work it leaves.
+namespace abb.sources
+
+/// Checks and claims. A refusal is `Done` with `Rejected`, and nothing was claimed.
+pub fn apply(mut s: Sources, move intent: abb.contract.RemoteUiIntent, around: Around) -> Step needs { abb.remote.Bridge } {
+    try { begin(mut s, move intent, around)? } catch { e => .Done(refusal(e)) }
+}
+
+priv fn begin(mut s: Sources, move intent: abb.contract.RemoteUiIntent, around: Around) -> Step needs { abb.remote.Bridge } fails { abb.core.AppError } {
+    if intent is .SaveConnection { refuse_busy_indexer(s, .Some("saving the Indexer connection"))? }
+    if !is_indexer_intent(intent) && s.audible.sign_in is .Disconnecting { fail abb.core.invalid_input("Wait for disconnect to finish.") }
+    changed(mut s)
+    match move intent {
+        .StartAuth => start_sign_in(mut s)?
+        .CompleteAuth { response_url_handoff_path } => begin_sign_in(mut s, response_url_handoff_path)?
+        .Disconnect => begin_sign_out(mut s)?
+        .RefreshLibrary => refresh_library(mut s)?
+        .SelectLane { lane } => select_lane(mut s, lane, around)?
+        .ToggleTitle { title_id } => {
+            toggle_title(mut s, title_id)?
+            applied()
+        }
+        .ClearTitles => {
+            s.remote.selected_title_ids = []
+            applied()
+        }
+        .TogglePdf { title_id } => {
+            toggle_pdf(mut s, title_id)?
+            applied()
+        }
+        .AcquireSelected => acquire_selected(mut s, around)?
+        .SavePdf { title_id } => acquire_pdf(mut s, title_id, around)?
+        .CancelAcquisition { job_id } => {
+            cancel_download(mut s, job_id)?
+            applied()
+        }
+        .SearchReleases { author, title } => begin_search(mut s, author, title, around)?
+        .SelectRelease { key, multi } => {
+            select_release(mut s, key, multi)?
+            applied()
+        }
+        .GrabSelected => {
+            let keys = s.remote.indexer.selected_release_keys.clone()
+            begin_grab(mut s, keys, around)?
+        }
+        .GrabRelease { key } => begin_grab(mut s, [key], around)?
+        .LoadConnection => begin_key_search(mut s, around)
+        .EditConnection { base_url, category_ids, api_key } => {
+            edit_connection(mut s, base_url, category_ids, api_key)?
+            applied()
+        }
+        .SaveConnection => begin_save(mut s, around)?
+        .TestConnection => begin_test(mut s)?
+    }
+}
+
+priv fn applied() -> Step { .Done(.Applied) }
+
+/// The indexer goes on while Audible signs out.
+priv fn is_indexer_intent(intent: abb.contract.RemoteUiIntent) -> bool {
+    intent is .LoadConnection | .EditConnection { .. } | .SaveConnection | .TestConnection | .SearchReleases { .. } | .SelectRelease { .. } | .GrabSelected | .GrabRelease { .. }
+}
+
+priv fn select_lane(mut s: Sources, lane: abb.contract.ProviderId, around: Around) -> Step fails { abb.core.AppError } {
+    refuse_account_change(s)?
+    if s.indexer.grabbing { fail busy_refusal(.None) }
+    let same = s.remote.lane == lane
+    if same && (s.remote.account_status is .Running || s.audible.library_status is .Running) { return applied() }
+    if !same {
+        s.remote.account = .None
+        s.remote.selected_title_ids = []
+        // A search under way still ends, but what it finds belongs to the panel that was left.
+        s.indexer.search_request += 1
+        s.remote.indexer = abb.contract.IndexerWorkSnapshot { searching: s.remote.indexer.searching }
+    }
+    drop_library_read(mut s)
+    s.remote.lane = lane
+    .Slow(.ReadAccount(begin_account_read(mut s, around.connection, .Applied)))
+}

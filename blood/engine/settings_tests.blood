@@ -1,0 +1,158 @@
+/// Choices that outlive the program, and what happens when they cannot be saved.
+namespace abb.engine
+
+test "choices made before quitting hold after a relaunch and shape the next import" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = dir.path().clone()
+        trial(place) { core, root =>
+            core.apply(.SetDefaultAudio { edit: .Format(.MkaOpus) })
+            core.apply(.SetDefaultAudio { edit: .Bitrate(48) })
+            core.apply(.SetOutputDirectory { directory: "$root/library" })
+            core.apply(.SetIncludeYear { include_year: true })
+            expect(core.set(.SetAacDecoder { decoder: .Faad }).outcome is .Applied)
+            expect(core.set(.SetConcurrency { preference: .Fixed(3) }).outcome is .Applied)
+            expect(core.quit() is .Settled)
+            .Ok(())
+        }?
+        trial(place) { core, root => try {
+            let shown = core.settings_shown()
+            expect(shown.settings.encoder_defaults.format is .MkaOpus && shown.settings.encoder_defaults.settings.bitrate_kbps == 48, "${shown.settings}")
+            expect(shown.settings.output_defaults.output_directory == .Some("$root/library") && shown.settings.output_defaults.output_naming.include_year)
+            expect(shown.settings.aac_decoder is .Faad && shown.concurrency.effective == 3 && abb.jobs.JobSlots.limit() == 3)
+            expect(shown.status is .Current && shown.recovery.is_none())
+            core.import_one(book("$root/alpha.wav")?)
+            core.until("the title is planned") { => !(core.plan() is .Pending) }
+            expect(core.plan() is .Resolved { plan } && plan.format is .MkaOpus, "${core.plan()}")
+        } }?
+    }
+}
+
+test "a launch from pinned defaults ignores what was used last" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = dir.path().clone()
+        trial(place) { core, _root =>
+            core.apply(.SetDefaultAudio { edit: .Format(.MkaOpus) })
+            core.apply(.SetOutputDirectory { directory: "/pinned" })
+            expect(core.set(.PinCurrentDefaults).outcome is .Applied)
+            core.apply(.SetDefaultAudio { edit: .Format(.M4aOpus) })
+            core.apply(.SetOutputDirectory { directory: "/last-used" })
+            let last = core.set(.SetStartupBehavior { behavior: .PinnedDefaults })
+            expect(last.snapshot.settings.encoder_defaults.format is .M4aOpus)
+            .Ok(())
+        }?
+        trial(place) { core, _root =>
+            let shown = core.shown()
+            expect(shown.audio is .Some(audio) && audio.defaults.choice.format is .MkaOpus, "${shown.audio}")
+            expect(core.output().directory == .Some("/pinned"))
+            expect(core.settings_shown().settings.encoder_defaults.format is .MkaOpus)
+            .Ok(())
+        }?
+    }
+}
+
+test "a quit that cannot save says so, and one after the folder is back saves" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = dir.path().clone()
+        trial(place) { core, root => try {
+            let folder = "$root/config"
+            if exists(folder) { std.sys.Fs.remove_tree(folder) catch { e => fail abb.core.AppError.from_io(e) } }
+            put(folder, [])?
+            let failed = core.set(.SetConcurrency { preference: .Fixed(1) })
+            expect(failed.snapshot.status is .SaveFailed(_) && failed.snapshot.concurrency.effective == 1, "${failed.snapshot.status}")
+            core.apply(.SetDefaultAudio { edit: .Format(.MkaOpus) })
+            let end = core.quit()
+            expect(end is .SettingsUnsaved { error } && !error.message.is_empty(), "$end")
+            std.sys.Fs.remove(folder) catch { e => fail abb.core.AppError.from_io(e) }
+            make_folder(folder)?
+            expect(core.quit() is .Settled)
+        } }?
+        trial(place) { core, _root =>
+            let shown = core.settings_shown()
+            expect(shown.concurrency.effective == 1 && shown.settings.encoder_defaults.format is .MkaOpus && shown.recovery.is_none())
+            .Ok(())
+        }?
+    }
+}
+
+test "a retry saves every choice made while saving failed" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            let folder = "$root/config"
+            if exists(folder) { std.sys.Fs.remove_tree(folder) catch { e => fail abb.core.AppError.from_io(e) } }
+            put(folder, [])?
+            let _ = core.set(.SetConcurrency { preference: .Fixed(1) })
+            core.apply(.SetOutputDirectory { directory: "/library" })
+            std.sys.Fs.remove(folder) catch { e => fail abb.core.AppError.from_io(e) }
+            make_folder(folder)?
+            let reply = core.set(.Retry)
+            expect(reply.outcome is .Applied && reply.snapshot.status is .Current, "$reply")
+            let file = files_under(folder)[0].clone()
+            let saved = std.sys.Fs.read_text(file) ?? ""
+            expect(saved.contains("max_concurrent_jobs = 1") && saved.contains("/library"), saved)
+        } }?
+    }
+}
+
+test "a reset brings every default back, on screen too" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root =>
+            core.apply(.SetDefaultAudio { edit: .Format(.MkaOpus) })
+            core.apply(.SetOutputDirectory { directory: "$root/library" })
+            core.connect("http://127.0.0.1:9")
+            let reply = core.set(.Reset)
+            expect(reply.outcome is .Applied, "$reply")
+            let shown = core.shown()
+            expect(shown.audio is .Some(audio) && audio.defaults.choice.format is .M4b && core.output().directory.is_none())
+            expect(shown.remote is .Some(remote) && remote.connection.base_url.is_empty(), "${shown.remote}")
+            core.apply(.Remote { intent: .EditConnection { base_url: .Some("http://127.0.0.1:9"), category_ids: .None, api_key: .None } })
+            .Ok(())
+        }?
+    }
+}
+
+test "the job limit stays while work runs" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import_one(book("$root/library/alpha.wav")?)
+            let folder = "$root/exports/Source Author/Alpha"
+            make_folder(folder)?
+            let id = abb.files.with_output_lock("$folder/Alpha.m4b") { => try {
+                let id = core.export("$root/exports")?
+                expect(core.work_list().concurrency_locked)
+                let refused = core.set(.SetConcurrency { preference: .Fixed(1) })
+                expect(refused.outcome is .Rejected { .. } && refused.snapshot.concurrency.effective == 2, "$refused")
+                id
+            } }?
+            expect(core.wait_for(id) is .Completed)
+            core.until("the limit is free") { => !core.work_list().concurrency_locked }
+            expect(core.set(.SetConcurrency { preference: .Fixed(1) }).outcome is .Applied && abb.jobs.JobSlots.limit() == 1)
+        } }?
+    }
+}
+
+test "a naming template is saved once typing rests" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, _root =>
+            for typed in ["{title}", "{title} by {author}"] { core.apply(.SetNamingTemplate { template: typed.clone() }) }
+            core.until("the template is saved") { => core.settings_shown().settings.output_defaults.output_naming.custom_template == .Some("{title} by {author}") }
+            .Ok(())
+        }?
+    }
+}
+
+test "defaults are saved in the order they were chosen" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, _root =>
+            let tickets = [core.begin(.SetOutputDirectory { directory: folder.clone() }) for folder in ["/first", "/second", "/third"]]
+            for i in 0..3 { expect(core.answer_to(tickets[2 - i]) is .Applied) }
+            expect(core.settings_shown().settings.output_defaults.output_directory == .Some("/third"))
+            .Ok(())
+        }?
+    }
+}

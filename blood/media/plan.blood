@@ -1,0 +1,213 @@
+/// Decides what happens to a title's audio: whether it is copied or encoded, and how.
+namespace abb.media
+
+@derive(Copy, Eq, Show)
+pub enum AudioIntent { Auto, Preserve, Encode }
+
+pub const AUDIO_INTENTS: [AudioIntent; 3] = [.Auto, .Preserve, .Encode]
+
+@derive(Copy, Eq, Show)
+pub struct AudioRequest {
+    pub format: AudiobookFormat
+    pub settings: EncoderSettings
+    pub intent: AudioIntent = .Auto
+    pub sample_rate: SampleRate = .Auto
+}
+
+/// What the plan needs to know about one source.
+pub struct SourceAudio {
+    pub path: str
+    pub facts: Probe
+    /// The source's chapters come from a CUE sheet that the user accepted. Only an encode can
+    /// apply them.
+    pub cue_chapters: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum AudioHandling { Preserve, Encode(EncoderSettings) }
+
+@derive(Eq, Show)
+pub struct AudioPlan {
+    pub format: AudiobookFormat
+    pub handling: AudioHandling
+    pub sample_rate: u32
+    pub channels: u32
+    pub source_codec: str
+    /// Why the title is encoded although it might have been kept.
+    pub reason: Option<str> = .None
+}
+
+/// The setting that a refusal is about, for the form to point at.
+@derive(Copy, Eq, Show)
+pub enum PlanField { SampleRate, Channels }
+
+@derive(Eq, Show)
+pub struct PlanError { pub error: abb.core.AppError, pub field: Option<PlanField> = .None }
+
+/// The highest bit rate, in bits a second, that counts as compact already.
+const COMPACT_BITRATE: u32 = 72000
+
+/// Plans a title whose sources, in order, all decode. The caller has settled any CUE sheet that
+/// needs the user's word.
+pub fn plan_audio(request: AudioRequest, sources: Vec<SourceAudio>, preview: bool) -> AudioPlan needs { Av } fails { PlanError } {
+    if sources.is_empty() { fail refuse("This title has no sources.") }
+    let first = sources[0].facts.codec_label.clone()
+    let codec = first.clone() ?? "source audio"
+    for source in sources { if source.facts.codec_label != first { codec = "mixed audio" } }
+    if preview && request.intent is .Preserve { fail refuse("Previews need encoded audio. Choose encoding settings to preview this title.") }
+    let cue = false
+    for source in sources { cue = cue || source.cue_chapters }
+    let reason: Option<str> = if cue { .Some("Encoding applies the accepted CUE chapters.") } else { .None }
+    if !preview && !(request.intent is .Encode) && !cue {
+        reason = why_not_keep(request, sources) catch { e => fail PlanError { error: e } }
+        if reason is .None {
+            return AudioPlan {
+                format: request.format, handling: .Preserve, sample_rate: sources[0].facts.sample_rate
+                channels: sources[0].facts.channels, source_codec: codec
+            }
+        }
+    }
+    if request.intent is .Preserve && reason is .Some(why) { fail refuse(why.clone()) }
+    plan_encode(request, sources, codec, reason)?
+}
+
+fn refuse(move reason: str) -> PlanError { PlanError { error: abb.core.invalid_input(move reason) } }
+
+fn why_not_keep(request: AudioRequest, sources: Vec<SourceAudio>) -> Option<str> fails { abb.core.AppError } {
+    let keeping: Vec<AudiobookFormat> = []
+    for format in FORMATS { if all_hold(sources, format.family()) { keeping.push(format) } }
+    if !keeping.contains(request.format) {
+        let extension = std.text.ascii_upper_str(request.format.extension())
+        return .Some(if !(request.intent is .Preserve) {
+            "Encoding is required for the selected $extension output."
+        } else if keeping.is_empty() {
+            "This audio cannot be kept unchanged in any output format. Choose encoding settings."
+        } else {
+            "This audio cannot be kept unchanged in $extension. Change the output format or choose encoding settings."
+        })
+    }
+    if request.intent is .Auto {
+        for source in sources {
+            let rate = source.facts.bit_rate ?? 0
+            if rate < 1 || rate > COMPACT_BITRATE {
+                return .Some("Default will encode to reduce size. Choose Keep original audio to leave it unchanged.")
+            }
+        }
+    }
+    let kept = try check_keepable(sources)
+    match kept {
+        .Ok(_) => .None
+        .Err(e) => if e.code is .InvalidInput { .Some("${e.reason} Choose encoding settings or keep the sources as separate titles.") } else { fail e.clone() }
+    }
+}
+
+fn all_hold(sources: Vec<SourceAudio>, family: CodecFamily) -> bool {
+    for source in sources { if source.facts.preservation.family() != .Some(family) { return false } }
+    true
+}
+
+fn plan_encode(request: AudioRequest, sources: Vec<SourceAudio>, codec: str, reason: Option<str>) -> AudioPlan needs { Av } fails { PlanError } {
+    let default_m4b = request.intent is .Auto && request.format is .M4b
+    let wanted = if default_m4b { EncoderSettings {} } else { request.settings }
+    if !has(wanted.encoder, request.format.encoders()) { fail refuse("The encoder must match the selected output format.") }
+    let encoder = resolve_encoder(wanted) catch { e => fail PlanError { error: e } }
+    let settings = wanted.resolved(encoder)
+    let channels = output_channels(settings.channels, sources) catch { e => fail PlanError { error: e, field: .Some(.Channels) } }
+    settings.channels = if channels == 1 { .Mono } else { .Stereo }
+    let rate = match request.sample_rate {
+        .Explicit(hz) if !default_m4b => hz
+        _ => automatic_rate(encoder, settings.faac_profile, sources[0].facts.sample_rate)
+    }
+    check_encode(settings, rate, channels) catch { e => fail PlanError { error: e } }
+    AudioPlan { format: request.format, handling: .Encode(settings), sample_rate: rate, channels, source_codec: codec.clone(), reason: reason.clone() }
+}
+
+/// Stereo when any source is, so that nothing is lost unasked.
+priv fn output_channels(wanted: ChannelConfig, sources: Vec<SourceAudio>) -> u32 fails { abb.core.AppError } {
+    if wanted.forced() is .Some(count) { return count }
+    let most: u32 = 0
+    for source in sources {
+        let count = source.facts.channels
+        let shown = abb.core.path_for_display(source.path)
+        if count > 2 { fail abb.core.invalid_input("'$shown' has $count audio channels. Choose Mono or Stereo to downmix multichannel audio.") }
+        if count == 0 { fail abb.core.invalid_input("Could not determine audio channels for '$shown'. Choose Mono or Stereo explicitly.") }
+        most = std.num.max(most, count)
+    }
+    if most == 0 { fail abb.core.invalid_input("No valid audio files to process.") }
+    most
+}
+
+/// Whether the encoder takes these settings. FAAC alone knows what it can do, so it is opened.
+priv fn check_encode(settings: EncoderSettings, rate: u32, channels: u32) needs { Av } fails { abb.core.AppError } {
+    check_encoder_settings(settings)?
+    check_encoder_rate(settings.encoder, settings.faac_profile, .Explicit(rate))?
+    if settings.encoder is .NativeAac { check_native_bitrate(settings.bitrate_kbps, rate, channels)? }
+    if settings.encoder is .Faac { open_faac(settings, rate, channels)?.close() }
+}
+
+/// What this build can encode, for the settings form.
+@derive(Eq, Show)
+pub struct EncoderChoice {
+    pub encoder: EncoderType
+    pub available: bool
+    pub bitrate_range: (u16, u16)
+    pub modes: Vec<BitrateModeKind>
+    pub default_mode: BitrateMode
+    /// The sample rates of each profile; the encoders but FAAC have one.
+    pub sample_rates: Vec<(FaacProfile, Vec<u32>)>
+}
+
+pub fn encoder_choices() -> Vec<EncoderChoice> needs { Av } {
+    let choices: Vec<EncoderChoice> = []
+    for encoder in ALL_ENCODERS {
+        let profiles: Vec<FaacProfile> = if encoder is .Faac { [.Auto, .AacLc, .HeAacV1] } else { [.Auto] }
+        choices.push(EncoderChoice {
+            encoder, available: encoder is .Auto || encoder_available(encoder), bitrate_range: encoder.bitrate_range(), modes: encoder.modes()
+            default_mode: encoder.default_mode(), sample_rates: [(profile, encoder.sample_rates(profile)) for profile in profiles]
+        })
+    }
+    choices
+}
+
+fn sample_probe(channels: u32) -> Probe {
+    Probe {
+        path: "/a.m4b", size: 1000, fingerprint: "1:1", duration: 10.0, length_estimated: false, format: "M4A/M4B", container: "mov,mp4,m4a,3gp,3g2,mj2"
+        bit_rate: .Some(64000), sample_rate: 44100, channels, codec_label: .Some("AAC-LC"), preservation: .Copyable(.Aac)
+        join: .Ok(JoinShape { config: [18, 16], time_base: Rational.new(1, 44100) }), decoder: .Default, aac_decoder: .Auto, chapters: [], tags: Tags {}, cover: .None
+    }
+}
+
+fn sample_sources(channels: Vec<u32>) -> Vec<SourceAudio> { [SourceAudio { path: "input.m4b", facts: sample_probe(count) } for count in channels] }
+
+test "automatic channels keep stereo in either order and never guess a downmix" {
+    assert output_channels(.Auto, sample_sources([1, 2]))? == 2
+    assert output_channels(.Auto, sample_sources([2, 1]))? == 2
+    assert output_channels(.Auto, sample_sources([1, 1]))? == 1
+    assert output_channels(.Mono, sample_sources([6]))? == 1
+    for count in [6u32, 0] { assert (try output_channels(.Auto, sample_sources([2, count]))) is .Err(e) && e.reason.contains("Choose Mono or Stereo") }
+}
+
+test "compact audio is kept and larger audio is encoded unless asked otherwise" {
+    provide { Av, std.Log.Null } {
+        let request = AudioRequest { format: .M4b, settings: EncoderSettings {} }
+        let sources = sample_sources([2])
+        assert plan_audio(request, sources, false)?.handling is .Preserve
+        assert plan_audio(request, sources, true)?.handling is .Encode(_)
+        sources[0].facts.bit_rate = .Some(COMPACT_BITRATE + 1)
+        let larger = plan_audio(request, sources, false)?
+        assert larger.handling is .Encode(_) && larger.reason is .Some(why) && why.starts_with("Default will encode")
+        assert plan_audio(AudioRequest { intent: .Preserve, ..request }, sources, false)?.handling is .Preserve
+        assert (try plan_audio(AudioRequest { intent: .Preserve, ..request }, sources, true)).is_err()
+        assert (try plan_audio(AudioRequest { format: .MkaOpus, intent: .Preserve, ..request }, sources, false)) is .Err(e) && e.error.reason.starts_with("This audio cannot be kept unchanged in MKA")
+        sources[0].cue_chapters = true
+        assert plan_audio(AudioRequest { intent: .Auto, ..request }, sources, false)?.reason == .Some("Encoding applies the accepted CUE chapters.")
+    }
+}
+
+test "a refusal names the setting to change" {
+    provide { Av, std.Log.Null } {
+        let request = AudioRequest { format: .M4b, settings: EncoderSettings {}, intent: .Encode }
+        assert (try plan_audio(request, sample_sources([6]), false)) is .Err(e) && e.field == .Some(.Channels)
+        assert (try plan_audio(AudioRequest { format: .M4aOpus, ..request }, sample_sources([2]), false)) is .Err(e) && e.error.reason == "The encoder must match the selected output format."
+    }
+}

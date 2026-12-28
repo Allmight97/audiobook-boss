@@ -1,0 +1,251 @@
+/// The lookup from the search to the form, and what makes a late answer count no more.
+namespace abb.session
+
+priv fn online_result(title: str) -> abb.contract.OnlineMetadataResult { abb.contract.OnlineMetadataResult { source: .Audnexus, source_id: title.clone(), title: title.clone() } }
+
+/// Opens the lookup for `desk` and answers its search.
+fn Desk.searching(mut d: Desk) -> Option<Search> needs { Quiet } { d.search(.LookupOpen) }
+
+fn Desk.search(mut d: Desk, intent: abb.contract.SessionIntent) -> Option<Search> needs { Quiet } { search_of(d.apply(intent)) }
+
+priv fn search_of(step: Step) -> Option<Search> { if step is .Search(work) { .Some(work.clone()) } else { .None } }
+
+/// Whether the answer still counted.
+fn Desk.answer(mut d: Desk, work: Option<Search>, titles: Vec<str>) -> bool needs { Quiet } {
+    let .Some(search) = work else { return false }
+    let step = d.state.finish_search(search, .Ok([online_result(t) for t in titles]), false)
+    d.settle()
+    step is .Done(.Applied)
+}
+
+fn Desk.lookup(mut d: Desk) -> abb.contract.LookupSnapshot {
+    d.settle()
+    d.state.parts.lookup.clone()
+}
+
+/// Goes on with a step until nothing is left but slow work outside the session.
+fn Desk.follow(mut d: Desk, move step: Step) -> Step needs { std.Log } {
+    let now = move step
+    while now.clone() is .TurnTo(turn) {
+        d.read(turn.reads)
+        now = d.state.finish_turn(turn)
+        d.settle()
+    }
+    now
+}
+
+fn Desk.choose(mut d: Desk, index: u64) -> Step needs { Quiet } {
+    let revision = d.lookup().revision
+    let step = d.apply(.LookupApply { index, revision })
+    d.follow(step)
+}
+
+test "an empty query asks for one and starts no search" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        assert desk.searching().is_some()
+        let _ = desk.apply(.LookupSetTitleQuery { value: "  " })
+        let _ = desk.apply(.LookupSetAuthorQuery { value: "" })
+        assert desk.search(.LookupSearch).is_none()
+        assert desk.lookup().status == .Some(.QueryRequired { after: .None })
+    }
+}
+
+test "a failed search is not shown as no matches" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        let first = desk.searching()
+        assert desk.answer(first, ["Earlier"])
+        let again = desk.search(.LookupSearch)
+        assert again.is_some()
+        if again is .Some(work) { let _ = desk.state.finish_search(work, .Err(abb.core.failed("network down")), false) }
+        let failed = desk.lookup()
+        assert failed.status == .Some(.SearchFailed { after: .None })
+        assert failed.results.is_empty()
+        assert !failed.has_searched
+    }
+}
+
+test "changing the query, author or source during a search drops its answer" {
+    provide { Quiet } {
+        let edits: Vec<abb.contract.SessionIntent> = [.LookupSetTitleQuery { value: "Changed" }, .LookupSetAuthorQuery { value: "Changed" }, .LookupSetSource { source: .Openlibrary }]
+        for edit in edits {
+            let desk = alpha_desk()
+            let work = desk.searching()
+            assert desk.lookup().status is .Some(.Searching)
+            let _ = desk.apply(edit)
+            assert !desk.answer(work, ["Late"])
+            assert desk.lookup().status is .Some(.SearchSuperseded)
+            assert desk.lookup().results.is_empty()
+        }
+    }
+}
+
+test "changing how results are applied does not stop a search" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        let work = desk.searching()
+        let _ = desk.apply(.LookupSetApplyMode { mode: .Queue })
+        let _ = desk.apply(.LookupSetReplaceCover { replace: true })
+        assert desk.answer(work, ["Found"])
+        assert desk.lookup().status == .Some(.Found { count: 1, partial: false, after: .None })
+        assert desk.lookup().results[0].title == "Found"
+    }
+}
+
+test "a newer search keeps its results when an earlier one answers last" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        let earlier = desk.searching()
+        let newer = desk.search(.LookupSearch)
+        assert desk.answer(newer, ["Newer"])
+        assert !desk.answer(earlier, ["Earlier"])
+        assert desk.lookup().results[0].title == "Newer"
+    }
+}
+
+/// A result was chosen and its cover is on the way.
+fn Desk.fetching(mut d: Desk) -> Option<FetchCover> needs { Quiet } {
+    let work = d.searching()
+    let _ = d.apply(.LookupSetReplaceCover { replace: true })
+    if work is .Some(search) {
+        let found = online_result("Found")
+        found.cover_url = .Some("https://covers.test/found.jpg")
+        let _ = d.state.finish_search(search, .Ok([found]), false)
+    }
+    if d.choose(0) is .FetchCover(fetch) { .Some(fetch.clone()) } else { .None }
+}
+
+test "closing and skipping supersede the work in flight" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        let work = desk.searching()
+        let _ = desk.apply(.LookupClose)
+        assert !desk.answer(work, ["Late"])
+        assert !desk.lookup().open
+        assert desk.lookup().status.is_none()
+
+        let fetch = desk.fetching().get()?
+        assert desk.lookup().status is .Some(.Applying)
+        let _ = desk.apply(.LookupClose)
+        assert desk.lookup().status.is_none()
+        assert desk.state.finish_fetch(fetch, .Ok([5])) is .Done(.Superseded)
+        assert desk.shown(.Title) == "Alpha"
+        assert desk.cover() == .Some([7, 7, 7])
+
+        let skipped = desk.searching()
+        let _ = desk.apply(.LookupSkip)
+        assert !desk.answer(skipped, ["Late"])
+    }
+}
+
+test "applying names the list that was on screen, and a result in it" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        let first = desk.searching()
+        assert desk.answer(first, ["Old"])
+        let rendered = desk.lookup().revision
+        let second = desk.search(.LookupSearch)
+        assert desk.answer(second, ["New"])
+        let before = desk.lookup()
+        assert desk.apply(.LookupApply { index: 0, revision: rendered }) is .Done(.Superseded)
+        assert desk.apply(.LookupApply { index: 9, revision: before.revision }) is .Done(.Superseded)
+        assert desk.lookup() == before
+        assert desk.shown(.Title) == "Alpha"
+    }
+}
+
+test "a finished apply reports a lost cover and still fills the form" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        let fetch = desk.fetching().get()?
+        let step = desk.state.finish_fetch(fetch, .Err(abb.core.failed("no cover")))
+        assert desk.follow(step) is .Done(.Applied)
+        assert desk.lookup().status == .Some(.Applied { cover_failed: true })
+        assert desk.shown(.Title) == "Found"
+        assert desk.cover() == .Some([7, 7, 7])
+    }
+}
+
+test "a chosen result brings its cover" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        let fetch = desk.fetching().get()?
+        let step = desk.state.finish_fetch(fetch, .Ok([5]))
+        assert desk.follow(step) is .Done(.Applied)
+        assert desk.lookup().status == .Some(.Applied { cover_failed: false })
+        assert desk.cover() == .Some([5])
+        assert desk.gate()
+        assert desk.pending("alpha") is .Some(edit) && edit.title == .Some(.Set("Found")) && edit.cover_art == .Some(.Set([5]))
+    }
+}
+
+test "applying a lookup after blanking stages the looked-up value" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.act(.Title, .Blank)
+        let work = desk.searching()
+        assert desk.answer(work, ["Found"])
+        assert desk.choose(0) is .Done(.Applied)
+        assert desk.field(.Title).action is .Keep
+        assert desk.gate()
+        assert desk.pending("alpha") is .Some(edit) && edit.title == .Some(.Set("Found"))
+    }
+}
+
+test "a result for a title that left the list is rejected" {
+    provide { Quiet } {
+        let desk = two_books([0])
+        let work = desk.searching()
+        assert desk.answer(work, ["Found"])
+        desk.remove("alpha")
+        assert desk.choose(0) is .Done(.Applied)
+        assert desk.lookup().status is .Some(.ApplyRejected)
+    }
+}
+
+test "choosing another title while a cover is fetched stops the apply" {
+    provide { Quiet } {
+        let desk = two_books([0])
+        let fetch = desk.fetching().get()?
+        assert desk.select([1])
+        assert desk.state.finish_fetch(fetch, .Ok([5])) is .Done(.Superseded)
+        assert desk.lookup().status is .Some(.ApplySuperseded)
+        assert desk.shown(.Title) == "Beta"
+        assert desk.pending("alpha").is_none() && desk.pending("beta").is_none()
+    }
+}
+
+test "a queue applies to one title after the other and ends complete" {
+    provide { Quiet } {
+        let desk = two_books([0, 1])
+        let first = desk.searching()
+        assert desk.lookup().is_queue_mode
+        assert desk.lookup().title_query == "Alpha"
+        assert desk.answer(first, ["One"])
+        let second = search_of(desk.choose(0))
+        assert desk.pending("alpha") is .Some(edit) && edit.title == .Some(.Set("One"))
+        assert desk.lookup().title_query == "Beta"
+        assert desk.lookup().queue_position is .Some(at) && at.index == 1 && at.total == 2
+        assert desk.answer(second, ["Two"])
+        assert desk.lookup().status == .Some(.Found { count: 1, partial: false, after: .Some(.Applied) })
+        assert desk.choose(0) is .Done(.Applied)
+        assert desk.shown(.Title) == "Two"
+        assert desk.lookup().status == .Some(.QueueComplete { cover_failed: false })
+    }
+}
+
+test "skipping goes on without touching the title, and a queue without titles says so" {
+    provide { Quiet } {
+        let desk = two_books([0, 1])
+        let _ = desk.searching()
+        let step = desk.apply(.LookupSkip)
+        let second = search_of(desk.follow(step))
+        assert desk.answer(second, [])
+        assert desk.lookup().status == .Some(.Found { count: 0, partial: false, after: .Some(.Skipped) })
+        assert desk.pending("alpha").is_none()
+        assert desk.select([])
+        assert desk.searching().is_none()
+        assert desk.lookup().status is .Some(.NoValidTitle)
+    }
+}

@@ -1,0 +1,285 @@
+/// Imports that fill the list, downloads, and when a download is deleted.
+namespace abb.session
+
+priv fn pdf_for(audio: str, name: str) -> abb.media.Companion { abb.media.Companion { path: "/books/$name", size_bytes: 16, sha256: "abc", audio: [book_path(audio)] } }
+
+/// Starts to import `names` with the PDFs found beside them.
+fn Desk.run_for(mut d: Desk, names: Vec<str>, pdfs: Vec<abb.media.Companion>) -> ImportRun {
+    let import = d.state.accept_import([book_path(n) for n in names])
+    d.state.imports.end(import.turn)
+    let found = abb.media.Found { audio: [book_path(n) for n in names], companions: pdfs.clone() }
+    d.state.start_import(import, found) ?? ImportRun { paths: [], companions: [], skipped: [], accepted_after: 0 }
+}
+
+fn Desk.land(mut d: Desk, mut run: ImportRun, files: Vec<abb.jobs.ReadFile>) -> bool {
+    let landed = d.state.land_import(mut run, files)
+    d.settle()
+    if landed is .Landed { finished, .. } { finished } else { false }
+}
+
+fn Desk.pdfs_of(mut d: Desk, name: str) -> Vec<str> {
+    d.settle()
+    for t in d.state.parts.titles.titles { for s in t.sources { if s.file.path == book_path(name) { return s.companions.clone() } } }
+    []
+}
+
+test "an import attaches PDFs to files that can be read, and fills them in later" {
+    provide { Quiet } {
+        let desk = open_desk([], [])
+        let first = desk.run_for(["alpha", "broken"], [pdf_for("broken", "ignored.pdf")])
+        assert desk.land(mut first, [read_file("alpha", .None), broken_file("broken")])
+        assert desk.pdfs_of("alpha").is_empty() && desk.pdfs_of("broken").is_empty()
+        let again = desk.run_for(["alpha"], [pdf_for("alpha", "guide.pdf")])
+        assert desk.land(mut again, [read_file("alpha", .None)])
+        assert desk.pdfs_of("alpha") == ["guide.pdf"]
+        let other = desk.run_for(["alpha"], [pdf_for("alpha", "other.pdf")])
+        assert desk.land(mut other, [read_file("alpha", .None)])
+        assert desk.pdfs_of("alpha") == ["guide.pdf"]
+    }
+}
+
+test "a long import fills the list as files arrive and keeps what the user does meanwhile" {
+    provide { Quiet } {
+        let desk = open_desk([], [])
+        let run = desk.run_for(["gamma", "beta", "alpha"], [])
+        assert !desk.land(mut run, [read_file("gamma", .None)])
+        assert desk.state.list.chosen().is_empty()
+        desk.state.list.select_title("gamma", plain())
+        assert !desk.land(mut run, [read_file("beta", .None)])
+        desk.state.list.toggle_sort()
+        assert desk.land(mut run, [read_file("alpha", .None)])
+        assert desk.state.list.names() == ["alpha", "beta", "gamma"]
+        assert desk.state.list.chosen() == ["gamma"]
+    }
+}
+
+test "clearing the list stops the import that was filling it" {
+    provide { Quiet } {
+        let desk = open_desk([], [])
+        let run = desk.run_for(["alpha", "beta"], [])
+        assert !desk.land(mut run, [read_file("alpha", .None)])
+        assert desk.state.list.clear_all()
+        assert desk.land(mut run, [read_file("beta", .None)])
+        assert desk.state.list.titles.is_empty()
+    }
+}
+
+test "an import waits for a submission, and one from the button is refused at once" {
+    provide { Quiet } {
+        let desk = ready_desk()
+        let run = desk.run_for(["beta"], [])
+        let draft = desk.submit(false).get()?
+        assert desk.state.land_import(mut run, [read_file("beta", .None)]) is .Locked
+        assert desk.apply(.Import { paths: ["/books/gamma.m4b"] }) is .Done(.Applied)
+        assert desk.state.list.notice is .Some(.OrderLocked)
+        assert desk.state.list_download("job", [ArrivedTitle { files: [read_file("beta", .None)], companions: [] }], []) is .Locked
+        let _ = desk.state.finish_submission(draft, .Cancelled)
+        assert desk.land(mut run, [read_file("beta", .None)])
+        assert desk.state.list.names() == ["alpha", "beta"]
+    }
+}
+
+test "a lone download is selected like a lone import" {
+    provide { Quiet } {
+        let desk = open_desk([], [])
+        let arrived: Vec<ArrivedTitle> = [ArrivedTitle { files: [read_file("alpha", .None)], companions: [] }]
+        assert desk.state.list_download("job", arrived, []) is .Listed { count: 1, .. }
+        assert desk.state.list.chosen() == ["alpha"]
+        assert desk.state.list_download("job", arrived, []) is .NothingAdded
+        assert desk.state.list.notice is .Some(.DuplicatesOnly)
+    }
+}
+
+test "an import without audio says why" {
+    provide { Quiet } {
+        let desk = open_desk([], [])
+        let import = desk.state.accept_import(["/books/notes.txt"])
+        assert desk.state.start_import(import, abb.media.Found {}).is_none()
+        assert desk.state.list.notice is .Some(.NoSupportedFiles { .. })
+        assert desk.state.start_import(import, abb.media.Found { skipped: [("/gone", abb.core.invalid_file("not found"))] }).is_none()
+        assert desk.state.list.notice is .Some(.SkippedPaths { skipped }) && skipped.len() == 1 && skipped[0].path == "/gone"
+    }
+}
+
+/// Watches over a download of files that are listed already.
+priv fn watched_downloads() -> StagedDownloads {
+    let d = StagedDownloads {}
+    d.register("job-1", "alpha", [book_path("alpha"), "/books/alpha.pdf"])
+    d.register("job-1", "beta", [book_path("beta")])
+    d.register("job-2", "gamma", [book_path("gamma")])
+    d
+}
+
+priv fn title_job(ids: Vec<str>, status: abb.contract.ChildJobStatus, warned: bool) -> abb.contract.ChildJobSnapshot {
+    abb.contract.ChildJobSnapshot { source_input_ids: ids.clone(), status: status.clone(), supplemental_warning: if warned { .Some("PDF failed") } else { .None } }
+}
+
+priv fn completed() -> abb.contract.ChildJobStatus { .Completed { end: abb.contract.ChildEnd {}, output_path: .None } }
+
+priv fn set_of(names: Vec<str>) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for n in names { out.insert(n.clone()) }
+    out
+}
+
+test "a download goes only when every title from it is finished with" {
+    let d = watched_downloads()
+    d.finish_export([title_job(["alpha"], completed(), false)])
+    assert d.removable(Set.new(), 0).is_empty()
+    d.finish_unlisted(set_of(["alpha", "gamma"]))
+    assert d.removable(Set.new(), 0) == ["job-1"]
+    d.removed("job-1")
+    assert d.removable(Set.new(), 0).is_empty()
+}
+
+test "only titles published with their companions finish with their download" {
+    let d = watched_downloads()
+    d.register("job-3", "delta", [book_path("delta")])
+    d.register("job-4", "omega", [book_path("omega")])
+    d.finish_export([
+        title_job(["alpha", "beta"], completed(), false), title_job(["gamma"], completed(), false)
+        title_job(["delta"], completed(), true), title_job(["omega"], .Skipped(abb.contract.ChildEnd {}), false)
+    ])
+    assert d.removable(Set.new(), 0) == ["job-1", "job-2"]
+}
+
+test "a finished download waits while anything reads its files" {
+    let d = watched_downloads()
+    d.finish_unlisted(set_of(["gamma"]))
+    assert d.removable(paths(["beta"]), 0).is_empty()
+    assert d.removable(set_of(["/books/alpha.pdf"]), 0).is_empty()
+    assert d.removable(Set.new(), 0) == ["job-1"]
+}
+
+test "a failed removal is tried again later and later, and reports only a new delay" {
+    let d = watched_downloads()
+    d.finish_unlisted(set_of(["gamma"]))
+    assert d.next_retry_ms().is_none()
+    assert d.removal_failed("job-1", 1000) == .Some(30_000)
+    assert d.next_retry_ms() == .Some(31_000)
+    assert d.removable(Set.new(), 1000).is_empty() && d.removable(Set.new(), 30_999).is_empty()
+    assert d.removable(Set.new(), 31_000) == ["job-1"]
+    for (delay, news) in [(60_000i64, true), (120_000i64, true), (240_000i64, true), (480_000i64, true), (600_000i64, true), (600_000i64, false), (600_000i64, false)] {
+        let told = d.removal_failed("job-1", 0)
+        assert told == (if news { .Some(delay) } else { .None })
+        assert d.next_retry_ms() == .Some(delay)
+    }
+}
+
+fn Desk.watch(mut d: Desk, job_id: str, name: str) { d.state.staged.register(job_id, name, [book_path(name)]) }
+
+fn Desk.exported(mut d: Desk, name: str) { d.state.export_finished(abb.contract.OperationSnapshot { children: [title_job([name.clone()], completed(), false)] }) }
+
+fn Desk.sweep(mut d: Desk, in_use: Vec<str>) -> Vec<str> { d.state.next_sweep(paths(in_use), 0).jobs.clone() }
+
+test "a download waits for the export and the submission that read it" {
+    provide { Quiet } {
+        let desk = two_books([0])
+        desk.set_folder()
+        desk.watch("job-1", "alpha")
+        desk.watch("job-2", "beta")
+        desk.remove("beta")
+        assert desk.sweep(["beta"]).is_empty()
+        assert desk.sweep([]) == ["job-2"]
+        desk.exported("alpha")
+        let draft = desk.submit(false).get()?
+        assert desk.sweep([]).is_empty()
+        let _ = desk.state.finish_submission(draft, .Cancelled)
+        assert desk.sweep([]) == ["job-1"]
+    }
+}
+
+test "a download being deleted is neither written nor submitted" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.set_folder()
+        desk.temporary_root = "/books"
+        desk.watch("job-1", "alpha")
+        desk.exported("alpha")
+        assert desk.sweep([]) == ["job-1"]
+        desk.type_into(.Genre, "Mystery")
+        let work = desk.save([], []).get()?
+        assert work.immediate.is_empty() && work.waiting == 0
+        assert desk.metadata().status is .Some(.SaveComplete { held, .. }) && held == 1
+        assert desk.pending("alpha").is_some()
+        assert desk.submit(false).is_none()
+        assert desk.refusal() is .Some(.SourceRemoved)
+    }
+}
+
+test "no download is deleted while a save writes" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.watch("job-1", "gone")
+        desk.state.staged.finish_unlisted(set_of(["alpha"]))
+        desk.type_into(.Genre, "Mystery")
+        let work = desk.begin_save([]).get()?
+        assert desk.sweep([]).is_empty()
+        let _ = desk.state.finish_save(work, abb.contract.OutputEdits {}, .Ok(save_result(desk.write(work.immediate, []))))
+        assert desk.sweep([]) == ["job-1"]
+    }
+}
+
+test "one sweep runs at a time, and settling starts it when there is something to delete" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        assert !desk.state.settle(Set.new(), 0).sweep
+        desk.watch("job-1", "alpha")
+        desk.exported("alpha")
+        assert !desk.state.settle(paths(["alpha"]), 0).sweep
+        assert desk.state.settle(Set.new(), 0).sweep
+        assert !desk.state.settle(Set.new(), 0).sweep
+        assert desk.sweep([]) == ["job-1"]
+        let _ = desk.state.finish_removal("job-1", false, 0)
+        let idle = desk.state.next_sweep(Set.new(), 0)
+        assert idle.jobs.is_empty() && idle.retry_at_ms == .Some(30_000)
+        assert !desk.state.settle(Set.new(), 29_999).sweep
+        assert desk.state.settle(Set.new(), 30_000).sweep
+    }
+}
+
+/// Deletes the exported download of `name`.
+fn Desk.delete_download(mut d: Desk, name: str) needs { std.Log } {
+    d.watch("job", name)
+    d.exported(name)
+    if d.sweep([]) == ["job"] {
+        let (reads, _) = d.state.finish_removal("job", true, 0)
+        d.read(reads)
+    }
+}
+
+test "what is typed survives the title's download leaving, even when it is not valid" {
+    provide { Quiet } {
+        let desk = alpha_desk()
+        desk.type_into(.Date, "soon")
+        desk.type_into(.Genre, "Mystery")
+        desk.delete_download("alpha")
+        assert desk.state.list.titles[0].file().status is .RemovedFinished
+        assert desk.shown(.Genre) == "Mystery"
+        assert desk.shown(.Date) == "soon" && desk.field(.Date).dirty
+    }
+}
+
+test "what is typed for several titles survives and still saves to the others" {
+    provide { Quiet } {
+        let desk = two_books([0, 1])
+        desk.type_into(.Genre, "Mystery")
+        desk.delete_download("alpha")
+        assert desk.shown(.Genre) == "Mystery"
+        let work = desk.begin_save([]).get()?
+        assert work.immediate.len() == 1 && work.immediate[0].path == book_path("beta")
+        assert desk.pending("alpha") is .Some(edit) && edit.genre == .Some(.Set("Mystery"))
+    }
+}
+
+test "what is typed for a group survives its first source leaving" {
+    provide { Quiet } {
+        let desk = two_books([0, 1])
+        assert desk.change({ mut list => { let _ = list.group_selected() } })
+        desk.type_into(.Genre, "Mystery")
+        desk.delete_download("alpha")
+        assert desk.shown(.Genre) == "Mystery"
+        let _ = desk.begin_save([])
+        assert desk.pending("alpha") is .Some(edit) && edit.genre == .Some(.Set("Mystery"))
+    }
+}

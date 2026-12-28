@@ -1,0 +1,232 @@
+/// The settings file, in both directions, across the releases that wrote one.
+namespace abb.settings
+
+const FAAC_MONO: abb.contract.EncoderSettings = abb.contract.EncoderSettings {
+    encoder_type: .Faac, bitrate_kbps: 96, bitrate_mode: .Abr, channels: .Mono, native_aac_speed: 2, faac_profile: .AacLc
+}
+
+priv fn named_output(folder: Option<str>, include_year: bool) -> abb.contract.OutputDefaults {
+    abb.contract.OutputDefaults { output_directory: folder.clone(), output_naming: abb.contract.OutputNamingConfig { include_year } }
+}
+
+/// What [[NEWEST_FILE]] says.
+priv fn newest_settings() -> abb.contract.AppSettings {
+    let opus = abb.contract.EncoderSettings { encoder_type: .Opus, bitrate_kbps: 48, bitrate_mode: .VbrTarget, channels: .Stereo }
+    abb.contract.AppSettings {
+        max_concurrent_jobs: .Fixed(2)
+        default_acquisition_lane: .Indexer
+        aac_decoder: .Faad
+        indexer_connection: abb.contract.IndexerConnection { base_url: .Some("https://prowlarr.example.com"), category_ids: [3030, 3040] }
+        encoder_defaults: abb.contract.EncoderDefaults { intent: .Encode, sample_rate: .Explicit(44100), settings: FAAC_MONO }
+        output_defaults: abb.contract.OutputDefaults {
+            output_directory: .Some("/Books/Library")
+            output_naming: abb.contract.OutputNamingConfig { preset: .CustomTemplate, include_year: true, custom_template: .Some("{author}/{title}") }
+        }
+        startup_behavior: .PinnedDefaults
+        pinned_defaults: .Some(abb.contract.PinnedDefaults {
+            max_concurrent_jobs: .Fixed(3)
+            encoder_defaults: abb.contract.EncoderDefaults { format: .MkaOpus, intent: .Preserve, settings: opus }
+            output_defaults: output_in("/Books/Pinned")
+        })
+    }
+}
+
+priv fn last_state_settings() -> abb.contract.AppSettings {
+    let s = default_settings()
+    s.encoder_defaults = abb.contract.EncoderDefaults {
+        intent: .Encode
+        settings: abb.contract.EncoderSettings { encoder_type: .Faac, bitrate_kbps: 64, bitrate_mode: .Vbr(100), faac_profile: .HeAacV1 }
+    }
+    s.output_defaults = named_output(.None, true)
+    s
+}
+
+priv fn apple_settings() -> abb.contract.AppSettings {
+    let s = default_settings()
+    s.max_concurrent_jobs = .Fixed(4)
+    s.encoder_defaults = abb.contract.EncoderDefaults {
+        intent: .Encode
+        sample_rate: .Explicit(48000)
+        settings: abb.contract.EncoderSettings { encoder_type: .AacAt, bitrate_kbps: 128, bitrate_mode: .Cvbr, channels: .Stereo }
+    }
+    s.output_defaults = output_in("/Books/Apple")
+    s.startup_behavior = .PinnedDefaults
+    let opus = abb.contract.EncoderSettings { encoder_type: .Opus, bitrate_kbps: 32, bitrate_mode: .VbrTarget, channels: .Mono }
+    s.pinned_defaults = .Some(abb.contract.PinnedDefaults { encoder_defaults: abb.contract.EncoderDefaults { format: .M4aOpus, intent: .Encode, settings: opus } })
+    s
+}
+
+priv fn native_settings() -> abb.contract.AppSettings {
+    let s = default_settings()
+    s.keep_awake_while_working = false
+    s.max_concurrent_jobs = .Fixed(1)
+    s.default_acquisition_lane = .Indexer
+    s.encoder_defaults = abb.contract.EncoderDefaults { settings: abb.contract.EncoderSettings { bitrate_kbps: 64, native_aac_speed: 1 } }
+    s.pinned_defaults = .Some(abb.contract.PinnedDefaults {
+        max_concurrent_jobs: .Fixed(2)
+        encoder_defaults: abb.contract.EncoderDefaults {
+            intent: .Encode
+            sample_rate: .Explicit(22050)
+            settings: abb.contract.EncoderSettings { encoder_type: .NativeAac, bitrate_kbps: 96, channels: .Mono, native_aac_speed: 3 }
+        }
+        output_defaults: named_output(.Some("/Books/Native"), true)
+    })
+    s
+}
+
+priv const INDEXER_PART: str = "[indexer]\nurl = \"https://prowlarr.example.com\"\ncategories = [3030, 3040]\n\n"
+
+test "a file from every release so far loads as it was chosen, and again once saved" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let before_quit = NEWEST_FILE.replace("press_quit_twice = false\n", "")
+        let before_indexer = before_quit.replace(INDEXER_PART, "")
+        let quit_set = newest_settings()
+        quit_set.press_quit_twice = true
+        let no_indexer = quit_set.clone()
+        no_indexer.indexer_connection = default_settings().indexer_connection
+        let no_decoder = no_indexer.clone()
+        no_decoder.aac_decoder = .Auto
+        let files: Vec<(str, abb.contract.AppSettings)> = [
+            (NEWEST_FILE.clone(), newest_settings())
+            (before_quit.clone(), quit_set)
+            (before_indexer.clone(), no_indexer)
+            (before_indexer.replace("aac_decoder = \"faad\"\n", ""), no_decoder)
+            (ALL_DEFAULTS_FILE.clone(), default_settings())
+            (LAST_STATE_FILE.clone(), last_state_settings())
+            (APPLE_FILE.clone(), apple_settings())
+            (NATIVE_FILE.clone(), native_settings())
+        ]
+        for (text, expected) in files {
+            let loaded = load_text(t.path(), text)?
+            assert loaded.reset.is_empty() && loaded.found is .Usable
+            assert loaded.settings == expected
+            save(t.path(), expected)?
+            let again = load(t.path(), machine_jobs())
+            assert again.reset.is_empty() && again.settings == expected
+        }
+    }
+}
+
+test "a save writes the bytes every other release writes" {
+    assert write_settings(newest_settings()) == NEWEST_FILE
+    assert write_settings(default_settings()) == ALL_DEFAULTS_FILE
+}
+
+test "text is quoted as other releases quote it" {
+    for (text, quoted_as) in [
+        ("plain", "\"plain\""), ("C:\\Books", "'C:\\Books'"), ("it's", "\"it's\""), ("a \"b\"", "'a \"b\"'")
+        ("'\"", "\"\"\"'\"\"\"\""), ("\u{1}", "\"\\u0001\""), ("tab\there", "\"tab\\there\""), ("", "\"\"")
+    ] {
+        let s = default_settings()
+        s.output_defaults.output_naming.custom_template = .Some(text.clone())
+        assert write_settings(s).contains("custom_template = $quoted_as\n")
+    }
+}
+
+test "a value this release refuses costs only its own setting" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        for (from, to, unit) in [
+            ("max_concurrent_jobs = 2", "max_concurrent_jobs = 99", abb.contract.SettingsUnit.JobLimit)
+            ("aac_decoder = \"faad\"", "aac_decoder = \"retired\"", .AacDecoder)
+            ("type = \"faac\"", "type = \"retired\"", .EncoderDefaults)
+            ("https://prowlarr", "https://user:secret@prowlarr", .IndexerConnection)
+            ("max_concurrent_jobs = 3", "max_concurrent_jobs = 99", .PinnedDefaults)
+            ("include_year = true", "include_year = 1", .OutputDefaults)
+            ("behavior = \"pinnedDefaults\"", "behavior = 7", .StartupBehavior)
+        ] {
+            assert NEWEST_FILE.contains(from)
+            let expected = newest_settings()
+            let was = default_settings()
+            match unit {
+                .JobLimit => expected.max_concurrent_jobs = .Auto
+                .AacDecoder => expected.aac_decoder = .Auto
+                .EncoderDefaults => expected.encoder_defaults = was.encoder_defaults
+                .IndexerConnection => expected.indexer_connection = was.indexer_connection
+                .OutputDefaults => expected.output_defaults = was.output_defaults
+                .StartupBehavior => expected.startup_behavior = .RememberLastState
+                _ => expected.pinned_defaults = .None
+            }
+            let loaded = load_text(t.path(), NEWEST_FILE.replace(from, to))?
+            assert loaded.reset == [unit] && loaded.settings == expected
+        }
+    }
+}
+
+test "a general that is not a section resets every general setting" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let loaded = load_text(t.path(), "general = 5\n\n${NEWEST_FILE[NEWEST_FILE.find("[audio]")?..]}")?
+        assert loaded.reset == [.KeepAwake, .PressQuitTwice, .JobLimit, .AcquisitionLane, .AacDecoder]
+        let expected = newest_settings()
+        expected.keep_awake_while_working = true
+        expected.press_quit_twice = true
+        expected.max_concurrent_jobs = .Auto
+        expected.default_acquisition_lane = .Audible
+        expected.aac_decoder = .Auto
+        assert loaded.settings == expected
+    }
+}
+
+test "what a newer release adds, a comment and a byte order mark are passed over" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let newer = NEWEST_FILE.replace("[audio.encoder]\n", "[audio.encoder]\nfuture_option = true\n")
+        let loaded = load_text(t.path(), "\u{feff}# By hand.\n$newer\n[future_area]\nanything = 1\n")?
+        assert loaded.reset.is_empty() && loaded.settings == newest_settings()
+    }
+}
+
+test "a file that is not TOML or not text is kept under another name" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        for bytes in [b"[general\nnope".to_vec(), b"[general]\n# \xff\n".to_vec()] {
+            std.sys.Fs.write(file_in(t.path()), bytes)?
+            let loaded = load(t.path(), machine_jobs())
+            assert loaded.settings == default_settings() && loaded.reset.is_empty()
+            let .SetAside(.Some(name)) = loaded.found else { fail NotFound {} }
+            assert !std.sys.Fs.exists(file_in(t.path()))?
+            assert std.sys.Fs.read(std.path.join(t.path(), name))? == bytes
+        }
+    }
+}
+
+test "a file that cannot be read stays where it is" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        std.sys.Fs.make_dir_all(file_in(t.path()))?
+        let loaded = load(t.path(), machine_jobs())
+        assert loaded.found is .NotRead(_) && loaded.settings == default_settings()
+        assert std.sys.Fs.exists(file_in(t.path()))? && kept_copies(t.path())?.is_empty()
+    }
+}
+
+test "a failed save leaves nothing behind" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        std.sys.Fs.make_dir_all(file_in(t.path()))?
+        assert (try save(t.path(), default_settings())).is_err()
+        assert [e.name.clone() for e in std.sys.Fs.list(t.path())?] == ["settings.toml"]
+    }
+}
+
+test "a first launch writes no file" {
+    provide { Machine } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.join(t.path(), "config")
+        let s = launch(dir)
+        assert s.current() == default_settings() && s.snapshot().status is .Current && s.snapshot().recovery.is_none()
+        assert flush(mut s)?.is_none() && !std.sys.Fs.exists(dir)?
+        send(mut s, .SetKeepAwake { enabled: false })?
+        assert !on_disk(dir).keep_awake_while_working
+    }
+}

@@ -1,0 +1,187 @@
+/// The settings file on disk. A file ABB cannot make sense of is kept under another name, and
+/// one it could not read is never written over.
+namespace abb.settings
+
+const FILE_NAME: str = "settings.toml"
+
+/// Everything the disk part needs, so that it can run without the engine's state.
+priv struct Place {
+    dir: str
+    jobs: abb.contract.MaxConcurrentJobsCapabilities
+}
+
+/// What a launch found.
+pub struct Loaded {
+    priv settings: abb.contract.AppSettings
+    priv reset: Vec<abb.contract.SettingsUnit> = []
+    priv found: Found = .Usable
+}
+
+@derive(Eq)
+priv enum Found {
+    /// Also when there is no file yet.
+    Usable
+    /// Not a settings file. It now has this name, unless it was gone by then.
+    SetAside(Option<str>)
+    /// Not a settings file, and still in place.
+    NotKept(str)
+    NotRead(str)
+}
+
+/// A file that would replace one that ABB could not read.
+@derive(Eq)
+priv enum Aside {
+    NotNeeded
+    Needed
+    Kept(str)
+}
+
+/// Where the settings to save come from.
+@derive(Eq)
+priv enum Source {
+    /// The state holds everything the file does.
+    Session
+    /// The file could not be read at launch; these are the choices made since.
+    Recover(Vec<Choice>)
+    /// The person chose the defaults over a file that could not be read.
+    Reset
+}
+
+/// Reads the settings in the folder `dir`. `jobs` says which job limits this machine takes.
+pub fn load(dir: str, jobs: abb.contract.MaxConcurrentJobsCapabilities) -> Loaded needs { abb.remote.Bridge, std.sys.Fs, std.sys.Clock, std.Log } {
+    load_from(Place { dir: dir.clone(), jobs: jobs.clone() })
+}
+
+priv fn load_from(place: Place) -> Loaded needs { abb.remote.Bridge, std.sys.Fs, std.sys.Clock, std.Log } {
+    let bytes = std.sys.Fs.read(file_in(place.dir)) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return Loaded { settings: default_settings() }
+        e => {
+            std.Log.warn("settings file could not be read; using defaults without moving it: ${e.kind.message()}")
+            return Loaded { settings: default_settings(), found: .NotRead(e.kind.message()) }
+        }
+    }
+    try {
+        let (settings, reset) = read_settings(std.text.from_utf8_slice(bytes)?, place.jobs)?
+        return Loaded { settings, reset }
+    } catch { std.Malformed { .. } | toml.Error { .. } => std.Log.warn("settings file is unusable; using defaults") }
+    let found: Found = try { .SetAside(set_aside(place.dir)?) } catch { e => .NotKept(e.kind.message()) }
+    Loaded { settings: default_settings(), found }
+}
+
+priv fn file_in(dir: str) -> str { std.path.join(dir, FILE_NAME) }
+
+/// Gives the file another name, which it answers unless the file was gone. The new name comes
+/// first, so there is no moment without either.
+priv fn set_aside(dir: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock, std.Log } fails { std.sys.IoError } {
+    let path = file_in(dir)
+    let name = "$FILE_NAME.unusable-${std.sys.Clock.wall().ns}"
+    std.sys.Fs.link_os(std.path.OsPath.from_str(path), std.path.OsPath.from_str(std.path.join(dir, name))) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None
+        _ => ?
+    }
+    std.Log.warn("unusable settings file was kept as $name")
+    std.sys.Fs.remove(path) catch {
+        e => std.Log.warn("unusable settings file could not be removed after it was kept: ${e.kind.message()}")
+    }
+    .Some(name)
+}
+
+priv fn save(dir: str, settings: abb.contract.AppSettings) needs { std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    abb.files.write_atomically(file_in(dir), std.bytes.of_str(write_settings(settings))) catch { e => fail abb.core.AppError.from_io(e) }
+}
+
+priv fn not_read(why: str) -> abb.core.AppError {
+    abb.core.failed("ABB couldn't read settings.toml. Your file is unchanged. Check access and try again. $why")
+}
+
+priv fn not_kept(why: str) -> abb.core.AppError {
+    abb.core.failed("ABB couldn't read settings.toml or keep a copy of it, so it won't save over it: $why")
+}
+
+/// What there is to tell the person. A launch from pinned defaults never used the last ones, so
+/// it is silent about those.
+priv fn recovery_of(settings: abb.contract.AppSettings, reset: Vec<abb.contract.SettingsUnit>, set_aside_as: Option<str>) -> Option<abb.contract.SettingsRecovery> {
+    let pinned = settings.startup_behavior is .PinnedDefaults && settings.pinned_defaults.is_some()
+    let told = [unit for unit in reset if !(pinned && unit is .JobLimit | .EncoderDefaults | .OutputDefaults)]
+    if told.is_empty() && set_aside_as.is_none() { return .None }
+    .Some(abb.contract.SettingsRecovery { reset: told, set_aside_as: set_aside_as.clone() })
+}
+
+/// Reads the file again before a save that must respect it.
+priv fn reload(place: Place) -> (abb.contract.AppSettings, Option<abb.contract.SettingsRecovery>) needs { abb.remote.Bridge, std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    let loaded = load_from(place)
+    let kept: Option<str> = match loaded.found {
+        .Usable => .None
+        .SetAside(name) => name.clone()
+        .NotKept(why) => fail not_kept(why)
+        .NotRead(why) => fail not_read(why)
+    }
+    (loaded.settings.clone(), recovery_of(loaded.settings, loaded.reset, kept))
+}
+
+/// One piece of slow work. Only one is ever out at a time.
+pub struct DiskWork {
+    priv id: u64
+    priv place: Place
+    priv job: DiskJob
+}
+
+priv enum DiskJob {
+    /// Sees whether the file can be read by now, and changes nothing.
+    CheckReadable
+    Save { live: abb.contract.AppSettings, source: Source, aside: Aside }
+}
+
+pub struct DiskDone {
+    priv id: u64
+    priv end: DiskEnd
+}
+
+priv enum DiskEnd {
+    Checked(Option<abb.core.AppError>)
+    Saved { aside: Aside, result: Result<Option<abb.contract.SettingsRecovery>, abb.core.AppError> }
+}
+
+/// Does the slow work of [[begin_next]]. It takes no lock and sees no state.
+pub fn run_disk(work: DiskWork) -> DiskDone needs { abb.remote.Bridge, std.sys.Fs, std.sys.Clock, std.Log } {
+    let end: DiskEnd = match work.job {
+        .CheckReadable => .Checked(unreadable(work.place.dir))
+        .Save { live, source, aside } => {
+            let kept = aside.clone()
+            let result = try save_from(work.place, live, source, mut kept)
+            .Saved { aside: kept, result }
+        }
+    }
+    DiskDone { id: work.id, end }
+}
+
+priv fn unreadable(dir: str) -> Option<abb.core.AppError> needs { std.sys.Fs } {
+    try { let _ = std.sys.Fs.read(file_in(dir))?; .None } catch {
+        std.sys.IoError { kind: .NotFound, .. } => .None
+        e => .Some(not_read(e.kind.message()))
+    }
+}
+
+/// `aside` says afterwards how far keeping the old file got, even when the save then fails.
+priv fn save_from(place: Place, live: abb.contract.AppSettings, source: Source, mut aside: Aside) -> Option<abb.contract.SettingsRecovery> needs { abb.remote.Bridge, std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    if aside is .Needed {
+        let name = set_aside(place.dir) catch { e => fail not_kept(e.kind.message()) }
+        aside = if name is .Some(kept) { .Kept(kept.clone()) } else { .NotNeeded }
+    }
+    match source {
+        .Session => {
+            save(place.dir, live)?
+            .None
+        }
+        .Reset => {
+            let (_, found) = reload(place)?
+            save(place.dir, live)?
+            if found is .Some(f) && f.set_aside_as.is_some() { .Some(abb.contract.SettingsRecovery { set_aside_as: f.set_aside_as.clone() }) } else { .None }
+        }
+        .Recover(made) => {
+            let (saved, found) = reload(place)?
+            save(place.dir, merged(saved.clone(), made, live, place.jobs)?)?
+            found
+        }
+    }
+}

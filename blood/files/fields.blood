@@ -1,0 +1,215 @@
+/// Which FFmpeg tag keys hold each field, for every container but MP4.
+namespace abb.files
+
+priv const ID3_ALBUM_SORT: str = "album-sort"
+priv const MP4_ALBUM_SORT: str = "sort_album"
+
+/// The keys a text field is read from, best first. A comment has rules of its own instead.
+priv fn text_keys(field: abb.core.TextField) -> Vec<str> {
+    match field {
+        .Title => ["title"]
+        .Artist => ["artist"]
+        .Album => ["album"]
+        .Composer => ["composer"]
+        .Genre => ["genre"]
+        .Date => ["date", "year"]
+        .Comment => ["comment"]
+        .Description => ["description"]
+        .Series => ["series", "----:com.apple.iTunes:SERIES", "show"]
+        .SeriesPart => ["series-part", "----:com.apple.iTunes:SERIES-PART", "episode_sort"]
+    }
+}
+
+/// The keys a position's number and total are read from, best first.
+priv fn position_keys(field: abb.core.PositionField) -> (Vec<str>, Vec<str>) {
+    match field {
+        .Track => (["track", "tracknumber", "trkn"], ["tracktotal", "totaltracks", "totaltrack"])
+        .Disk => (["disc", "disk", "discnumber", "disknumber"], ["disctotal", "disktotal", "totaldiscs", "totaldisks"])
+    }
+}
+
+/// How well a key serves as the reader's comment: plain, then by language, then described.
+/// iTunes keeps technical records under `comment-iTun…`, which are never one.
+priv fn comment_rank(name: str) -> Option<u8> {
+    let key = std.text.ascii_lower_str(name)
+    if key == "comment" { return .Some(0) }
+    if !key.starts_with("comment-") { return .None }
+    let about = key["comment-".len()..]
+    if about.is_empty() || about.starts_with("itun") { return .None }
+    if about.len() != 3 { return .Some(2) }
+    for i in 0..3u64 { if !(about.byte(i) >= 'a' && about.byte(i) <= 'z') { return .Some(2) } }
+    .Some(1)
+}
+
+priv fn is_any(key: str, of: Vec<str>) -> bool {
+    for one in of { if std.text.eq_ignore_ascii_case(one, key) { return true } }
+    false
+}
+
+/// Sets `key`, in place when the tags hold it already.
+priv fn set_tag(mut tags: abb.media.Tags, key: str, value: [u8]) {
+    for i in 0..tags.items.len() {
+        if std.text.eq_ignore_ascii_case(tags.items[i].name(), key) {
+            tags.items[i].value = value.to_vec()
+            return
+        }
+    }
+    tags.items.push(abb.media.Tag { key: std.bytes.of_str(key), value: value.to_vec() })
+}
+
+priv fn set_text_tag(mut tags: abb.media.Tags, key: str, value: str) { set_tag(mut tags, key, std.bytes.of_str(value)) }
+
+priv fn first_of(tags: abb.media.Tags, keys: Vec<str>) -> Option<str> {
+    for key in keys { if tags.text(key) is .Some(value) { return .Some(value) } }
+    .None
+}
+
+priv fn field_text(tags: abb.media.Tags, field: abb.core.TextField) -> Option<str> {
+    if !(field is .Comment) { return first_of(tags, text_keys(field)) }
+    let best: Option<(u8, str, str)> = .None
+    for tag in tags.items {
+        let key = tag.name()
+        if comment_rank(key) is .Some(rank) {
+            let name = std.text.ascii_lower_str(key)
+            if best is .None || (best is .Some((r, n, _)) && (rank < r || (rank == r && name < n))) {
+                best = .Some((rank, name, tag.text()))
+            }
+        }
+    }
+    if best is .Some((_, _, value)) { .Some(value.clone()) } else { .None }
+}
+
+/// Title and author, for lists that show nothing else.
+pub fn title_and_author(tags: abb.media.Tags) -> (Option<str>, Option<str>) { (field_text(tags, .Title), field_text(tags, .Artist)) }
+
+const TEXT_FIELDS: [abb.core.TextField; 10] = [
+    .Title, .Artist, .Album, .Composer, .Genre, .Date, .Comment, .Description, .Series, .SeriesPart,
+]
+
+/// The metadata an FFmpeg tag set holds, without a cover.
+pub fn metadata_of_tags(tags: abb.media.Tags) -> abb.core.Metadata {
+    let m = abb.core.Metadata {}
+    for field in TEXT_FIELDS { m.set_text(field, field_text(tags, field)) }
+    m.date = if m.date is .Some(date) { abb.core.normalize_publication_date(date) } else { .None }
+    let (series, subseries) = abb.core.split_series_list(m.series)
+    let (part, subpart) = abb.core.split_series_list(m.series_part)
+    m.series = series
+    m.subseries = subseries
+    m.series_part = part
+    m.subseries_part = subpart
+    m.album_sort = first_of(tags, [ID3_ALBUM_SORT.clone(), MP4_ALBUM_SORT.clone()])
+    for field in [abb.core.PositionField.Track, abb.core.PositionField.Disk] {
+        let (numbers, totals) = position_keys(field)
+        m.set_position(field, parse_position(first_of(tags, numbers), first_of(tags, totals)))
+    }
+    m
+}
+
+/// `3/12`, or a number with its total in a tag of its own.
+priv fn parse_position(number: Option<str>, total: Option<str>) -> Option<abb.core.Position> {
+    let .Some(raw) = number else { return .None }
+    let text = abb.core.trim(raw)
+    let slash = text.find("/") ?? text.len()
+    if slash < text.len() && parse_count(text[..slash]) is .Some(n) {
+        return .Some(abb.core.Position { number: n, total: parse_count(text[slash + 1..]) })
+    }
+    let .Some(n) = parse_exact_count(text) else { return .None }
+    .Some(abb.core.Position { number: n, total: if total is .Some(t) { parse_count(t) } else { .None } })
+}
+
+priv fn parse_count(text: str) -> Option<u32> { parse_exact_count(abb.core.trim(text)) }
+
+/// Digits after an optional plus, as Rust reads a `u32`.
+priv fn parse_exact_count(text: str) -> Option<u32> {
+    let from: u64 = if text.starts_with("+") { 1 } else { 0 }
+    if from == text.len() { return .None }
+    let n: u64 = 0
+    for i in from..text.len() {
+        let b = text.byte(i)
+        if b < '0' || b > '9' { return .None }
+        n = n * 10 + (b - '0').to_u64()
+        if n > 4294967295 { return .None }
+    }
+    .Some(n.to_u32())
+}
+
+/// The tags a plan sets, for a container whose tags FFmpeg writes. Every such file is marked as
+/// an audiobook.
+priv fn planned_tags(plan: abb.core.WritePlan) -> abb.media.Tags {
+    let out = abb.media.Tags {}
+    for op in plan.ops {
+        match op {
+            .Text { field: .Artist, op: .Set(value) } => {
+                set_text_tag(mut out, "artist", value)
+                set_text_tag(mut out, "album_artist", value)
+            }
+            .Text { field, op: .Set(value) } => {
+                set_text_tag(mut out, text_keys(field)[0], value)
+                if field is .Date && abb.core.publication_year(.Some(value.clone())) is .Some(year) { set_text_tag(mut out, "year", "$year") }
+            }
+            .Position { field, op: .Set(p) } => {
+                let value = if p.total is .Some(total) { "${p.number}/$total" } else { "${p.number}" }
+                set_text_tag(mut out, if field is .Track { "track" } else { "disc" }, value)
+            }
+            _ => {}
+        }
+    }
+    set_text_tag(mut out, "media_type", "2")
+    out
+}
+
+/// Whether a plan replaces or clears what the file holds under `key`, whatever its case.
+priv fn drops(plan: abb.core.WritePlan, key: str) -> bool {
+    if plan.album_sort.is_some() && is_any(key, [ID3_ALBUM_SORT.clone(), MP4_ALBUM_SORT.clone()]) { return true }
+    for op in plan.ops {
+        let dropped = match op {
+            .Text { field: .Comment, .. } => comment_rank(key).is_some()
+            .Text { field: .Artist, op: .Clear } => is_any(key, ["artist", "album_artist"])
+            .Text { field, op: .Clear } => is_any(key, text_keys(field))
+            .Position { field, op: .Clear } => {
+                let (numbers, totals) = position_keys(field)
+                is_any(key, numbers) || is_any(key, totals)
+            }
+            _ => false
+        }
+        if dropped { return true }
+    }
+    false
+}
+
+/// The whole tag set of a copy of a file that holds `existing`, after `plan`.
+pub fn merged_tags(existing: abb.media.Tags, plan: abb.core.WritePlan, output: Container) -> abb.media.Tags {
+    let out = abb.media.Tags { items: [tag.clone() for tag in existing.items if !drops(plan, tag.name())] }
+    for tag in planned_tags(plan).items { set_tag(mut out, tag.name(), tag.value) }
+    if plan.album_sort is .Some(.Set(value)) { set_text_tag(mut out, output.album_sort_key(), value) }
+    out
+}
+
+/// The tags to give a newly encoded file.
+pub fn encoded_tags(m: abb.core.Metadata) -> abb.media.Tags needs { std.Log } {
+    let plan = abb.core.WritePlan.from_metadata(m)
+    log_plan(plan, "ffmpeg_encode", "current_encoder")
+    let out = planned_tags(plan)
+    if plan.album_sort is .Some(.Set(value)) { set_text_tag(mut out, MP4_ALBUM_SORT, value) }
+    out
+}
+
+/// Logs what a save will do to each field; never a value.
+pub fn log_plan(plan: abb.core.WritePlan, writer: str, artifact: str) needs { std.Log } {
+    let sort = match plan.album_sort { .Some(.Set(_)) => "set", .Some(.Clear) => "clear", .None => "preserve" }
+    std.Log.info("metadata_plan artifact=$artifact writer=$writer fields=${decisions(plan)} album_sort=$sort")
+    if plan.cover is .Some(cover) {
+        let (action, bytes) = match cover { .Set(bytes) => ("set", bytes.len()), .Clear => ("clear", 0u64) }
+        std.Log.info("metadata_cover artifact=$artifact writer=$writer source=explicit action=$action bytes=$bytes")
+    }
+}
+
+priv fn decisions(plan: abb.core.WritePlan) -> str {
+    let out: Vec<str> = []
+    for field in abb.core.TAG_FIELDS {
+        let action = "preserve"
+        for op in plan.ops { if op.field() == field { action = if op.clears() { "clear" } else { "set" } } }
+        out.push("$field=$action")
+    }
+    std.text.join(out, ",")
+}

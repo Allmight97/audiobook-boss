@@ -1,0 +1,160 @@
+/// Cover pictures: what they are, how large, and what is done to one before it is embedded.
+namespace abb.files
+
+const COVER_FIT: u32 = 800
+const THUMBNAIL_FIT: u32 = 128
+const MAX_PICTURE_SIDE: u32 = 4096
+const MAX_THUMBNAIL_INPUT: u64 = 10485760
+/// The description that marks a front cover in ID3 and FLAC pictures.
+pub const FRONT_COVER: str = "Cover (front)"
+
+/// The two formats every container ABB writes can hold; `.None` for any other.
+pub fn cover_format(bytes: [u8]) -> Option<abb.media.PictureKind> {
+    if bytes.starts_with(b"\xff\xd8\xff") { return .Some(.Jpeg) }
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") { return .Some(.Png) }
+    .None
+}
+
+/// The pixel size of a JPEG or PNG cover, from its header.
+pub fn cover_size(bytes: [u8], format: abb.media.PictureKind) -> Option<(u32, u32)> {
+    match format { .Jpeg => jpeg_size(bytes), .Png => png_size(bytes) }
+}
+
+/// The pixel size of any picture an ID3 or FLAC tag may hold, when neither side is zero.
+pub fn picture_size(bytes: [u8]) -> Option<(u32, u32)> needs { Pictures } {
+    let size: Option<(u32, u32)> = if cover_format(bytes) is .Some(format) {
+        cover_size(bytes, format)
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        if bytes.len() < 10 { .None } else { .Some((le16(bytes, 6), le16(bytes, 8))) }
+    } else if bytes.starts_with(b"BM") {
+        bmp_size(bytes)
+    } else if bytes.starts_with(b"II*\x00") || bytes.starts_with(b"MM\x00*") {
+        tiff_size(bytes)
+    } else {
+        Pictures.webp_size(bytes)
+    }
+    if size is .Some((w, h)) && w > 0 && h > 0 { size } else { .None }
+}
+
+priv fn le16(b: [u8], at: u64) -> u32 { std.bytes.load_u16_le(b, at).to_u32() }
+
+priv fn png_size(b: [u8]) -> Option<(u32, u32)> {
+    if b.len() < 24 || !b[12..16].eq(b"IHDR") { return .None }
+    .Some((std.bytes.load_u32_be(b, 16), std.bytes.load_u32_be(b, 20)))
+}
+
+priv fn jpeg_size(b: [u8]) -> Option<(u32, u32)> {
+    let at: u64 = 2
+    while at + 9 < b.len() && b[at] == 0xff {
+        // Baseline and progressive frames; ABB embeds no other kind.
+        if b[at + 1] == 0xc0 || b[at + 1] == 0xc2 {
+            return .Some((std.bytes.load_u16_be(b, at + 7).to_u32(), std.bytes.load_u16_be(b, at + 5).to_u32()))
+        }
+        at += 2 + std.bytes.load_u16_be(b, at + 2).to_u64()
+    }
+    .None
+}
+
+priv fn bmp_size(b: [u8]) -> Option<(u32, u32)> {
+    if b.len() < 22 { return .None }
+    // The oldest header, of 12 bytes, has 16-bit sides.
+    if std.bytes.load_u32_le(b, 14) == 12 { return .Some((le16(b, 18), le16(b, 20))) }
+    if b.len() < 26 { return .None }
+    .Some((magnitude(std.bytes.load_u32_le(b, 18)), magnitude(std.bytes.load_u32_le(b, 22))))
+}
+
+/// The absolute value of a two's complement number; a negative height means top-down rows.
+priv fn magnitude(n: u32) -> u32 { if n >= 0x80000000 { (~n).wrapping_add(1) } else { n } }
+
+/// Width and height from a TIFF's first directory, `.None` when it runs past the end.
+priv fn tiff_size(b: [u8]) -> Option<(u32, u32)> {
+    let big = b.starts_with(b"MM")
+    let directory = tiff_number(b, 4, 4, big)?.to_u64()
+    let width: Option<u32> = .None
+    let height: Option<u32> = .None
+    for i in 0..tiff_number(b, directory, 2, big)?.to_u64() {
+        let entry = directory + 2 + i * 12
+        let tag = tiff_number(b, entry, 2, big)?
+        let kind = tiff_number(b, entry + 2, 2, big)?
+        let count = tiff_number(b, entry + 4, 4, big)?
+        if count == 1 && (kind == 3 || kind == 4) {
+            let value = tiff_number(b, entry + 8, if kind == 3 { 2 } else { 4 }, big)?
+            if tag == 256 { width = .Some(value) }
+            if tag == 257 { height = .Some(value) }
+        }
+    }
+    .Some((width?, height?))
+}
+
+priv fn tiff_number(b: [u8], at: u64, len: u64, big: bool) -> Option<u32> {
+    if at + len > b.len() { return .None }
+    let n: u32 = 0
+    for i in 0..len { n = (n << 8) | b[at + if big { i } else { len - 1 - i }].to_u32() }
+    .Some(n)
+}
+
+/// Whether a Matroska attachment is the book's cover, by the names its specification gives.
+pub fn is_matroska_cover(name: str, mime: str) -> bool {
+    for stem in ["cover", "small_cover", "cover_land", "small_cover_land"] {
+        for ext in ["jpg", "jpeg", "png"] { if name == "$stem.$ext" { return mime == "image/jpeg" || mime == "image/png" } }
+    }
+    false
+}
+
+/// The cover among a file's pictures: the first marked as the front, else the first.
+pub fn MediaInfo.cover(info: MediaInfo) -> Option<Vec<u8>> {
+    let first: Option<Vec<u8>> = .None
+    for stream in info.streams {
+        if stream.picture is .Some(bytes) {
+            if stream.is_front_cover() { return .Some(bytes.clone()) }
+            if first is .None { first = .Some(bytes.clone()) }
+        }
+    }
+    first
+}
+
+pub fn MediaInfo.has_cover(info: MediaInfo) -> bool {
+    for stream in info.streams { if stream.picture.is_some() { return true } }
+    false
+}
+
+priv fn StreamInfo.is_front_cover(stream: StreamInfo) -> bool {
+    let named = stream.tags.text("comment") is .Some(c) && c == FRONT_COVER
+    named || (stream.tags.text("filename") is .Some(name) && stream.tags.text("mimetype") is .Some(mime) && is_matroska_cover(name, mime))
+}
+
+/// A cover ready to embed: as it is when already a JPEG of modest size, otherwise as one.
+pub fn cover_for_write(bytes: Vec<u8>) -> Vec<u8> needs { Pictures, std.Log } fails { abb.core.AppError } {
+    if cover_format(bytes) is .Some(.Jpeg) && cover_size(bytes, .Jpeg) is .Some((w, h)) && w > 0 && h > 0 && w <= COVER_FIT && h <= COVER_FIT {
+        std.Log.info("cover_art_plan decision=passthrough format=jpeg bytes=${bytes.len()}")
+        return bytes.clone()
+    }
+    let out = Pictures.to_jpeg(bytes, COVER_FIT, MAX_PICTURE_SIDE)?
+    std.Log.info("cover_art_plan decision=optimize input_bytes=${bytes.len()} output_bytes=${out.len()}")
+    out
+}
+
+/// A small JPEG of a cover for lists.
+pub fn thumbnail(bytes: [u8]) -> Vec<u8> needs { Pictures } fails { abb.core.AppError } {
+    if bytes.len() > MAX_THUMBNAIL_INPUT {
+        fail abb.core.AppError.new(.ImageProcessingError, "Embedded cover exceeds the 10 MiB thumbnail input limit")
+    }
+    Pictures.to_jpeg(bytes, THUMBNAIL_FIT, MAX_PICTURE_SIDE)?
+}
+
+/// Thumbnails already made, by the cover's hash, for imports where many files share one cover.
+pub shareable service Thumbnails default Thumbnails.Live {
+    fn render(cover: [u8]) -> Option<Vec<u8>>;
+}
+
+pub layer Thumbnails.Live: Thumbnails needs { Pictures, std.Log } {
+    let made: std.sync.Shared<std.sync.Mutex<std.Map<str, Option<Vec<u8>>>>> = std.sync.Shared.new_mutex(std.Map.new())
+
+    fn render(cover: [u8]) -> Option<Vec<u8>> {
+        let key = abb.core.sha256_hex(cover)
+        if made.with_mutex({ mut m => m.get_cloned(key) }) is .Some(known) { return known }
+        let out: Option<Vec<u8>> = try { .Some(thumbnail(cover)?) } catch { e => { std.Log.info("cover_thumbnail status=unreadable reason=${e.reason}"); .None } }
+        made.with_mutex({ mut m => { let _ = m.insert(key.clone(), out.clone()) } })
+        out
+    }
+}

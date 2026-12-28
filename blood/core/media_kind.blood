@@ -1,0 +1,77 @@
+/// Kinds of media file, how each is protected, and how a companion PDF is identified.
+namespace abb.core
+
+@derive(Copy, Eq, Show)
+pub enum ContainerKind { M4b, M4a, Aax, Aaxc, Dash, SupplementalPdf, Unknown }
+
+@derive(Copy, Eq, Show)
+pub enum ProtectionKind { None, AudibleAax, AudibleAaxc, AudibleDash, Widevine, UnknownProtected }
+
+pub fn container_of_path(path: str) -> ContainerKind {
+    match std.text.ascii_lower_str(std.path.extension(path) ?? "") {
+        "m4b" => .M4b
+        "m4a" => .M4a
+        "aax" => .Aax
+        "aaxc" => .Aaxc
+        "mpd" | "dash" => .Dash
+        "pdf" => .SupplementalPdf
+        _ => .Unknown
+    }
+}
+
+/// How a download is protected, from its container and the DRM scheme the provider names.
+pub fn protection_of(container: ContainerKind, drm: Option<str>) -> ProtectionKind {
+    if drm is .Some(scheme) && std.text.ascii_lower_str(scheme) == "widevine" { return .Widevine }
+    match container {
+        .M4b | .M4a | .SupplementalPdf => .None
+        .Aax => .AudibleAax
+        .Aaxc => .AudibleAaxc
+        .Dash => .AudibleDash
+        .Unknown => if drm.is_some() { .UnknownProtected } else { .None }
+    }
+}
+
+pub fn ContainerKind.is_import_ready_audio(kind: ContainerKind) -> bool { kind is .M4b | .M4a }
+
+pub const MAX_SUPPLEMENTAL_PDF_BYTES: u64 = 104857600
+
+const PDF_MAGIC: [u8; 5] = b"%PDF-"
+
+pub fn has_pdf_magic(bytes: [u8]) -> bool { bytes.starts_with(PDF_MAGIC) }
+
+@derive(Eq, Show)
+pub struct PdfIdentity {
+    pub size_bytes: u64
+    pub sha256: str
+    pub has_pdf_magic: bool
+}
+
+/// Identifies a PDF while it streams past, so the file is read only once.
+pub struct PdfIdentifier {
+    priv hasher: std.crypto.Sha256
+    priv size_bytes: u64
+    priv header: Vec<u8>
+}
+
+pub fn PdfIdentifier.new() -> PdfIdentifier {
+    PdfIdentifier { hasher: std.crypto.Sha256.new(), size_bytes: 0, header: [] }
+}
+
+pub fn PdfIdentifier.size_bytes(id: PdfIdentifier) -> u64 { id.size_bytes }
+
+pub fn PdfIdentifier.update(mut id: PdfIdentifier, chunk: [u8]) {
+    let missing = PDF_MAGIC.len() - id.header.len()
+    id.header.push_bytes(chunk[..std.num.min(missing, chunk.len())])
+    id.hasher.update(chunk)
+    id.size_bytes += chunk.len()
+}
+
+pub fn PdfIdentifier.finish(move id: PdfIdentifier) -> PdfIdentity {
+    PdfIdentity {
+        size_bytes: id.size_bytes
+        has_pdf_magic: has_pdf_magic(id.header)
+        sha256: std.enc.hex_32(id.hasher.finish())
+    }
+}
+
+pub fn sha256_hex(bytes: [u8]) -> str { std.enc.hex_32(std.crypto.sha256(bytes)) }

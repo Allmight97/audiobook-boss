@@ -1,0 +1,54 @@
+/// Why a title, or a whole request, came to nothing.
+namespace abb.remote
+
+@derive(Copy, Eq, Show)
+pub enum FailureKind {
+    AuthRequired
+    /// Audible answered in a way ABB does not understand.
+    ProtocolFailed
+    LicenseDenied
+    ProtectedUnsupported
+    DownloadFailed
+    MaterializationFailed
+    ProtectedSourcePurgeFailed
+    ValidationFailed
+    SupplementalPdfFailed
+    SupplementalPdfUnavailable
+    ReleaseSearchFailed
+    ReleaseGrabFailed
+    Cancelled
+}
+
+/// Whether the title could not be had, rather than arriving with something to say about it.
+pub fn FailureKind.blocks_title(kind: FailureKind) -> bool { !(kind is .ProtectedSourcePurgeFailed | .SupplementalPdfUnavailable) }
+
+@derive(Eq, Show)
+pub struct Diagnostic {
+    pub kind: FailureKind
+    pub title_id: Option<str>
+    pub message: str
+}
+
+/// One title that could not be had. Others go on, unless it was cancelled.
+priv struct Refusal {
+    kind: FailureKind
+    message: str
+}
+
+priv fn refused(kind: FailureKind, e: abb.core.AppError) -> Refusal {
+    Refusal { kind: if e.is_cancelled() { .Cancelled } else { kind }, message: e.message() }
+}
+
+priv fn refused_request(move f: AudibleFailure) -> Refusal {
+    let kind: FailureKind = if f is .AuthRejected { .AuthRequired } else { .ProtocolFailed }
+    refused(kind, f.into_error())
+}
+
+priv fn diagnostic_of(move r: Refusal, title_id: str) -> Diagnostic {
+    let Refusal { kind, message } = move r
+    Diagnostic { kind, title_id: .Some(title_id.clone()), message }
+}
+
+priv fn check_running() needs { Cancel } fails { abb.core.AppError } {
+    if Cancel.requested() { fail acquisition_cancelled() }
+}

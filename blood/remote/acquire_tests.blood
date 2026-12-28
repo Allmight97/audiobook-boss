@@ -1,0 +1,285 @@
+namespace abb.remote
+
+const BOOK: str = r#"{"item":{"title":"Book","authors":[{"name":"Ann Author"}],"series":[{"title":"Saga","sequence":"1"}],"release_date":"2021-03-04"}}"#
+
+priv struct Job {
+    acquired: Result<Acquired, abb.core.AppError>
+    requests: Vec<Request>
+    /// What was left in the job's folder, by name.
+    files: Vec<str>
+}
+
+/// Fetches titles from a server that answers with `replies`.
+priv fn run_job(ids: Vec<str>, include_pdf: bool, replies: Vec<Reply>) -> Job needs { Bridge, Cancel, Screen, MediaTools, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.tasks.Tasks, std.Log } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let selections = [Selection { title_id: id.clone(), include_pdf } for id in ids]
+    let auth = signing_auth()
+    let (acquired, requests) = serving(port()?, replies) { base =>
+        try {
+            let api = open_api_at(auth, base)?
+            defer close_api(move api)
+            acquire_with(api, auth, selections, "job-1", dir.path())?
+        }
+    }
+    Job { acquired, requests, files: [std.path.file_name(path) ?? "" for path in files_under(dir.path())?] }
+}
+
+/// The only thing a one-title job had to say.
+priv fn only_diagnostic(job: Job) -> Option<Diagnostic> {
+    if job.acquired is .Ok(acquired) && acquired.diagnostics.len() == 1 && acquired.files.is_empty() { .Some(acquired.diagnostics[0].clone()) } else { .None }
+}
+
+test "a refused license says what the person can do about it" {
+    provide { Machine, Cancel.WithTask, Screen.Off, MediaTools.Fake(""), std.Log.Null } {
+        for (status, body, kind, part) in [
+            ("401 Stub", "{}", FailureKind.AuthRequired, "Sign in to Audible again")
+            ("403 Stub", "{\"message\":\"Refused\"}", FailureKind.ProtocolFailed, "HTTP 403")
+            ("200 OK", r#"{"content_license":{"status_code":"Denied","license_denial_reasons":[{"rejectionReason":"CustomerThrottled","validationType":"Ownership"}]}}"#, FailureKind.LicenseDenied, "temporarily limiting downloads")
+            ("200 OK", r#"{"content_license":{"status_code":"Denied","drm_type":"Adrm","content_metadata":{"content_url":{"offline_url":"http://cdn.invalid/book.m4b"}},"license_denial_reasons":[{"rejectionReason":"RequesterEligibility","validationType":"Membership"}]}}"#, FailureKind.LicenseDenied, "RequesterEligibility (Membership)")
+        ] {
+            let job = run_job(["B000000001"], false, [ok_json(BOOK), status_reply(status, body)])?
+            let .Some(said) = only_diagnostic(job) else { assert false; return }
+            assert said.kind == kind && said.message.contains(part) && said.title_id == .Some("B000000001")
+            assert job.requests[1].method == "POST" && job.requests[1].target == "/1.0/content/B000000001/licenserequest"
+            assert job.files.is_empty()
+        }
+    }
+}
+
+test "titles report in the order chosen, and a refused one stops no other" {
+    provide { Machine, Cancel.WithTask, Screen.Off, MediaTools.Fake(""), std.Log.Null } {
+        let refused = status_reply("403 Stub", "{}")
+        let job = run_job(["B000000001", "B000000002"], false, [ok_json(BOOK), refused.clone(), ok_json(BOOK), refused])?
+        let .Ok(acquired) = job.acquired else { assert false; return }
+        assert [d.title_id.clone() for d in acquired.diagnostics] == [.Some("B000000001"), .Some("B000000002")]
+        assert job.requests.len() == 4
+    }
+}
+
+test "a stop fails the job and leaves nothing" {
+    provide { Machine, Cancel.After(4), Screen.Off, MediaTools.Fake(""), std.Log.Null } {
+        // One title as well: its refusal is then the last thing the job hears.
+        let chosen = ["B000000001", "B000000002"]
+        for count in 1..=chosen.len() {
+            let job = run_job(chosen[..count].to_vec(), false, [Reply { bytes: [], hold: true }])?
+            assert job.acquired is .Err(e) && e.is_cancelled()
+            assert job.files.is_empty()
+        }
+    }
+}
+
+/// A title whose files arrived, in `dir`. With a `lock` its audio still has to be unlocked.
+priv fn staged_in(dir: str, lock: Option<DecryptKind>) -> StagedTitle needs { std.sys.Fs } fails { std.sys.IoError } {
+    let pdf = std.path.join(dir, "companion.pdf")
+    std.sys.Fs.write(pdf, b"%PDF")?
+    let audio = std.path.join(dir, if lock.is_some() { "source.aaxc" } else { "Book.m4b" })
+    let moov = box("moov", track(aavd([])))
+    std.sys.Fs.write(audio, if lock.is_some() { joined([ftyp("aaxc"), moov]) } else { [1, 2, 3] })?
+    let key: Option<DecryptKey> = if lock is .Some(kind) { .Some(DecryptKey { kind, source: .Voucher, key: std.crypto.Secret.new([161u8 for _ in 0..16]), iv: std.crypto.Secret.new([178u8 for _ in 0..16]) }) } else { .None }
+    StagedTitle { item_dir: dir.clone(), name: .Some("Book"), audio, key: move key, pdf: .Some(StagedPdf { path: pdf, size_bytes: 4, sha256: "digest" }), note: .None }
+}
+
+/// Finishes a staged title, and returns the files left as well.
+priv fn finish_in(lock: Option<DecryptKind>) -> (Result<Acquired, Refusal>, Vec<str>) needs { Bridge, Cancel, MediaTools, Screen, std.sys.Env, std.sys.Fs, std.sys.Clock, std.Log } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let staged = staged_in(dir.path(), lock)?
+    let acquired = Acquired {}
+    let result = try finish_title(job(), move staged, mut acquired)
+    let files = [std.path.file_name(path) ?? "" for path in files_under(dir.path())?]
+    files.sort()
+    (match result { .Ok(()) => .Ok(acquired), .Err(refusal) => .Err(refusal) }, files)
+}
+
+test "a title is unlocked, checked and handed over with its PDF" {
+    let lines = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move lines)
+    let shown = std.sync.Shared.new_mutex<Vec<Progress>>([])
+    defer std.sync.Shared.release_mutex(move shown)
+    provide { Machine, Cancel.WithTask, Screen.Kept(shown.share()), MediaTools.Fake(""), std.Log.Null, std.Log.Kept(lines.share()) } {
+        let (result, files) = finish_in(.Some(.Aaxc))?
+        let .Ok(acquired) = result else { assert false; return }
+        assert files == ["Book.m4b", "companion.pdf"]
+        assert acquired.files.len() == 1 && acquired.pdfs.len() == 1 && acquired.diagnostics.is_empty()
+        assert acquired.files[0].path.ends_with("/Book.m4b") && acquired.files[0].size_bytes > 0
+        assert acquired.pdfs[0].input_id == "input-1" && acquired.pdfs[0].file_name == "Book - Supplemental PDF.pdf"
+        let half = stage_progress(.Decryption, 0.5).percentage
+        assert std.sync.Shared.with_mutex(shown, { mut shown => shown.any({ p => p.percentage == half }) })
+        assert !kept_lines(lines).contains("a1a1a1") && !kept_lines(lines).contains("b2b2b2") && !kept_lines(lines).contains("Book")
+    }
+}
+
+test "a title that is open already keeps its audio" {
+    provide { Machine, Cancel.WithTask, Screen.Off, MediaTools.Fake("copy"), std.Log.Null } {
+        let (result, files) = finish_in(.None)?
+        assert result.is_ok() && files == ["Book.m4b", "companion.pdf"]
+    }
+}
+
+test "a title that cannot be unlocked or played leaves nothing" {
+    for (refuse, lock, kind, part) in [
+        ("copy", DecryptKind.Aaxc, FailureKind.MaterializationFailed, "Audible decrypt failed while reading a packet: broken")
+        ("decode", DecryptKind.Aaxc, FailureKind.MaterializationFailed, "")
+        ("accept", DecryptKind.Aaxc, FailureKind.ValidationFailed, "was not accepted as audio")
+        ("", DecryptKind.Aax, FailureKind.MaterializationFailed, "its format does not match the Aax license")
+    ] {
+        provide { Machine, Cancel.WithTask, Screen.Off, MediaTools.Fake(refuse.clone()), std.Log.Null } {
+            let (result, files) = finish_in(.Some(lock))?
+            let .Err(refusal) = result else { assert false; return }
+            assert refusal.kind == kind && refusal.message.contains(part)
+            assert files.is_empty()
+        }
+    }
+}
+
+test "a stop while unlocking leaves nothing" {
+    provide { Machine, Cancel.After(2), Screen.Off, MediaTools.Fake(""), std.Log.Null } {
+        let (result, files) = finish_in(.Some(.Aaxc))?
+        assert result is .Err(refusal) && refusal.kind is .Cancelled
+        assert files.is_empty()
+    }
+}
+
+/// Refuses to remove protected downloads.
+pub layer std.sys.Fs.KeepsSource: std.sys.Fs needs { std.sys.Fs } {
+    fn remove(path: str) fails { std.sys.IoError } {
+        if path.ends_with(".aaxc") { fail std.sys.io(.Denied, path) }
+        std.sys.Fs.remove(path)?
+    }
+    ..
+}
+
+test "a protected file that stays behind is mentioned, not a failure" {
+    provide { Machine, std.sys.Fs.KeepsSource, Cancel.WithTask, Screen.Off, MediaTools.Fake(""), std.Log.Null } {
+        let (result, _) = finish_in(.Some(.Aaxc))?
+        let .Ok(acquired) = result else { assert false; return }
+        assert acquired.files.len() == 1 && acquired.diagnostics.len() == 1
+        let left = acquired.diagnostics[0]
+        assert left.kind is .ProtectedSourcePurgeFailed && !left.kind.blocks_title() && left.message.contains("ready to import")
+    }
+}
+
+test "a title nobody takes is removed" {
+    provide { Machine, std.Log.Null } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        drop_arrival(move Arrival { t: job(), title: .Ok(staged_in(dir.path(), .Some(.Aaxc))?) })
+        assert files_under(dir.path())?.is_empty()
+    }
+}
+
+test "a PDF Audible does not offer is mentioned, and one not wanted is not" {
+    provide { Machine, Cancel.WithTask, std.Log.Null } {
+        let auth = signing_auth()
+        let (pdf, note) = companion_pdf(auth, job(), true, false, "/nowhere")?
+        assert pdf.is_none() && note == .Some(Diagnostic { kind: .SupplementalPdfUnavailable, title_id: .Some("B000000001"), message: NO_PDF_OFFERED })
+        let (pdf, note) = companion_pdf(auth, job(), false, true, "/nowhere")?
+        assert pdf.is_none() && note.is_none()
+    }
+}
+
+test "a promised PDF that does not come refuses the title" {
+    provide { Machine, Cancel.WithTask, std.Log.Null } {
+        let auth = signing_auth()
+        let r = auth.registration.clone()
+        let no_cookie = Auth { registration: Registration { store_authentication_cookie: "", ..r }, ..auth }
+        let .Err(refusal) = (try companion_pdf(no_cookie, job(), true, true, "/nowhere")) else { assert false; return }
+        assert refusal.kind is .SupplementalPdfFailed && refusal.message.contains("required for this Audible title")
+    }
+}
+
+test "unlocking is shown only while nothing downloads" {
+    let shown = std.sync.Shared.new_mutex<Vec<Progress>>([])
+    defer std.sync.Shared.release_mutex(move shown)
+    let downloading = std.sync.Shared.new_atomic(true)
+    defer std.sync.Shared.release_atomic(move downloading)
+    provide { Screen.Kept(shown.share()), Screen.WhenIdle(downloading.share()) } {
+        show_title(job(), .Validation, 0.0)
+        set_downloading(downloading, false)
+        show_title(job(), .Decryption, 0.0)
+    }
+    assert std.sync.Shared.with_mutex(shown, { mut shown => shown.len() == 1 && shown[0].stage is .Decryption })
+}
+
+/// Saves only the PDF, from a server that answers with `reply`.
+priv fn save_pdf_from(reply: Reply) -> (str, Vec<Request>) needs { Machine } fails { std.sys.IoError } {
+    provide { Cancel.WithTask, Screen.Off, std.Log.Null } {
+        serving(port()?, [reply.clone()]) { base =>
+            try {
+                let api = open_api_at(signing_auth(), base)?
+                defer close_api(move api)
+                fetch_pdf_alone(api, Auth { domain: "invalid/", ..signing_auth() }, job(), "/nowhere/job")?
+                "saved"
+            } catch {
+                Refusal { kind, message } => "$kind: $message"
+                abb.core.AppError { reason, .. } => reason
+            }
+        }
+    }
+}
+
+test "saving only a PDF needs a sign-in and a name for its folder" {
+    provide { Machine } {
+        let (said, requests) = save_pdf_from(status_reply("401 Stub", "{}"))?
+        assert said.contains("AuthRequired")
+        assert requests[0].target.starts_with("/1.0/library/B000000001?") && requests[0].target.contains("series")
+        let (said, _) = save_pdf_from(ok_json("{\"item\":{\"authors\":[]}}"))?
+        assert said.contains(NO_NAME)
+    }
+}
+
+test "saving only a PDF fills the whole bar but its last part" {
+    let shown = std.sync.Shared.new_mutex<Vec<Progress>>([])
+    defer std.sync.Shared.release_mutex(move shown)
+    provide { Screen.Kept(shown.share()) } {
+        show_pdf(job(), 0, .None)
+        show_pdf(job(), 512, .Some(1024))
+        show_pdf(job(), 1024, .Some(1024))
+    }
+    assert std.sync.Shared.with_mutex(shown, { mut shown => [p.percentage for p in shown] }) == [0.0f32, 47.5f32, 95.0f32]
+}
+
+/// Takes both titles, and tells which had shown anything before the first was taken.
+priv fn take_two(arrivals: std.sync.Channel<Arrival>, room: std.sync.Semaphore, shown: std.sync.Shared<std.sync.Mutex<Vec<Progress>>>) -> Vec<Option<str>> needs { std.sys.Fs, std.sys.Clock, std.Log } {
+    let before: Vec<Option<str>> = []
+    for i in 0..2 {
+        let arrival = arrivals.recv() catch { std.sync.ChannelClosed => return before }
+        if i == 0 {
+            std.sys.Clock.sleep(std.time.millis(200))
+            before = std.sync.Shared.with_mutex(shown, { mut shown => [p.title_id.clone() for p in shown] })
+        }
+        room.release(1)
+        drop_arrival(move arrival)
+    }
+    before
+}
+
+test "the next download waits until the one before it is taken" {
+    let shown = std.sync.Shared.new_mutex<Vec<Progress>>([])
+    defer std.sync.Shared.release_mutex(move shown)
+    provide { Machine, Cancel.WithTask, Screen.Kept(shown.share()), std.Log.Null } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let auth = signing_auth()
+        let refused = status_reply("403 Stub", "{}")
+        let (before, requests) = serving(port()?, [ok_json(BOOK), refused.clone(), ok_json(BOOK), refused]) { base =>
+            let arrivals = std.sync.Channel.new<Arrival>(1)
+            defer std.sync.Channel.close_drain(move arrivals, { move arrival => drop_arrival(move arrival) })
+            let room = std.sync.Semaphore.new(1)
+            let downloading = std.sync.Shared.new_atomic(true)
+            defer std.sync.Shared.release_atomic(move downloading)
+            try {
+                let api = open_api_at(auth, base)?
+                defer close_api(move api)
+                scope {
+                    let taken = fork { take_two(arrivals, room, shown) }
+                    download_in_turn(api, auth, [Selection { title_id: "B1", include_pdf: false }, Selection { title_id: "B2", include_pdf: false }], "job-1", dir.path(), arrivals, room, downloading)
+                    taken.join_ok()
+                }
+            } catch { abb.core.AppError { reason, .. } => [.Some(reason)] }
+        }
+        assert !before.is_empty() && before.all({ id => id == .Some("B1") })
+        assert requests.len() == 4
+    }
+}

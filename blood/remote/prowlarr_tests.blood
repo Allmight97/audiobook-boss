@@ -1,0 +1,276 @@
+namespace abb.remote
+
+const ONE_RELEASE: str = r#"[{"guid":"abc","indexerId":7,"title":"Book Title","indexer":"Example","size":1234,"protocol":"torrent","seeders":12,"infoUrl":"https://source.test/book/abc","commentUrl":"https://source.test/comments/abc","categories":[{"id":3030,"name":"Audio/Audiobook"}]}]"#
+const TWO_CLIENTS: str = r#"[{"id":1,"name":"qBittorrent","enable":true,"protocol":"torrent","priority":1},{"id":2,"name":"SABnzbd","enable":true,"protocol":"usenet","priority":1}]"#
+const SERVER_ERROR: str = "500 Internal Server Error"
+
+priv fn prowlarr(base: str, key: str = "secret-key") -> Indexer { Indexer { base_url: base.clone(), category_ids: [3000, 3030], api_key: std.crypto.Secret.new(std.text.into_bytes(key.clone())) } }
+
+priv fn release_from(indexer: str, protocol: Protocol) -> Release {
+    Release { key: "", guid: "release-guid", indexer_id: 42, title: "Book", indexer: indexer.clone(), detail_url: .None, size_bytes: 1, protocol, seeders: .None, categories: [] }
+}
+
+/// Hands one torrent to a server that answers with `replies`.
+priv fn grab_from(replies: Vec<Reply>) -> (GrabResult, Vec<Request>) needs { Bridge, Cancel, std.sys.Clock, std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, abb.core.AppError } {
+    let (result, requests) = serving(port()?, replies) { base =>
+        let ix = prowlarr(base)
+        defer ix.close()
+        provide { std.Log.Null } { try grab_release(ix, release_from("Example", .Torrent)) }
+    }
+    (result?, requests)
+}
+
+/// What a search and a connection test say of one answer.
+priv fn both_say(status: str, body: str) -> (str, str) needs { Bridge, Cancel, std.sys.Clock, std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, abb.core.AppError } {
+    let (found, _) = serving(port()?, [status_reply(status, body)]) { base =>
+        let ix = prowlarr(base)
+        defer ix.close()
+        try search_releases(ix, .None, .Some("test"))
+    }
+    let (tested, _) = serving(port()?, [status_reply(status, body)]) { base =>
+        let ix = prowlarr(base)
+        defer ix.close()
+        try test_connection(ix)
+    }
+    let searched = found?
+    assert searched.releases.is_empty() && searched.diagnostics.len() == 1
+    (searched.diagnostics[0].message.clone(), tested?.message)
+}
+
+test "a connection counts only with a valid answer" {
+    provide { Machine, Cancel.WithTask } {
+        for (status, body, ok) in [
+            ("200 OK", r#"{"version":"1.2.3"}"#, true)
+            ("200 OK", "<html>Login</html>", false)
+            ("200 OK", "{}", false)
+            ("200 OK", r#"{"version":" "}"#, false)
+            ("401 Unauthorized", "{}", false)
+            (SERVER_ERROR, "error", false)
+        ] {
+            let (result, requests) = serving(port()?, [status_reply(status, body)]) { base =>
+                let ix = prowlarr("$base/proxy", "key")
+                defer ix.close()
+                try test_connection(ix)
+            }
+            assert result?.ok == ok
+            assert requests[0].method == "GET" && requests[0].target == "/proxy/api/v1/system/status"
+            assert header_of(requests[0], "x-api-key") == .Some("key")
+        }
+    }
+}
+
+test "a redirect does not take the key along" {
+    provide { Machine, Cancel.WithTask } {
+        let elsewhere = moved_to("http://localhost:{port}/redirected")
+        let (result, requests) = serving(port()?, [Reply { names_port: true, ..elsewhere }, ok_json(r#"{"version":"1.2.3"}"#)]) { base =>
+            let ix = prowlarr(base)
+            defer ix.close()
+            try test_connection(ix)
+        }
+        assert !result?.ok && requests.len() == 1
+    }
+}
+
+test "a search asks for the words and categories, and reads what comes back" {
+    provide { Machine, Cancel.WithTask } {
+        let (result, requests) = serving(port()?, [ok_json(ONE_RELEASE)]) { base =>
+            let ix = prowlarr("$base/prowlarr")
+            defer ix.close()
+            try search_releases(ix, .Some(" Brandon Sanderson "), .Some("Way of Kings"))
+        }
+        assert requests[0].target == "/prowlarr/api/v1/search?query=Brandon+Sanderson+Way+of+Kings&type=search&categories=3000&categories=3030"
+        assert header_of(requests[0], "x-api-key") == .Some("secret-key")
+        assert result? == SearchResult { releases: [Release { key: "[7,\"abc\"]", guid: "abc", indexer_id: 7, title: "Book Title", indexer: "Example", detail_url: .Some("https://source.test/book/abc"), size_bytes: 1234, protocol: .Torrent, seeders: .Some(12), categories: [ReleaseCategory { id: 3030, name: "Audio/Audiobook" }] }] }
+    }
+}
+
+test "a search needs an author or a title" {
+    assert search_query(.Some("David Crouse"), .None, [])?[0] == ("query", "David Crouse")
+    assert (try search_query(.Some(" "), .None, [])) is .Err(e) && e.code is .InvalidInput
+}
+
+test "a failed request shows Prowlarr's words without the links in them" {
+    provide { Machine, Cancel.WithTask } {
+        let (searched, tested) = both_say(SERVER_ERROR, r#"{"message":"Indexer down at http://tracker.example/dl?passkey=SECRET or host.example/dl?passkey=SECRET2","description":"SECRET3"}"#)?
+        assert searched == "Indexer search failed with status 500 Internal Server Error: Indexer down at <url> or <url>"
+        assert tested == "Indexer connection test failed with status 500 Internal Server Error: Indexer down at <url> or <url>"
+        let (searched, tested) = both_say("502 Bad Gateway", "<html>Bad gateway http://tracker.example/?passkey=SECRET</html>")?
+        assert searched == "Indexer search failed with status 502 Bad Gateway" && tested == "Indexer connection test failed with status 502 Bad Gateway"
+        let (searched, _) = both_say(SERVER_ERROR, "{\"message\":\"${std.text.repeat("x", 300)}\"}")?
+        assert searched == "Indexer search failed with status 500 Internal Server Error: ${std.text.repeat("x", 200)}"
+        for status in ["401 Unauthorized", "403 Forbidden"] {
+            assert both_say(status, r#"{"message":"raw"}"#)? == (KEY_REJECTED, KEY_REJECTED)
+        }
+    }
+}
+
+test "links are recognised with or without a scheme" {
+    for word in ["host/dl?passkey=SECRET", "tracker.example?key=v", "a?b=c", "HTTPS://t.example", "magnet:?xt=x"] { assert looks_like_url(word) }
+    for word in ["really?", "what?!", "key=value", "Prowlarr", "ok"] { assert !looks_like_url(word) }
+    assert safe_message(r#"{"message":"Bad link (http://tracker.example/a?passkey=S) and HTTPS://t.example/b?k=S"}"#) == .Some("Bad link <url> and <url>")
+    assert safe_message(r#"{"description":"http://tracker.example/dl?passkey=SECRET"}"#).is_none()
+    assert safe_message(r#"{"message":42}"#).is_none()
+}
+
+test "a reply of the wrong shape is refused without quoting it" {
+    provide { Bridge } {
+        let .Err(e) = (try search_result(200, r#"[{"guid":"abc","size":"https://tracker.test/dl?passkey=SECRET123"}]"#)) else { assert false; return }
+        assert !e.message().contains("SECRET123") && !e.message().contains("tracker.test")
+    }
+}
+
+test "a release links only to a page a browser can open" {
+    provide { Bridge } {
+        for (links, expected) in [
+            (r#""infoUrl":"https://source.test/book","commentUrl":"https://source.test/comments""#, "https://source.test/book")
+            (r#""commentUrl":"http://source.test/comments""#, "http://source.test/comments")
+            (r#""infoUrl":"/relative","commentUrl":"https://source.test/comments""#, "https://source.test/comments")
+            (r#""infoUrl":"javascript:alert(1)""#, "")
+            (r#""infoUrl":"https://user:secret@source.test/book","commentUrl":"https://source.test/comments""#, "https://source.test/comments")
+            (r#""infoUrl":"https://user@source.test/book","commentUrl":"file:///tmp/book""#, "")
+        ] {
+            let result = search_result(200, "[{\"guid\":\"https://source.test/not-a-detail-link\",$links}]")?
+            assert (result.releases[0].detail_url ?? "") == expected && result.diagnostics.is_empty()
+        }
+    }
+}
+
+test "categories come as numbers or objects" {
+    provide { Bridge } {
+        let result = search_result(200, r#"[{"guid":"g","categories":[3000,{"id":3030,"name":"Audio/Audiobook"},3030,100047,{"id":100043},{"id":100044,"name":"Audiobooks"},0]}]"#)?
+        assert result.releases[0].categories == [ReleaseCategory { id: 3000, name: "Audio" }, ReleaseCategory { id: 3030, name: "Audio/Audiobook" }, ReleaseCategory { id: 100044, name: "Audiobooks" }]
+    }
+}
+
+test "a grab sends the release and its indexer" {
+    provide { Machine, Cancel.WithTask } {
+        let (result, requests) = grab_from([ok_json("{}")])?
+        assert result.delivery is .Sent && result.diagnostics.is_empty()
+        assert requests.len() == 1 && requests[0].method == "POST" && requests[0].target == "/api/v1/search"
+        assert json(requests[0].body) == json(r#"{"guid":"release-guid","indexerId":42}"#)
+    }
+}
+
+test "a grab that fails at the server asks which downloader is down" {
+    provide { Machine, Cancel.WithTask } {
+        let (result, requests) = grab_from([status_reply(SERVER_ERROR, r#"{"message":"Unable to connect"}"#), ok_json(TWO_CLIENTS), status_reply("400 Bad Request", r#"[{"id":1,"isValid":false}]"#)])?
+        assert ["${r.method} ${r.target}" for r in requests] == ["POST /api/v1/search", "GET /api/v1/downloadclient", "POST /api/v1/downloadclient/testall"]
+        assert requests.all({ r => header_of(r, "x-api-key") == .Some("secret-key") })
+        assert result == grab_failed("qBittorrent is not responding. Check that it is running, then Retry.")
+        assert result.diagnostics[0].kind is .ReleaseGrabFailed && result.diagnostics[0].message == result.message
+
+        let (result, _) = grab_from([status_reply(SERVER_ERROR, "{}"), status_reply("503 Service Unavailable", "{}")])?
+        assert result.message == "Prowlarr could not send this release. Details are in the log."
+    }
+}
+
+test "a grab that names its own trouble asks nothing more" {
+    provide { Machine, Cancel.WithTask } {
+        for (status, line) in [
+            ("404 Not Found", "This search result has expired. Search again.")
+            ("409 Conflict", "Example did not provide this release. Retry, or pick another release.")
+            ("401 Unauthorized", KEY_REJECTED)
+            ("403 Forbidden", KEY_REJECTED)
+        ] {
+            let (result, requests) = grab_from([status_reply(status, r#"{"message":"raw"}"#)])?
+            assert result.delivery is .Failed && result.message == line && requests.len() == 1
+        }
+    }
+}
+
+test "a grab that may have been sent is not called a failure" {
+    provide { Machine, Cancel.WithTask } {
+        for (status, delivery, line) in [("200 OK", Delivery.Unconfirmed, MAYBE_SENT), (SERVER_ERROR, Delivery.Failed, ANSWER_UNREADABLE)] {
+            let (result, _) = grab_from([raw("HTTP/1.1 $status\r\nConnection: close\r\nContent-Length: 100\r\n\r\npartial")])?
+            assert result.delivery == delivery && result.message == line
+        }
+        // Sent, but nobody ever said what became of it.
+        let (result, _) = grab_from([Reply { bytes: [] }])?
+        assert result.delivery is .Unconfirmed && result.message == NOT_CONFIRMED
+    }
+}
+
+test "a grab without a server to talk to was not sent" {
+    provide { Machine, Cancel.WithTask, std.Log.Null } {
+        let listener = port()?
+        let gone = std.sys.Net.local_port(listener) ?? 9
+        std.sys.Net.close_quiet(move listener)
+        let ix = prowlarr("http://127.0.0.1:$gone")
+        defer ix.close()
+        let result = grab_release(ix, release_from("Example", .Torrent))?
+        assert result.delivery is .Failed && result.message == NOT_RESPONDING
+    }
+}
+
+test "a key that cannot be sent fails every request before it leaves" {
+    provide { Machine, Cancel.WithTask, std.Log.Null } {
+        let ix = prowlarr("http://127.0.0.1:9", "bad\nkey")
+        defer ix.close()
+        assert (try test_connection(ix)) is .Err(e) && e.code is .InvalidInput && e.reason.contains("API key")
+        assert (try search_releases(ix, .None, .Some("test"))) is .Err(e) && e.code is .InvalidInput
+        assert (try grab_release(ix, release_from("Example", .Torrent))) is .Err(e) && e.code is .InvalidInput
+    }
+}
+
+test "the downloader named is the one that would get the release" {
+    let ranked = r#"[{"id":1,"name":"Second","enable":true,"protocol":"torrent","priority":2},{"id":2,"name":"First","enable":true,"protocol":"torrent","priority":1},{"id":3,"name":"Off","enable":false,"protocol":"torrent","priority":0}]"#
+    let tied = r#"[{"id":1,"name":"Second","enable":true,"protocol":"torrent","priority":1},{"id":2,"name":"First","enable":true,"protocol":"torrent","priority":1}]"#
+    for (protocol, clients, failing, line) in [
+        (Protocol.Torrent, TWO_CLIENTS, 1i64, "qBittorrent is not responding. Check that it is running, then Retry.")
+        (Protocol.Torrent, TWO_CLIENTS, 2, "Prowlarr could not send this release, but qBittorrent is responding now. Retry.")
+        (Protocol.Usenet, TWO_CLIENTS, 2, "SABnzbd is not responding. Check that it is running, then Retry.")
+        (Protocol.Torrent, ranked.clone(), 2, "First is not responding. Check that it is running, then Retry.")
+        (Protocol.Torrent, ranked.clone(), 1, "Prowlarr could not send this release, but First is responding now. Retry.")
+        (Protocol.Torrent, tied.clone(), 1, "Second is not responding. Check that it is running, then Retry.")
+        (Protocol.Usenet, tied.clone(), 1, "Prowlarr has no usenet downloader set up.")
+        (Protocol.Unknown, "[]", 1, "Prowlarr has no downloader set up.")
+    ] {
+        assert downloader_line(protocol, .Some(DownloaderFacts { clients: matching_clients(json(clients), protocol) ?? [], failing: [failing] })) == line
+    }
+    assert status_line(409, release_from("  ", .Torrent)) == .Some("Indexer 42 did not provide this release. Retry, or pick another release.")
+}
+
+test "an indexer address is kept without its extras, and never with a password" {
+    provide { Bridge } {
+        assert normalize_base_url(" http://draft.test/proxy/?a=b#c ")? == .Some("http://draft.test/proxy")
+        assert normalize_base_url("  ")?.is_none()
+        let url = "https://user:password@indexer.test"
+        assert (try normalize_base_url(url)) is .Err(e) && e.message().contains("must not contain credentials") && !e.message().contains("password@")
+        assert (try normalize_base_url("ftp://indexer.test")) is .Err(_)
+        assert checked_settings(IndexerSettings { base_url: .Some("http://a.test/"), category_ids: [3030, 0, 3000, 3030] })? == IndexerSettings { base_url: .Some("http://a.test"), category_ids: [3000, 3030] }
+        assert (try checked_settings(IndexerSettings { base_url: .None, category_ids: [0] })) is .Err(_)
+    }
+}
+
+/// The key a draft would be tested with.
+priv fn draft_key(url: Option<str>, key: Option<str>) -> str needs { Bridge, Vault } fails { abb.core.AppError } {
+    let ix = draft_indexer(url, key)?
+    defer ix.close()
+    "${ix.base_url} ${lossy_text(ix.api_key.expose_bytes())}"
+}
+
+test "each server has its own key, and testing a draft saves none" {
+    let kept = std.sync.Shared.new_mutex(MemoryVault {})
+    defer std.sync.Shared.release_mutex(move kept)
+    provide { Bridge, Vault.Memory(kept.share(), "", true) } {
+        let nothing = IndexerSettings { base_url: .None, category_ids: [] }
+        let refused = try {
+            saved_indexer(nothing)?.close()
+            ""
+        } catch { e => e.message() }
+        assert refused.contains("Configure Indexer URL")
+        assert !has_api_key(.None)?
+        assert std.sync.Shared.with_mutex(kept, { mut kept => kept.reads }) == 0
+        assert indexer_state(.Some("http://one.test/proxy"))? == AccountState { connected: false, message: .Some("Configure Indexer URL and API key in Settings before searching.") }
+
+        assert save_api_key("http://one.test/proxy", .Some("secret-one"))?
+        assert !save_api_key("http://two.test", .None)?
+        assert save_api_key("http://one.test/proxy", .None)?
+        assert indexer_state(.Some("http://one.test/proxy"))? == AccountState { connected: true, message: .None }
+
+        assert draft_key(.Some(" http://draft.test/proxy/ "), .Some(" draft-key "))? == "http://draft.test/proxy draft-key"
+        assert draft_key(.Some("http://one.test/proxy"), .None)? == "http://one.test/proxy secret-one"
+        for (url, key) in [(Option.Some("http://draft.test"), Option<str>.None), (.Some("http://draft.test"), .Some(" ")), (.None, .Some("key"))] { assert (try draft_key(url, key)) is .Err(_) }
+        assert std.sync.Shared.with_mutex(kept, { mut kept => kept.entries.len() == 1 && kept.writes == 1 })
+    }
+}

@@ -1,0 +1,211 @@
+/// Finds the audio files behind the paths a user picks or drops, and the PDFs that go with them.
+namespace abb.media
+
+/// A PDF that belongs to some of the audio.
+@derive(Eq, Show)
+pub struct Companion {
+    pub path: str
+    pub size_bytes: u64
+    pub sha256: str
+    /// The audio files it goes with.
+    pub audio: Vec<str>
+}
+
+@derive(Eq, Show)
+pub struct Found {
+    /// Real paths, each once, in the order people expect.
+    pub audio: Vec<str> = []
+    pub companions: Vec<Companion> = []
+    /// What could not be taken, and why.
+    pub skipped: Vec<(str, abb.core.AppError)> = []
+}
+
+/// A folder the user picked and what lies under it.
+struct Folder { root: str, audio: Vec<str>, pdfs: Vec<str> }
+
+/// Folders are searched to the bottom. Files that are neither audio nor PDF are passed over.
+pub fn find_audio(picked: Vec<str>) -> Found needs { std.sys.Fs, std.Log } {
+    let found = Found {}
+    let folders: Vec<Folder> = []
+    // PDFs picked by name go with any audio that was found, wherever it was picked.
+    let loose = Folder { root: "", audio: [], pdfs: [] }
+    for path in picked {
+        let .Ok(stat) = try std.sys.Fs.lstat(path) else {
+            found.skip(path, abb.core.invalid_file("Cannot read it: it is missing or access is denied"))
+            continue
+        }
+        match stat.kind {
+            .Symlink => found.skip(path, abb.core.invalid_input("Symlinks are not supported for audio import. Please use the original path."))
+            .Dir => {
+                match try check_folder_path(path) {
+                    .Ok(root) => {
+                        let folder = Folder { root, audio: [], pdfs: [] }
+                        search(mut found, mut folder)
+                        folders.push(folder)
+                    }
+                    .Err(e) => found.skip(path, e)
+                }
+            }
+            .File => take_file(mut found, mut loose, path)
+            .Other => found.skip(path, abb.core.invalid_file("It is not a file or folder."))
+        }
+    }
+    for folder in folders { for path in folder.audio { found.audio.push(path.clone()) } }
+    for path in loose.audio { found.audio.push(path.clone()) }
+    found.audio.sort_by(|a, b| abb.core.natural_cmp(a, b))
+    found.audio.dedup()
+    for folder in folders {
+        for pdf in in_order(folder.pdfs) { attach(mut found, pdf, folder_targets(pdf, folder)) }
+    }
+    for pdf in in_order(loose.pdfs) {
+        let targets = beside(pdf, found.audio)
+        attach(mut found, pdf, targets)
+    }
+    found
+}
+
+fn in_order(paths: Vec<str>) -> Vec<str> {
+    let sorted = paths.clone()
+    sorted.sort_by(|a, b| abb.core.natural_cmp(a, b))
+    sorted
+}
+
+fn Found.skip(mut found: Found, path: str, e: abb.core.AppError) needs { std.Log } {
+    std.Log.warn("Skipping local audio import path '${abb.core.path_for_display(path)}': ${e.message()}")
+    found.skipped.push((path.clone(), e.clone()))
+}
+
+fn search(mut found: Found, mut folder: Folder) needs { std.sys.Fs, std.Log } {
+    let waiting: Vec<str> = [folder.root.clone()]
+    while waiting.try_pop() is .Some(dir) {
+        let listing = std.sys.Fs.list_lossless(dir) catch {
+            e => {
+                found.skip(dir, abb.core.invalid_file("Cannot read the folder: ${e.kind.message()}"))
+                continue
+            }
+        }
+        for name in listing.invalid {
+            let shown = std.path.join(dir, std.bytes.Bytes.from_vec(name.clone()).into_str_lossy())
+            if is_pdf(shown) || (try import_format(shown)).is_ok() { found.skip(shown, abb.core.invalid_file("Path is not valid UTF-8. Rename the file or folder and try again.")) }
+        }
+        for entry in listing.entries {
+            let path = std.path.join(dir, entry.name)
+            // Links inside a folder are passed over: what they lead to may be anywhere.
+            match entry.kind {
+                .Dir => waiting.push(path)
+                .File => take_file(mut found, mut folder, path)
+                _ => {}
+            }
+        }
+    }
+}
+
+fn take_file(mut found: Found, mut folder: Folder, path: str) needs { std.sys.Fs, std.Log } {
+    if is_pdf(path) {
+        match try check_pdf_path(path) { .Ok(real) => folder.pdfs.push(real), .Err(e) => found.skip(path, e) }
+    } else if (try import_format(path)).is_ok() {
+        match try check_audio_path(path) { .Ok(real) => folder.audio.push(real), .Err(e) => found.skip(path, e) }
+    }
+}
+
+/// The audio a PDF in a picked folder goes with: beside it, else below it, else the nearest
+/// folder above that holds audio, when all of that audio lies directly in it.
+fn folder_targets(pdf: str, folder: Folder) -> Vec<str> {
+    let near = beside(pdf, folder.audio)
+    if !near.is_empty() { return near }
+    let dir = std.path.parent(pdf) ?? ""
+    let at = dir.clone()
+    while true {
+        let below = [path.clone() for path in folder.audio if is_under(path, at)]
+        if !below.is_empty() {
+            if at == dir { return below }
+            for path in below { if (std.path.parent(path) ?? "") != at { return [] } }
+            return same_stem(pdf, below)
+        }
+        if at == folder.root { return [] }
+        let .Ok(up) = try std.path.parent(at) else { return [] }
+        if up == at { return [] }
+        at = up
+    }
+    []
+}
+
+fn is_under(path: str, dir: str) -> bool { path.starts_with(if dir.ends_with("/") { dir } else { "$dir/" }) }
+
+fn beside(pdf: str, audio: Vec<str>) -> Vec<str> {
+    let dir = std.path.parent(pdf) ?? ""
+    same_stem(pdf, [path.clone() for path in audio if (std.path.parent(path) ?? "") == dir])
+}
+
+/// The candidates named like the PDF, or all of them when none is.
+fn same_stem(pdf: str, candidates: Vec<str>) -> Vec<str> {
+    let wanted = folded_stem(pdf)
+    let same = [path.clone() for path in candidates if folded_stem(path) == wanted]
+    if same.is_empty() { candidates.clone() } else { same }
+}
+
+fn folded_stem(path: str) -> str { (abb.core.file_stem(path) ?? "").lower() }
+
+fn attach(mut found: Found, pdf: str, targets: Vec<str>) needs { std.sys.Fs, std.Log } {
+    if targets.is_empty() { return }
+    for i in 0..found.companions.len() {
+        if found.companions[i].path == pdf {
+            for target in targets { if !found.companions[i].audio.contains(target) { found.companions[i].audio.push(target.clone()) } }
+            return
+        }
+    }
+    for (path, _) in found.skipped { if path == pdf { return } }
+    match try identify_pdf(pdf) {
+        .Ok(identity) => found.companions.push(Companion { path: pdf.clone(), size_bytes: identity.size_bytes, sha256: identity.sha256.clone(), audio: targets.clone() })
+        .Err(e) => found.skip(pdf, e)
+    }
+}
+
+/// Reads the whole PDF once, for its hash. A wrong first few bytes means it is no PDF.
+fn identify_pdf(path: str) -> abb.core.PdfIdentity needs { std.sys.Fs } fails { abb.core.AppError } {
+    let id = abb.core.PdfIdentifier.new()
+    try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let chunk = std.bytes.Bytes.new()
+        while id.size_bytes() <= abb.core.MAX_SUPPLEMENTAL_PDF_BYTES {
+            chunk.clear()
+            if std.sys.Fs.read_at(fd, id.size_bytes(), 65536, mut chunk)? == 0 { break }
+            id.update(chunk)
+        }
+    } catch { e => fail abb.core.invalid_file("Cannot read Supplemental PDF source '${abb.core.path_for_display(path)}': ${e.kind.message()}") }
+    if id.size_bytes() > abb.core.MAX_SUPPLEMENTAL_PDF_BYTES {
+        fail abb.core.invalid_file("Supplemental PDF source exceeds the ${abb.core.MAX_SUPPLEMENTAL_PDF_BYTES / 1048576} MiB size limit.")
+    }
+    let identity = (move id).finish()
+    if !identity.has_pdf_magic { fail abb.core.invalid_file("Supplemental asset did not pass PDF magic-byte validation.") }
+    identity
+}
+
+/// The import formats in words: `MKA, MP3, M4A/M4B, AAC, WAV, and FLAC`.
+pub fn import_formats_text() -> str {
+    let labels: Vec<str> = []
+    for (_, label) in IMPORT_FORMATS { if !labels.contains(label) { labels.push(label.clone()) } }
+    let last = labels.len() - 1
+    "${std.text.join(labels.slice(0, last), ", ")}, and ${labels[last]}"
+}
+
+pub fn import_support_text() -> str { "Supports ${import_formats_text()} audio files" }
+
+test "the support text names every format once" {
+    assert import_support_text() == "Supports MKA, MP3, M4A/M4B, AAC, WAV, and FLAC audio files"
+}
+
+test "a companion goes with the audio nearest to it" {
+    let folder = Folder { root: "/r", audio: ["/r/Loose.m4b", "/r/Big/Disc 1/01.mp3", "/r/Flat/Book A.m4b", "/r/Flat/Book B.m4b", "/r/With/book.m4b", "/r/Multi/Disc 1/01.mp3", "/r/Multi/Disc 2/02.mp3"], pdfs: [] }
+    let cases: Vec<(str, Vec<str>)> = [
+        ("/r/Flat/book a.pdf", ["/r/Flat/Book A.m4b"])
+        ("/r/Flat/notes.pdf", ["/r/Flat/Book A.m4b", "/r/Flat/Book B.m4b"])
+        ("/r/With/Extras/Pictures.PDF", ["/r/With/book.m4b"])
+        ("/r/Multi/Guide.pdf", ["/r/Multi/Disc 1/01.mp3", "/r/Multi/Disc 2/02.mp3"])
+        // It must not climb past Big onto Loose.
+        ("/r/Big/Extras/map.pdf", [])
+        ("/r/Receipts/tax.pdf", [])
+    ]
+    for (pdf, targets) in cases { assert folder_targets(pdf, folder) == targets }
+}

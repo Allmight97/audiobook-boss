@@ -1,0 +1,241 @@
+/// Copies a media file packet by packet, changing only its tags, chapters and cover.
+namespace abb.media
+
+pub struct RemuxPlan {
+    /// FFmpeg's name for the copy's format: `mp4`, `matroska`, `mp3`, `adts`, `wav` and so on.
+    pub muxer: str
+    /// All of the copy's file tags. Nothing else comes over from the source.
+    pub tags: Tags
+    /// Replaces the source's chapters; `.None` copies them.
+    pub chapters: Option<Vec<abb.core.Chapter>> = .None
+    /// Leaves out every cover of the source.
+    pub drop_covers: bool = false
+    pub cover: Option<Cover> = .None
+}
+
+const OPUS_CLOCK: Rational = Rational { num: 1, den: 48000 }
+/// A Matroska time is a rounded millisecond.
+const ROUNDED_AWAY: i64 = 48
+
+/// Where the last unit of a stream lay in the source, and where the next would start.
+@derive(Copy)
+struct LastUnit { position: i64, end: i64 }
+
+/// One source stream's place in the copy.
+struct Lane {
+    to: Option<u32> = .None
+    from_clock: Rational
+    clock: Rational
+    audio: bool
+    /// The exact place of the next Opus packet, when the source's own times are only rounded.
+    opus_at: Option<i64> = .None
+    last: Option<LastUnit> = .None
+}
+
+/// Writes a copy of `from` to the new path `to`; a failure removes it. `measure` finds the size of
+/// a picture whose stream does not state one, which MP4 needs.
+pub fn remux(from: str, to: str, plan: RemuxPlan, measure: |[u8]| -> Option<(u32, u32)>) needs { Av, std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    let input = Input.open(from)?
+    defer input.close()
+    let output = Output.create(to, plan.muxer)?
+    let written = try copy_file(input, output, from, plan, measure)
+    if written is .Err(e) {
+        let reason = e.clone()
+        output.abandon()
+        fail reason
+    }
+    output.finish()?
+}
+
+fn copy_file(input: Input, output: Output, from: str, plan: RemuxPlan, measure: |[u8]| -> Option<(u32, u32)>) needs { Av, std.Log } fails { abb.core.AppError } {
+    let to_mp4 = is_mp4_family(plan.muxer)
+    let lanes = [Lane { from_clock: stream.time_base, clock: stream.time_base, audio: stream.medium is .Audio } for stream in input.streams]
+    for i in 0..input.streams.len() {
+        if input.streams[i].medium is .Data {
+            std.Log.info("metadata_remux skipped=data_stream index=$i")
+            continue
+        }
+        let picture = input.streams[i].is_picture()
+        if plan.drop_covers && (picture || is_cover_attachment(input.streams[i])) { continue }
+        if picture && plan.muxer == "matroska" {
+            if input.picture(i.to_u32()) is .Some(bytes) { let _ = output.attachment(input.streams[i].codec, bytes, input.streams[i].tags)? }
+            continue
+        }
+        lanes[i].to = .Some(copy_stream(input, output, input.streams[i], to_mp4, measure)?)
+    }
+    copy_marks(input, output, plan.chapters)?
+    output.set_tags(plan.tags)?
+    let muxer: Muxer = if plan.muxer == "matroska" { .Matroska } else { .Mp4 }
+    let cover = embed_cover(output, muxer, plan.cover)?
+    // These two formats say what a picture shows, and readers look for the front cover.
+    if cover is .Some(index) && (plan.muxer == "mp3" || plan.muxer == "flac") {
+        output.set_stream_tags(index, Tags.from_pairs([("comment", "Cover (front)")]))?
+    }
+    output.start(header_options(input, plan.muxer))?
+    write_cover(output, cover, plan.cover)?
+    let exact_opus = to_mp4 && is_matroska(input.format)
+    for i in 0..lanes.len() {
+        if lanes[i].to is .Some(index) { lanes[i].clock = output.time_base(index) }
+        if exact_opus && input.streams[i].codec == CODEC_OPUS { lanes[i].opus_at = .Some(0 - input.streams[i].initial_padding.to_i64()) }
+    }
+    copy_packets(input, output, mut lanes)?
+    if to_mp4 && is_mp4_family(input.format) { copy_hidden_units(from, output, mut lanes)? }
+}
+
+priv fn is_cover_attachment(stream: Stream) -> bool {
+    if !(stream.medium is .Attachment) { return false }
+    let name = stream.tags.text("filename") ?? ""
+    let mime = stream.tags.text("mimetype") ?? ""
+    if mime != "image/jpeg" && mime != "image/png" { return false }
+    for stem in ["cover", "small_cover", "cover_land", "small_cover_land"] {
+        for extension in ["jpg", "jpeg", "png"] { if name == "$stem.$extension" { return true } }
+    }
+    false
+}
+
+fn copy_stream(input: Input, output: Output, stream: Stream, to_mp4: bool, measure: |[u8]| -> Option<(u32, u32)>) -> u32 needs { Av } fails { abb.core.AppError } {
+    let index = output.copy_stream(input, stream.index)?
+    output.match_stream(index, stream)?
+    if to_mp4 && stream.codec == CODEC_OPUS {
+        output.set_frame_size(index, 120)
+        output.set_time_base(index, OPUS_CLOCK)
+    }
+    if stream.is_picture() && !output.has_picture_size(index) && input.picture(stream.index) is .Some(bytes) && measure(bytes) is .Some((width, height)) {
+        output.set_picture_size(index, width, height)
+    }
+    index
+}
+
+fn copy_marks(input: Input, output: Output, chapters: Option<Vec<abb.core.Chapter>>) needs { Av, std.Log } fails { abb.core.AppError } {
+    if chapters is .Some(list) {
+        add_chapters(output, list)?
+        return
+    }
+    for mark in input.raw_chapters() {
+        output.add_mark(titled(mark)) catch { e => std.Log.warn("Failed to add chapter id ${mark.id}: ${e.reason}") }
+    }
+}
+
+/// A Xing frame would tell players to skip an encoder delay that the source does not have.
+fn header_options(input: Input, muxer: str) -> Tags {
+    let starts_at_zero = input.best_audio() is .Some(stream) && stream.start_time == .Some(0)
+    if muxer == "mp3" && starts_at_zero { Tags.from_pairs([("write_xing", "0")]) } else { Tags {} }
+}
+
+fn copy_packets(input: Input, output: Output, mut lanes: Vec<Lane>) needs { Av } fails { abb.core.AppError } {
+    let packet = Packet.new()?
+    defer packet.free()
+    while input.read(mut packet)? {
+        let i = packet.stream.to_u64()
+        if i >= lanes.len() { fail abb.core.failed("Remux input stream is missing.") }
+        let lane = lanes[i]
+        let .Some(to) = lane.to else { continue }
+        packet.stream = to
+        if lane.opus_at is .Some(at) {
+            lanes[i].opus_at = .Some(place_opus(mut packet, lane, at)?)
+        } else {
+            if lane.audio && packet.position is .Some(position) {
+                lanes[i].last = if packet.pts is .Some(pts) { .Some(LastUnit { position, end: pts + packet.duration }) } else { .None }
+            }
+            packet.rescale(lane.from_clock, lane.clock)
+        }
+        output.write(mut packet)?
+    }
+}
+
+/// Gives the packet its exact time in place of Matroska's rounded one. Answers the next.
+fn place_opus(mut packet: Packet, lane: Lane, at: i64) -> i64 needs { Av } fails { abb.core.AppError } {
+    let .Some(pts) = packet.pts else { fail abb.core.invalid_input("Opus source timestamps are missing. Use encoding settings for this title.") }
+    if (rescale(pts, lane.from_clock, OPUS_CLOCK) - at).abs() > ROUNDED_AWAY {
+        fail abb.core.invalid_input("Opus source has a discontinuous timeline. Use encoding settings for this title.")
+    }
+    let duration = opus_samples(packet.data())?
+    packet.pts = .Some(at)
+    packet.dts = .Some(at)
+    packet.duration = duration
+    packet.rescale(OPUS_CLOCK, lane.clock)
+    at + duration
+}
+
+/// How long an Opus packet lasts at 48 kHz, from its first bytes (RFC 6716, section 3.1).
+priv fn opus_samples(data: [u8]) -> i64 fails { abb.core.AppError } {
+    if data.is_empty() { fail bad_opus() }
+    let config = data[0] >> 3
+    let frame: i64 = if config < 12 {
+        match config & 3 { 0 => 480, 1 => 960, 2 => 1920, _ => 2880 }
+    } else if config < 16 { 480 << (config & 1).to_i64() } else { 120 << (config & 3).to_i64() }
+    let frames: i64 = match data[0] & 3 {
+        0 => 1
+        1 | 2 => 2
+        _ => {
+            if data.len() < 2 { fail bad_opus() }
+            (data[1] & 63).to_i64()
+        }
+    }
+    let samples = frame * frames
+    if samples < 120 || samples > 5760 { fail bad_opus() }
+    samples
+}
+
+fn bad_opus() -> abb.core.AppError { abb.core.invalid_input("Invalid Opus packet framing.") }
+
+/// FFmpeg leaves out the units past the end of an MP4's edit list. They hold the last of the
+/// sound for decoders that run late, so a copy keeps them, marked to be discarded.
+fn copy_hidden_units(from: str, output: Output, mut lanes: Vec<Lane>) needs { Av, std.Log } fails { abb.core.AppError } {
+    let raw = Input.open_with(from, Tags.from_pairs([("ignore_editlist", "1")]))?
+    defer raw.close()
+    let packet = Packet.new()?
+    defer packet.free()
+    let restored: u64 = 0
+    while raw.read(mut packet)? {
+        let i = packet.stream.to_u64()
+        if i >= lanes.len() || i >= raw.streams.len() { continue }
+        let .Some(last) = lanes[i].last else { continue }
+        let position = packet.position ?? -1
+        if position <= last.position { continue }
+        let .Some(to) = lanes[i].to else { continue }
+        lanes[i].last = .Some(LastUnit { position, end: last.end + packet.duration })
+        packet.pts = .Some(last.end)
+        packet.dts = .Some(last.end)
+        packet.discard = true
+        packet.stream = to
+        packet.rescale(raw.streams[i].time_base, lanes[i].clock)
+        output.write(mut packet)?
+        restored += 1
+    }
+    if restored > 0 { std.Log.info("metadata_remux hidden_trailing_units=$restored") }
+}
+
+/// What a save must not change about a file's audio.
+@derive(Eq, Show)
+pub struct AudioShape {
+    pub duration_micros: Option<i64>
+    pub length_estimated: bool
+    /// The packets and their bytes of each audio stream.
+    pub streams: Vec<(u64, u64)>
+}
+
+pub fn audio_shape(path: str) -> AudioShape needs { Av } fails { abb.core.AppError } {
+    let input = Input.open(path)?
+    defer input.close()
+    let totals: Vec<(u64, u64)> = Vec.filled(input.streams.len(), (0, 0))
+    let packet = Packet.new()?
+    defer packet.free()
+    while input.read(mut packet)? {
+        let i = packet.stream.to_u64()
+        if i < totals.len() { totals[i] = (totals[i].0 + 1, totals[i].1 + packet.size) }
+    }
+    let streams: Vec<(u64, u64)> = []
+    for i in 0..totals.len() { if input.streams[i].medium is .Audio { streams.push(totals[i]) } }
+    AudioShape { duration_micros: input.duration_micros, length_estimated: input.length_estimated, streams }
+}
+
+test "an Opus packet's length comes from its first bytes" {
+    for (data, samples) in [([0u8, 0], 480i64), ([8, 0], 960), ([0x18, 0], 2880), ([0x60, 0], 480), ([0x68, 0], 960), ([0x80, 0], 120), ([0x98, 0], 960), ([0x99, 0], 1920), ([0x9b, 3], 2880)] {
+        assert opus_samples(data)? == samples
+    }
+    assert (try opus_samples([])).is_err()
+    assert (try opus_samples([0x9b])).is_err()
+    assert (try opus_samples([0x9b, 0])).is_err()
+    assert (try opus_samples([0x1b, 3])).is_err()
+}

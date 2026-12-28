@@ -1,0 +1,360 @@
+/// The record of every export and metadata save since launch, and what each one is doing.
+///
+/// The engine keeps one [[Work]] under its lock. Every change answers an update for the engine to
+/// send once the lock is free; `update.changed` is the operation as it stands.
+namespace abb.work
+
+/// How many finished operations stay on show.
+const FINISHED_KEPT: u64 = 20
+
+/// What ends an export whose task died, to give to [[finish_export]].
+pub const TASK_DIED: str = "The export stopped on an internal error."
+
+pub struct Work {
+    priv operations: Vec<Operation> = []
+    /// Finished operations, the one that finished first in front.
+    priv finished: Vec<str> = []
+    priv revision: u64 = 0
+    priv sequence: u64 = 0
+    priv concurrency_locked: bool = false
+}
+
+priv struct Operation {
+    shown: abb.contract.OperationSnapshot
+    /// Until the operation finishes.
+    live: Option<Live>
+}
+
+priv struct Live {
+    /// Per title, whether it should stop. A save has one, for all of it.
+    stop: Vec<bool>
+    sources: Vec<Vec<str>>
+}
+
+/// One title of an export to record.
+pub struct Title {
+    pub input_id: str
+    pub source_ids: Vec<str>
+    /// The file whose name stands for the title.
+    pub anchor: str
+    /// Its source files with links resolved, as [[sources_in_use]] will answer them.
+    pub sources: Vec<str>
+}
+
+pub fn Work.new() -> Work { Work {} }
+
+pub fn Work.snapshot(w: Work) -> abb.contract.WorkOperationsSnapshot {
+    let shown = w.ordered()
+    abb.contract.WorkOperationsSnapshot {
+        revision: w.revision
+        order: [o.operation_id.clone() for o in shown]
+        operations: shown
+        concurrency_locked: w.concurrency_locked
+    }
+}
+
+/// Running operations first, then waiting ones, then finished ones; the newest first in each.
+priv fn Work.ordered(w: Work) -> Vec<abb.contract.OperationSnapshot> {
+    let out: Vec<abb.contract.OperationSnapshot> = []
+    for group in 0..3u64 {
+        let some = [o.shown.clone() for o in w.operations if group_of(o.shown) == group]
+        some.sort_by({ a, b => b.sequence.cmp(a.sequence) })
+        for o in some { out.push(o.clone()) }
+    }
+    out
+}
+
+priv fn group_of(o: abb.contract.OperationSnapshot) -> u64 {
+    match o.state {
+        .Active { .. } => 0
+        .Accepted => 1
+        .Finished { .. } => 2
+    }
+}
+
+priv fn Work.update(mut w: Work, changed: Option<abb.contract.OperationSnapshot>) -> abb.contract.WorkOperationsUpdate {
+    w.revision += 1
+    abb.contract.WorkOperationsUpdate {
+        revision: w.revision
+        order: [o.operation_id.clone() for o in w.ordered()]
+        changed: changed.clone()
+        concurrency_locked: w.concurrency_locked
+    }
+}
+
+priv fn Work.find(w: Work, id: str) -> Option<u64> {
+    for i in 0..w.operations.len() { if w.operations[i].shown.operation_id.id == id { return .Some(i) } }
+    .None
+}
+
+priv fn Work.place(w: Work, id: str) -> u64 fails { abb.core.AppError } {
+    let .Some(i) = w.find(id) else { fail abb.core.invalid_input("Work operation was not found.") }
+    i
+}
+
+/// Ends an edit of operation `i`.
+priv fn Work.changed(mut w: Work, i: u64) -> abb.contract.WorkOperationsUpdate {
+    w.operations[i].shown.revision += 1
+    tally(mut w.operations[i].shown)
+    w.update(.Some(w.operations[i].shown.clone()))
+}
+
+/// Records an export that is about to start. `id` is the one the session chose for it.
+pub fn accept_export(mut w: Work, id: str, name: str, titles: [Title]) -> abb.contract.WorkOperationsUpdate needs { std.Log } fails { abb.core.AppError } {
+    let shown_name = abb.core.trim(name).to_owned()
+    if shown_name.is_empty() { fail abb.core.invalid_input("Processing operations need a title naming their books.") }
+    let items: Vec<abb.contract.ChildJobSnapshot> = []
+    let sources: Vec<Vec<str>> = []
+    for title in titles {
+        let item = new_item(id, "input", items.len(), title.anchor)
+        item.input_id = .Some(title.input_id.clone())
+        item.source_input_ids = title.source_ids.clone()
+        items.push(item)
+        sources.push(title.sources.clone())
+    }
+    let shown = abb.contract.OperationSnapshot { kind: .ProcessingBatch, title: shown_name, progress: pending("Accepted for background processing."), children: items }
+    w.accept(id, shown, Live { stop: Vec.filled(titles.len(), false), sources })
+}
+
+/// Records a metadata save. Unlike an export it has not to wait: call [[mark_running]] next.
+pub fn accept_save(mut w: Work, id: str, paths: [str]) -> abb.contract.WorkOperationsUpdate needs { std.Log } {
+    let items: Vec<abb.contract.ChildJobSnapshot> = []
+    for path in paths { items.push(new_item(id, "metadata", items.len(), path)) }
+    let title = "Metadata save (${paths.len()} file${if paths.len() == 1 { "" } else { "s" }})"
+    let shown = abb.contract.OperationSnapshot { kind: .MetadataSave, title, progress: pending("Queued for metadata save."), children: items }
+    w.accept(id, shown, Live { stop: [false], sources: [] })
+}
+
+priv fn Work.accept(mut w: Work, id: str, move shown: abb.contract.OperationSnapshot, move live: Live) -> abb.contract.WorkOperationsUpdate needs { std.Log } {
+    w.sequence += 1
+    let o = shown
+    o.operation_id = abb.contract.OperationId { id: id.clone() }
+    o.sequence = w.sequence
+    o.revision = 1
+    o.cancellable = true
+    tally(mut o)
+    log_record("accepted", o)
+    let entry = Operation { shown: o.clone(), live: .Some(live) }
+    if w.find(id) is .Some(i) { w.operations[i] = entry } else { w.operations.push(entry) }
+    w.update(.Some(o))
+}
+
+pub fn mark_running(mut w: Work, id: str, now_ms: i64) -> abb.contract.WorkOperationsUpdate needs { std.Log } fails { abb.core.AppError } {
+    let i = w.place(id)?
+    let started = started_at(w.operations[i].shown) ?? now_ms
+    if !is_finished(w.operations[i].shown) {
+        if is_cancelling(w.operations[i].shown) { w.operations[i].shown.state = .Active { status: .Cancelling, started_at_ms: .Some(started) } } else {
+            begin_running(mut w.operations[i].shown, started)
+        }
+    }
+    let update = w.changed(i)
+    if w.operations[i].shown.state is .Active { status: .Running, .. } { log_record("running", w.operations[i].shown) }
+    update
+}
+
+priv fn begin_running(mut o: abb.contract.OperationSnapshot, started_at_ms: i64) {
+    o.state = .Active { status: .Running, started_at_ms: .Some(started_at_ms) }
+    o.progress.stage = .Analyzing
+    o.progress.message = "Processing started."
+    add_log(mut o, "Processing started.", .Some(.Analyzing))
+    let offer: abb.contract.TitleCancel = if cancels_titles(o) { .Offered } else { .Unavailable }
+    for i in 0..o.children.len() {
+        let status = o.children[i].status.clone()
+        if status is .Queued { cancel, .. } && !(cancel is .Requested) { o.children[i].status = with_cancel(status, offer) }
+    }
+}
+
+pub fn apply_progress(mut w: Work, id: str, p: Progress, now_ms: i64) -> abb.contract.WorkOperationsUpdate fails { abb.core.AppError } {
+    let i = w.place(id)?
+    progress_operation(mut w.operations[i].shown, p, now_ms)
+    w.changed(i)
+}
+
+/// Asks a whole operation to stop, or one of its titles, and leaves the rest to [[is_stopped]].
+/// Asking again, or for something finished, changes nothing.
+pub fn cancel(mut w: Work, id: str, item: Option<str>) -> abb.contract.WorkOperationsUpdate needs { std.Log } fails { abb.core.AppError } {
+    let i = w.place(id)?
+    if item is .Some(child) {
+        if cancel_title(mut w.operations[i], child)? { std.Log.info("title_cancel_requested operation_id=$id child_job_id=$child") }
+        return w.changed(i)
+    }
+    if !is_finished(w.operations[i].shown) {
+        cancel_operation(mut w.operations[i].shown)
+        if w.operations[i].live is .Some(live) { w.operations[i].live = .Some(Live { stop: Vec.filled(live.stop.len(), true), sources: live.sources.clone() }) }
+    }
+    let update = w.changed(i)
+    if !is_finished(w.operations[i].shown) { log_record("cancel_requested", w.operations[i].shown) }
+    update
+}
+
+priv fn cancel_operation(mut o: abb.contract.OperationSnapshot) {
+    o.state = .Active { status: .Cancelling, started_at_ms: started_at(o) }
+    o.cancellable = false
+    o.progress.stage = .Cleaning
+    o.progress.message = "Cancellation requested."
+    add_log(mut o, "Cancellation requested.", .Some(.Cleaning))
+    for i in 0..o.children.len() {
+        let status = o.children[i].status.clone()
+        let end = end_so_far(status)
+        end.cancel_requested = true
+        o.children[i].status = match status {
+            .Queued { .. } | .Running { .. } => with_cancel(status, .Requested)
+            .Completed { output_path, .. } => .Completed { end, output_path: output_path.clone() }
+            .Skipped(_) => .Skipped(end)
+            .Cancelled(_) => .Cancelled(end)
+            .Failed(_) => .Failed(end)
+        }
+    }
+}
+
+/// Whether there was anything to cancel.
+priv fn cancel_title(mut o: Operation, child: str) -> bool fails { abb.core.AppError } {
+    if !cancels_titles(o.shown) { fail abb.core.invalid_input("Items in this operation can't be cancelled one at a time.") }
+    for i in 0..o.shown.children.len() {
+        if o.shown.children[i].child_job_id != child { continue }
+        let status = o.shown.children[i].status.clone()
+        let asked = cancel_of(status)
+        if is_finished(o.shown) || asked.is_none() || asked == .Some(.Requested) { return false }
+        o.shown.children[i].status = with_cancel(status, .Requested)
+        o.shown.children[i].progress.message = "Cancellation requested."
+        add_log(mut o.shown, "Cancellation requested for ${o.shown.children[i].label}.", .Some(.Cleaning), .Some(child.clone()))
+        if o.live is .Some(live) {
+            let stop = live.stop.clone()
+            stop[i] = true
+            o.live = .Some(Live { stop, sources: live.sources.clone() })
+        }
+        return true
+    }
+    fail abb.core.invalid_input("Work item was not found.")
+}
+
+/// Whether a title of an export should stop; a save asks for title 0. An operation that has
+/// ended stops whatever is left of it.
+pub fn is_stopped(w: Work, id: str, title: u64) -> bool {
+    let .Some(i) = w.find(id) else { return true }
+    let .Some(live) = w.operations[i].live else { return true }
+    title >= live.stop.len() || live.stop[title]
+}
+
+/// Ends an export with its results, or with the error that ended it early. Its sources are free
+/// from here on.
+pub fn finish_export(mut w: Work, id: str, result: Result<abb.contract.ProcessCommandResult, abb.core.AppError>, now_ms: i64) -> abb.contract.WorkOperationsUpdate needs { std.Log } fails { abb.core.AppError } {
+    let i = w.place(id)?
+    match result {
+        .Ok(r) => {
+            let ends = [ItemEnd { index: e.input_index, result: e.status, message: e.message.clone(), entry: .Some(e.clone()) } for e in r.results]
+            finish_operation(mut w.operations[i].shown, status_of(r.summary), closing_words(r.summary), false, ends, now_ms)
+        }
+        .Err(e) => stop_operation(mut w.operations[i].shown, e, now_ms)
+    }
+    w.finished_now(i)
+}
+
+/// An export that ended early keeps the titles that were already done.
+priv fn stop_operation(mut o: abb.contract.OperationSnapshot, e: abb.core.AppError, now_ms: i64) {
+    let cancelled = e.is_cancelled()
+    let ends: Vec<ItemEnd> = []
+    for item in o.children {
+        if item.status is .Completed { .. } | .Skipped(_) || (!cancelled && item.status is .Cancelled(_)) { continue }
+        let .Some(index) = item.input_index else { continue }
+        let asked: Option<bool> = if cancelled { .Some(true) } else { .None }
+        ends.push(ItemEnd { index, result: if cancelled { .Cancelled } else { .Failed }, message: e.message(), cancel_requested: asked, finished_at_ms: .Some(now_ms) })
+    }
+    finish_operation(mut o, if cancelled { .Cancelled } else { .Failed }, e.message(), cancelled, ends, now_ms)
+}
+
+/// How one file of a metadata save ended.
+pub struct SaveEnd {
+    pub index: u64
+    pub result: abb.contract.ProcessResultStatus
+    pub message: str
+}
+
+pub fn finish_save(mut w: Work, id: str, summary: abb.contract.OperationResultSummary, ends: [SaveEnd], now_ms: i64) -> abb.contract.WorkOperationsUpdate needs { std.Log } fails { abb.core.AppError } {
+    let i = w.place(id)?
+    let items = [ItemEnd { index: e.index, result: e.result, message: e.message.clone(), cancel_requested: .Some(false) } for e in ends]
+    finish_operation(mut w.operations[i].shown, status_of(summary), closing_words(summary), false, items, now_ms)
+    w.finished_now(i)
+}
+
+priv fn Work.finished_now(mut w: Work, i: u64) -> abb.contract.WorkOperationsUpdate needs { std.Log } {
+    w.operations[i].live = .None
+    w.operations[i].shown.revision += 1
+    tally(mut w.operations[i].shown)
+    let shown = w.operations[i].shown.clone()
+    log_record("terminal", shown)
+    if !w.finished.contains(shown.operation_id.id) { w.finished.push(shown.operation_id.id.clone()) }
+    if w.finished.len() > FINISHED_KEPT {
+        let oldest = w.finished[0].clone()
+        w.finished = w.finished[1..].to_vec()
+        w.operations = [o.clone() for o in w.operations if o.shown.operation_id.id != oldest]
+    }
+    w.update(.Some(shown))
+}
+
+/// Tells what became of an edit made while the title was being written. `.None` when there is
+/// nobody left to tell.
+pub fn set_output_update(mut w: Work, id: str, title: u64, news: Option<abb.contract.OutputUpdate>) -> Option<abb.contract.WorkOperationsUpdate> {
+    let i = w.find(id)?
+    for c in 0..w.operations[i].shown.children.len() {
+        if w.operations[i].shown.children[c].input_index == .Some(title) {
+            w.operations[i].shown.children[c].output_update = news.clone()
+            return .Some(w.changed(i))
+        }
+    }
+    .None
+}
+
+/// Call after every change of the running jobs. `.None` when the lock stays as it was.
+pub fn set_concurrency_locked(mut w: Work, locked: bool) -> Option<abb.contract.WorkOperationsUpdate> {
+    if w.concurrency_locked == locked { return .None }
+    w.concurrency_locked = locked
+    .Some(w.update(.None))
+}
+
+/// Exports that quitting would stop. Saves are not among them, since quitting waits for those.
+pub fn unfinished_exports(w: Work) -> Vec<str> {
+    [o.shown.operation_id.id.clone() for o in w.operations if o.shown.kind is .ProcessingBatch && !is_finished(o.shown)]
+}
+
+/// The item to give to [[cancel]] for a title of an export.
+pub fn item_of(w: Work, id: str, title: u64) -> Option<str> {
+    for item in w.operations[w.find(id)?].shown.children { if item.input_index == .Some(title) { return .Some(item.child_job_id.clone()) } }
+    .None
+}
+
+/// Source files that a title still to be finished reads.
+pub fn sources_in_use(w: Work) -> Set<str> { w.sources(true) }
+
+/// Source files of every export under way, those of its finished titles too.
+pub fn sources_held(w: Work) -> Set<str> { w.sources(false) }
+
+priv fn Work.sources(w: Work, only_read: bool) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for o in w.operations {
+        let .Some(live) = o.live else { continue }
+        for i in 0..live.sources.len() {
+            if only_read && !is_waiting_or_running(o.shown.children[i].status) { continue }
+            for path in live.sources[i] { out.insert(path.clone()) }
+        }
+    }
+    out
+}
+
+/// One line per step of an operation, without a path or a title.
+priv fn log_record(event: str, o: abb.contract.OperationSnapshot) needs { std.Log } { std.Log.info(record(event, o)) }
+
+priv fn record(event: str, o: abb.contract.OperationSnapshot) -> str {
+    let kind = if o.kind is .ProcessingBatch { "processing_batch" } else { "metadata_save" }
+    let status = match o.state {
+        .Accepted => "accepted"
+        .Active { status: .Running, .. } => "running"
+        .Active { status: .Cancelling, .. } => "cancelling"
+        .Finished { status: .Completed, .. } => "completed"
+        .Finished { status: .Cancelled, .. } => "cancelled"
+        .Finished { status: .Failed, .. } => "failed"
+        .Finished { status: .Mixed, .. } => "mixed"
+    }
+    let c = o.counts
+    "work_operation event=$event operation_id=${o.operation_id.id} kind=$kind status=$status total=${o.children.len()} succeeded=${c.completed} skipped=${c.skipped} cancelled=${c.cancelled} failed=${c.failed}"
+}

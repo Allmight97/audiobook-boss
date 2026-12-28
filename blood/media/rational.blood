@@ -1,0 +1,73 @@
+/// Time bases, and moving a time from one to another.
+namespace abb.media
+
+/// How long one tick lasts, in seconds.
+@derive(Copy, Eq, Show)
+pub struct Rational {
+    pub num: i32
+    pub den: i32
+}
+
+pub fn Rational.new(num: i32, den: i32) -> Rational { Rational { num, den } }
+
+pub const MILLISECONDS: Rational = Rational { num: 1, den: 1000 }
+
+pub fn Rational.seconds(tick: Rational, ticks: i64) -> f64 {
+    ticks.to_f64() * (tick.num.to_f64() / tick.den.to_f64())
+}
+
+/// `ticks` of `from` counted in ticks of `to`, to the nearest one with halves away from zero.
+/// This is FFmpeg's `av_rescale_q`, down to its answer for a result that does not fit.
+pub fn rescale(ticks: i64, from: Rational, to: Rational) -> i64 {
+    let up = from.num.to_i64() * to.den.to_i64()
+    let down = to.num.to_i64() * from.den.to_i64()
+    if up < 0 || down <= 0 { return std.i64.MIN }
+    if up == 0 { return 0 }
+    let shared = gcd(up.to_u64(), down.to_u64())
+    let size = std.num.max(ticks, -std.i64.MAX)
+    let whole = scale(magnitude(size), up.to_u64() / shared, down.to_u64() / shared)
+    if whole > std.i64.MAX.to_u64() { return std.i64.MIN }
+    if size < 0 { -whole.to_i64() } else { whole.to_i64() }
+}
+
+priv fn magnitude(n: i64) -> u64 { if n < 0 { (-n).to_u64() } else { n.to_u64() } }
+
+priv fn gcd(a: u64, b: u64) -> u64 {
+    loop (x: u64 = a, y: u64 = b) {
+        if y == 0 { break x }
+        continue(y, x % y)
+    }
+}
+
+/// `(ticks * up + down / 2) / down` without losing bits, or `u64.MAX` when it does not fit.
+priv fn scale(ticks: u64, up: u64, down: u64) -> u64 {
+    let product = std.u64.mul_wide(ticks, up)
+    let half = down / 2
+    let low = product.lo.wrapping_add(half)
+    let high = if low < half { product.hi + 1 } else { product.hi }
+    if high == 0 { return low / down }
+    if high >= down { return std.u64.MAX }
+    // `down` is below 2^63, so the remainder can always be doubled.
+    let rest = high
+    let answer: u64 = 0
+    for bit in 0..64u64 {
+        rest = rest * 2 + ((low >> (63 - bit)) & 1)
+        answer = answer.wrapping_add(answer)
+        if rest >= down {
+            rest -= down
+            answer += 1
+        }
+    }
+    answer
+}
+
+test "a time rounds to the nearest tick, halves away from zero" {
+    let sample = Rational.new(1, 44100)
+    assert rescale(1024, sample, MILLISECONDS) == 23
+    assert rescale(-1024, sample, MILLISECONDS) == -23
+    assert rescale(1, Rational.new(1, 2), Rational.new(1, 1)) == 1
+    assert rescale(-1, Rational.new(1, 2), Rational.new(1, 1)) == -1
+    assert rescale(std.i64.MAX, Rational.new(1, 1), Rational.new(1, 1000)) == std.i64.MIN
+    assert rescale(std.i64.MAX, Rational.new(1, 1000), Rational.new(1, 1)) == 9223372036854776
+    assert rescale(9000000000000000000, Rational.new(1, 28224000), Rational.new(1, 44100)) == 14062500000000000
+}

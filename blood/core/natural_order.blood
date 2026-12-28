@@ -1,0 +1,68 @@
+/// The order people expect file names in: `Part 2` before `Part 10`, ignoring letter case.
+namespace abb.core
+
+pub fn natural_cmp(left: str, right: str) -> Ordering {
+    match compare_folded(folded_chars(left), folded_chars(right)) {
+        .Equal => left.cmp(right)
+        other => other
+    }
+}
+
+/// The characters of `s` in lower case. Greek final sigma is kept as a plain sigma, so a word
+/// sorts the same whether it was typed in capitals or not.
+priv fn folded_chars(s: str) -> Vec<u32> {
+    let out = Vec.with_capacity<u32>(s.len())
+    for c in s.chars() {
+        if c == DOTTED_CAPITAL_I {
+            out.push('i')
+            out.push(COMBINING_DOT)
+        } else if c == FINAL_SIGMA {
+            out.push(FINAL_SIGMA + 1)
+        } else {
+            let lower: u32 = std.text.lower_char(c)
+            out.push(lower)
+        }
+    }
+    out
+}
+
+const DOTTED_CAPITAL_I: u32 = 0x130
+const COMBINING_DOT: u32 = 0x307
+const FINAL_SIGMA: u32 = 0x3c2
+
+priv fn compare_folded(left: Vec<u32>, right: Vec<u32>) -> Ordering {
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < left.len() && j < right.len() {
+        if is_digit_char(left[i]) && is_digit_char(right[j]) {
+            let a = skip_zeros(left, i)
+            let b = skip_zeros(right, j)
+            i = digits_end(left, a)
+            j = digits_end(right, b)
+            // Without leading zeros the longer run is the larger number, however long it is.
+            if i - a != j - b { return (i - a).cmp(j - b) }
+            for k in 0..i - a {
+                if left[a + k] != right[b + k] { return left[a + k].cmp(right[b + k]) }
+            }
+        } else {
+            if left[i] != right[j] { return left[i].cmp(right[j]) }
+            i += 1
+            j += 1
+        }
+    }
+    (left.len() - i).cmp(right.len() - j)
+}
+
+priv fn is_digit_char(c: u32) -> bool { c >= '0' && c <= '9' }
+
+priv fn skip_zeros(chars: Vec<u32>, from: u64) -> u64 {
+    let at = from
+    while at < chars.len() && chars[at] == '0' { at += 1 }
+    at
+}
+
+priv fn digits_end(chars: Vec<u32>, from: u64) -> u64 {
+    let at = from
+    while at < chars.len() && is_digit_char(chars[at]) { at += 1 }
+    at
+}

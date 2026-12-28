@@ -1,0 +1,149 @@
+/// How a program starts the engine, keeps it running and ends it:
+///
+/// ```
+/// provide { std.sys.Host, std.tasks.PoolTasks, <a std.Log>, abb.jobs.JobSlots.Live(abb.jobs.default_limit()) } {
+///     provide { abb.engine.Real, abb.remote.Vault.Keyring(abb.engine.keyring_name(config.app_identifier)) } {
+///         let core = abb.engine.open(config)?
+///         defer abb.engine.close(move core)
+///         scope {
+///             let host = fork { abb.engine.serve(core) }
+///             provide { abb.contract.Engine.Live(core) } { … the interface, on the main thread … }
+///             abb.engine.stop(core)
+///             host.join_ok()
+///         }
+///     }
+/// }
+/// ```
+namespace abb.engine
+
+pub struct EngineConfig {
+    /// Downloads, work files and records of what is under way. One engine at a time may use it.
+    pub cache_dir: str
+    /// Where the settings file is.
+    pub config_dir: str
+    /// Names the keyring entries.
+    pub app_identifier: str
+}
+
+/// Everything the engine needs from around it, besides what [[Real]] provides.
+pub bundle Outside = {
+    std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log, std.os.Libc,
+    abb.media.Av, abb.files.Media, abb.files.Pictures, abb.files.Volume, abb.files.Writers, abb.files.Thumbnails, abb.files.OutputFolders,
+    abb.jobs.JobSlots, abb.jobs.KeepAwake, abb.media.SpareCores,
+    abb.remote.Bridge, abb.remote.Vault, abb.remote.MediaTools, Web,
+}
+
+/// What a call from the interface needs. None of it waits for a file or the network.
+pub bundle Desk = { std.sys.Clock, std.sys.Random, std.Log, std.os.Libc, abb.jobs.JobSlots, abb.remote.Bridge }
+
+/// The real machine and the real internet. The keyring is not among it, since it needs a name,
+/// nor are the job slots, which need a limit.
+pub bundle Real = { abb.jobs.Live, abb.media.SpareCores.Slots, abb.remote.Bridge, abb.remote.MediaTools.Ffmpeg, Web.Live }
+
+/// The keyring entries of an app, as the Rust app names them.
+pub fn keyring_name(app_identifier: str) -> str { "$app_identifier.remote-source" }
+
+/// The running engine. Every copy is the same engine; [[close]] ends the last one.
+pub struct Core {
+    priv state: std.sync.Shared<std.sync.Mutex<Inner>>
+    priv jobs: std.sync.Shared<std.sync.Channel<Job>>
+    /// Each message asks for one more worker.
+    priv hires: std.sync.Shared<std.sync.Channel<u64>>
+    /// The lease of a reset under way, until its answer.
+    priv leases: std.sync.Shared<std.sync.Channel<abb.sources.ResetLease>>
+    /// `Inner.closing`, for those who may not wait for the lock.
+    priv closing: std.sync.Shared<std.sync.Atomic<bool>>
+    /// Counts the changes, so that a task that waits for one need not take the lock to look.
+    priv changes: std.sync.Shared<std.sync.Atomic<u64>>
+    priv covers: std.sync.Shared<std.sync.Mutex<CoverCache>>
+    priv wake: std.sync.Shared<Wake>
+    priv held: std.sync.Shared<CacheLock>
+    priv place: Place
+}
+
+struct Place { cache_dir: str, staging_root: str }
+
+/// Keeps a second copy of ABB out of the cache folder.
+priv struct CacheLock { fd: std.os.Fd }
+
+/// A pipe that holds a byte while events wait.
+priv struct Wake { read: std.os.Fd, write: std.os.Fd }
+
+/// Takes the cache folder, clears what a crash left in it, and loads the settings. Fails with
+/// `AlreadyRunning` while another copy of ABB has the folder.
+pub fn open(config: EngineConfig) -> Core needs { Outside, std.sys.Unix, abb.jobs.MacCores } fails { abb.core.AppError } {
+    let lock = lock_cache(config.cache_dir)?
+    errdefer std.sys.Fs.close_quiet(move lock)
+    abb.jobs.sweep_abandoned_work(config.cache_dir)
+    let machine = abb.jobs.concurrency_capabilities()
+    let settings = abb.settings.start(config.config_dir, machine, abb.settings.load(config.config_dir, machine))
+    let staging_root = abb.sources.open_staging(config.cache_dir)?
+    abb.sources.remove_abandoned(staging_root) catch { e => std.Log.warn("Abandoned remote downloads were left in place: ${e.message()}") }
+    let session = abb.session.new_state()
+    session.start_from(.Some(abb.settings.startup_defaults(settings.current())), .Some(abb.session.encoder_capabilities()))
+    abb.jobs.KeepAwake.set_enabled(settings.current().keep_awake_while_working)
+    if (try abb.jobs.JobSlots.set_limit(settings.job_limit())) is .Err(e) { std.Log.warn("The job limit was not set: ${e.message()}") }
+    let (read, write) = std.sys.Unix.pair_nonblocking() catch { e => fail abb.core.AppError.from_io(e) }
+    let sources = abb.sources.new_sources(settings.current().indexer_connection, staging_root)
+    let core = Core {
+        state: std.sync.Shared.new_mutex(Inner { session, sources, settings })
+        jobs: std.sync.Shared.new(std.sync.Channel.unbounded())
+        hires: std.sync.Shared.new(std.sync.Channel.unbounded())
+        leases: std.sync.Shared.new(std.sync.Channel.unbounded())
+        closing: std.sync.Shared.new_atomic(false)
+        changes: std.sync.Shared.new_atomic(0)
+        covers: std.sync.Shared.new_mutex(CoverCache {})
+        wake: std.sync.Shared.new(Wake { read, write })
+        held: std.sync.Shared.new(CacheLock { fd: move lock })
+        place: Place { cache_dir: config.cache_dir.clone(), staging_root }
+    }
+    core.change({ mut s => s.published = s.settled_revision() })
+    core
+}
+
+priv fn lock_cache(cache_dir: str) -> std.os.Fd needs { std.sys.Fs, std.os.Libc } fails { abb.core.AppError } {
+    let shown = abb.core.path_for_display(cache_dir)
+    std.sys.Fs.make_dir_all(cache_dir) catch { e => fail abb.core.invalid_file("Cannot lock the working folder '$shown': ${e.kind.message()}") }
+    std.os.lock_file(std.path.join(cache_dir, "engine.lock")) catch { e =>
+        fail if e.code == std.os.EAGAIN { abb.core.already_running(cache_dir) } else { abb.core.invalid_file("Cannot lock the working folder '$shown': $e") }
+    }
+}
+
+/// Does the engine's work, on as many tasks as it takes, until [[stop]].
+pub fn serve(core: Core) needs { Outside } {
+    scope {
+        let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        while core.hires.with({ q => try q.recv() }) is .Ok(_) { crew.push_linear(fork { work(core) }) }
+        for worker in move crew { worker.join_ok() }
+    }
+}
+
+/// Ends the engine's work. If the interface has not asked for that, everything running is stopped
+/// first and the settings are saved.
+pub fn stop(core: Core) needs { Desk } {
+    if core.look({ mut s => s.ends_asked == 0 }) { core.shut_down() }
+    core.wait_until({ mut s => if s.ends_told == s.ends_asked { .Some(()) } else { .None } })
+    core.jobs.with({ q => q.close() })
+    core.hires.with({ q => q.close() })
+}
+
+/// Gives the cache folder free. The last use of the engine, after [[serve]] has returned.
+pub fn close(move core: Core) needs { std.sys.Fs } {
+    let Core { state, jobs, hires, leases, closing, changes, covers, wake, held, place: _ } = move core
+    std.sync.Shared.release_mutex(move state)
+    std.sync.Shared.release_with(move jobs, { move q => std.sync.Channel.release(move q) })
+    std.sync.Shared.release_with(move hires, { move q => std.sync.Channel.release(move q) })
+    std.sync.Shared.release_with(move leases, { move q => std.sync.Channel.close_drain(move q, { move lease => abb.sources.drop_lease(move lease) }) })
+    std.sync.Shared.release_atomic(move closing)
+    std.sync.Shared.release_atomic(move changes)
+    std.sync.Shared.release_mutex(move covers)
+    std.sync.Shared.release_with(move wake, { move w =>
+        let Wake { read, write } = move w
+        std.sys.Fs.close_quiet(move read)
+        std.sys.Fs.close_quiet(move write)
+    })
+    std.sync.Shared.release_with(move held, { move lock =>
+        let CacheLock { fd } = move lock
+        std.sys.Fs.close_quiet(move fd)
+    })
+}

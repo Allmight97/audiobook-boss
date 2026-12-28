@@ -1,0 +1,88 @@
+/// On real folders, since links are what these rules are about.
+namespace abb.sources
+
+priv bundle Disk = { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.Log.Null }
+
+test "a download is only ever removed from ABB's own folder" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = open_staging(dir.join("cache")?)?
+        let outside = dir.join("cache/outside")?
+        std.sys.Fs.make_dir_all(outside)?
+        make_folder(staged_folder(root, "target"))?
+        std.sys.write_text(std.path.join(root, "target/book.m4b"), "audio")?
+        std.sys.Fs.symlink(std.path.join(root, "target"), std.path.join(root, "link"))?
+        assert (try remove_download(root, "../../outside")) is .Err(e) && e.message().contains("outside")
+        assert (try remove_download(root, "link")) is .Err(e) && e.message().contains("symlink")
+        assert std.sys.Fs.exists(outside)? && std.sys.Fs.exists(std.path.join(root, "target/book.m4b"))?
+        remove_download(root, "target")?
+        remove_download(root, "never-there")?
+        assert !std.sys.Fs.exists(std.path.join(root, "target"))?
+    }
+}
+
+test "the start removes every abandoned download" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let cache = dir.join("cache")?
+        let root = open_staging(cache)?
+        remove_abandoned(root)?
+        for job in ["job-1", "job-2"] { make_folder(staged_folder(root, job))? }
+        remove_abandoned(root)?
+        assert !std.sys.Fs.exists(root)? && std.sys.Fs.exists(std.path.join(cache, "remote-source"))?
+    }
+}
+
+test "a staging folder that is a link is neither swept nor filled" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = open_staging(dir.join("cache")?)?
+        let elsewhere = dir.join("elsewhere")?
+        std.sys.Fs.make_dir_all(std.path.join(elsewhere, "kept"))?
+        std.sys.Fs.symlink(elsewhere, root)?
+        assert (try remove_abandoned(root)) is .Err(e) && e.message().contains("symlink")
+        assert (try make_folder(staged_folder(root, "job-1"))) is .Err(e) && e.message().contains("symlink")
+        assert std.sys.Fs.list(elsewhere)?.len() == 1 && std.sys.Fs.lstat(root)?.kind is .Symlink
+    }
+}
+
+test "a cache reached through a link gives plain paths" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (real, link) = (dir.join("real")?, dir.join("link")?)
+        std.sys.Fs.make_dir_all(real)?
+        std.sys.Fs.symlink(real, link)?
+        let folder = staged_folder(open_staging(link)?, "job-1")
+        make_folder(folder)?
+        assert std.sys.Fs.resolve(folder)? == folder
+    }
+}
+
+/// A clock whose second wait ends with the folder back in the place of its link.
+pub layer std.sys.Clock.Mending(move folder: str, move held: str): std.sys.Clock needs { std.sys.Clock, std.sys.Fs } {
+    let waits: std.sync.Shared<std.sync.Atomic<u64>> = std.sync.Shared.new_atomic<u64>(0)
+    fn sleep(_d: std.time.Duration) {
+        if waits.with({ waits => waits.fetch_add(1, .SeqCst) }) == 1 {
+            let _ = try std.sys.Fs.remove(folder)
+            let _ = try std.sys.Fs.rename(held, folder)
+        }
+    }
+    ..
+}
+
+test "a folder that will not go at first is tried again" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = open_staging(dir.path())?
+        let (folder, held) = (staged_folder(root, "job-1"), staged_folder(root, "held"))
+        make_folder(held)?
+        std.sys.Fs.symlink(held, folder)?
+        provide { std.sys.Clock.Mending(folder.clone(), held.clone()) } { purge_folder(folder) }
+        assert !std.sys.Fs.exists(folder)? && !std.sys.Fs.exists(held)?
+    }
+}

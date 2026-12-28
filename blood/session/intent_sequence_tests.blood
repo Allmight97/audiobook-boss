@@ -1,0 +1,389 @@
+/// Long random use through `apply`, with the slow work ending in any order and any way. Edits
+/// vanish only into a file or with consent, and the list always comes free again.
+namespace abb.session
+
+const BOOKS: [str; 5] = ["a", "b", "c", "staged/d", "staged/e"]
+const TEXTS: [str; 7] = ["", "A", "B", " 7 ", "1/2", "soon", "2001"]
+const SHOWN: [abb.contract.MetadataField; 5] = [.Title, .Author, .Series, .SeriesPart, .Date]
+
+/// Work that the engine would be doing.
+priv enum Chore {
+    Step(Step)
+    Deferred(Vec<SaveItem>)
+    Landing { run: ImportRun, turn: u64, landed: u64 }
+    /// An export, or a preview, reads these files.
+    Export(Vec<str>)
+    PreviewRun(Draft)
+    Delete(str)
+}
+
+priv struct User {
+    desk: Desk
+    chores: Vec<Chore> = []
+    mirror: Mirror = Mirror {}
+    serial: u64 = 0
+    deferred_running: bool = false
+    /// What this step wrote, and whether the user agreed to lose edits.
+    wrote: Set<str> = Set.new()
+    agreed: bool = false
+    /// A lookup result replaced what was typed.
+    filled: bool = false
+}
+
+priv fn one_of<T: std.Clone>(mut rng: std.rand.Rng, items: Vec<T>) -> Option<T> { if items.is_empty() { .None } else { .Some(items[rng.below(items.len())].clone()) } }
+
+priv fn User.fresh(mut u: User, name: str) -> str {
+    u.serial += 1
+    "$name#${u.serial}"
+}
+
+priv fn User.in_use(u: User) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for chore in u.chores { if chore is .Export(files) { for f in files { out.insert(f.clone()) } } }
+    out
+}
+
+/// Nothing writes to or deletes a file that something reads.
+priv fn User.assert_free(u: User, path: str) {
+    assert !u.in_use().contains(path)
+    assert !u.desk.state.submitting.sources().contains(path)
+}
+
+priv fn User.some_title(u: User, mut rng: std.rand.Rng) -> str { one_of(mut rng, u.desk.ids()) ?? "nobody" }
+
+priv fn some_audio(mut rng: std.rand.Rng) -> abb.contract.AudioEdit {
+    let edits: Vec<abb.contract.AudioEdit> = [.Format(.M4b), .Format(.M4aOpus), .Format(.MkaOpus), .Intent(.Preserve), .Intent(.Encode), .Encoder(.NativeAac), .Bitrate(64), .Bitrate(9999), .SampleRate(.Auto), .Channels(.Mono), .Quality(3)]
+    edits[rng.below(edits.len())]
+}
+
+priv fn User.some_intent(u: User, mut rng: std.rand.Rng) -> abb.contract.SessionIntent {
+    let title = u.some_title(mut rng)
+    // Now and then the interface has not seen the newest form.
+    let binding = if rng.below(12) == 0 && u.desk.state.binding > 0 { u.desk.state.binding - 1 } else { u.desk.state.binding }
+    let text = TEXTS[rng.below(7)].clone()
+    let field = SHOWN[rng.below(5)]
+    let output = u.desk.state.parts.output.clone()
+    match rng.below(46) {
+        0 | 1 | 2 => .Import { paths: [book_path(BOOKS[i]) for i in 0..3 if rng.below(2) == 0] }
+        3 | 4 | 5 => .SelectFile { title_id: title, modifiers: abb.contract.SelectionModifiers { multi: rng.below(2) == 0, range: rng.below(4) == 0 } }
+        6 => .SelectAll
+        7 => .ClearSelection
+        8 | 9 => .RemoveTitles { title_ids: [title] }
+        10 | 11 => {
+            let token = if u.desk.state.asked_removal is .Some(asked) { asked.token } else { 0 }
+            .ConfirmRemoval(abb.contract.RemovalReview { token, count: 0, edited: 0 })
+        }
+        12 => if rng.below(4) == 0 { .ClearAll } else { .SelectAll }
+        13 => .MoveFile { title_id: title, direction: .Down }
+        14 => .ReorderFiles { title_id: title, to: rng.below(4) }
+        15 => .ToggleSort
+        16 => .RestoreImportOrder
+        17 | 18 => .GroupSelected
+        19 => .Ungroup { title_id: title }
+        20 => .ReorderSources { title_id: title, from: rng.below(3), to: rng.below(3) }
+        21 | 22 => .Submit
+        23 => .Preview
+        24 | 25 => {
+            let id = if output.collision_review is .Some(review) { review.review_id } else { 0 }
+            if rng.below(2) == 0 { .ChooseCollisionPolicy { review_id: id, policy: .ReplaceExisting } } else { .CancelCollisionReview { review_id: id } }
+        }
+        26 | 27 => {
+            let offer = one_of(mut rng, output.restart_offers)
+            if offer is .Some(o) { if rng.below(2) == 0 { .RestartTitle { title_id: o.title_id.clone(), revision: o.revision } } else { .KeepTitleLocation { title_id: o.title_id.clone(), revision: o.revision } } } else { .Save }
+        }
+        28 => .CancelPreview { run_id: u.desk.state.preview_run() ?? "none", child_job_id: .None }
+        29 => .SetOutputDirectory { directory: if rng.below(2) == 0 { "/library" } else { "/other" } }
+        30 => .SetNamingTemplate { template: text }
+        31 => .SetDefaultAudio { edit: some_audio(mut rng) }
+        32 => .SetTitleAudio { title_ids: [title], edit: some_audio(mut rng) }
+        33 => .ApplyDefaultAudio { title_ids: [title] }
+        34 | 35 | 36 | 37 => .SetField { binding, field, value: text }
+        38 => .SetFieldAction { binding, field, action: if rng.below(2) == 0 { .Blank } else { .Keep } }
+        39 => .EditCover { binding, edit: if rng.below(3) == 0 { .Clear } else { .Url("https://covers.test/${rng.below(3)}.jpg") } }
+        40 | 41 => .Save
+        42 => if rng.below(3) == 0 { .LookupSetTitleQuery { value: text } } else { .LookupOpen }
+        43 => if rng.below(3) == 0 { .LookupClose } else { .LookupSkip }
+        44 => .LookupApply { index: rng.below(2), revision: u.desk.state.parts.lookup.revision }
+        _ => if rng.below(2) == 0 { .LookupSetApplyMode { mode: if rng.below(2) == 0 { .Queue } else { .Current } } } else { .LookupSetReplaceCover { replace: rng.below(2) == 0 } }
+    }
+}
+
+priv fn User.act(mut u: User, intent: abb.contract.SessionIntent) needs { Quiet } {
+    let consents = intent is .ConfirmRemoval(_)
+    let step = u.desk.state.apply(intent.clone(), Surroundings { operation_id: u.fresh("op"), temporary_root: u.desk.temporary_root.clone(), in_use: u.in_use() })
+    if consents && step is .Read(_) { u.agreed = true }
+    u.follow_up(step)
+}
+
+priv fn User.follow_up(mut u: User, step: Step) { if !(step is .Done(_)) && !(step is .Remember(_)) { u.chores.push(.Step(step.clone())) } }
+
+priv fn User.read_tags(mut u: User, mut rng: std.rand.Rng, reads: Reads) -> Vec<TagRead> {
+    [TagRead {
+        ticket: ticket.clone()
+        result: if rng.below(8) == 0 { .Err(abb.core.failed("busy")) } else { .Ok(u.desk.on_disk(ticket.path[7..ticket.path.len() - 4])) }
+    } for ticket in reads.tickets]
+}
+
+/// Reads tags as a chore of their own, so that other things happen first.
+priv fn User.read_later(mut u: User, reads: Reads) { if !reads.tickets.is_empty() { u.chores.push(.Step(.Read(reads.clone()))) } }
+
+priv fn User.write(mut u: User, mut rng: std.rand.Rng, items: Vec<SaveItem>) -> Vec<WriteOutcome> {
+    let failing = [name.clone() for name in BOOKS if rng.below(4) == 0]
+    let outcomes = u.desk.write(items, failing)
+    for o in outcomes {
+        u.assert_free(o.item.path)
+        assert !o.item.path.starts_with("/books/staged/")
+        if o.written { u.wrote.insert(o.item.path.clone()) }
+    }
+    outcomes
+}
+
+priv fn answers(mut rng: std.rand.Rng, edits: Vec<OutputEdit>) -> Vec<(OutputEdit, EditReply)> {
+    let out: Vec<(OutputEdit, EditReply)> = []
+    for edit in edits {
+        let reply: EditReply = match rng.below(6) {
+            0 => .Unchanged
+            1 => .Updated { elsewhere: false }
+            2 | 3 => .Moves { from: "/library/old.m4b", to: "/library/${rng.below(3)}.m4b" }
+            4 => .NoOutput
+            _ => .Failed
+        }
+        out.push((edit.clone(), reply))
+    }
+    out
+}
+
+priv fn User.answer_outputs(mut u: User, mut rng: std.rand.Rng, edits: Vec<OutputEdit>) -> abb.contract.OutputEdits { u.desk.state.record_output_edits(answers(mut rng, edits)) }
+
+priv fn User.end_planning(mut u: User, mut rng: std.rand.Rng, draft: Draft) needs { Quiet } {
+    if rng.below(4) == 0 { return u.follow_up(u.desk.state.finish_planning(draft.clone(), .Err(abb.core.failed("no space")))) }
+    if draft.request.policy.is_none() && rng.below(3) == 0 { return u.desk.state.await_review(draft.clone(), [], abb.contract.CollisionChoices {}) }
+    if draft.request.preview {
+        u.desk.state.begin_preview_run(draft)
+        u.chores.push(.PreviewRun(draft.clone()))
+        return
+    }
+    let edits = u.desk.state.link_exports(draft)
+    let _ = u.answer_outputs(mut rng, edits)
+    let _ = u.desk.state.finish_export_submission(draft)
+    u.chores.push(.Export(draft.sources.clone()))
+}
+
+/// Does one piece of the work that waits, as the engine's flows do.
+priv fn User.work(mut u: User, mut rng: std.rand.Rng, chore: Chore) needs { Quiet } {
+    match chore {
+        .Step(step) => u.work_step(mut rng, step)
+        .Deferred(items) => {
+            let outcomes = u.write(mut rng, items)
+            u.desk.state.finish_deferred(outcomes)
+            u.deferred_running = false
+        }
+        .Landing { run, turn, landed } => {
+            let run = run.clone()
+            let files: Vec<abb.jobs.ReadFile> = []
+            if landed < run.paths.len() { files.push(u.arrive(mut rng, run.paths[landed])) }
+            match u.desk.state.land_import(mut run, files) {
+                .Locked => u.chores.push(.Landing { run, turn, landed })
+                .Landed { finished, reads } => {
+                    u.read_later(reads)
+                    if finished { u.desk.state.imports.end(turn) } else { u.chores.push(.Landing { run, turn, landed: landed + 1 }) }
+                }
+            }
+        }
+        .Export(_) => {}
+        .PreviewRun(draft) => {
+            let stopped = u.desk.state.preview_cancelled(draft.request.operation_id, .None)
+            u.follow_up(u.desk.state.finish_submission(draft, if stopped { .Cancelled } else { .PreviewFinished { result: abb.contract.ProcessCommandResult {} } }))
+        }
+        .Delete(job) => {
+            for path in u.desk.state.staged.paths(job) { u.assert_free(path) }
+            let (reads, _) = u.desk.state.finish_removal(job, rng.below(3) != 0, 0)
+            u.read_later(reads)
+        }
+    }
+}
+
+priv fn User.arrive(mut u: User, mut rng: std.rand.Rng, path: str) -> abb.jobs.ReadFile {
+    let name: str = path[7..path.len() - 4].clone()
+    if !u.desk.disk.contains(path) { u.desk.disk.insert(path.clone(), abb.core.Metadata { title: .Some("On disk"), artist: .Some("Writer") }) }
+    let read = if rng.below(6) == 0 { broken_file(name) } else { read_file(name, .Some("On disk")) }
+    read.file.input_id = u.fresh(name)
+    read
+}
+
+priv fn User.work_step(mut u: User, mut rng: std.rand.Rng, step: Step) needs { Quiet } {
+    match step {
+        .Done(_) | .Remote(_) | .Remember(_) | .Export { .. } | .Preview { .. } => {}
+        .Read(reads) => {
+            let read = u.read_tags(mut rng, reads)
+            u.desk.state.finish_reads(reads.binding, read)
+        }
+        .Import(import) => {
+            if !u.desk.state.imports.has_come(import.turn) {
+                u.chores.push(.Step(step.clone()))
+                return
+            }
+            if u.desk.state.start_import(import, abb.media.Found { audio: import.paths.clone() }) is .Some(run) {
+                u.chores.push(.Landing { run: run.clone(), turn: import.turn, landed: 0 })
+            } else {
+                u.desk.state.imports.end(import.turn)
+            }
+        }
+        .Plan(draft) => u.end_planning(mut rng, draft)
+        .StopTitle { draft, .. } => match u.desk.state.finish_stop(draft, rng.below(2) == 0) {
+            .Step(next) => u.follow_up(next)
+            .Update(edits) => {
+                let counts = u.answer_outputs(mut rng, edits)
+                u.follow_up(u.desk.state.finish_submission(draft, .FinishedBeforeRestart { outputs: counts }))
+            }
+        }
+        .KeepLocation(work) => { let _ = u.desk.state.finish_keep_location(work, .Err(abb.core.failed("still being written"))) }
+        .Save(work) => {
+            let result: Result<SaveResult, abb.core.AppError> = if rng.below(6) == 0 { .Err(write_failed()) } else { .Ok(save_result(u.write(mut rng, work.immediate))) }
+            let counts = u.answer_outputs(mut rng, work.outputs)
+            u.follow_up(u.desk.state.finish_save(work, counts, result))
+        }
+        .LoadCover(load) => {
+            let bytes: Result<Vec<u8>, abb.core.AppError> = if rng.below(4) == 0 { .Err(abb.core.failed("offline")) } else { .Ok([rng.below(3).to_u8() + 1]) }
+            u.follow_up(u.desk.state.finish_cover(load, bytes))
+        }
+        .Search(search) => {
+            let found = [abb.contract.OnlineMetadataResult { title: "Found $n", authors: ["Finder"], cover_url: .Some("https://covers.test/$n.jpg") } for n in ["one", "two"]]
+            u.follow_up(u.desk.state.finish_search(search, if rng.below(4) == 0 { .Err(abb.core.failed("offline")) } else { .Ok(found) }, false))
+        }
+        .FetchCover(fetch) => u.follow_up(u.desk.state.finish_fetch(fetch, if rng.below(3) == 0 { .Err(abb.core.failed("offline")) } else { .Ok([9]) }))
+        .TurnTo(turn) => {
+            let read = u.read_tags(mut rng, turn.reads)
+            u.desk.state.finish_reads(turn.reads.binding, read)
+            u.filled = true
+            u.follow_up(u.desk.state.finish_turn(turn))
+        }
+    }
+}
+
+priv fn User.work_one(mut u: User, mut rng: std.rand.Rng) needs { Quiet } {
+    if u.chores.is_empty() { return }
+    let chore = u.chores.try_remove(rng.below(u.chores.len()))
+    if chore is .Some(next) { u.work(mut rng, next) }
+}
+
+/// The writer of what waits, which runs one at a time.
+priv fn User.wake_writer(mut u: User) {
+    if u.deferred_running { return }
+    if u.desk.state.next_deferred(u.in_use()) is .Write(items) {
+        u.deferred_running = true
+        u.chores.push(.Deferred(items.clone()))
+    }
+}
+
+priv fn User.download(mut u: User, mut rng: std.rand.Rng) {
+    let path = book_path(BOOKS[3 + rng.below(2)])
+    // ABB makes a new folder for each download, so the same file never comes twice.
+    if u.desk.state.lists_source(path) || u.desk.state.staged.jobs.values_view().any({ job => job_paths(job).contains(path) }) { return }
+    let _ = u.desk.disk.shift_remove(path)
+    let file = u.arrive(mut rng, path)
+    let job = u.fresh("job")
+    if u.desk.state.list_download(job, [ArrivedTitle { files: [file], companions: [] }], []) is .Listed { reads, .. } { u.read_later(reads) }
+}
+
+/// What the engine does after every change.
+priv fn User.settle(mut u: User) {
+    let after = u.desk.state.settle(u.in_use(), 0)
+    for plan in after.plans { u.desk.state.finish_plan(plan, .Err(PlanFailure { message: "no plan" })) }
+    if after.sweep {
+        while true {
+            let part = u.desk.state.next_sweep(u.in_use(), 0)
+            if part.jobs.is_empty() { break }
+            for job in part.jobs { u.chores.push(.Delete(job.clone())) }
+        }
+    }
+    let _ = u.desk.state.settle(u.in_use(), 0)
+    u.mirror.follow(u.desk.state)
+    assert u.mirror.parts == u.desk.state.snapshot()
+}
+
+/// What is typed for the one title on screen.
+priv struct Typed { binding: u64, title_id: str, path: str, values: Vec<(abb.contract.MetadataField, str)> }
+
+priv fn User.typed(mut u: User) -> Option<Typed> {
+    // A title that cannot be read takes no edits.
+    if u.desk.state.bound.len() != 1 || !u.desk.state.bound[0].editable { return .None }
+    let title = u.desk.state.bound[0].clone()
+    let form = u.desk.metadata().form
+    let values: Vec<(abb.contract.MetadataField, str)> = []
+    for field in SHOWN {
+        let shown = form.fields[field_index(field)].clone()
+        if shown.dirty && abb.core.has_text(.Some(shown.value.clone())) { values.push((field, abb.core.trim(shown.value).to_owned())) }
+    }
+    .Some(Typed { binding: u.desk.state.binding, title_id: title.title_id, path: title.path, values })
+}
+
+/// The form went to other titles, so what was typed must be on its title now.
+priv fn User.assert_staged(u: User, typed: Typed) {
+    if u.agreed || u.filled || u.desk.state.binding == typed.binding || u.desk.state.list.index_of(typed.title_id).is_none() { return }
+    let known = u.desk.state.tags.effective(typed.path) ?? abb.core.Metadata {}
+    for (field, value) in typed.values {
+        assert field_tag(known, field) == .Some(value.clone())
+    }
+}
+
+/// One random step, and what must hold after any.
+priv fn User.step(mut u: User, mut rng: std.rand.Rng) needs { Quiet } {
+    let names = [n.clone() for n in BOOKS]
+    let unsaved = u.desk.unsaved(names)
+    let edits = [u.desk.pending(n) for n in names]
+    let typed = u.typed()
+    let order = u.desk.ids()
+    let locked = u.desk.state.list_locked()
+    u.wrote = Set.new()
+    u.agreed = false
+    u.filled = false
+    match rng.below(12) {
+        0 | 1 | 2 | 3 | 4 => u.act(u.some_intent(mut rng))
+        5 => u.download(mut rng)
+        6 => u.wake_writer()
+        _ => u.work_one(mut rng)
+    }
+    u.settle()
+    let now = u.desk.unsaved(names)
+    let waiting = u.desk.state.waiting_writes()
+    for i in 0..5 {
+        let path = book_path(names[i])
+        // Only the edit that is in the file now is done with.
+        if u.wrote.contains(path) && now[i].is_empty() && u.desk.state.lists_source(path) && edits[i] is .Some(edit) { assert edit.overlay(u.desk.on_disk(names[i])) == u.desk.on_disk(names[i]) }
+        for field in unsaved[i].items_view() { assert now[i].contains(field) || u.agreed || u.wrote.contains(path) || waiting.contains(path) }
+    }
+    if typed is .Some(before) { u.assert_staged(before) }
+    if locked && u.desk.state.list_locked() { assert u.desk.ids() == order }
+    assert u.desk.state.parts.titles.order_locked == u.desk.state.list_locked()
+    assert !(u.desk.state.parts.output.can_submit && u.desk.state.list_locked())
+    if now.any({ fields => !fields.is_empty() }) { assert u.desk.metadata().has_pending_edits }
+}
+
+/// All work ends, so nothing may stay claimed.
+priv fn User.finish(mut u: User, mut rng: std.rand.Rng) needs { Quiet } {
+    for _ in 0..2000 {
+        if u.desk.state.submitting.review() is .Some(review) { u.act(.CancelCollisionReview { review_id: review.review_id }) }
+        u.wake_writer()
+        if u.chores.is_empty() { break }
+        u.work_one(mut rng)
+        u.settle()
+    }
+    assert u.chores.is_empty()
+    assert !u.desk.state.list_locked() && !u.desk.state.writes.is_writing()
+    assert u.desk.state.waiting_writes().is_empty() && u.desk.state.imports.waiting.is_empty()
+    assert u.desk.state.keeping_locations == 0 && !u.desk.metadata().save_in_progress
+}
+
+test "whatever is asked and however work ends, edits are kept and the list comes free" (seed: u64) {
+    provide { Quiet } {
+        let rng = std.rand.seeded(seed)
+        for _ in 0..12 {
+            let u = User { desk: open_desk([], []) }
+            u.act(.SetOutputDirectory { directory: "/library" })
+            u.settle()
+            for _ in 0..rng.below(160) { u.step(mut rng) }
+            u.finish(mut rng)
+        }
+    }
+}

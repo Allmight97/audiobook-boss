@@ -1,0 +1,211 @@
+/// Chapters: CUE sheets, repair of the ones embedded in files, and validation.
+namespace abb.core
+
+@derive(Eq, Show)
+pub struct Chapter {
+    pub title: Option<str>
+    pub start_ms: i64
+    pub end_ms: i64
+}
+
+/// What the last part of a CUE time counts. The format says 75ths of a second, but some tools
+/// write hundredths.
+@derive(Copy, Eq, Show)
+pub enum CueFractions { Frames75, Hundredths }
+
+@derive(Eq, Show)
+pub struct CueSheet {
+    pub file_name: str
+    pub fractions: CueFractions
+    pub chapters: Vec<Chapter>
+}
+
+@derive(Copy)
+priv struct CueTime { minutes: i64, seconds: i64, fraction: i64 }
+
+/// `line` is where a problem with the track is reported.
+priv struct CueTrack { title: Option<str>, start: Option<CueTime>, line: u64 }
+
+priv fn cue_error(line: u64, reason: str) -> AppError { invalid_input("CUE line $line: $reason") }
+
+priv fn parse_cue_time(value: str, line: u64) -> CueTime fails { AppError } {
+    let numbers: Vec<i64> = []
+    let parts = value.split(":")
+    if parts.len() != 3 || parts.any({ p => !is_digits(p) }) {
+        fail cue_error(line, "expected minutes:seconds:frames")
+    }
+    for part in parts {
+        numbers.push(std.num.parse_i64(part) catch { _ => fail cue_error(line, "timestamp overflow") })
+    }
+    if numbers[1] >= 60 || numbers[2] >= 100 {
+        fail cue_error(line, "seconds must be 0–59; final field must be 0–99")
+    }
+    CueTime { minutes: numbers[0], seconds: numbers[1], fraction: numbers[2] }
+}
+
+priv fn is_digits(s: str) -> bool {
+    for b in std.bytes.of_str(s) {
+        if !is_digit(b) { return false }
+    }
+    !s.is_empty()
+}
+
+priv fn parse_quoted(value: str, line: u64) -> str fails { AppError } {
+    let text = trim(value)
+    if !text.starts_with("\"") { fail cue_error(line, "expected quoted text") }
+    let end = text.find_from("\"", 1) catch { _ => fail cue_error(line, "unterminated quoted text") }
+    text[1..end].clone()
+}
+
+/// The time in milliseconds, rounded to the nearest, or `.None` when it does not fit.
+priv fn CueTime.to_ms(t: CueTime, per_second: i64) -> Option<i64> {
+    try {
+        let seconds = t.minutes.checked_mul(60)?.checked_add(t.seconds)?
+        let ticks = seconds.checked_mul(per_second)?.checked_add(t.fraction)?
+        .Some(ticks.checked_mul(1000)?.checked_add(per_second / 2)? / per_second)
+    } catch { std.Overflow { .. } => .None }
+}
+
+/// Reads a CUE sheet for one audio file. Its times are all read as hundredths if any of them
+/// could not be 75ths. Anything ambiguous is refused, naming the line.
+pub fn parse_cue(text: str, duration_ms: i64) -> CueSheet fails { AppError } {
+    let file_name: Option<str> = .None
+    let tracks: Vec<CueTrack> = []
+    let last_number: u32 = 0
+    let fractions = CueFractions.Frames75
+    let number: u64 = 0
+    for raw in trim_start_marks(text).lines() {
+        number += 1
+        let (command, value) = split_command(raw)
+        match std.text.ascii_upper_str(command) {
+            "FILE" => {
+                if file_name.is_some() { fail cue_error(number, "multiple FILE sheets are unsupported") }
+                file_name = .Some(parse_quoted(value, number)?)
+            }
+            "TRACK" => {
+                let fields = split_words(value)
+                let track = if fields.is_empty() { 0 } else { parse_u32(fields[0]) ?? 0 }
+                if file_name.is_none() || fields.len() != 2 || fields[1] != "AUDIO" || track <= last_number {
+                    fail cue_error(number, "expected increasing AUDIO tracks after FILE")
+                }
+                last_number = track
+                tracks.push(CueTrack { title: .None, start: .None, line: number })
+            }
+            "TITLE" => {
+                if !tracks.is_empty() {
+                    let title = parse_quoted(value, number)?
+                    tracks[tracks.len() - 1].title = .Some(move title)
+                }
+            }
+            "INDEX" => {
+                let fields = split_words(value)
+                if fields.len() != 2 { fail cue_error(number, "expected INDEX number and timestamp") }
+                if tracks.is_empty() { fail cue_error(number, "INDEX before TRACK") }
+                let time = parse_cue_time(fields[1], number)?
+                if time.fraction >= 75 { fractions = .Hundredths }
+                let last = tracks.len() - 1
+                if fields[0] == "01" && tracks[last].start is .None {
+                    tracks[last].start = .Some(time)
+                    tracks[last].line = number
+                } else if fields[0] != "00" {
+                    fail cue_error(number, "duplicate or unsupported INDEX; expected one INDEX 01 per track")
+                }
+            }
+            "PREGAP" | "POSTGAP" => fail cue_error(number, "explicit gaps are unsupported")
+            _ => {}
+        }
+    }
+    let .Some(name) = file_name else { fail cue_error(1, "missing FILE") }
+    if tracks.is_empty() { fail cue_error(1, "no AUDIO tracks") }
+    CueSheet { file_name: name.clone(), fractions, chapters: chapters_from(tracks, fractions, duration_ms)? }
+}
+
+priv fn chapters_from(tracks: Vec<CueTrack>, fractions: CueFractions, duration_ms: i64) -> Vec<Chapter> fails { AppError } {
+    let per_second: i64 = if fractions is .Hundredths { 100 } else { 75 }
+    let chapters = Vec.with_capacity<Chapter>(tracks.len())
+    for track in tracks {
+        let .Some(time) = track.start else { fail cue_error(track.line, "missing INDEX 01") }
+        let .Some(start_ms) = time.to_ms(per_second) else { fail cue_error(track.line, "timestamp overflow") }
+        let count = chapters.len()
+        if start_ms >= duration_ms || (count > 0 && chapters[count - 1].start_ms >= start_ms) {
+            fail cue_error(track.line, "chapter starts must increase and precede the audio end")
+        }
+        if count > 0 { chapters[count - 1].end_ms = start_ms }
+        chapters.push(Chapter { title: track.title.clone(), start_ms, end_ms: duration_ms })
+    }
+    chapters
+}
+
+/// Drops the byte order marks some editors leave at the start of a file.
+priv fn trim_start_marks(text: str) -> view str {
+    let at: u64 = 0
+    while text[at..].starts_with("\u{feff}") { at += 3 }
+    text[at..]
+}
+
+/// The first word of a line and the rest of it.
+priv fn split_command(line: str) -> (str, str) {
+    let text = trim(line)
+    let at: u64 = 0
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        if std.text.is_whitespace(d.c) { return (text[..at].clone(), text[at + d.len..].clone()) }
+        at += d.len
+    }
+    (text.to_owned(), "")
+}
+
+/// How far a chapter's end may sit from the next chapter's start and still be joined to it.
+/// Tools round these times; anything further apart is a list ABB would be guessing at.
+const MAX_REPAIR_MS: i64 = 1000
+
+/// Sorts a file's own chapters and closes small gaps and overlaps between them. Without
+/// `audio_end_ms`, when the length is only an estimate, the last chapter's end stays as it is.
+pub fn normalize_embedded_chapters(chapters: Vec<Chapter>, audio_end_ms: Option<i64>) -> Vec<Chapter> fails { AppError } {
+    let sorted = chapters.clone()
+    sorted.sort_by { a, b => a.start_ms.cmp(b.start_ms) }
+    let kept: Vec<u64> = []
+    for i in 0..sorted.len() {
+        if sorted[i].end_ms < sorted[i].start_ms { fail chapter_error(i, sorted[i], "ends before it starts") }
+        if sorted[i].end_ms > sorted[i].start_ms { kept.push(i) }
+    }
+    for i in kept {
+        let late = if audio_end_ms is .Some(end) { sorted[i].start_ms >= end } else { false }
+        if sorted[i].start_ms < 0 || late { fail chapter_error(i, sorted[i], "starts outside the audio") }
+    }
+    let repaired = Vec.with_capacity<Chapter>(kept.len())
+    for k in 0..kept.len() {
+        let c = sorted[kept[k]].clone()
+        let has_next = k + 1 < kept.len()
+        let end_ms = if has_next { sorted[kept[k + 1]].start_ms } else { audio_end_ms ?? c.end_ms }
+        let away = if end_ms > c.end_ms { end_ms - c.end_ms } else { c.end_ms - end_ms }
+        if away > MAX_REPAIR_MS {
+            let shown = ""
+            shown.push_f64_ties_even(away.to_f64() / 1000.0, 1)
+            let boundary = if has_next { "where the next chapter starts" } else { "the end of the audio" }
+            fail chapter_error(kept[k], c, "ends $shown s from $boundary")
+        }
+        if end_ms > c.start_ms {
+            c.end_ms = end_ms
+            repaired.push(move c)
+        }
+    }
+    repaired
+}
+
+priv fn chapter_error(index: u64, chapter: Chapter, reason: str) -> AppError {
+    let name = if chapter.title is .Some(title) { " “$title”" } else { "" }
+    invalid_input("Chapter ${index + 1}$name $reason.")
+}
+
+/// Refuses chapters that overlap, run backwards or leave the audio.
+pub fn validate_chapters(chapters: Vec<Chapter>, duration_ms: i64) fails { AppError } {
+    let floor: i64 = 0
+    for i in 0..chapters.len() {
+        let c = chapters[i]
+        if c.start_ms < floor || c.end_ms <= c.start_ms || c.end_ms > duration_ms {
+            fail chapter_error(i, c, "has an invalid, overlapping, or out-of-range interval")
+        }
+        floor = c.end_ms
+    }
+}

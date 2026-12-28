@@ -1,0 +1,107 @@
+/// The files ABB writes and reads.
+namespace abb.media
+
+@derive(Copy, Eq, Show)
+pub enum CodecFamily { Aac, Opus }
+
+@derive(Copy, Eq, Show)
+pub enum AudiobookFormat { M4b, M4aOpus, MkaOpus }
+
+pub const FORMATS: [AudiobookFormat; 3] = [.M4b, .M4aOpus, .MkaOpus]
+
+pub fn AudiobookFormat.extension(format: AudiobookFormat) -> str {
+    match format {
+        .M4b => "m4b"
+        .M4aOpus => "m4a"
+        .MkaOpus => "mka"
+    }
+}
+
+pub fn AudiobookFormat.muxer(format: AudiobookFormat) -> Muxer { if format is .MkaOpus { .Matroska } else { .Mp4 } }
+
+pub fn AudiobookFormat.family(format: AudiobookFormat) -> CodecFamily { if format is .M4b { .Aac } else { .Opus } }
+
+pub fn AudiobookFormat.encoders(format: AudiobookFormat) -> Vec<EncoderType> {
+    if format is .M4b { [.Auto, .NativeAac, .AacAt, .Faac] } else { [.Opus] }
+}
+
+pub fn CodecFamily.of(codec: i32) -> Option<CodecFamily> {
+    if codec == CODEC_AAC { .Some(.Aac) } else if codec == CODEC_OPUS { .Some(.Opus) } else { .None }
+}
+
+/// The writer for an output path, by its extension.
+pub fn muxer_for_path(path: str) -> Muxer fails { abb.core.AppError } {
+    let extension = std.path.extension(path) ?? ""
+    for format in FORMATS { if format.extension() == extension { return format.muxer() } }
+    fail abb.core.invalid_input("Unsupported audiobook container.")
+}
+
+/// Whether FFmpeg's name for a reader or writer, which may list several, is one of MP4's.
+pub fn is_mp4_family(name: str) -> bool {
+    for alias in name.split(",") { if alias == "mov" || alias == "mp4" || alias == "m4a" || alias == "3gp" || alias == "3g2" || alias == "mj2" { return true } }
+    false
+}
+
+pub fn is_matroska(name: str) -> bool {
+    for alias in name.split(",") { if alias == "matroska" { return true } }
+    false
+}
+
+/// Extensions ABB imports, each with the name shown for it.
+pub const IMPORT_FORMATS: [(str, str); 7] = [
+    ("mka", "MKA"), ("mp3", "MP3"), ("m4a", "M4A/M4B"), ("m4b", "M4A/M4B"), ("aac", "AAC"), ("wav", "WAV"), ("flac", "FLAC")
+]
+
+pub const IMAGE_EXTENSIONS: [str; 4] = ["jpg", "jpeg", "png", "webp"]
+
+pub fn import_format(path: str) -> str fails { abb.core.AppError } {
+    let extension = std.path.extension(path) catch { NotFound {} => fail abb.core.invalid_input("File has no extension") }
+    let lower = std.text.ascii_lower_str(extension)
+    for (known, label) in IMPORT_FORMATS { if known == lower { return label.clone() } }
+    fail abb.core.invalid_input("Unsupported audio format: $lower")
+}
+
+/// Whether a file's audio can go into an output file as it is.
+@derive(Copy, Eq, Show)
+pub enum Preservation { Copyable(CodecFamily), NotCopyable(Option<CodecFamily>) }
+
+pub fn Preservation.is_copyable(p: Preservation) -> bool { p is .Copyable(_) }
+
+pub fn Preservation.family(p: Preservation) -> Option<CodecFamily> {
+    match p {
+        .Copyable(family) => .Some(family)
+        .NotCopyable(family) => family
+    }
+}
+
+pub fn assess_preservation(extension: str, container: str, codec: i32) -> Preservation {
+    let family = CodecFamily.of(codec)
+    let mp4 = (extension == "m4a" || extension == "m4b") && is_mp4_family(container) && family.is_some()
+    let mka = extension == "mka" && is_matroska(container) && codec == CODEC_OPUS
+    if (mp4 || mka) && family is .Some(kept) { .Copyable(kept) } else { .NotCopyable(family) }
+}
+
+test "each encoder belongs to one codec family" {
+    for encoder in ALL_ENCODERS {
+        let family: Option<CodecFamily> = .None
+        for format in FORMATS {
+            if !format.encoders().contains(encoder) { continue }
+            assert family.is_none() || family == .Some(format.family())
+            family = .Some(format.family())
+        }
+        assert family.is_some()
+    }
+}
+
+test "matroska goes by its writer's name and its reader's names" {
+    for name in ["matroska", "matroska,webm"] { assert is_matroska(name) }
+    for name in ["webm", "mp4", "mov,mp4,m4a,3gp,3g2,mj2", "mp3", ""] { assert !is_matroska(name) }
+}
+
+test "a source keeps its codec family whether or not it can be copied" {
+    let mp4 = "mov,mp4,m4a,3gp,3g2,mj2"
+    assert assess_preservation("m4b", mp4, CODEC_OPUS) == .Copyable(.Opus)
+    assert assess_preservation("mka", "matroska,webm", CODEC_AAC) == .NotCopyable(.Some(.Aac))
+    assert assess_preservation("wav", mp4, CODEC_AAC) == .NotCopyable(.Some(.Aac))
+    assert assess_preservation("mp3", "mp3", CODEC_MP3) == .NotCopyable(.None)
+}

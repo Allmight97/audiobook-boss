@@ -1,0 +1,364 @@
+/// The list of titles: its order, its selection, and what each import adds.
+namespace abb.session
+
+/// Titles are named by the input id of their anchor file, so a selection follows its titles
+/// through every reorder.
+pub struct WorkingSet {
+    pub titles: Vec<Title> = []
+    selected: Set<str> = Set.new()
+    selected_anchor: Option<str> = .None
+    selected_lead: Option<str> = .None
+    sort: abb.contract.SortDirection = .None
+    /// Set while a submission runs: the list must stay as it was sent.
+    locked: bool = false
+    notice: Option<abb.contract.InputNotice> = .None
+    import_ordinals: Map<str, u64> = Map.new()
+    next_ordinal: u64 = 0
+    /// Grow with every change to the titles, and to their audio choices.
+    titles_changes: u64 = 0
+    audio_changes: u64 = 0
+    /// An import that was filling the list stops when this grows.
+    clears: u64 = 0
+}
+
+pub fn WorkingSet.snapshot(set: WorkingSet, revision: u64) -> abb.contract.TitlesSnapshot {
+    let out = abb.contract.TitlesSnapshot {
+        revision
+        sort_direction: set.sort
+        order_locked: set.locked
+        notice: set.notice.clone()
+        order_differs_from_import: set.order_differs_from_import()
+    }
+    let shortest: Option<u32> = .None
+    let longest: Option<u32> = .None
+    for t in set.titles {
+        let (totals, preview) = title_totals(t)
+        out.total_size_bytes += totals.size_bytes
+        if preview is .Some(seconds) {
+            shortest = .Some(std.num.min(shortest ?? seconds, seconds))
+            longest = .Some(std.num.max(longest ?? seconds, seconds))
+        }
+        let anchor = t.file().to_owned()
+        anchor.status = shown_status(t)
+        let sources = [abb.contract.SourceSnapshot { file: s.file.clone(), companions: [base_name(c.path) for c in s.companions] } for s in t.sources]
+        out.titles.push(abb.contract.TitleSnapshot { anchor, sources, totals })
+    }
+    let standard = PREVIEW_SECONDS.to_u32()
+    out.preview_length = abb.contract.PreviewLength { shortest_seconds: shortest ?? standard, longest_seconds: longest ?? standard }
+    out
+}
+
+pub fn WorkingSet.selection(set: WorkingSet, revision: u64) -> abb.contract.SelectionSnapshot {
+    abb.contract.SelectionSnapshot {
+        revision
+        selected_indices: set.selected_indices()
+        selected_anchor: set.index_of_chosen(set.selected_anchor)
+        selected_lead: set.index_of_chosen(set.selected_lead)
+        can_group: set.can_group()
+    }
+}
+
+fn WorkingSet.can_group(set: WorkingSet) -> bool { !set.locked && set.selected.len() >= 2 }
+fn WorkingSet.touch(mut set: WorkingSet) { set.titles_changes += 1 }
+fn WorkingSet.is_selected(set: WorkingSet, t: Title) -> bool { set.selected.contains(t.id()) }
+
+fn WorkingSet.selected_indices(set: WorkingSet) -> Vec<u64> { [i for i in 0..set.titles.len() if set.is_selected(set.titles[i])] }
+
+pub fn WorkingSet.index_of(set: WorkingSet, title_id: str) -> Option<u64> { set.titles.find_index { t => t.id() == title_id } }
+
+fn WorkingSet.index_of_chosen(set: WorkingSet, id: Option<str>) -> Option<u64> {
+    if id is .Some(chosen) { set.index_of(chosen) } else { .None }
+}
+
+/// Every file in the list, those inside groups included.
+pub fn WorkingSet.source_paths(set: WorkingSet) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for t in set.titles { for s in t.sources { out.insert(s.file.path.clone()) } }
+    out
+}
+
+fn WorkingSet.select_range(mut set: WorkingSet, from: u64, to: u64) {
+    set.selected = Set.new()
+    for i in from..to { set.selected.insert(set.titles[i].id().to_owned()) }
+}
+
+fn WorkingSet.mark(mut set: WorkingSet, anchor: u64, lead: u64) {
+    set.selected_anchor = .Some(set.titles[anchor].id().to_owned())
+    set.selected_lead = .Some(set.titles[lead].id().to_owned())
+}
+
+fn WorkingSet.set_notice(mut set: WorkingSet, move notice: abb.contract.InputNotice) {
+    set.notice = .Some(notice)
+    set.touch()
+}
+
+/// Files whose download was deleted stay as finished rows; their PDFs go with them.
+fn WorkingSet.sources_removed(mut set: WorkingSet, paths: Vec<str>) {
+    for t in mut set.titles {
+        for s in mut t.sources {
+            if paths.contains(s.file.path) { s.file.status = .RemovedFinished }
+            s.companions.retain { c => !paths.contains(c.path) }
+        }
+    }
+    set.touch()
+}
+
+fn WorkingSet.attach_companions(mut set: WorkingSet, input_id: str, move pdfs: Vec<abb.files.CompanionPdf>) {
+    if pdfs.is_empty() { return }
+    for t in mut set.titles {
+        for s in mut t.sources {
+            if s.file.input_id == input_id {
+                s.companions = move pdfs
+                set.titles_changes += 1
+                return
+            }
+        }
+    }
+}
+
+/// Whether some title sits before one that was imported earlier. Unknown origins say nothing.
+fn WorkingSet.order_differs_from_import(set: WorkingSet) -> bool {
+    let previous: u64 = 0
+    for t in set.titles {
+        let .Some(ordinal) = set.import_ordinals.get_cloned(t.path()) else { return false }
+        if ordinal < previous { return true }
+        previous = ordinal
+    }
+    false
+}
+
+/// Adds the files not already listed, and answers how many.
+fn WorkingSet.append(mut set: WorkingSet, move files: Vec<abb.jobs.ReadFile>, audio: abb.contract.TitleAudioRequest) -> u64 {
+    if set.titles.is_empty() {
+        set.import_ordinals = Map.new()
+        set.next_ordinal = 0
+        set.sort = .None
+    }
+    let before = set.titles.len()
+    let seen = set.source_paths()
+    for read in move files {
+        let path = read.file.path.clone()
+        if !seen.insert(path.clone()) { continue }
+        if !set.import_ordinals.contains(path) {
+            set.import_ordinals.insert(path, set.next_ordinal)
+            set.next_ordinal += 1
+        }
+        set.titles.push(Title { sources: [Source { file: read.file.clone(), join: read.join.clone(), request: audio }] })
+    }
+    let added = set.titles.len() - before
+    if added > 0 {
+        set.sort_titles()
+        set.notice = .None
+        set.touch()
+    }
+    added
+}
+
+/// Ends an import. A lone title is selected, unless the user selected something meanwhile.
+fn WorkingSet.finish_append(mut set: WorkingSet, started_empty: bool, added: u64) {
+    if added == 0 && !started_empty { set.set_notice(.DuplicatesOnly) }
+    if started_empty && set.titles.len() == 1 && is_ready(set.titles[0].file()) && set.selected.is_empty() {
+        set.select_range(0, 1)
+        set.mark(0, 0)
+    }
+}
+
+fn WorkingSet.select_title(mut set: WorkingSet, title_id: str, modifiers: abb.contract.SelectionModifiers) {
+    let .Some(index) = set.index_of(title_id) else { return }
+    if modifiers.range && set.index_of_chosen(set.selected_anchor) is .Some(anchor) {
+        set.select_range(std.num.min(anchor, index), std.num.max(anchor, index) + 1)
+        set.selected_lead = .Some(title_id.clone())
+        return
+    }
+    if !modifiers.multi {
+        set.selected = Set.new()
+    } else if set.selected.shift_remove(title_id) {
+        set.selected_anchor = set.last_selected()
+        set.selected_lead = set.selected_anchor.clone()
+        return
+    }
+    set.selected.insert(title_id.clone())
+    set.mark(index, index)
+}
+
+fn WorkingSet.last_selected(set: WorkingSet) -> Option<str> {
+    let last: Option<str> = .None
+    for t in set.titles { if set.is_selected(t) { last = .Some(t.id().to_owned()) } }
+    last
+}
+
+fn WorkingSet.select_all(mut set: WorkingSet) {
+    if set.titles.is_empty() { return }
+    let count = set.titles.len()
+    set.select_range(0, count)
+    set.mark(0, count - 1)
+}
+
+fn WorkingSet.clear_selection(mut set: WorkingSet) {
+    set.selected = Set.new()
+    set.selected_anchor = .None
+    set.selected_lead = .None
+}
+
+fn WorkingSet.remove(mut set: WorkingSet, title_id: str) {
+    if set.locked { return }
+    let .Some(index) = set.index_of(title_id) else { return }
+    let .Some(gone) = set.titles.try_remove(index) else { return }
+    set.touch()
+    for s in gone.sources { let _ = set.import_ordinals.shift_remove(s.file.path) }
+    set.selected.shift_remove(title_id)
+    if set.selected_anchor == .Some(title_id.clone()) { set.selected_anchor = set.last_selected() }
+    if set.selected_lead == .Some(title_id.clone()) { set.selected_lead = set.selected_anchor.clone() }
+}
+
+/// Empties the list, even a locked one. The change counts go on, so nothing older can be mistaken for news.
+fn WorkingSet.reset(mut set: WorkingSet) {
+    set = WorkingSet { titles_changes: set.titles_changes + 1, audio_changes: set.audio_changes, clears: set.clears + 1 }
+}
+
+fn WorkingSet.clear_all(mut set: WorkingSet) -> bool {
+    if set.locked || set.titles.is_empty() { return false }
+    set.reset()
+    true
+}
+
+fn WorkingSet.move_title(mut set: WorkingSet, title_id: str, direction: abb.contract.MoveDirection) {
+    let .Some(index) = set.index_of(title_id) else { return }
+    if direction is .Up && index > 0 { set.reorder(title_id, index - 1) }
+    if direction is .Down { set.reorder(title_id, index + 1) }
+}
+
+fn WorkingSet.reorder(mut set: WorkingSet, title_id: str, to: u64) {
+    let .Some(from) = set.index_of(title_id) else { return }
+    if set.locked || from == to || to >= set.titles.len() { return }
+    move_item(mut set.titles, from, to)
+    set.sort = .None
+    set.touch()
+}
+
+fn WorkingSet.toggle_sort(mut set: WorkingSet) {
+    if set.locked || set.titles.len() < 2 { return }
+    set.sort = if set.sort is .Ascending { .Descending } else { .Ascending }
+    set.sort_titles()
+    set.touch()
+}
+
+fn WorkingSet.sort_titles(mut set: WorkingSet) {
+    if set.sort is .None { return }
+    let descending = set.sort is .Descending
+    set.titles.sort_by { a, b =>
+        let order = abb.core.natural_cmp(base_name(a.path().to_owned()), base_name(b.path().to_owned()))
+        if descending { order.reverse() } else { order }
+    }
+}
+
+fn WorkingSet.restore_import_order(mut set: WorkingSet) {
+    if set.locked || set.titles.len() < 2 { return }
+    for t in set.titles { if !set.import_ordinals.contains(t.path()) { return } }
+    let ordinals = set.import_ordinals.clone()
+    set.titles.sort_by { a, b => (ordinals.get_cloned(a.path()) ?? 0).cmp(ordinals.get_cloned(b.path()) ?? 0) }
+    set.sort = .None
+    set.touch()
+}
+
+fn WorkingSet.set_locked(mut set: WorkingSet, locked: bool) {
+    if set.locked != locked {
+        set.locked = locked
+        set.touch()
+    }
+}
+
+fn WorkingSet.group_selected(mut set: WorkingSet) -> bool {
+    if !set.can_group() { return false }
+    let first = set.selected_indices()[0]
+    let grouped: Vec<Title> = []
+    let kept: Vec<Title> = []
+    for t in move std.mem.take(mut set.titles) { if set.selected.contains(t.id()) { grouped.push(move t) } else { kept.push(move t) } }
+    kept.push(join_titles(move grouped))
+    let last = kept.len() - 1
+    move_item(mut kept, last, first)
+    set.titles = move kept
+    set.select_range(first, first + 1)
+    set.mark(first, first)
+    set.sort = .None
+    set.touch()
+    true
+}
+
+fn WorkingSet.ungroup(mut set: WorkingSet, title_id: str) -> bool {
+    let .Some(index) = set.index_of(title_id) else { return false }
+    if set.locked || !set.titles[index].is_grouped() { return false }
+    let count = set.titles[index].sources.len()
+    let out: Vec<Title> = []
+    for t in move std.mem.take(mut set.titles) { if t.is_grouped() && t.id() == title_id { out.append_move(split_title(move t)) } else { out.push(move t) } }
+    set.titles = move out
+    set.select_range(index, index + count)
+    set.mark(index, index + count - 1)
+    set.touch()
+    true
+}
+
+fn WorkingSet.reorder_sources(mut set: WorkingSet, title_id: str, from: u64, to: u64) {
+    let .Some(index) = set.index_of(title_id) else { return }
+    if !set.locked && set.titles[index].reorder(from, to) { set.touch() }
+}
+
+fn WorkingSet.update_files(mut set: WorkingSet, path: str, change: (mut abb.contract.AudioFile) -> ()) {
+    let changed = false
+    for t in mut set.titles {
+        for s in mut t.sources {
+            if s.file.path == path {
+                change(mut s.file)
+                changed = true
+            }
+        }
+    }
+    if changed { set.touch() }
+}
+
+fn WorkingSet.note_saved_names(mut set: WorkingSet, path: str, saved: abb.core.Patch) {
+    set.update_files(path) { mut file =>
+        match saved.title {
+            .Some(.Set(title)) => set_tag_title(mut file, .Some(title.clone()))
+            .Some(.Clear) => set_tag_title(mut file, .None)
+            .None => {}
+        }
+        match saved.artist {
+            .Some(.Set(artist)) => set_artist(mut file, .Some(artist.clone()))
+            .Some(.Clear) => set_artist(mut file, .None)
+            .None => {}
+        }
+    }
+}
+
+/// A save changes a file's size and date. The chapter plan follows only if the file was still
+/// the one it was made for; otherwise the export must notice that the file changed.
+fn WorkingSet.note_rewrite(mut set: WorkingSet, path: str, rewrite: Rewrite) {
+    set.update_files(path) { mut file =>
+        let .Ready(facts) = file.status.clone() else { return }
+        facts.size = rewrite.after_bytes.to_f64()
+        facts.has_cover = true
+        if facts.chapter_plan.source_fingerprint == rewrite.before { facts.chapter_plan.source_fingerprint = rewrite.after.clone() }
+        file.status = .Ready(facts)
+    }
+}
+
+fn WorkingSet.choose_cue(mut set: WorkingSet, input_id: str, choice: abb.contract.CueChoice) {
+    if set.locked { return }
+    for t in mut set.titles {
+        for s in mut t.sources {
+            if s.file.input_id == input_id && s.file.status.clone() is .Ready(facts) {
+                answer_cue(mut facts, choice)
+                s.file.status = .Ready(facts)
+            }
+        }
+    }
+    set.touch()
+}
+
+fn WorkingSet.set_audio_request(mut set: WorkingSet, title_id: str, request: abb.contract.TitleAudioRequest) {
+    let .Some(index) = set.index_of(title_id) else { return }
+    if set.locked { return }
+    set.audio_changes += 1
+    if set.titles[index].choose(request) { set.touch() }
+}

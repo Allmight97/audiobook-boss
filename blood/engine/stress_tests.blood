@@ -1,0 +1,146 @@
+/// Long random use of the real engine, with its threads, real files and nobody waiting for an
+/// answer. It always settles, answers everything once and leaves no work behind.
+namespace abb.engine
+
+const STEPS: u64 = 250
+const TEXTS: [str; 6] = ["", "A", "B", " 7 ", "1/2", "2001"]
+const FIELDS: [abb.contract.MetadataField; 6] = [.Title, .Author, .Series, .SeriesPart, .Date, .Genre]
+
+fn some_audio(mut rng: std.rand.Rng) -> abb.contract.AudioEdit {
+    let edits: Vec<abb.contract.AudioEdit> = [.Format(.M4b), .Format(.M4aOpus), .Format(.MkaOpus), .Intent(.Encode), .Intent(.Auto), .Encoder(.NativeAac), .Encoder(.Faac), .Bitrate(64), .SampleRate(.Auto), .Channels(.Mono)]
+    edits[rng.below(edits.len())]
+}
+
+fn Core.some_intent(core: Core, mut rng: std.rand.Rng, root: str) -> abb.contract.SessionIntent needs { Play } {
+    let shown = core.shown()
+    let ids = core.title_ids()
+    let title = if ids.is_empty() { "nobody" } else { ids[rng.below(ids.len())].clone() }
+    let binding = core.metadata().binding
+    let output = core.output()
+    match rng.below(40) {
+        0 | 1 | 2 | 3 => .Import { paths: ["$root/library/$name.wav" for name in ["a", "b", "c", "d"] if rng.below(2) == 0] }
+        4 | 5 => .SelectFile { title_id: title, modifiers: abb.contract.SelectionModifiers { multi: rng.below(2) == 0, range: false } }
+        6 => .SelectAll
+        7 => .RemoveTitles { title_ids: [title] }
+        8 => if rng.below(4) == 0 { .ClearAll } else { .ToggleSort }
+        9 => .GroupSelected
+        10 => .Ungroup { title_id: title }
+        11 | 12 | 13 | 14 => .Submit
+        15 => .Preview
+        16 | 17 | 18 => {
+            let id = if output.collision_review is .Some(review) { review.review_id } else { 0 }
+            let policies: Vec<abb.contract.CollisionPolicy> = [.ReplaceExisting, .RenameNew, .SkipExisting]
+            if rng.below(4) == 0 { .CancelCollisionReview { review_id: id } } else { .ChooseCollisionPolicy { review_id: id, policy: policies[rng.below(3)] } }
+        }
+        19 | 20 => {
+            if output.restart_offers.is_empty() { return .Save }
+            let offer = output.restart_offers[0].clone()
+            if rng.below(2) == 0 { .RestartTitle { title_id: offer.title_id, revision: offer.revision } } else { .KeepTitleLocation { title_id: offer.title_id, revision: offer.revision } }
+        }
+        21 => .CancelPreview { run_id: if output.preview_run is .Some(run) { run.operation.operation_id.id.clone() } else { "none" }, child_job_id: .None }
+        22 => .SetOutputDirectory { directory: "$root/out${rng.below(2)}" }
+        23 => .SetNamingTemplate { template: if rng.below(2) == 0 { "{title}" } else { "{artist}/{title}" } }
+        24 => .SetDefaultAudio { edit: some_audio(mut rng) }
+        25 => .SetTitleAudio { title_ids: [title], edit: some_audio(mut rng) }
+        26 | 27 | 28 | 29 => {
+            let field = FIELDS[rng.below(6)]
+            .SetField { binding, field, value: if field is .Date && rng.below(5) > 0 { "2001" } else { TEXTS[rng.below(6)].clone() } }
+        }
+        30 => .EditCover { binding, edit: if rng.below(3) == 0 { .Clear } else { .Url("https://example.test/${rng.below(3)}.jpg") } }
+        31 | 32 | 33 => .Save
+        34 => .LookupOpen
+        35 => .LookupApply { index: 0, revision: if shown.lookup is .Some(lookup) { lookup.revision } else { 0 } }
+        36 => .LookupSkip
+        37 => .LookupClose
+        38 => .Remote { intent: if rng.below(2) == 0 { .RefreshLibrary } else { .SelectLane { lane: if rng.below(2) == 0 { .Indexer } else { .Audible } } } }
+        _ => .Remote { intent: .AcquireSelected }
+    }
+}
+
+/// Something that is no session intent.
+fn Core.meddle(core: Core, mut rng: std.rand.Rng) needs { Play } {
+    provide { abb.contract.Engine.Live(core) } {
+        match rng.below(6) {
+            0 => abb.contract.Engine.begin_settings(Stage.next_ticket(), .SetConcurrency { preference: .Fixed(rng.below(3) + 1) })
+            1 => abb.contract.Engine.begin_settings(Stage.next_ticket(), if rng.below(3) == 0 { .Reset } else { .PinCurrentDefaults })
+            2 => {
+                let operations = core.work_list().operations
+                if !operations.is_empty() { let _ = try abb.contract.Engine.cancel_work_operation(operations[rng.below(operations.len())].operation_id, .None) }
+            }
+            3 => for title in core.titles() { if title.anchor.status is .Ready(facts) && facts.cover is .Some(address) { abb.contract.Engine.load_cover(address) } }
+            4 => Stage.show_cover(if rng.below(3) == 0 { .None } else { .Some(jpeg()) })
+            _ => Stage.hold(rng.below(3) == 0)
+        }
+    }
+}
+
+fn Core.ordeal(core: Core, root: str, seed: u64) needs { Play } fails { abb.core.AppError } {
+    for name in ["a", "b", "c", "d"] { let _ = book("$root/library/$name.wav", 300, name)? }
+    for name in ["out0", "out1"] { make_folder("$root/$name")? }
+    Stage.offer(.Some([abb.remote.LookupResult { source: .Audnexus, source_id: "1", title: "Found", cover_url: .Some("https://example.test/found.jpg") }]))
+    let rng = std.rand.seeded(seed)
+    core.apply(.SetOutputDirectory { directory: "$root/out0" })
+    let _ = core.download(root, "B0FIXTURE", ["titled"])?
+    for _ in 0..STEPS {
+        if rng.below(8) == 0 {
+            core.meddle(mut rng)
+            continue
+        }
+        let ticket = core.begin(core.some_intent(mut rng, root))
+        // The person often waits to see what came of it.
+        if rng.below(3) > 0 && !Stage.held() { let _ = core.answer_to(ticket) }
+        if rng.below(3) == 0 { while core.pump(rng.below(8).to_i32()) {} }
+    }
+    Stage.hold(false)
+    // Half the time everything ends by itself, and otherwise the shutdown ends it.
+    if seed % 2 == 0 {
+        // A review holds the list until the person answers it, so nobody may leave one open.
+        core.until("every ticket is answered") { =>
+            if core.output().collision_review is .Some(review) { let _ = core.begin(.CancelCollisionReview { review_id: review.review_id }) }
+            Stage.astray().is_empty()
+        }
+        core.until("all work ends") { => !core.work_list().operations.any({ o => !(o.state is .Finished { .. }) }) }
+        expect(leftovers(root).is_empty(), "left behind while running: ${leftovers(root)}")
+    }
+    expect(core.quit() is .Settled)
+    core.until("every ticket is answered") { => Stage.astray().is_empty() }
+    for operation in core.work_list().operations { expect(operation.state is .Finished { .. }, "$operation") }
+    for name in ["a", "b", "c", "d"] { expect((try abb.session.read_tags("$root/library/$name.wav")) is .Ok(_), "$name was damaged") }
+    for path in files_under("$root/out0") { expect((try abb.session.read_tags(path)) is .Ok(_), "$path was damaged") }
+}
+
+fn stress(seed: u64) needs { Play, std.sys.Unix, std.sys.Env, abb.jobs.MacCores } fails { abb.core.AppError, std.sys.IoError } {
+    let dir = std.r#test.TempDir.new()?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let place = dir.path().clone()
+    trial(place) { core, root => try { core.ordeal(root, seed)? } }?
+    trial(place) { _core, root =>
+        let staged = names_in("$root/cache/remote-source/sessions")
+        expect(staged.is_empty(), "downloads left: $staged")
+        .Ok(())
+    }?
+}
+
+test "whatever is asked, the engine settles (1)" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } { stress(1)? }
+}
+
+test "whatever is asked, the engine settles (2)" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } { stress(2)? }
+}
+
+test "whatever is asked, the engine settles (3)" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } { stress(3)? }
+}
+
+test "whatever is asked, the engine settles (4)" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } { stress(4)? }
+}
+
+test "whatever is asked, the engine settles (5)" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } { stress(5)? }
+}
+
+test "whatever is asked, the engine settles (6)" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } { stress(6)? }
+}

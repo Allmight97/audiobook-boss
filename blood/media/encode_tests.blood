@@ -1,0 +1,240 @@
+/// Whole titles, from source files to the finished book.
+namespace abb.media
+
+/// Cancels the job when it asks for the `count`th time.
+priv layer CancelAfter(count: u64): Job {
+    let asks: std.sync.Shared<std.sync.Atomic<u64>> = std.sync.Shared.new_atomic<u64>(0)
+
+    fn is_cancelled() -> bool { asks.with({ n => n.fetch_add(1, .SeqCst) + 1 >= count }) }
+    fn progress(_update: Progress) {}
+}
+
+/// Every core is free, so each part of a title goes to a helper.
+priv layer FreeCores: SpareCores {
+    fn limit() -> u64 { 3 }
+    fn try_take() -> bool { true }
+    fn give_back() {}
+}
+
+/// Cores that are all lent out: every part is encoded where the title is.
+priv layer NoCores: SpareCores {
+    fn limit() -> u64 { 3 }
+    fn try_take() -> bool { false }
+    fn give_back() {}
+}
+
+/// Counts what is on loan.
+priv layer CountedCores(loans: std.sync.Shared<std.sync.Atomic<u64>>): SpareCores {
+    fn limit() -> u64 { 3 }
+    fn try_take() -> bool {
+        let _ = loans.with({ n => n.fetch_add(1, .SeqCst) })
+        true
+    }
+    fn give_back() { let _ = loans.with({ n => n.fetch_sub(1, .SeqCst) }) }
+}
+
+priv const STEREO: EncoderSettings = EncoderSettings { channels: .Stereo }
+
+test "every source format encodes to its full length" {
+    provide { Rig, SpareCores.Off, std.tasks.Tasks.Deterministic } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        let recipes: Vec<(str, str, f64)> = [
+            ("a.wav", "-c:a pcm_s16le", 0.001), ("a.flac", "-c:a flac", 0.001), ("a.mp3", "-c:a libmp3lame -b:a 128k", 0.001)
+            ("a.m4a", "-c:a aac -b:a 96k", 0.001), ("a.aac", "-c:a aac -b:a 96k -f adts", 0.1), ("a.mka", "-c:a libopus -b:a 64k", 0.02)
+        ]
+        for (name, codec, slack) in recipes {
+            ffmpeg(at, "${tone(2, 3)} $codec @/$name")
+            let book = "$at/$name.m4b"
+            let _ = encode(["$at/$name"], book, STEREO, Dressing {})?
+            let made = probe(book, .Auto)?
+            assert (made.duration - 3.0).abs() <= slack && made.channels == 2 && made.sample_rate == 44100
+            assert made.codec_label == .Some("AAC-LC")
+        }
+    }
+}
+
+test "each encoder writes the codec it promises, with chapters, tags and a cover" {
+    provide { Rig, SpareCores.Off, std.tasks.Tasks.Deterministic } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        ffmpeg(at, "${tone(1, 4)} @/a.wav")
+        ffmpeg(at, "-f lavfi -i color=red:s=64x48 -frames:v 1 @/cover.jpg")
+        let art = std.sys.Fs.read("$at/cover.jpg")?
+        let cases: Vec<(EncoderSettings, str, str)> = [
+            (EncoderSettings { channels: .Mono }, "native.m4b", "AAC-LC")
+            (EncoderSettings { channels: .Mono, encoder: .Faac, bitrate_mode: .Abr }, "faac.m4b", "AAC-LC")
+            (EncoderSettings { channels: .Stereo, encoder: .Faac, bitrate_mode: .Abr, faac_profile: .HeAacV1 }, "he.m4b", "HE-AAC")
+            (EncoderSettings { channels: .Mono, encoder: .Opus, bitrate_mode: .VbrTarget }, "opus.m4a", "OPUS")
+            (EncoderSettings { channels: .Mono, encoder: .Opus, bitrate_mode: .VbrTarget }, "opus.mka", "OPUS")
+        ]
+        for (settings, name, label) in cases {
+            let dressing = Dressing {
+                tags: Tags.from_pairs([("title", "Ünïcode")]), chapters: [chapter(0, 1500, "One"), chapter(1500, 4000, "Two")]
+                cover: .Some(Cover { bytes: art.clone(), kind: .Jpeg, size: .Some((64, 48)), required: true })
+            }
+            let _ = encode(["$at/a.wav"], "$at/$name", settings, dressing)?
+            let made = probe("$at/$name", .Auto)?
+            assert (made.duration - 4.0).abs() < 0.03 && made.codec_label == .Some(label.clone())
+            assert made.tags.text("title") == .Some("Ünïcode")
+            assert made.cover == .Some(art.clone())
+            verify_chapters("$at/$name", dressing.chapters)?
+        }
+    }
+}
+
+test "a cancelled title stops and leaves no file" {
+    provide { Disk, SpareCores.Off, std.tasks.Tasks.Deterministic, CancelAfter(20) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        ffmpeg(at, "${tone(1, 5)} @/a.wav")
+        assert (try encode(["$at/a.wav"], "$at/a.m4b", STEREO, Dressing {})) is .Err(e) && e.is_cancelled()
+        assert (try std.sys.Fs.stat("$at/a.m4b")).is_err()
+    }
+}
+
+test "a cancelled title gives its borrowed cores back" {
+    let loans = std.sync.Shared.new_atomic<u64>(0)
+    defer std.sync.Shared.release_atomic(move loans)
+    provide { Disk, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        ffmpeg(at, "${tone(1, 200)} @/long.wav")
+        // Late enough for several parts to be out with helpers.
+        provide { CountedCores(loans), CancelAfter(4000) } {
+            assert (try encode(["$at/long.wav"], "$at/a.m4b", EncoderSettings { channels: .Mono }, Dressing {})) is .Err(e) && e.is_cancelled()
+        }
+    }
+    assert loans.with({ n => n.load(.SeqCst) }) == 0
+}
+
+test "damage in the middle of a source fails the title and leaves no file" {
+    provide { Rig, SpareCores.Off, std.tasks.Tasks.Deterministic } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        ffmpeg(at, "${tone(2, 12)} -c:a aac -b:a 128k -f adts @/a.aac")
+        let bytes = std.sys.Fs.read("$at/a.aac")?
+        for i in 120000..121500 { bytes[i] = 0xaa }
+        std.sys.Fs.write("$at/a.aac", bytes)?
+        assert (try encode(["$at/a.aac"], "$at/a.m4b", STEREO, Dressing {})) is .Err(e) && !e.is_cancelled()
+        assert (try std.sys.Fs.stat("$at/a.m4b")).is_err()
+    }
+}
+
+test "an MP4 whose audio was cut off is refused at import" {
+    provide { Rig } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        ffmpeg(at, "${tone(1, 5)} -c:a aac -movflags +faststart @/a.m4a")
+        let bytes = std.sys.Fs.read("$at/a.m4a")?
+        std.sys.Fs.write("$at/a.m4a", bytes[..bytes.len() / 2].to_vec())?
+        assert (try probe("$at/a.m4a", .Auto)) is .Err(e) && e.reason.contains("incomplete or truncated")
+    }
+}
+
+test "a long title encoded in parts by helpers is the same as one encoded alone" {
+    provide { Rig, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        ffmpeg(at, "${tone(1, 130)} @/long.wav")
+        let settings = EncoderSettings { channels: .Mono, native_aac_speed: 4 }
+        provide { FreeCores } { let _ = encode(["$at/long.wav"], "$at/crew.m4b", settings, Dressing {})? }
+        let crew = std.sys.Fs.read("$at/crew.m4b")?
+        let made = probe("$at/crew.m4b", .Auto)?
+        assert (made.duration - 130.0).abs() < 0.001
+        // The parts are cut in the same places whoever encodes them.
+        provide { NoCores } { let _ = encode(["$at/long.wav"], "$at/again.m4b", settings, Dressing {})? }
+        assert std.sys.Fs.read("$at/again.m4b")? == crew
+    }
+}
+
+test "the tone comes through at its level and in its place" {
+    provide { Rig, SpareCores.Off, std.tasks.Tasks.Deterministic } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        ffmpeg(at, "${tone(1, 3)} -c:a pcm_f32le @/a.wav")
+        let _ = encode(["$at/a.wav"], "$at/a.m4b", EncoderSettings { channels: .Mono, bitrate_kbps: 128 }, Dressing {})?
+        let source = samples_of("$at/a.wav")?
+        let made = samples_of("$at/a.m4b")?
+        assert made.len() == source.len()
+        let signal = 0.0
+        let noise = 0.0
+        for i in 0..source.len() {
+            let (s, d) = (source[i].to_f64(), (made[i] - source[i]).to_f64())
+            signal += s * s
+            noise += d * d
+        }
+        // One sample out of place would be far worse than this.
+        assert noise * 1000.0 < signal
+    }
+}
+
+test "a downmix keeps full-scale sound within full scale" {
+    provide { Av, std.Log.Null } {
+        for (channels, mask, to) in [(2u32, 3u64, 1u32), (6, 0x60f, 2)] {
+            let from = Sound { format: SAMPLES_FLOAT_PLANAR, rate: 44100, channels, mask }
+            let one = [0.9f32 * std.f32.sin(i.to_f32() * 0.0628) for i in 0u32..1024]
+            let all: Vec<f32> = []
+            for _ in 0..channels { append(mut all, one) }
+            let input = Frame.new()?
+            defer input.free()
+            fill_frame(mut input, from, all, 0)?
+            let output = Frame.new()?
+            defer output.free()
+            let sound = Sound { channels: to, mask: default_mask(to), ..from }
+            shape_frame(mut output, sound, 1024, 0)?
+            let mixer = Resampler.open(from, sound, .None)?
+            defer mixer.close()
+            mixer.run(.Some(input), mut output)?
+            let made = output.floats()?
+            assert output.samples == 1024
+            for i in 0..made.len() { assert (made[i] - one[i % 1024]).abs() < 0.00001 }
+        }
+    }
+}
+
+test "FAAD finds the format although another stream's packets come first" {
+    provide { Rig } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        let cues = ["${i + 1}\n00:00:00,${100 + i * 5} --> 00:00:00,${104 + i * 5}\ncue\n" for i in 0..150]
+        std.sys.Fs.write("$at/cues.srt", std.bytes.of_str(std.text.join(cues, "\n")))?
+        ffmpeg(at, "-itsoffset 1 ${tone(1, 1)} -i @/cues.srt -map 0:a -map 1:s -c:a aac -c:s srt @/late.mka")
+        let found = probe("$at/late.mka", .Faad)?
+        assert found.decoder is .Faad && found.sample_rate == 44100 && found.channels == 1
+    }
+}
+
+test "a planned title is encoded, kept or joined in its folder, and a changed source is refused" {
+    provide { Rig, SpareCores.Off, std.tasks.Tasks.Deterministic } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        ffmpeg(at, "${tone(1, 1)} -c:a aac -b:a 48k -f adts @/p.aac")
+        for name in ["a.m4a", "b.m4a"] { ffmpeg(at, "-i @/p.aac -c copy @/$name") }
+        let one: Vec<SourceAudio> = [SourceAudio { path: "$at/a.m4a", facts: probe("$at/a.m4a", .Auto)? }]
+        let two: Vec<SourceAudio> = [SourceAudio { path: "$at/a.m4a", facts: probe("$at/a.m4a", .Auto)? }, SourceAudio { path: "$at/b.m4a", facts: probe("$at/b.m4a", .Auto)? }]
+        let request = AudioRequest { format: .M4b, settings: EncoderSettings {} }
+        for (n, sources, intent) in [(1u8, one.clone(), AudioIntent.Auto), (2, two.clone(), .Preserve), (3, two, .Encode)] {
+            let plan = plan_audio(AudioRequest { intent, ..request }, sources, false)?
+            assert (plan.handling is .Preserve) == (n < 3)
+            let folder = "$at/job$n"
+            std.sys.Fs.make_dir_all(folder)?
+            let made = run_export(ExportJob { plan, sources: sources.clone(), folder: folder.clone(), dressing: Dressing {} })?
+            assert made.path.starts_with(folder) && made.report.is_some() == (n == 3) && made.lengths.len() == (if n == 2 { 2 } else { 0 })
+            let length = probe(made.path, .Auto)?.duration
+            assert (length - one[0].facts.duration * sources.len().to_f64()).abs() < 0.002
+        }
+        std.sys.Fs.write("$at/a.m4a", std.sys.Fs.read("$at/p.aac")?)?
+        assert (try run_export(ExportJob { plan: plan_audio(request, one, false)?, sources: one.clone(), folder: at.clone(), dressing: Dressing {} })) is .Err(e) && e.reason.contains("changed")
+    }
+}

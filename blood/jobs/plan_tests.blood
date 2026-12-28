@@ -1,0 +1,144 @@
+/// What the user reviews, and what is refused before anything is written.
+namespace abb.jobs
+
+test "whatever the user reviewed changes the signature" {
+    provide { Machine, JobSlots.Live(1) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(dir.path(), "a.wav")
+        std.sys.Fs.write(path, wav(1, 5))?
+        let request = batch([title_of(picked([path.clone()]), named("A"), .Encode)], dir.path())
+        let plan = plan_batch(request)?
+        let first = plan.titles[0]
+        let (faad, preview) = (request.clone(), request.clone())
+        faad.decoder = .Faad
+        preview.preview = true
+        let changed: Vec<str> = [
+            plan.signature.clone(), sign(request, .ReplaceExisting, [first.clone()]), sign(faad, .Fail, [first.clone()])
+            sign(preview, .Fail, [first.clone()])
+        ]
+        let (source, place, bitrate, copied, action) = (first.clone(), first.clone(), first.clone(), first.clone(), first.clone())
+        source.sources.push(first.sources[0].clone())
+        place.output.resolved_path = "/out/B.m4b"
+        bitrate.audio.handling = .Encode(native(96))
+        copied.audio.handling = .Preserve
+        action.output.action = .ReviewRequired
+        for t in [source, place, bitrate, copied, action] { changed.push(sign(request, .Fail, [t.clone()])) }
+        let seen: Set<str> = Set.new()
+        for one in changed { assert seen.insert(one.clone()) }
+        assert plan_batch(request)?.signature == plan.signature
+    }
+}
+
+priv fn refusal(request: BatchRequest) -> str
+    needs { abb.media.Av, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log, abb.files.Media, abb.files.Thumbnails }
+{
+    match try plan_batch(request) { .Ok(_) => "", .Err(e) => e.message() }
+}
+
+test "a plan refuses links, unknown anchors, repeated files and folders that are not there" {
+    provide { Machine, JobSlots.Live(1) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(dir.path(), "a.wav")
+        std.sys.Fs.write(path, wav(1, 5))?
+        let title = title_of(picked([path.clone()]), named("A"), .Encode)
+        let link = std.path.join(dir.path(), "link.wav")
+        std.sys.Fs.symlink(path, link)?
+        let linked = title.clone()
+        linked.sources[0].file.path = link
+        assert refusal(batch([linked.clone()], dir.path())).contains("Symlinks are not supported")
+        let stray = title.clone()
+        stray.anchor = 1
+        assert refusal(batch([stray], dir.path())).contains("metadata source")
+        assert refusal(batch([title.clone(), title.clone()], dir.path())).contains("only one output title")
+        assert refusal(batch([], dir.path())).contains("No input files")
+        assert refusal(batch([title.clone()], std.path.join(dir.path(), "none"))) != ""
+        // A folder the user reaches by a link is a folder.
+        let real = std.path.join(dir.path(), "real")
+        std.sys.Fs.make_dir_all(real)?
+        let library = std.path.join(dir.path(), "library")
+        std.sys.Fs.symlink(real, library)?
+        assert refusal(batch([title.clone()], library)) == ""
+        let plan = plan_batch(batch([title], library))?
+        assert plan.outputs[0].resolved_path == "$library/Author/A/A.m4b"
+        assert names_in(real).is_empty()
+    }
+}
+
+test "a bitrate that FFmpeg's encoder cannot reach is refused per title, or for the joined whole" {
+    provide { Machine, JobSlots.Live(1) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (mono, stereo) = (std.path.join(dir.path(), "mono.wav"), std.path.join(dir.path(), "stereo.wav"))
+        std.sys.Fs.write(mono, wav(1, 5))?
+        std.sys.Fs.write(stereo, wav(2, 5))?
+        let sources = picked([stereo, mono])
+        // 6 bits per sample and channel is the most AAC can hold: 132 kbit/s for each at 22050 Hz.
+        let cases: Vec<(Vec<u64>, u16, bool)> = [([0], 264, true), ([0], 265, false), ([1], 132, true), ([1], 133, false), ([0, 1], 264, true)]
+        for (which, kbps, fine) in cases {
+            let title = title_of([sources[i].clone() for i in which], named("A"), .Encode)
+            title.audio = asked(.Encode, native(kbps))
+            let why = refusal(batch([title], dir.path()))
+            assert if fine { why == "" } else { why.contains("Native target bitrate exceeds") }
+        }
+    }
+}
+
+test "joined files keep their order, and the anchor gives the name" {
+    provide { Machine, JobSlots.Live(1) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let paths: Vec<str> = []
+        for name in ["one.wav", "two.wav", "other.wav"] {
+            paths.push(std.path.join(dir.path(), name))
+            std.sys.Fs.write(paths[paths.len() - 1], wav(1, 3))?
+        }
+        let read = picked(paths)
+        let joined = title_of([read[1].clone(), read[0].clone()], named("Combined"), .Encode)
+        joined.anchor = 1
+        let plan = plan_batch(batch([joined, title_of([read[2].clone()], named("Separate"), .Encode)], dir.path()))?
+        assert plan.titles[0].anchor.ends_with("one.wav") && plan.titles[0].sources[0].path.ends_with("two.wav")
+        assert plan.outputs[0].resolved_path.ends_with("Combined.m4b") && plan.outputs[1].resolved_path.ends_with("Separate.m4b")
+    }
+}
+
+test "a name too long for its PDF is refused only when there is one" {
+    provide { Machine, JobSlots.Live(1) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(dir.path(), "a.wav")
+        std.sys.Fs.write(path, wav(1, 3))?
+        let title = title_of(picked([path.clone()]), named(std.text.repeat("a", 236)), .Encode)
+        assert refusal(batch([title.clone()], dir.path())) == ""
+        title.sources[0].companions = [abb.files.CompanionPdf { path: "/x/book.pdf", size_bytes: 5, sha256: "0" }]
+        let why = refusal(batch([title], dir.path()))
+        assert why.contains("Supplemental PDF") && why.contains("at most 255")
+    }
+}
+
+test "a title takes each PDF of its files once" {
+    let shared = abb.files.CompanionPdf { path: "/staged/book.pdf", size_bytes: 128, sha256: "h" }
+    let extra = abb.files.CompanionPdf { path: "/staged/extra.pdf", size_bytes: 64, sha256: "h2" }
+    let file = abb.contract.AudioFile { status: .Failed { error: "" } }
+    let title = title_of([BatchSource { file: file.clone(), companions: [shared.clone()] }, BatchSource { file, companions: [shared.clone(), extra.clone()] }], named("A"), .Auto)
+    let found = companions_of(title)
+    assert found.len() == 2 && found[0].path == shared.path && found[1].path == extra.path
+}
+
+test "a CUE sheet that waits for the user's word stops an export, and CUE chapters stop a join" {
+    let facts = abb.contract.ProbedAudio { preservation: .NotCopyable(.None) }
+    let file = abb.contract.AudioFile { status: .Failed { error: "" } }
+    for (status, stops) in [(abb.contract.CueStatus.Ready, false), (.NeedsConfirmation, true), (.Invalid, true)] {
+        facts.cue_source = .Some(abb.contract.CueSource { file_name: "book.cue", status, message: "" })
+        file.status = .Ready(facts.clone())
+        let checked = try check_cues([file.clone()])
+        assert checked.is_err() == stops
+        if checked is .Err(e) { assert e.message().contains("Review book.cue") }
+    }
+    facts.cue_source = .None
+    facts.chapter_plan.from_cue = true
+    file.status = .Ready(facts)
+    check_cues([file.clone()])?
+    assert (try check_cues([file.clone(), file.clone()])).is_err()
+}

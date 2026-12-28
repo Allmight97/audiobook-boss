@@ -1,0 +1,219 @@
+/// The engine's state behind its one lock, and what every change of it brings about.
+namespace abb.engine
+
+struct Inner {
+    session: abb.session.State
+    sources: abb.sources.Sources
+    settings: abb.settings.Settings
+    work: abb.work.Work = abb.work.Work.new()
+    quitting: abb.work.Quitting = abb.work.Quitting.new()
+    /// The titles of every export the list may still have edits for.
+    exports: Map<str, Export> = Map.new()
+    /// For the interface, oldest first.
+    events: std.VecDeque<abb.contract.EngineEvent> = std.VecDeque.new()
+    /// The interface has been woken for them, or is about to be.
+    rung: bool = false
+    /// Jobs of the change being made.
+    due: Vec<Job> = []
+    crew: Crew = Crew {}
+    /// New work is refused.
+    closing: bool = false
+    /// How often the interface asked for the end, and how often it was told that it has come.
+    ends_asked: u64 = 0
+    ends_told: u64 = 0
+    /// A job is at it.
+    ending: bool = false
+    /// The session's revision that the interface has heard of.
+    published: u64 = 0
+    /// Files on their way into the list, which take turns.
+    arrivals: std.VecDeque<Arriving> = std.VecDeque.new()
+    importing: bool = false
+    /// Who waits for each change of the settings.
+    askers: Map<u64, SettingsAsker> = Map.new()
+    settings_busy: bool = false
+    /// Answers to changes the engine made for itself.
+    kept_answers: Map<u64, abb.settings.AnswerKind> = Map.new()
+    awake_problem: Option<str> = .None
+    /// Covers to load, by the lane that loads them.
+    covers: CoverLanes = CoverLanes {}
+}
+
+@derive(Copy)
+struct Crew {
+    /// Jobs nobody has begun.
+    queued: u64 = 0
+    busy: u64 = 0
+    workers: u64 = 0
+}
+
+/// Each worker is a thread while its job is in a C library. The runtime allows about 250.
+const MOST_WORKERS: u64 = 200
+
+/// How often a task that waits looks whether anything has changed.
+const LOOK_NS: i64 = 10_000_000
+
+fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+/// For waiting. It is no date.
+fn steady_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / 1_000_000).to_i64() }
+
+/// Makes a change to anything, with all that follows from it. A result goes into a local of the
+/// caller: the compiler cannot pass a generic one through two blocks.
+fn Core.change(core: Core, make: (mut Inner) -> ()) needs { std.sys.Clock, std.os.Libc, abb.jobs.JobSlots } {
+    let now = steady_ms()
+    core.follow_up(core.state.with_mutex({ mut s =>
+        make(mut s)
+        core.conclude(mut s, now)
+    }))
+}
+
+/// A change that ends in the next step of an intent.
+fn Core.step(core: Core, make: (mut Inner) -> abb.session.Step) -> abb.session.Step needs { std.sys.Clock, std.os.Libc, abb.jobs.JobSlots } {
+    let now = steady_ms()
+    let (next, ring) = core.state.with_mutex({ mut s =>
+        let next = make(mut s)
+        (next, core.conclude(mut s, now))
+    })
+    core.follow_up(ring)
+    next
+}
+
+/// A change that ends in the next step of a source's work.
+fn Core.source_step(core: Core, make: (mut Inner) -> abb.sources.Step) -> abb.sources.Step needs { std.sys.Clock, std.os.Libc, abb.jobs.JobSlots } {
+    let now = steady_ms()
+    let (next, ring) = core.state.with_mutex({ mut s =>
+        let next = make(mut s)
+        (next, core.conclude(mut s, now))
+    })
+    core.follow_up(ring)
+    next
+}
+
+priv fn Core.conclude(core: Core, mut s: Inner, now: i64) -> bool {
+    s.settle(now)
+    s.publish()
+    core.finish_change(mut s)
+}
+
+priv fn Core.follow_up(core: Core, ring: bool) needs { std.os.Libc, abb.jobs.JobSlots } {
+    if ring { core.ring() }
+    core.show_job_limit()
+}
+
+/// Makes a change that the session and the sources have no part in, such as progress.
+fn Core.note(core: Core, make: (mut Inner) -> ()) needs { std.os.Libc } {
+    let ring = core.state.with_mutex({ mut s =>
+        make(mut s)
+        core.finish_change(mut s)
+    })
+    if ring { core.ring() }
+}
+
+/// Tells the interface when work under way begins or ceases to hold the job limit.
+priv fn Core.show_job_limit(core: Core) needs { std.os.Libc, abb.jobs.JobSlots } {
+    let ring = core.state.with_mutex({ mut s =>
+        let update = abb.work.set_concurrency_locked(mut s.work, abb.jobs.JobSlots.locked())
+        if update.is_none() { return false }
+        s.emit_work(update)
+        core.finish_change(mut s)
+    })
+    if ring { core.ring() }
+}
+
+/// Reads, or changes something that nobody else watches.
+fn Core.look<T: ?Discard>(core: Core, read: (mut Inner) -> T from { read }) -> T { core.state.with_mutex(read) }
+
+/// Tries `attempt` after every change until it has a value. It may change the state only then.
+fn Core.wait_until<T>(core: Core, attempt: (mut Inner) -> Option<T> from { attempt }) -> T needs { std.sys.Clock, std.os.Libc, abb.jobs.JobSlots } {
+    loop () {
+        let seen = core.change_count()
+        if core.state.with_mutex(attempt) is .Some(value) {
+            core.change({ mut _s => {} })
+            return value
+        }
+        while core.change_count() == seen { std.sys.Clock.sleep(std.time.Duration { ns: LOOK_NS }) }
+        continue()
+    }
+}
+
+priv fn Core.change_count(core: Core) -> u64 { core.changes.with({ n => n.load(.Acquire) }) }
+
+/// Hands out the jobs that became due and wakes whoever waits. True when the interface needs a
+/// [[ring]], which may come late: a byte without an event does no harm.
+priv fn Core.finish_change(core: Core, mut s: Inner) -> bool {
+    core.jobs.with({ q => for job in move std.mem.take(mut s.due) {
+        s.crew.queued += 1
+        let _ = q.try_send(move job)
+    } })
+    while s.crew.queued > s.crew.workers - s.crew.busy && s.crew.workers < MOST_WORKERS {
+        s.crew.workers += 1
+        let _ = core.hires.with({ q => q.try_send(1) })
+    }
+    core.changes.with({ n => { let _ = n.fetch_add(1, .AcqRel) } })
+    let ring = !s.rung && !s.events.is_empty()
+    if ring { s.rung = true }
+    ring
+}
+
+priv fn Core.ring(core: Core) needs { std.os.Libc } { core.wake.with({ w => { let _ = try std.os.write_all(w.write, [1]) } }) }
+
+fn Core.wake_fd(core: Core) -> i32 { core.wake.with({ w => w.read.borrow().raw_fd() }) }
+
+fn Core.next_event(core: Core) -> Option<abb.contract.EngineEvent> needs { std.os.Libc } {
+    core.look({ mut s =>
+        let next = s.events.pop_front()
+        if s.events.is_empty() {
+            s.rung = false
+            core.wake.with({ w =>
+                let bytes: Vec<u8> = Vec.filled(64, 0)
+                let _ = try w.read.read(mut bytes)
+            })
+        }
+        next
+    })
+}
+
+fn Inner.start(mut s: Inner, move job: Job) { s.due.push(job) }
+
+fn Inner.emit(mut s: Inner, move event: abb.contract.EngineEvent) { s.events.push_back(event) }
+
+fn Inner.emit_work(mut s: Inner, update: Option<abb.contract.WorkOperationsUpdate>) { if update is .Some(news) { s.emit(.WorkOperations(news.clone())) } }
+
+/// Brings the session up to date and starts what the change made due.
+fn Inner.settle(mut s: Inner, now: i64) {
+    let due = s.session.settle(abb.work.sources_held(s.work), now)
+    if !due.plans.is_empty() { s.start(.Plans(due.plans.clone())) }
+    if due.sweep { s.start(.Sweep) }
+    if !s.session.waiting_writes().is_empty() && s.session.claim_deferred_writer() { s.start(.WriteDeferred) }
+}
+
+/// Tells the interface which parts changed.
+fn Inner.publish(mut s: Inner) {
+    if s.session.revision() != s.published {
+        let update = s.session.update_since(.Some(s.published))
+        s.published = s.session.revision()
+        s.emit(.Session(update))
+    }
+    if abb.sources.take_update(mut s.sources) is .Some(update) {
+        update.revision = s.session.revision()
+        s.emit(.Session(update))
+    }
+}
+
+fn Inner.settled_revision(mut s: Inner) -> u64 needs { std.sys.Clock } {
+    s.settle(steady_ms())
+    s.session.revision()
+}
+
+fn Inner.decoder(s: Inner) -> abb.contract.AacDecoder { s.settings.current().aac_decoder }
+
+fn Core.is_closing(core: Core) -> bool { core.closing.with({ flag => flag.load(.Acquire) }) }
+
+/// A fresh random id.
+fn new_id() -> str needs { std.sys.Random, std.sys.Clock, std.Log } {
+    let id = std.Uuid.v4() catch { e => {
+        std.Log.warn("No random id could be made, so the clock gives one: errno ${e.code}")
+        std.Uuid.v7_from(1, 1, std.sys.Clock.now() & std.uuid.LOW_BITS)
+    } }
+    "$id"
+}
