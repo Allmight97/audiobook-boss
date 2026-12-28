@@ -1,0 +1,100 @@
+/// The indexer half of the "Acquire Audiobooks" dialog.
+namespace abb.app
+
+priv const RELEASES_MAX_H: f32 = 360.0
+
+priv fn small_box(mut v: ui.View<Msg>, p: Palette, s: App, at: Box, key: str, label: str, name: str, hint: str) {
+    v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+        muted(mut v, p, "name", label)
+        text_box(mut v, p, s, at, "box", name, hint, "", true)
+    }
+}
+
+pub fn release_tools(mut v: ui.View<Msg>, p: Palette, s: App) {
+    let ready = !s.remote.busy
+    let grab = ready && s.remote.indexer.can_grab_selection
+    let orders = ["Most seeders", "Largest first"]
+    let order = if s.remote_view.sort is .Size { 1u64 } else { 0u64 }
+    small_box(mut v, p, s, .ReleaseAuthor, "author", "Author", "Release author", "Author")
+    small_box(mut v, p, s, .ReleaseTitle, "title", "Title", "Release title", "Title")
+    button(mut v, p, "search", "Search", ButtonLook { tone: .Primary, enabled: ready }, .SearchReleases)
+    small_box(mut v, p, s, .ReleaseFilter, "filter", "Filter", "Filter loaded releases", "Filter loaded releases")
+    v.col("sort", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+        muted_line(mut v, p, "name", "Sort by")
+        dropdown(mut v, p, "remote-sort", "Sort by", orders[order], orders, .Some(order), s.menu_open("remote-sort"), true, false) { i => .SortReleases(if i == 1 { .Size } else { .Seeders }) }
+    }
+    button(mut v, p, "grab", if s.remote.indexer.selected_release_keys.len() > 1 { "Grab All" } else { "Grab" }, ButtonLook { enabled: grab }, if grab { .Do(.Remote { intent: .GrabSelected }) } else { .Nothing })
+}
+
+pub fn indexer_body(mut v: ui.View<Msg>, p: Palette, s: App, connected: bool) {
+    if !connected {
+        let why: str = "Configure Indexer in Settings before searching."
+        if s.remote.account is .Some(a) && a.message is .Some(m) && !m.trim().is_empty() { why = m.clone() }
+        let card = v.style(ui.Style { bg: .Some(p.bg_main), ..card_style(p, ui.Insets.all(13.0)) })
+        v.col("setup", ui.Box { gap: 10.0, style: card }) { mut v =>
+            muted(mut v, p, "why", why)
+            button(mut v, p, "open", "Open Settings", ButtonLook { tone: .Primary }, .OpenSettings)
+        }
+        return
+    }
+    let work = s.remote.indexer.clone()
+    if work.releases.len() == 0 { return }
+    let shown = visible_releases(work.releases, s.draft(.ReleaseFilter), s.remote_view.sort)
+    let hidden: u64 = 0
+    for key in work.selected_release_keys { if !shown.any({ i => work.releases[i].key == key }) { hidden += 1 } }
+    let count = work.selected_release_keys.len()
+    muted(mut v, p, "count", "${count} selected${if hidden > 0 { " (${hidden} hidden by filter)" } else { "" }} · ${multi_select_hint()}")
+    v.scroll("releases", ui.Box { max_h: RELEASES_MAX_H }) { mut v =>
+        let gutter = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: SCROLL_GUTTER, bottom: 0.0 } })
+        v.col("rows", ui.Box { gap: 6.0, style: gutter }) { mut v =>
+            for i in 0..shown.len() { release_row(mut v, p, s, work.releases[shown[i]], i) }
+        }
+    }
+}
+
+priv fn release_row(mut v: ui.View<Msg>, p: Palette, s: App, r: abb.contract.RemoteRelease, i: u64) {
+    let chosen = has(s.remote.indexer.selected_release_keys, r.key)
+    let grabbed: Option<abb.contract.ReleaseGrabSnapshot> = try s.remote.indexer.release_grabs.get(r.key)
+    let status: Option<abb.contract.ReleaseGrabStatus> = if grabbed is .Some(g) { .Some(g.status) } else { .None }
+    let card = v.style(ui.Style {
+        border: .Some(if chosen { p.border_focus } else { p.border_primary })
+        bg: .Some(if chosen { p.bg_hover } else { p.bg_panel })
+        ..card_style(p, ui.Insets.all(9.0))
+    })
+    v.row_at("release", i, ui.Box { gap: 10.0, style: card }) { mut v =>
+        let ring = v.style(ui.Style { focus_for: v.scope_id().child("main") })
+        v.col("main", ui.Box { gap: 4.0, style: ring }) { mut v =>
+            let strong = ink(mut v, BODY_TEXT, ui.FACE_SEMIBOLD, p.text_primary)
+            v.text_box("title", r.title, .Fill, .Hug, strong)
+            v.row("facts", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                chip(mut v, p, "protocol", protocol_label(r.protocol))
+                for c in 0..r.categories.len() { chip(mut v, p, "category-${c}", r.categories[c].name) }
+                if !r.indexer.trim().is_empty() { chip(mut v, p, "indexer", r.indexer.trim()) }
+                one_line(mut v, "size", if r.seeders is .Some(n) { "${release_size(r.size_bytes)} · ${n} seeders" } else { release_size(r.size_bytes) }, LABEL_TEXT, ui.FACE_REGULAR, p.text_muted)
+            }
+        }
+        v.on_click(.Do(.Remote { intent: .SelectRelease { key: r.key.clone(), multi: false } }))
+        v.on_input { move e => match e.kind {
+            .Down { button: .Left, .. } if e.mods.cmd || e.mods.ctrl => .Send(.Do(.Remote { intent: .SelectRelease { key: r.key.clone(), multi: true } }))
+            _ => .Pass
+        } }
+        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        release_actions(mut v, p, s, r, status, if grabbed is .Some(g) { g.message.clone() } else { "" })
+    }
+}
+
+priv fn release_actions(mut v: ui.View<Msg>, p: Palette, s: App, r: abb.contract.RemoteRelease, status: Option<abb.contract.ReleaseGrabStatus>, message: str) {
+    let sent = status is .Some(now) && now is .Sent
+    let failed = status is .Some(now) && now is .Error
+    let can = !s.remote.busy && !sent
+    let words = grab_label(status)
+    let trouble: Option<str> = try s.remote_view.detail_errors.get(r.key)
+    v.col("actions", ui.Box { w: .Hug, gap: 4.0, align: .End }) { mut v =>
+        v.row("buttons", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+            button_named(mut v, p, "grab", words, "${words} ${r.title}", ButtonLook { enabled: can }, if can { .Do(.Remote { intent: .GrabRelease { key: r.key.clone() } }) } else { .Nothing })
+            if r.detail_url is .Some(url) { button_named(mut v, p, "details", "View details ↗", "View details for ${r.title}", ButtonLook { tone: .Ghost }, .OpenRelease { key: r.key.clone(), url: url.clone() }) }
+        }
+        if failed && !message.trim().is_empty() { line(mut v, "grab-error", message, SMALL_TEXT, ui.FACE_REGULAR, p.text_error) }
+        if trouble is .Some(text) { line(mut v, "open-error", text, SMALL_TEXT, ui.FACE_REGULAR, p.text_error) }
+    }
+}

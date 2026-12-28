@@ -1,0 +1,170 @@
+/// The screens' made-up session: one WAV with a plain magenta cover, as the Rust screenshots use.
+namespace abb.shots
+
+pub const COVER: str = "demo-cover"
+pub const TITLE: str = "title-1"
+
+priv fn chapter_one() -> abb.contract.AudioFile {
+    abb.contract.AudioFile {
+        input_id: TITLE
+        path: "/demo/Chapter One.wav"
+        label: "Chapter One"
+        artist: .Some("Narrator")
+        tag_title: .Some("Chapter One")
+        status: .Ready(abb.contract.ProbedAudio {
+            size: 88244.0
+            duration: 1.0
+            format: "WAV"
+            bitrate: .Some(705600u32)
+            sample_rate: .Some(44100u32)
+            channels: .Some(1u32)
+            codec_label: .Some("PCM S16LE")
+            preservation: .NotCopyable(.None)
+        })
+    }
+}
+
+priv fn encoder() -> abb.contract.EncoderSettings {
+    abb.contract.EncoderSettings { bitrate_kbps: 64, bitrate_mode: .Cbr, native_aac_speed: 0 }
+}
+
+priv fn request() -> abb.contract.TitleAudioRequest {
+    abb.contract.TitleAudioRequest { output: .M4b { settings: encoder() } }
+}
+
+pub fn choice() -> abb.contract.AudioChoice {
+    abb.contract.AudioChoice { aac_bitrate_kbps: 64, opus_bitrate_kbps: 48, faac_quality: 100 }
+}
+
+pub fn facts() -> abb.contract.AudioChoiceFacts {
+    abb.contract.AudioChoiceFacts {
+        format_options: [
+            abb.contract.FormatOption { format: .M4b, codec_family: .Aac },
+            abb.contract.FormatOption { format: .M4aOpus, codec_family: .Opus },
+            abb.contract.FormatOption { format: .MkaOpus, codec_family: .Opus },
+        ]
+        intent_options: [.Auto, .Preserve, .Encode]
+        channel_options: [.Auto, .Mono, .Stereo]
+        effective_encoder: .Faac
+        encoder_options: [
+            abb.contract.EncoderOption { encoder: .Auto, available: true },
+            abb.contract.EncoderOption { encoder: .AacAt, available: false },
+            abb.contract.EncoderOption { encoder: .NativeAac, available: true },
+            abb.contract.EncoderOption { encoder: .Faac, available: true },
+        ]
+        bitrate_kbps: 64
+        bitrate_kbps_min: 16
+        bitrate_kbps_max: 320
+        allowed_modes: [.Abr, .Vbr]
+        faac_profiles: [.Auto, .AacLc, .HeAacV1]
+        allowed_sample_rates: [22050u32, 32000u32, 44100u32, 48000u32]
+        sample_rate_supported: true
+        estimate_kbps: .Some(64)
+    }
+}
+
+priv fn audio(loaded: bool) -> abb.contract.AudioSnapshot {
+    let s = abb.contract.AudioSnapshot {
+        revision: 1
+        capabilities: .Some(abb.contract.EncoderSettingsCapabilities {
+            availability: abb.contract.EncoderAvailability { native_aac_available: true, auto_encoder: .Faac }
+            encoder_types: [.Auto, .NativeAac, .Faac, .Opus]
+            faac_quality_presets: [50, 100, 150]
+            faac_quality_default: 100
+            sample_rate_auto: true
+            explicit_sample_rates: [22050u32, 32000u32, 44100u32, 48000u32]
+            channel_options: [.Auto, .Mono, .Stereo]
+        })
+        defaults: abb.contract.AudioChoiceView { choice: choice(), facts: facts(), request: request() }
+    }
+    if loaded {
+        s.titles.insert(TITLE.clone(), abb.contract.TitleAudio {
+            choice: choice()
+            facts: facts()
+            request: request()
+            plan: .Resolved { plan: abb.contract.TitleAudioPlan { handling: .Encode { settings: encoder() }, sample_rate: 44100u32, channels: 1u8, source_codec: "PCM S16LE" } }
+            estimate: .Some(.Bytes { bytes: 8400 })
+            auto_sample_rate: abb.contract.AutoReading { outcome: .Value { value: 44100u32 } }
+            auto_channels: abb.contract.AutoReading { outcome: .Value { value: 1u32 } }
+        })
+        s.selection = .Some(abb.contract.SelectionAudio { choice: choice(), facts: facts() })
+    }
+    s
+}
+
+pub fn session(loaded: bool) -> abb.contract.SessionUpdate {
+    let fields: Vec<abb.contract.FieldSnapshot> = [
+        abb.contract.FieldSnapshot { field: f, value: if !loaded { "" } else if f is .Title { "Chapter One" } else if f is .Author { "Narrator" } else { "" } }
+        for f in [
+            abb.contract.MetadataField.Title, .Date, .Author, .Narrator, .Series, .SeriesPart, .Subseries, .SubseriesPart, .Genre, .Description,
+        ]
+    ]
+    let metadata = abb.contract.MetadataSnapshot { revision: 1, binding: 1 }
+    metadata.form.fields = move fields
+    metadata.cover.image = if loaded { .Some(COVER) } else { .None }
+    if loaded { metadata.tags = abb.contract.TagPreview { title: "Chapter One", album: "Chapter One", artist: "Narrator", album_artist: "Narrator" } }
+    abb.contract.SessionUpdate {
+        revision: 1
+        titles: .Some(abb.contract.TitlesSnapshot {
+            revision: 1
+            titles: if loaded {
+                [abb.contract.TitleSnapshot {
+                    anchor: chapter_one()
+                    sources: [abb.contract.SourceSnapshot { file: chapter_one() }]
+                    totals: abb.contract.TitleTotals { duration_seconds: 1.0, size_bytes: 88244.0 }
+                }]
+            } else { [] }
+            total_size_bytes: if loaded { 88244.0 } else { 0.0 }
+            preview_length: abb.contract.PreviewLength { shortest_seconds: 30u32, longest_seconds: 60u32 }
+        })
+        selection: .Some(abb.contract.SelectionSnapshot {
+            revision: 1
+            selected_indices: if loaded { [0u64] } else { [] }
+            selected_anchor: if loaded { .Some(0u64) } else { .None }
+            selected_lead: if loaded { .Some(0u64) } else { .None }
+        })
+        metadata: .Some(move metadata)
+        lookup: .Some(abb.contract.LookupSnapshot { revision: 1 })
+        audio: .Some(audio(loaded))
+        output: .Some(abb.contract.OutputSnapshot { revision: 1, preview: .NoDirectory, can_submit: loaded })
+        remote: .Some(abb.contract.RemoteUiSnapshot { revision: 1 })
+        remote_library: .Some(abb.contract.RemoteLibrarySnapshot { revision: 1 })
+        remote_acquisition: .Some(abb.contract.RemoteAcquisitionSnapshot { revision: 1 })
+    }
+}
+
+pub fn settings() -> abb.contract.SettingsSnapshot {
+    abb.contract.SettingsSnapshot {
+        revision: 1
+        concurrency: abb.contract.ConcurrencySnapshot {
+            effective: 2
+            capabilities: abb.contract.MaxConcurrentJobsCapabilities { auto_effective: 2, fixed_min: 1, fixed_max: 4, fixed_options: [1u64, 2u64, 3u64, 4u64] }
+        }
+    }
+}
+
+/// `count` finished exports, the way the Rust work history screenshot fills the panel.
+pub fn finished_work(count: u64) -> abb.contract.WorkOperationsSnapshot {
+    let w = abb.contract.WorkOperationsSnapshot { revision: 1 }
+    for i in 0..count {
+        let id = abb.contract.OperationId { id: "op-${i + 1}" }
+        w.order.push(id.clone())
+        w.operations.push(abb.contract.OperationSnapshot {
+            operation_id: id.clone()
+            sequence: count - i
+            revision: 1
+            state: .Finished { status: .Completed, started_at_ms: .Some(0), finished_at_ms: 125000, cancel_requested: false }
+            title: "Export ${i + 1}"
+            progress: abb.contract.ProgressSnapshot { stage: .Complete, percentage: 100.0, message: "Completed" }
+            children: [abb.contract.ChildJobSnapshot {
+                child_job_id: "job"
+                operation_id: move id
+                label: "Export ${i + 1}"
+                status: .Completed { end: abb.contract.ChildEnd { started_at_ms: .Some(0), finished_at_ms: .Some(125000) }, output_path: .Some("/demo/out.m4b") }
+                warnings: ["The cover was too large and was left out."]
+            }]
+            counts: abb.contract.ChildCounts { completed: 1u32 }
+        })
+    }
+    w
+}

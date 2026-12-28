@@ -1,0 +1,194 @@
+/// The "Acquire Audiobooks" dialog: an Audible library or an indexer's releases.
+namespace abb.app
+
+pub const TITLE_PITCH: f32 = 70.0
+priv const TITLE_LIST_H: f32 = 420.0
+priv const TITLE_GAP: f32 = 6.0
+/// Rows kept ready beyond each edge of the list, so a fast scroll never shows a gap.
+priv const TITLE_SPARE: u64 = 6
+
+/// What this dialog remembers that the engine doesn't.
+pub struct RemoteView {
+    pub pdf_only: bool = false
+    pub hide_unavailable: bool = false
+    pub sort: ReleaseSort = .Seeders
+    /// The sign-in page could not be opened.
+    pub audible_error: str = ""
+    /// Releases whose web page could not be opened.
+    pub detail_errors: Map<str, str> = Map.new()
+    /// The first title row drawn, from how far the list was scrolled in the last frame.
+    pub first: u64 = 0
+}
+
+pub fn title_filter(s: App) -> TitleFilter {
+    TitleFilter { query: s.draft(.LibrarySearch), pdf_only: s.remote_view.pdf_only, hide_unavailable: s.remote_view.hide_unavailable }
+}
+
+/// The rows of `count` drawn when the list starts at row `first`.
+pub fn title_window(first: u64, count: u64) -> (u64, u64) {
+    let shown = (TITLE_LIST_H / TITLE_PITCH).to_u64() + 1
+    let last = if count > shown { count - shown } else { 0u64 }
+    let top = std.num.min<u64>(first, last)
+    (if top > TITLE_SPARE { top - TITLE_SPARE } else { 0u64 }, std.num.min<u64>(top + shown + TITLE_SPARE, count))
+}
+
+pub fn title_list_id() -> ui.Id { ui.key("root").child("remote").child("sheet").child("body").child("inner").child("titles") }
+
+pub fn remote_dialog(mut v: ui.View<Msg>, p: Palette, s: App) {
+    if !s.remote_open { return }
+    let connected = is_connected(s.remote)
+    let audible = s.remote.lane is .Audible
+    dialog(mut v, p, "remote", "Acquire Audiobooks", DialogLook { width: 880.0, pad: 20.0, gap: 8.0, spread: 12.0, footed: false }, { mut v =>
+        if connected && audible { button(mut v, p, "logout", "Logout", ButtonLook { enabled: !s.remote.busy }, idle(s, .Disconnect)) }
+        button(mut v, p, "close", "Close", ButtonLook {}, .CloseRemote)
+    }, { mut v, _ =>
+        remote_toolbar(mut v, p, s, connected)
+        if connected && audible { title_checks(mut v, p, s) }
+        let status = remote_status(s.remote, s.acquisition, s.remote_view.audible_error)
+        if !status.trim().is_empty() {
+            let band = v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0), radius: 6.0, bg: .Some(p.bg_main) })
+            v.col("status", ui.Box { style: band }) { mut v =>
+                let words = ink(mut v, BODY_TEXT, ui.FACE_REGULAR, p.text_secondary)
+                v.text_box("text", status, .Fill, .Hug, words)
+                v.describe_live_polite()
+            }
+        }
+        if audible { audible_body(mut v, p, s, connected) } else { indexer_body(mut v, p, s, connected) }
+    }, { mut _v, _ => })
+}
+
+/// `intent`, unless the engine is busy with another request.
+priv fn idle(s: App, move intent: abb.contract.RemoteUiIntent) -> Msg {
+    if s.remote.busy { .Nothing } else { .Do(.Remote { intent: move intent }) }
+}
+
+priv fn remote_toolbar(mut v: ui.View<Msg>, p: Palette, s: App, connected: bool) {
+    let audible = s.remote.lane is .Audible
+    let given = s.remote.providers.len() > 0
+    let lanes: Vec<abb.contract.ProviderId> = if given { [x.provider_id for x in s.remote.providers] } else { [.Audible, .Indexer] }
+    let names: Vec<str> = if given { [x.label.clone() for x in s.remote.providers] } else { ["Audible", "Indexer"] }
+    let at = lanes.find_index({ x => x == s.remote.lane })
+    v.row("tools", ui.Box { gap: 10.0, align: .End }) { mut v =>
+        v.col("source", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+            muted_line(mut v, p, "name", "Source")
+            dropdown(mut v, p, "remote-lane", "Source", if at is .Some(i) { names[i].clone() } else { "" }, names, at, s.menu_open("remote-lane"), !s.remote.busy, false) { i => .Do(.Remote { intent: .SelectLane { lane: lanes[i] } }) }
+        }
+        if audible && connected { signed_in(mut v, p, s) } else if audible { signed_out(mut v, p, s) } else if connected { release_tools(mut v, p, s) }
+    }
+}
+
+priv fn signed_out(mut v: ui.View<Msg>, p: Palette, s: App) {
+    let ready = !s.remote.busy
+    button(mut v, p, "connect", "Connect Audible", ButtonLook { tone: .Primary, enabled: ready }, idle(s, .StartAuth))
+    v.col("handoff", ui.Box { gap: 2.0 }) { mut v =>
+        muted(mut v, p, "name", "Auth Handoff")
+        text_box(mut v, p, s, .AuthReply, "box", "Audible sign-in handoff", "Final Amazon URL or handoff file path", "", true)
+    }
+    button(mut v, p, "complete", "Complete Auth", ButtonLook { enabled: ready }, if ready { .CompleteAuth } else { .Nothing })
+}
+
+priv fn signed_in(mut v: ui.View<Msg>, p: Palette, s: App) {
+    let ready = !s.remote.busy
+    let can = ready && s.remote.selected_title_ids.len() > 0
+    button(mut v, p, "refresh", "Refresh Library", ButtonLook { enabled: ready }, idle(s, .RefreshLibrary))
+    button(mut v, p, "acquire", "Acquire Selected", ButtonLook { tone: .Primary, enabled: can }, if can { .Do(.Remote { intent: .AcquireSelected }) } else { .Nothing })
+    v.col("filter", ui.Box { gap: 2.0 }) { mut v =>
+        muted(mut v, p, "name", "Filter")
+        text_box(mut v, p, s, .LibrarySearch, "box", "Filter loaded titles", "Filter loaded titles", "", true)
+    }
+}
+
+/// These sit below the other controls, which leave no room for them beside the filter box.
+priv fn title_checks(mut v: ui.View<Msg>, p: Palette, s: App) {
+    v.row("checks", ui.Box { gap: 12.0 }) { mut v =>
+        checkbox(mut v, p, "pdf", "Supplemental PDF only", s.remote_view.pdf_only, true, .FilterTitles { pdf_only: !s.remote_view.pdf_only, hide_unavailable: s.remote_view.hide_unavailable })
+        checkbox(mut v, p, "available", "Hide unavailable", s.remote_view.hide_unavailable, true, .FilterTitles { pdf_only: s.remote_view.pdf_only, hide_unavailable: !s.remote_view.hide_unavailable })
+    }
+}
+
+priv fn audible_body(mut v: ui.View<Msg>, p: Palette, s: App, connected: bool) {
+    let shown = visible_titles(s.library.titles, title_filter(s))
+    if connected {
+        let hidden: u64 = 0
+        for id in s.remote.selected_title_ids { if !shown.any({ i => s.library.titles[i].title_id == id }) { hidden += 1 } }
+        v.row("chosen", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            muted(mut v, p, "count", selected_summary(s.remote.selected_title_ids.len(), hidden))
+            if s.remote.selected_title_ids.len() > 0 { button(mut v, p, "clear", "Clear selection", ButtonLook { tone: .Ghost, enabled: !s.remote.busy }, idle(s, .ClearTitles)) }
+        }
+    }
+    if s.acquisition.job is .Some(job) { acquisition_card(mut v, p, s, job) }
+    if connected { title_list(mut v, p, s, shown) }
+}
+
+priv fn acquisition_card(mut v: ui.View<Msg>, p: Palette, s: App, job: abb.contract.AcquisitionSnapshot) {
+    let now = job.job.progress.clone()
+    let title: str = ""
+    if now.current_title_id is .Some(id) { for t in s.library.titles { if t.title_id == id { title = t.title.clone() } } }
+    let card = v.style(ui.Style { bg: .Some(p.bg_main), ..card_style(p, ui.Insets.all(11.0)) })
+    v.col("progress", ui.Box { gap: 6.0, style: card }) { mut v =>
+        progress(mut v, p, "bar", now.percentage / 100.0)
+        v.row("facts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            body_text(mut v, p, "title", progress_title(now, title))
+            line(mut v, "percent", "${std.f32.round(now.percentage).to_i64()}%", BODY_TEXT, ui.FACE_REGULAR, p.text_primary)
+        }
+        if progress_bytes(now.bytes_downloaded, now.bytes_total) is .Some(text) { muted(mut v, p, "bytes", text) }
+        if job.state is .Running {
+            v.row("stop", ui.Box { justify: .End }) { mut v =>
+                button(mut v, p, "cancel", "Cancel Acquisition", ButtonLook { tone: .Danger }, .Do(.Remote { intent: .CancelAcquisition { job_id: job.job.job_id.clone() } }))
+            }
+        }
+    }
+}
+
+priv fn title_list(mut v: ui.View<Msg>, p: Palette, s: App, shown: Vec<u64>) {
+    let count = shown.len()
+    if count == 0 { return }
+    let (from, to) = title_window(s.remote_view.first, count)
+    let tall = std.num.min<f32>(count.to_f32() * TITLE_PITCH, TITLE_LIST_H)
+    v.scroll("titles", ui.Box { h: .Fixed { pt: tall } }) { mut v =>
+        let gutter = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: SCROLL_GUTTER, bottom: 0.0 } })
+        v.col("rows", ui.Box { h: .Fixed { pt: count.to_f32() * TITLE_PITCH }, style: gutter }) { mut v =>
+            v.spacer("above", .Fill, .Fixed { pt: from.to_f32() * TITLE_PITCH })
+            for i in from..to { remote_title_row(mut v, p, s, s.library.titles[shown[i]], i) }
+        }
+    }
+}
+
+priv fn remote_title_row(mut v: ui.View<Msg>, p: Palette, s: App, t: abb.contract.RemoteTitle, i: u64) {
+    let can = t.availability.acquirable
+    let chosen = has(s.remote.selected_title_ids, t.title_id)
+    let pdf: Option<bool> = try s.remote.include_pdf_by_title_id.get(t.title_id)
+    let pick: Msg = if can { .Do(.Remote { intent: .ToggleTitle { title_id: t.title_id.clone() } }) } else { .Nothing }
+    v.col_at("title", i, ui.Box { h: .Fixed { pt: TITLE_PITCH } }) { mut v =>
+        let card = v.style(ui.Style {
+            pad: ui.Insets.xy(11.0, 0.0)
+            radius: 8.0
+            border_w: 1.0
+            border: .Some(if chosen { p.border_focus } else { p.border_primary })
+            bg: .Some(if chosen { p.bg_selected } else { p.bg_input })
+        })
+        v.row("card", ui.Box { h: .Fixed { pt: TITLE_PITCH - TITLE_GAP }, gap: 12.0, align: .Center, style: card }) { mut v =>
+            thumb(mut v, p, s, "cover", t.cover, t.title, 48.0)
+            let fade = v.style(ui.Style { opacity: if can { 1.0 } else { 0.5 }, focus_for: v.scope_id().child("main") })
+            v.col("main", ui.Box { gap: 2.0, style: fade }) { mut v =>
+                one_line(mut v, "title", t.title, BODY_TEXT, ui.FACE_SEMIBOLD, p.text_primary)
+                one_line(mut v, "authors", std.text.join(t.authors, ", "), SMALL_TEXT, ui.FACE_REGULAR, p.text_secondary)
+                if !can { one_line(mut v, "why", if t.availability.detail is .Some(d) { "${t.availability.label} · ${d}" } else { t.availability.label.clone() }, SMALL_TEXT, ui.FACE_REGULAR, p.text_muted) }
+            }
+            v.on_click(move pick)
+            v.describe((if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }) | (if can { 0u8 } else { ui.DISABLED }), "")
+            if t.supplemental_pdf_available {
+                checkbox(mut v, p, "pdf", "PDF", pdf ?? false, can, if can { .Do(.Remote { intent: .TogglePdf { title_id: t.title_id.clone() } }) } else { .Nothing })
+                let save = can && !s.remote.busy
+                button_named(mut v, p, "save-pdf", "Save PDF", "Save PDF for ${t.title}", ButtonLook { compact: true, enabled: save }, if save { .Do(.Remote { intent: .SavePdf { title_id: t.title_id.clone() } }) } else { .Nothing })
+            }
+        }
+    }
+}
+
+test "only the title rows near the ones on screen are drawn" {
+    assert title_window(0, 3) == (0u64, 3u64)
+    assert title_window(0, 1500) == (0u64, 13u64)
+    assert title_window(700, 1500) == (694u64, 713u64)
+    assert title_window(5000, 1500) == (1487u64, 1500u64)
+}

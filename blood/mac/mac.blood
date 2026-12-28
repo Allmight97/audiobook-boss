@@ -6,6 +6,8 @@ extern service Native {
     fn attach(name: [u8]) -> u32 = "abb_mac_attach"
     fn take(mut out: [u8]) -> u64 = "abb_mac_take"
     fn facts() -> u32 = "abb_mac_facts"
+    fn screen() -> u64 = "abb_mac_screen"
+    fn open(path: [u8]) -> u32 = "abb_mac_open"
 }
 
 /// Something macOS told the window. Positions are points from the top left of its content.
@@ -16,6 +18,8 @@ pub enum Event {
     DragLeft
     Dropped { x: f32, y: f32, paths: Vec<str> }
     LookChanged
+    /// Quit was chosen in the menu or with its shortcut.
+    QuitChosen
 }
 
 /// How the system asks windows to look.
@@ -34,6 +38,10 @@ pub service Desktop {
     /// The oldest waiting event.
     fn next() -> Option<Event>
     fn look() -> Look
+    /// Width and height of the screen area a window may use, in points.
+    fn screen() -> Option<(f32, f32)>
+    /// Opens a file in the app the system uses for it. `false` when nothing opened it.
+    fn open(path: str) -> bool
 }
 
 /// Reads one event as `abb_mac.m` writes it. `None` when the bytes are not one.
@@ -45,6 +53,7 @@ pub fn read_event(b: [u8]) -> Option<Event> {
         3u8 => .Some(.DragLeft)
         4u8 if b.len() > 9 => .Some(.Dropped { x: read_f32(b, 1), y: read_f32(b, 5), paths: read_paths(b[9..]) })
         5u8 => .Some(.LookChanged)
+        6u8 => .Some(.QuitChosen)
         _ => .None
     }
 }
@@ -77,6 +86,11 @@ pub layer Live: Desktop needs { Native } {
             if n <= buf.len() { return read_event(buf[0..n]) }
             buf = Vec.filled(n, 0u8)
         }
+    }
+    fn open(path: str) -> bool { Native.open(std.bytes.of_str(path)) == 1u32 }
+    fn screen() -> Option<(f32, f32)> {
+        let both = Native.screen()
+        if both == 0 { .None } else { .Some(((both >> 32).to_f32(), (both & 0xffffffff).to_f32())) }
     }
     fn look() -> Look {
         let bits = Native.facts()

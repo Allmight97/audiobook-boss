@@ -1,0 +1,9 @@
+/// `abb.engine`: joins ABB's parts and answers the interface.
+Package {
+    name: "abb.engine"
+    deps: [
+        Dep { name: "abb.core", caps: [] }
+        Dep { name: "abb.contract", caps: [] }
+    ]
+    caps: []
+}

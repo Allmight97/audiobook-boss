@@ -1,0 +1,163 @@
+/// Opens the window and runs it until ABB may quit.
+namespace abb.app
+
+priv const FIT: f32 = 0.94
+priv const WIDTH_WANTED: f32 = 1600.0
+pub const MIN_WIDTH: f32 = 1440.0
+pub const MIN_HEIGHT: f32 = 900.0
+
+/// A 16:10 window that leaves room around it, or as much as a small screen has.
+pub fn fit_window(screen_w: f32, screen_h: f32) -> Option<(f32, f32)> {
+    let (most_w, most_h) = (std.f32.floor(screen_w * FIT), std.f32.floor(screen_h * FIT))
+    if !(most_w >= 1.0 && most_h >= 1.0) { return .None }
+    let w = std.num.min<f32>(most_w, WIDTH_WANTED)
+    let h = std.f32.round(w / 1.6)
+    if h > most_h {
+        h = most_h
+        w = std.f32.round(h * 1.6)
+    }
+    if w < MIN_WIDTH || h < MIN_HEIGHT { .Some((most_w, most_h)) } else { .Some((w, h)) }
+}
+
+priv fn shell(s: App, mut sh: ui.app.Shell<ui.app.Main, Msg>, title: str, size: (f32, f32), wakes: [i32]) {
+    sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.app.Size.new(size.0, size.1)
+            min: .Some(ui.app.Size.new(std.num.min<f32>(size.0, MIN_WIDTH), std.num.min<f32>(size.1, MIN_HEIGHT)))
+            close: .Ask
+        }
+        theme: if s.look.dark { .Dark } else { .Light }
+    })
+    sh.on_close(.CloseWindow)
+    for fd in wakes { sh.fd(fd, .Woke) }
+}
+
+/// Where the description's caret is drawn, so an input method can open beside it.
+priv fn caret_place(s: App, scene: ui.Scene<Msg>) -> ui.ImeCursor {
+    if s.description.focused {
+        let box = description_id()
+        for i in 0..std.num.min<u64>(s.description.text.len + 1, 512) {
+            if scene.rect_of(box.child("line").index(i).child("caret").child("bar")) is .Some(r) {
+                return ui.ImeCursor { x: r.x, y: r.y, w: r.w, h: r.h, sel_start: 0u32, sel_end: 0u32, active: 1u32, pad: 0u32 }
+            }
+        }
+    }
+    ui.ImeCursor.inactive()
+}
+
+/// Does what only the window can, after each turn. True when the window must be drawn again.
+pub fn after_turn(mut s: App, mut scene: ui.Scene<Msg>, mut w: ui.Window) -> bool needs { abb.contract.Engine, ui.WindowHost, std.sys.Stdio } {
+    let changed = s.covers.upload(mut w)
+    if settle_scroll(mut s, mut scene) { changed = true }
+    if measure(mut s, scene, scene.vp().h) { changed = true }
+    if std.mem.replace(mut s.copy_out, .None) is .Some(text) {
+        if !w.clipboard_write(text) { refuse(mut s, "The text could not be copied."); changed = true }
+    }
+    if std.mem.replace(mut s.paste, .None) is .Some(into) {
+        pasted(mut s, into, w.clipboard_read())
+        changed = true
+    }
+    if s.description.focused { let _ = w.set_ime_cursor(caret_place(s, scene)) }
+    changed
+}
+
+/// Runs the window. The engine must already be running; `title` names the app and window.
+pub fn run(name: str, title: str) -> u8 needs { abb.contract.Engine, abb.mac.Desktop, ui.desktop.Host, ui.WindowHost, std.sys.Stdio } {
+    let opened = abb.mac.Desktop.prepare()
+    let first = App.new(abb.mac.Desktop.look(), abb.contract.Engine.session_snapshot(), abb.contract.Engine.settings_snapshot(), abb.contract.Engine.list_work_operations())
+    let .Some(s) = move first else { return run_failure("ABB could not start", "The first session snapshot was missing a part.") }
+    want_covers(mut s)
+    let wakes: Vec<i32> = []
+    if opened is .Some(fd) { wakes.push(fd) }
+    if abb.contract.Engine.wake_fd() is .Some(fd) { wakes.push(fd) }
+    let size: (f32, f32) = (MIN_WIDTH, MIN_HEIGHT)
+    if abb.mac.Desktop.screen() is .Some(area) && fit_window(area.0, area.1) is .Some(fitted) { size = fitted }
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    r.set_quit_policy(.Explicit)
+    let attached = false
+    while r.next(
+        mut s,
+        { s, mut sh => shell(s, mut sh, title, size, wakes) },
+        { _w, s, mut v => draw(s, mut v) },
+        { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+    ) {
+        if r.has_open_error(ui.app.MAIN) {
+            std.sys.Stdio.eprintln("The main window did not open")
+            return 1
+        }
+        if !attached && r.is_open(ui.app.MAIN) {
+            attached = true
+            if !abb.mac.Desktop.attach(name) && std.os.macos() { std.sys.Stdio.eprintln("File drops or the app menu are missing") }
+            s.look = abb.mac.Desktop.look()
+            s.unsettled = 2
+            r.invalidate_all()
+        }
+        let changed = false
+        if r.find_slot(ui.app.MAIN) is .Some(ix) {
+            let slot = r.take_slot(ix)
+            if move slot is .Some(held) {
+                changed = after_turn(mut s, mut held.session.scene, mut held.sh)
+                r.restore_slot(ix, move held)
+            }
+        }
+        if changed {
+            r.invalidate_all()
+            s.unsettled = 2
+        }
+        if s.unsettled > 0u8 {
+            s.unsettled -= 1u8
+            r.wake_now()
+        }
+    }
+    0
+}
+
+@derive(Copy, Eq)
+priv enum FailureMsg { Quit }
+
+/// A window that only says why ABB can't run, such as "ABB is already running".
+pub fn run_failure(title: str, message: str) -> u8 needs { abb.mac.Desktop, ui.WindowHost, std.sys.Stdio } {
+    std.sys.Stdio.eprintln("${title}: ${message}")
+    let r = ui.app.Runner.open<ui.app.Main, FailureMsg>()
+    defer r.close()
+    let nothing: u8 = 0
+    let look = abb.mac.Desktop.look()
+    while r.next(
+        mut nothing,
+        { _s, mut sh =>
+            sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size.new(480.0, 190.0) }, theme: if look.dark { .Dark } else { .Light } })
+        },
+        { _w, _s, mut v => draw_failure(mut v, palette(look), title, message) },
+        { mut _s, move msg, mut cmds => match msg { .Quit => cmds.quit() } },
+    ) {
+        if r.has_open_error(ui.app.MAIN) { return 1 }
+    }
+    1
+}
+
+priv fn draw_failure(mut v: ui.View<FailureMsg>, p: Palette, title: str, message: str) {
+    let back = v.style(ui.Style { pad: ui.Insets.all(20.0), bg: .Some(p.bg_main) })
+    v.col("root", ui.Box { h: .Fill, gap: 10.0, style: back }) { mut v =>
+        let strong = v.style(ui.Style { font: font(15.0, ui.FACE_SEMIBOLD), color: .Some(p.text_primary) })
+        v.text_box("title", title, .Fill, .Hug, strong)
+        v.describe_heading()
+        let words = v.style(ui.Style { font: font(BODY_TEXT, ui.FACE_REGULAR), color: .Some(p.text_secondary) })
+        v.text_box("message", message, .Fill, .Fill, words)
+        v.row("buttons", ui.Box { justify: .End }) { mut v =>
+            let id = v.scope_id().child("quit")
+            let look = v.style(button_style(p, ButtonLook { tone: .Primary }, id))
+            v.button_box("quit", "Quit", .Hug, .Fixed { pt: 28.0 }, look, .Quit)
+        }
+        v.key(.Enter, ui.Mods {}, .Quit)
+        v.key(.Escape, ui.Mods {}, .Quit)
+    }
+}
+
+test "the window fits each screen as the Rust app's does" {
+    assert fit_window(0.0, 1080.0) is .None
+    assert fit_window(1920.0, 0.0) is .None
+    assert fit_window(2560.0, 1600.0) == .Some((1600.0, 1000.0))
+    assert fit_window(1728.0, 1117.0) == .Some((1600.0, 1000.0))
+    assert fit_window(1024.0, 640.0) == .Some((962.0, 601.0))
+}

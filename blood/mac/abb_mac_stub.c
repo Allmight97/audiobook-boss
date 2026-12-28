@@ -12,3 +12,9 @@ uint64_t abb_mac_take(uint8_t *out, uint64_t cap) {
     return 0;
 }
 uint32_t abb_mac_facts(void) { return 1; }
+uint64_t abb_mac_screen(void) { return 0; }
+uint32_t abb_mac_open(const uint8_t *path, uint64_t path_len) {
+    (void)path;
+    (void)path_len;
+    return 0;
+}

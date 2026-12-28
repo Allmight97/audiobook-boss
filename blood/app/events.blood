@@ -1,0 +1,197 @@
+/// Takes what the engine and the Mac bridge have waiting, and holds a quit until work is safe.
+namespace abb.app
+
+priv const SAVE_RUNNING: str = "A Save is running. Try again when it finishes."
+priv const EDIT_LOST: str = "Your edit was not applied because the selection changed."
+
+/// What a refused change says, or nothing when it needs no words.
+pub fn refusal_notice(outcome: abb.contract.SessionOutcome) -> Option<str> {
+    match outcome {
+        .DraftRejected { message } => .Some(if message is .Some(m) { m.clone() } else { SAVE_RUNNING.clone() })
+        .EditLost => .Some(EDIT_LOST.clone())
+        .Rejected { error } => if error.category is .Cancellation { .None } else { .Some(error.message.clone()) }
+        _ => .None
+    }
+}
+
+priv fn review_removal(mut s: App, review: abb.contract.RemovalReview) {
+    let warning = "Unsaved metadata changes will be discarded. Source files will stay on disk."
+    let (title, message): (str, str) = if review.edited == review.count {
+        ("Remove ${plural(review.count, "title", "titles")} with unsaved edits?", warning)
+    } else {
+        let subject = if review.edited == 1 { "title has" } else { "titles have" }
+        ("Remove ${review.count} titles?", "${review.edited} ${subject} unsaved edits. ${warning}")
+    }
+    s.prompts.push(Prompt { question: .RemoveTitles(review), title: move title, message: move message, yes: "Remove", no: "Cancel" })
+}
+
+priv fn settled(mut s: App, reply: abb.contract.SessionReply) needs { abb.mac.Desktop, ui.desktop.Host, std.sys.Stdio } {
+    s.apply(reply.update)
+    match reply.outcome {
+        .ReviewRemoval(review) => review_removal(mut s, review)
+        .PreviewOutput { path } => {
+            if path is .Some(p) { open_file(mut s, p) }
+        }
+        .RemoteAuthStarted { authorization } => {
+            if (try ui.desktop.open_url(authorization.authorization_url)).is_err() {
+                s.remote_view.audible_error = "Could not open Audible sign-in page."
+                refuse(mut s, "Could not open Audible sign-in page.")
+            }
+        }
+        _ => {}
+    }
+    if refusal_notice(reply.outcome) is .Some(notice) { refuse(mut s, notice.clone()) }
+}
+
+/// Opens a finished preview in the player that macOS uses for it.
+priv fn open_file(mut s: App, path: str) needs { abb.mac.Desktop, std.sys.Stdio } {
+    if !abb.mac.Desktop.open(path) { refuse(mut s, "Preview could not be opened: ${path}") }
+}
+
+priv fn claim_preview(mut s: App) needs { abb.contract.Engine } {
+    let .Some(run) = s.output.preview_run else { return }
+    if !run.open_ready { return }
+    let run_id = run.operation.operation_id.id.clone()
+    if run_id == s.claimed_preview { return }
+    s.claimed_preview = run_id.clone()
+    send(mut s, .TakePreviewOutput { run_id: move run_id })
+}
+
+pub fn take_events(mut s: App, mut cmds: ui.Cmds<Msg>) needs { abb.contract.Engine, abb.mac.Desktop, ui.desktop.Host, std.sys.Stdio } {
+    while abb.contract.Engine.next_event() is .Some(event) {
+        match event {
+            .Session(update) => s.apply(update)
+            .WorkOperations(update) => {
+                if update.revision > s.work.revision {
+                    let next = abb.contract.Engine.list_work_operations()
+                    if next.revision > s.work.revision { s.work = move next }
+                }
+            }
+            .Settings(next) => { if next.revision > s.settings.revision { s.settings = next.clone() } }
+            .QuitPressAgain { window_ms } => {
+                s.quit_reminder = true
+                s.reminder_serial += 1
+                cmds.after(std.time.millis(window_ms.to_i64()), .EndQuitReminder(s.reminder_serial))
+            }
+            .SessionAnswered { ticket, reply } => {
+                s.waiting.retain({ id => id != ticket.id })
+                settled(mut s, reply)
+                s.settle_drafts()
+            }
+            .SettingsAnswered { reply, .. } => {
+                if reply.snapshot.revision > s.settings.revision { s.settings = reply.snapshot.clone() }
+                if reply.outcome is .Rejected { error } { refuse(mut s, error.message.clone()) }
+            }
+            .CoverLoaded { address, bytes } => s.covers.loaded(address, bytes.clone())
+            .CoverFailed { address, .. } => s.covers.failed(address)
+            .OpenedFilesRefused { error } => refuse(mut s, "Opened files were not imported: ${error.message}")
+            .ShutDown { outcome } => shut_down(mut s, outcome)
+        }
+    }
+    claim_preview(mut s)
+    while abb.mac.Desktop.next() is .Some(event) {
+        match event {
+            .Opened { paths } => abb.contract.Engine.open_audio_files(paths)
+            .DragOver { x, y } => s.file_drag = .Some((x, y))
+            .DragLeft => s.file_drag = .None
+            .Dropped { x, y, paths } => {
+                s.file_drag = .None
+                dropped(mut s, x, y, paths.clone())
+            }
+            .LookChanged => s.look = abb.mac.Desktop.look()
+            .QuitChosen => quit_pressed(mut s)
+        }
+    }
+}
+
+/// Files dropped on the cover become the cover; on the left column they are imported.
+priv fn dropped(mut s: App, x: f32, y: f32, move paths: Vec<str>) needs { abb.contract.Engine } {
+    if s.modal() { return }
+    if s.places.cover is .Some(r) && inside(r, x, y) {
+        if !s.metadata.cover.loading { send(mut s, .EditCover { binding: s.metadata.binding, edit: .Drop(move paths) }) }
+    } else if s.places.left is .Some(r) && inside(r, x, y) {
+        import_paths(mut s, move paths)
+    }
+}
+
+pub fn inside(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h }
+
+pub fn quit_prompt(w: abb.contract.RunningWork) -> (str, str) {
+    let exports: str = if w.exports == 0 { "" } else {
+        let lead = plural(w.exports, "export is", "exports are")
+        if w.waiting_writes == 0 {
+            "${lead} still running. Quitting cancels them."
+        } else {
+            "${lead} still running, and metadata changes for ${plural(w.waiting_writes, "file", "files")} wait for them. Quitting cancels the exports and saves those changes first."
+        }
+    }
+    let work: str = if w.exports == 0 && w.waiting_writes > 0 {
+        "Metadata changes for ${plural(w.waiting_writes, "file", "files")} wait to be saved. Quitting saves them first."
+    } else { move exports }
+    let downloads: str = if w.acquisitions == 0 { "" } else {
+        "${plural(w.acquisitions, "Audible download is", "Audible downloads are")} still running. Quitting stops ${if w.acquisitions == 1 { "it" } else { "them" }} and discards what was downloaded."
+    }
+    if !work.is_empty() && !downloads.is_empty() { return ("Work is still running", "${work} ${downloads}") }
+    if work.is_empty() { return ("Downloads are still running", move downloads) }
+    (if w.exports > 0 { "Exports are still running" } else { "Saves are still waiting" }, move work)
+}
+
+pub fn quit_pressed(mut s: App) needs { abb.contract.Engine } {
+    if abb.contract.Engine.quit_pressed() is .Proceed { request_quit(mut s) }
+}
+
+/// Asks before running work is lost, then lets the engine finish.
+pub fn request_quit(mut s: App) needs { abb.contract.Engine } {
+    if s.quit is .Running { close_for_quit(mut s, abb.contract.QuitConsent {}) }
+}
+
+priv fn close_for_quit(mut s: App, consent: abb.contract.QuitConsent) needs { abb.contract.Engine } {
+    if abb.contract.Engine.close_for_quit(consent) is .Some(running) {
+        s.quit = .Asking
+        let (title, message) = quit_prompt(running)
+        s.prompts.push(Prompt { question: .QuitWhileWorking(running.consent), title: move title, message: move message, yes: "Quit Anyway", no: "Keep Open" })
+    } else {
+        s.quit = .ShuttingDown
+        begin_shutdown(mut s)
+    }
+}
+
+priv fn begin_shutdown(mut s: App) needs { abb.contract.Engine } {
+    s.shutdown_asked = true
+    abb.contract.Engine.begin_shutdown()
+}
+
+pub fn shutdown_slow(mut s: App, serial: u64) {
+    if !(s.quit is .ShuttingDown) || serial != s.shutdown_serial { return }
+    s.prompts.push(Prompt {
+        question: .KeepWaiting
+        title: "Still finishing"
+        message: "ABB is still finishing: metadata changes are being written and running work is stopping. Quitting now can leave those changes unsaved."
+        yes: "Keep Waiting"
+        no: "Quit Now"
+    })
+}
+
+priv fn shut_down(mut s: App, outcome: abb.contract.ShutdownOutcome) {
+    s.prompts.retain({ p => !(p.question is .KeepWaiting) })
+    match outcome {
+        .Settled => s.quit = .Exiting
+        .SettingsUnsaved { error } => s.prompts.push(Prompt {
+            question: .RetrySettings
+            title: "Settings not saved"
+            message: "ABB could not save your settings: ${error.message} Quitting now loses the changes made since they were last saved."
+            yes: "Retry"
+            no: "Quit Anyway"
+        })
+    }
+}
+
+pub fn answer(mut s: App, yes: bool) needs { abb.contract.Engine } {
+    let .Ok(asked) = try s.prompts.pop() else { return }
+    match asked.question {
+        .RemoveTitles(review) => { if yes { send(mut s, .ConfirmRemoval(review)) } }
+        .QuitWhileWorking(consent) => { if yes { close_for_quit(mut s, consent) } else { s.quit = .Running } }
+        .KeepWaiting => { if yes { s.shutdown_asked = true } else { s.quit = .Exiting } }
+        .RetrySettings => { if yes { begin_shutdown(mut s) } else { s.quit = .Exiting } }
+    }
+}

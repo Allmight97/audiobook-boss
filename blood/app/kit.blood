@@ -1,0 +1,287 @@
+/// Buttons, panels and labels in ABB's own look. BloodUI supplies the hit targets, focus and
+/// accessibility; these only choose sizes and colours.
+namespace abb.app
+
+@derive(Copy, Eq)
+pub enum Tone { Primary, Secondary, Danger, Ghost }
+
+pub const BUTTON_TEXT: f32 = 13.0
+pub const LABEL_TEXT: f32 = 12.0
+pub const BODY_TEXT: f32 = 13.0
+pub const SMALL_TEXT: f32 = 12.0
+
+@derive(Copy, Eq)
+pub struct ButtonLook {
+    pub tone: Tone = .Secondary
+    pub enabled: bool = true
+    pub compact: bool = false
+    /// Fills its container instead of hugging the label.
+    pub wide: bool = false
+    pub width: f32 = 0.0
+    /// A square or round glyph button draws `label` but is announced by `name`.
+    pub pad_x: f32 = -1.0
+    /// Keeps no background when it can't be pressed.
+    pub bare: bool = false
+    /// What else a screen reader says, such as `ui.EXPANDED`.
+    pub state: u8 = 0
+}
+
+pub fn font(size: f32, face: u8) -> ui.Font {
+    ui.Font { line_height: size * 1.25, ..ui.Font.sized(size, face) }
+}
+
+priv fn centered(size: f32, face: u8) -> ui.Font {
+    ui.Font.aligned(size, face, .Center)
+}
+
+pub fn ink(mut v: ui.View<Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: font(size, face), color: .Some(color) })
+}
+
+/// Ink for a single line of text.
+pub fn line_ink(mut v: ui.View<Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(color) })
+}
+
+priv fn button_style(p: Palette, look: ButtonLook, id: ui.Id) -> ui.Style {
+    let size = if look.compact { LABEL_TEXT } else { BUTTON_TEXT }
+    let pad = if look.pad_x >= 0.0 { look.pad_x } else if look.compact { 10.0 } else { 14.0 }
+    let base = ui.Style {
+        font: centered(size, ui.FACE_SEMIBOLD)
+        pad: ui.Insets.xy(pad, 0.0)
+        corners: .Capsule
+        border_w: 1.0
+        focus_for: id
+        bg: .Some(ui.Color.clear())
+        border: .Some(ui.Color.clear())
+    }
+    if !look.enabled && look.bare { return ui.Style { color: .Some(p.button_disabled_text), opacity: 0.6, ..base } }
+    if !look.enabled {
+        return ui.Style {
+            bg: .Some(p.button_disabled_fill)
+            border: .Some(p.button_disabled_border)
+            color: .Some(p.button_disabled_text)
+            ..base
+        }
+    }
+    match look.tone {
+        .Primary => ui.Style {
+            bg: .Some(p.button_fill)
+            gradient: .Some(ui.Gradient { from: p.button_fill, to: p.accent })
+            hover_bg: .Some(p.accent)
+            pressed_bg: .Some(p.accent)
+            border: .Some(p.button_fill)
+            color: .Some(p.text_inverse)
+            shadow_blur: 3.0
+            shadow_dy: 1.0
+            shadow_alpha: 0.1
+            ..base
+        }
+        .Secondary => ui.Style {
+            bg: .Some(p.button_secondary)
+            hover_bg: .Some(p.button_secondary_hover)
+            pressed_bg: .Some(p.button_secondary_hover)
+            border: .Some(p.border_secondary)
+            color: .Some(p.text_secondary)
+            hover_color: .Some(p.text_primary)
+            ..base
+        }
+        .Danger => ui.Style {
+            hover_bg: .Some(p.bg_hover)
+            pressed_bg: .Some(p.bg_hover)
+            border: .Some(p.text_error)
+            color: .Some(p.text_error)
+            ..base
+        }
+        .Ghost => ui.Style {
+            hover_bg: .Some(p.bg_hover)
+            pressed_bg: .Some(p.bg_hover)
+            color: .Some(p.text_secondary)
+            ..base
+        }
+    }
+}
+
+pub fn button(mut v: ui.View<Msg>, p: Palette, key: str, label: str, look: ButtonLook, move msg: Msg) {
+    button_named(mut v, p, key, label, "", look, move msg)
+}
+
+/// How `spoken_button` looks and what it adds for a screen reader.
+pub struct Spoken {
+    pub w: ui.Sizing = .Hug
+    pub h: ui.Sizing = .Fill
+    pub style: ui.Style
+    pub flags: u8 = 0
+    pub value: str = ""
+}
+
+/// A button announced by `name` that draws `shown`. BloodUI v0.0.25 announces a button by its own
+/// text, so that text is the name in clear ink, with the words people see drawn over it.
+pub fn spoken_button(mut v: ui.View<Msg>, key: str, shown: str, name: str, look: Spoken, move msg: Msg) {
+    let face = look.style.font
+    let pad = look.style.pad
+    let w: ui.Sizing = if look.w is .Hug { .Fixed { pt: v.measure_text(shown, face) + pad.left + pad.right } } else { look.w }
+    v.stack(key, ui.Box { w, h: look.h }) { mut v =>
+        let id = v.scope_id().child("hit")
+        let ink: Option<ui.Color> = if look.style.hover_color.is_some() && v.is_hovered(id) { look.style.hover_color } else { look.style.color }
+        let hit = v.style(ui.Style { color: .Some(ui.Color.clear()), hover_color: .None, focus_for: id, ..look.style })
+        v.button_box("hit", name, .Fill, .Fill, hit, move msg)
+        v.describe(look.flags, look.value)
+        v.row("face", ui.Box { h: .Fill, align: .Center, pad }) { mut v =>
+            v.decorative()
+            let words = v.style(ui.Style { font: face, color: ink, opacity: look.style.opacity })
+            v.text_box("words", shown, .Fill, .Hug, words)
+        }
+    }
+}
+
+/// A button whose spoken name differs from its label. An empty `name` keeps the label.
+pub fn button_named(mut v: ui.View<Msg>, p: Palette, key: str, label: str, name: str, look: ButtonLook, move msg: Msg) {
+    let w: ui.Sizing = if look.wide { .Fill } else if look.width > 0.0 { .Fixed { pt: look.width } } else { .Hug }
+    let h: ui.Sizing = .Fixed { pt: if look.compact { 24.0 } else { 28.0 } }
+    let flags = look.state | (if look.enabled { 0u8 } else { ui.DISABLED })
+    let id = v.scope_id().child(key)
+    if !name.is_empty() {
+        spoken_button(mut v, key, label, name, Spoken { w, h, style: button_style(p, look, id), flags }, move msg)
+        return
+    }
+    let style = v.style(button_style(p, look, id))
+    v.button_box(key, label, w, h, style, move msg)
+    if flags != 0u8 { v.describe(flags, "") }
+}
+
+/// Gives the box just drawn the spoken name and role of a text box.
+pub fn name_box(mut v: ui.View<Msg>, name: str) {
+    let .Some(node) = ui.last_scoped_node(v) else { return }
+    let at = v.decl.bytes.len().to_u32()
+    for i in 0..name.len { v.decl.bytes.push(name.byte(i)) }
+    ui.engine.insert_mark_sorted(mut v.decl, ui.engine.Mark { node, field_label: .Some((at, name.len.to_u32())), flags: 0u8, value_at: 0u32, value_len: 0u32 })
+}
+
+/// Paddings count the border's own point, which BloodUI draws inside the box.
+pub fn panel_style(p: Palette) -> ui.Style {
+    ui.Style {
+        pad: ui.Insets.all(13.0)
+        radius: 10.0
+        border_w: 1.0
+        border: .Some(p.border_primary)
+        bg: .Some(p.bg_panel)
+        color: .Some(p.text_primary)
+        shadow_blur: 3.0
+        shadow_dy: 1.0
+        shadow_alpha: 0.06
+    }
+}
+
+pub fn inset_style(p: Palette) -> ui.Style {
+    ui.Style {
+        pad: ui.Insets.all(11.0)
+        radius: 8.0
+        border_w: 1.0
+        border: .Some(p.border_primary)
+        bg: .Some(p.bg_inset)
+        color: .Some(p.text_primary)
+    }
+}
+
+pub fn heading(mut v: ui.View<Msg>, p: Palette, key: str, text: str) {
+    let style = line_ink(mut v, 15.0, ui.FACE_SEMIBOLD, p.text_primary)
+    v.text_box(key, text, .Hug, .Hug, style)
+    v.describe_heading()
+}
+
+pub fn label(mut v: ui.View<Msg>, p: Palette, key: str, text: str) {
+    let style = line_ink(mut v, LABEL_TEXT, ui.FACE_MEDIUM, p.text_secondary)
+    v.text_box(key, text, .Hug, .Hug, style)
+}
+
+/// Small grey text that wraps in the width it is given.
+pub fn muted(mut v: ui.View<Msg>, p: Palette, key: str, text: str) {
+    let style = ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_muted)
+    v.text_box(key, text, .Fill, .Hug, style)
+}
+
+/// Small grey text on one line, as wide as its words.
+pub fn muted_line(mut v: ui.View<Msg>, p: Palette, key: str, text: str) {
+    let style = line_ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_muted)
+    v.text_box(key, text, .Hug, .Hug, style)
+}
+
+pub fn body_text(mut v: ui.View<Msg>, p: Palette, key: str, text: str) {
+    let style = ink(mut v, BODY_TEXT, ui.FACE_REGULAR, p.text_primary)
+    v.text_box(key, text, .Fill, .Hug, style)
+}
+
+pub fn chip(mut v: ui.View<Msg>, p: Palette, key: str, text: str) {
+    pill(mut v, key, text, ui.Font.sized(SMALL_TEXT, ui.FACE_SEMIBOLD), p.text_secondary, ui.Style { pad: ui.Insets.xy(8.0, 2.0), corners: .Capsule, bg: .Some(p.bg_input) })
+}
+
+/// One line in a frame, since BloodUI's text draws no background or border of its own.
+pub fn pill(mut v: ui.View<Msg>, key: str, text: str, face: ui.Font, color: ui.Color, frame: ui.Style) {
+    let style = v.style(frame)
+    v.row(key, ui.Box { w: .Hug, h: .Hug, style }) { mut v =>
+        let words = v.style(ui.Style { font: face, color: .Some(color) })
+        v.text_box("text", text, .Hug, .Hug, words)
+    }
+}
+
+/// `fraction` is 0 to 1.
+pub fn progress(mut v: ui.View<Msg>, p: Palette, key: str, fraction: f32) {
+    let share = ui.clamp01(fraction)
+    let track = v.style(ui.Style { corners: .Capsule, bg: .Some(p.progress_track), clip_children: true })
+    let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(p.progress_fill) })
+    v.grid(key, ui.Box { h: .Fixed { pt: 6.0 }, style: track }, [
+        ui.GridTrack.Fr { n: if share > 0.0 { share } else { 0.0001 } }
+        ui.GridTrack.Fr { n: if share < 1.0 { 1.0 - share } else { 0.0001 } }
+    ]) { mut v =>
+        if share > 0.0 { v.rect("fill", ui.Box { h: .Fixed { pt: 6.0 }, style: fill }) }
+    }
+    // The words beside every bar say the same.
+    v.decorative()
+}
+
+pub fn checkbox(mut v: ui.View<Msg>, p: Palette, key: str, text: str, checked: bool, enabled: bool, move msg: Msg) {
+    v.stack(key, ui.Box { w: .Hug, h: .Fixed { pt: 20.0 } }) { mut v =>
+        let id = v.scope_id().child("hit")
+        let hit = v.style(ui.Style {
+            font: ui.Font.sized(BODY_TEXT, ui.FACE_REGULAR)
+            pad: ui.Insets { left: 22.0, top: 0.0, right: 0.0, bottom: 0.0 }
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(ui.Color.clear())
+            pressed_bg: .Some(ui.Color.clear())
+            color: .Some(if enabled { p.text_primary } else { p.text_muted })
+            focus_for: id
+        })
+        v.button_box("hit", text, .Hug, .Fill, hit, move msg)
+        v.describe_switch(checked)
+        if !enabled { v.describe(ui.DISABLED, "") }
+        v.row("mark", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            let square = v.style(ui.Style {
+                radius: 4.0
+                border_w: 1.0
+                bg: .Some(if checked { p.button_fill } else { p.bg_input })
+                border: .Some(if checked { p.button_fill } else { p.border_secondary })
+                opacity: if enabled { 1.0 } else { 0.4 }
+            })
+            v.row("box", ui.Box { w: .Fixed { pt: 15.0 }, h: .Fixed { pt: 15.0 }, align: .Center, style: square }) { mut v =>
+                if checked {
+                    let tick = v.style(ui.Style { font: centered(11.0, ui.FACE_BOLD), color: .Some(p.text_inverse) })
+                    v.text_box("tick", "✓", .Fill, .Hug, tick)
+                }
+            }
+        }
+    }
+}
+
+/// One line as wide as its words.
+pub fn line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
+    let style = line_ink(mut v, size, face, color)
+    v.text_box(key, text, .Hug, .Hug, style)
+}
+
+/// One line that takes the space left over and is cut when its words don't fit.
+pub fn one_line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
+    let style = line_ink(mut v, size, face, color)
+    v.text_box(key, text, .Fill, .Fixed { pt: std.f32.ceil(size * 1.4) }, style)
+}

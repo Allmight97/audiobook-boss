@@ -1,0 +1,110 @@
+/// What the dialogs show in the pictures, matching the Rust screenshots where they have one.
+namespace abb.shots
+
+pub fn open_lookup(mut app: abb.app.App) {
+    app.lookup = abb.contract.LookupSnapshot {
+        revision: 2
+        open: true
+        title_query: "Lux: A Texas Reckoners Novel"
+        author_query: "Brandon Sanderson, Steven Michael Bohls"
+        status: .Some(.Found { count: 2, partial: false, after: .None })
+        queue_position: .Some(abb.contract.LookupQueuePosition { index: 0, total: 1, path: "/demo/Chapter One.wav", label: "Chapter One" })
+        has_searched: true
+        results: [
+            abb.contract.OnlineMetadataResult {
+                title: "Lux: A Texas Reckoners Novel"
+                authors: ["Brandon Sanderson", "Steven Michael Bohls"]
+                narrators: ["MacLeod Andrews"]
+                series: .Some("Reckoners")
+                series_part: .Some("4")
+                subseries: .Some("Texas Reckoners series")
+                subseries_part: .Some("1")
+                published_date: .Some("2021-07")
+                duration_seconds: .Some(50400u32)
+                cover: .Some("broken-cover")
+            }
+            abb.contract.OnlineMetadataResult {
+                source: .Openlibrary
+                title: "Conference papers, NZARE 2001"
+                authors: ["New Zealand Association for Research in Education. Conference"]
+                published_date: .Some("2002")
+            }
+        ]
+    }
+    let _ = app.covers.want("broken-cover")
+    app.covers.failed("broken-cover")
+}
+
+pub fn open_settings(mut app: abb.app.App) {
+    app.settings_open = true
+    app.settings.settings.keep_awake_while_working = true
+    app.settings.settings.press_quit_twice = true
+    app.remote.connection = abb.contract.IndexerDraftSnapshot {
+        base_url: "http://prowlarr.example.com"
+        uses_http: true
+        category_ids: [3030u32]
+        category_options: [
+            abb.contract.IndexerCategoryOption { id: 3030u32, label: "Audiobooks (3030)", recommended: true }
+            abb.contract.IndexerCategoryOption { id: 7020u32, label: "Ebooks (7020)" }
+        ]
+        api_key_configured: true
+        api_key_entered: true
+        test_status: .Answered { ok: true, message: "Connected to Prowlarr." }
+    }
+    app.keep_draft(.IndexerKey, "not-a-real-key")
+}
+
+pub fn open_remote(mut app: abb.app.App) {
+    app.remote_open = true
+    app.remote.audible_message = "Connect Audible to load your library. Sign-in won't be remembered after a restart."
+}
+
+/// A signed-in library of `count` titles with a download under way.
+pub fn open_library(mut app: abb.app.App, count: u64) {
+    app.remote_open = true
+    app.remote.account = .Some(abb.contract.RemoteSourceAccountState {})
+    app.remote.audible_message = "Loaded ${count} titles."
+    app.remote.selected_title_ids = ["asin-1", "asin-3"]
+    for i in 0..count {
+        let can = i % 5 != 2
+        app.library.titles.push(abb.contract.RemoteTitle {
+            title_id: "asin-${i}"
+            title: "Library Title ${i + 1}"
+            authors: ["An Author", "Another Author"]
+            narrators: ["A Narrator"]
+            supplemental_pdf_available: i % 3 == 0
+            availability: abb.contract.RemoteTitleAvailability { acquirable: can, label: if can { "Available" } else { "Unavailable" }, detail: if can { .None } else { .Some("Audible no longer offers this title.") } }
+        })
+    }
+    app.acquisition.job = .Some(abb.contract.AcquisitionSnapshot {
+        job: abb.contract.AcquisitionJob {
+            job_id: "job"
+            progress: abb.contract.AcquisitionProgress { stage: .Download, percentage: 42.4, message: "Downloading audiobook.", bytes_downloaded: .Some(104857600), bytes_total: .Some(262144000), current_title_id: .Some("asin-1"), position: .Some(abb.contract.ItemPosition { index: 1u32, total: 2u32 }) }
+        }
+    })
+}
+
+pub fn open_releases(mut app: abb.app.App) {
+    app.remote_open = true
+    app.remote.lane = .Indexer
+    app.remote.account = .Some(abb.contract.RemoteSourceAccountState { provider_id: .Indexer })
+    let names = ["Dune M4B", "Dune MP3", "Foundation, a release whose name goes on for long enough that it has to wrap onto a second line of its card"]
+    for i in 0..3u64 {
+        app.remote.indexer.releases.push(abb.contract.RemoteRelease {
+            key: "r${i}"
+            guid: "guid-${i}"
+            title: names[i].clone()
+            indexer: "TrackerOne"
+            detail_url: .Some("https://example.com/${i}")
+            size_bytes: 419430400 * (i + 1)
+            protocol: if i == 1 { .Usenet } else { .Torrent }
+            seeders: if i == 1 { .None } else { .Some(12u32) }
+            categories: [abb.contract.RemoteReleaseCategory { id: 3030u32, name: "Audiobook" }]
+        })
+    }
+    app.remote.indexer.selected_release_keys = ["r0"]
+    app.remote.indexer.can_grab_selection = true
+    app.remote.indexer.message = "Found 3 releases."
+    app.remote.indexer.release_grabs.insert("r1", abb.contract.ReleaseGrabSnapshot { status: .Error, message: "The indexer refused the grab." })
+    app.remote.indexer.release_grabs.insert("r2", abb.contract.ReleaseGrabSnapshot { status: .Sent })
+}

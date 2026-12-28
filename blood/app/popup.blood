@@ -1,0 +1,191 @@
+/// Menus, tips and popovers. BloodUI clips a layer to the panel it is declared in, so each is
+/// drawn from the window itself, beside where its control was last laid out.
+namespace abb.app
+
+pub const MENU_ROW: f32 = 27.0
+priv const MENU_MIN: f32 = 140.0
+priv const MENU_MAX_H: f32 = 272.0
+priv const EDGE: f32 = 12.0
+
+/// An open menu: what it lists, and what each choice sends.
+pub struct Menu {
+    pub key: str
+    pub name: str
+    pub trigger: ui.Id
+    /// The control that takes the keyboard back when the menu closes.
+    pub button: ui.Id
+    pub labels: Vec<str>
+    pub picks: Vec<Msg>
+    pub selected: Option<u64> = .None
+    /// Lines up with the control's right edge.
+    pub right: bool = false
+}
+
+/// The control a popup belongs to, where it was last laid out, and the popup's own height.
+@derive(Copy)
+pub struct Anchor {
+    pub control: ui.Id = ui.NO_KEY
+    pub at: Option<ui.Rect> = .None
+    pub height: f32 = 0.0
+}
+
+/// Reads both from the frame just laid out. True when either changed.
+pub fn Anchor.measure(mut a: Anchor, scene: ui.Scene<Msg>, sheet: ui.Id) -> bool {
+    let at = scene.rect_of(a.control)
+    let height = if scene.rect_of(sheet) is .Some(r) { r.h } else { a.height }
+    let changed = at != a.at || std.f32.abs(height - a.height) > 0.5
+    a.at = at
+    a.height = height
+    changed
+}
+
+/// The top left of a popup under its control, moved up or left as far as it must to stay inside.
+pub fn popup_place(control: ui.Rect, width: f32, height: f32, right: bool, vw: f32, vh: f32) -> (f32, f32) {
+    let x = if right { control.x + control.w - width } else { control.x }
+    let y = control.y + control.h + 4.0
+    (std.num.max<f32>(std.num.min<f32>(x, vw - EDGE - width), EDGE), std.num.max<f32>(std.num.min<f32>(y, vh - EDGE - height), EDGE))
+}
+
+/// Draws `body` in a layer above the window. Call it from the window's own stack.
+pub fn popup(mut v: ui.View<Msg>, key: str, a: Anchor, width: f32, right: bool, body: |mut ui.View<Msg>| -> ()) {
+    let .Some(control) = a.at else { return }
+    let (vw, vh) = (v.width(), v.height())
+    let (x, y) = popup_place(control, width, a.height, right, vw, vh)
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } })
+    v.row(key, ui.Box { w: .Fixed { pt: x + width }, h: .Hug, style: layer }) { mut v => body(mut v) }
+}
+
+pub fn popup_sheet(key: str) -> ui.Id { ui.key("root").child(key).child("sheet") }
+
+priv fn menu_width(mut v: ui.View<Msg>, labels: Vec<str>) -> f32 {
+    let widest: f32 = MENU_MIN
+    for i in 0..labels.len() {
+        let w = v.measure_text(labels[i], ui.Font.sized(BODY_TEXT, ui.FACE_REGULAR)) + 34.0
+        if w > widest { widest = w }
+    }
+    widest
+}
+
+pub fn menu_item_id(at: u64) -> ui.Id { popup_sheet("menu").child("rows").child("item").index(at).child("hit") }
+
+/// The open menu. Arrow keys move between its rows.
+pub fn open_menu(mut v: ui.View<Msg>, p: Palette, s: App) {
+    let .Some(m) = s.menu else { return }
+    let width = menu_width(mut v, m.labels)
+    popup(mut v, "menu", s.menu_anchor, width, m.right) { mut v =>
+        let sheet = v.style(ui.Style {
+            pad: ui.Insets.xy(0.0, 4.0)
+            radius: 8.0
+            border_w: 1.0
+            border: .Some(p.border_secondary)
+            bg: .Some(p.bg_panel)
+            shadow_blur: 12.0
+            shadow_dy: 4.0
+            shadow_alpha: 0.18
+            clip_children: true
+        })
+        v.col("sheet", ui.Box { w: .Fill, h: .Hug, style: sheet }) { mut v =>
+            v.key(.Down, ui.Mods {}, .StepMenu { down: true })
+            v.key(.Up, ui.Mods {}, .StepMenu { down: false })
+            let tall = m.labels.len().to_f32() * MENU_ROW
+            v.scroll("rows", ui.Box { w: .Fill, h: .Fixed { pt: std.num.min<f32>(tall, MENU_MAX_H) } }) { mut v =>
+                for i in 0..m.labels.len() {
+                    let chosen = m.selected is .Some(at) && at == i
+                    let row = v.style(ui.Style {
+                        font: ui.Font.sized(BODY_TEXT, if chosen { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+                        pad: ui.Insets.xy(12.0, 5.0)
+                        bg: .Some(if chosen { p.bg_selected } else { ui.Color.clear() })
+                        hover_bg: .Some(p.bg_hover)
+                        pressed_bg: .Some(p.bg_hover)
+                        color: .Some(p.text_primary)
+                        focus_for: menu_item_id(i)
+                    })
+                    v.stack_at("item", i, ui.Box { h: .Fixed { pt: MENU_ROW } }) { mut v =>
+                        v.button_box("hit", m.labels[i], .Fill, .Fill, row, m.picks[i].clone())
+                        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    }
+                }
+            }
+        }
+        v.describe(0u8, m.name)
+    }
+}
+
+/// A closed list that shows its choice. `key` is also the menu's name in `App.menu`.
+pub fn dropdown(mut v: ui.View<Msg>, p: Palette, key: str, name: str, shown: str, labels: [str], selected: Option<u64>, open: bool, enabled: bool, wide: bool, pick: |u64| -> Msg) {
+    v.stack(key, ui.Box { w: if wide { .Fill } else { .Hug }, h: .Fixed { pt: 28.0 } }) { mut v =>
+        let trigger = ui.Style {
+            font: ui.Font.sized(BODY_TEXT, ui.FACE_REGULAR)
+            pad: ui.Insets { left: 10.0, top: 0.0, right: 28.0, bottom: 0.0 }
+            radius: 7.0
+            border_w: 1.0
+            border: .Some(p.border_primary)
+            bg: .Some(p.bg_input)
+            hover_bg: .Some(p.bg_input)
+            pressed_bg: .Some(p.bg_input)
+            color: .Some(p.text_primary)
+            opacity: if enabled { 1.0 } else { 0.5 }
+        }
+        let flags = if !enabled { ui.DISABLED } else if open { ui.EXPANDED } else { 0u8 }
+        spoken_button(mut v, "trigger", shown, name, Spoken { w: if wide { .Fill } else { .Hug }, style: trigger, flags, value: shown.clone() }, .Menu(Menu { key: key.clone(), name: name.clone(), trigger: v.scope_id(), button: v.scope_id().child("trigger").child("hit"), labels: [l.clone() for l in labels], picks: [pick(i) for i in 0..labels.len()], selected }))
+        v.row("mark", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
+            v.decorative()
+            let arrow = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.text_muted), pad: ui.Insets { left: 0.0, top: 0.0, right: 10.0, bottom: 0.0 } })
+            v.text("arrow", "▾", arrow)
+        }
+    }
+}
+
+/// A pill whose main half acts and whose caret opens more choices.
+pub fn split_button(mut v: ui.View<Msg>, p: Palette, key: str, text: str, tone: Tone, open: bool, enabled: bool, labels: [str], move main: Msg, pick: |u64| -> Msg) {
+    let main_w = v.measure_text(text, ui.Font.sized(BUTTON_TEXT, ui.FACE_SEMIBOLD)) + 26.0
+    let caret_w: f32 = 27.0
+    let primary = tone is .Primary
+    let ink = if !enabled { p.button_disabled_text } else if primary { p.text_inverse } else { p.text_secondary }
+    let hover_ink = if primary || !enabled { ink } else { p.text_primary }
+    let fill = if !enabled { p.button_disabled_fill } else if primary { p.button_fill } else { p.button_secondary }
+    let hover = if !enabled { fill } else if primary { p.accent } else { p.button_secondary_hover }
+    let border = if !enabled { p.button_disabled_border } else if primary { p.button_fill } else { p.border_secondary }
+    let divide = if !enabled { border } else if primary { p.split_divider_primary } else { p.split_divider_secondary }
+    let total = main_w + caret_w + 1.0
+    v.stack(key, ui.Box { w: .Fixed { pt: total }, h: .Fixed { pt: 28.0 } }) { mut v =>
+        let whole = v.scope_id()
+        let pill = v.style(ui.Style { corners: .Capsule, border_w: 1.0, bg: .Some(fill), gradient: if primary && enabled { .Some(ui.Gradient { from: p.button_fill, to: p.accent }) } else { .None }, border: .Some(border), clip_children: true })
+        v.row("pill", ui.Box { h: .Fill, style: pill }) { mut v =>
+            let main_id = v.scope_id().child("main")
+            let half = ui.Style {
+                font: ui.Font.aligned(BUTTON_TEXT, ui.FACE_SEMIBOLD, .Center)
+                pad: ui.Insets { left: 12.0, top: 0.0, right: 8.0, bottom: 0.0 }
+                bg: .Some(ui.Color.clear())
+                hover_bg: .Some(hover)
+                pressed_bg: .Some(hover)
+                color: .Some(ink)
+                hover_color: .Some(hover_ink)
+                focus_for: main_id
+            }
+            let main_style = v.style(half)
+            v.button_box("main", text, .Fixed { pt: main_w - 1.0 }, .Fill, main_style, move main)
+            if !enabled { v.describe(ui.DISABLED, "") }
+            let divider = v.style(ui.Style { bg: .Some(divide) })
+            v.rect("divider", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: divider })
+            v.stack("caret", ui.Box { w: .Fixed { pt: caret_w }, h: .Fill }) { mut v =>
+                let caret_id = v.scope_id().child("hit")
+                let caret_style = v.style(ui.Style { pad: ui.Insets.zero(), color: .Some(ui.Color.clear()), hover_color: .None, focus_for: caret_id, ..half })
+                v.button_box("hit", "${text} options", .Fill, .Fill, caret_style, .Menu(Menu { key: key.clone(), name: "${text} options", trigger: whole, button: caret_id, labels: [l.clone() for l in labels], picks: [pick(i) for i in 0..labels.len()], right: true }))
+                v.describe(if !enabled { ui.DISABLED } else if open { ui.EXPANDED } else { 0u8 }, "")
+                v.row("mark", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 3.0, bottom: 0.0 } }) { mut v =>
+                    v.decorative()
+                    line(mut v, "arrow", "▾", 12.0, ui.FACE_REGULAR, ink)
+                }
+            }
+        }
+    }
+}
+
+test "a popup sits under its control and stays inside the window" {
+    let c = ui.Rect { x: 100.0, y: 50.0, w: 60.0, h: 20.0 }
+    assert popup_place(c, 200.0, 80.0, false, 1000.0, 600.0) == (100.0, 74.0)
+    assert popup_place(ui.Rect { x: 500.0, ..c }, 200.0, 80.0, true, 1000.0, 600.0) == (360.0, 74.0)
+    assert popup_place(ui.Rect { x: 900.0, y: 560.0, ..c }, 200.0, 80.0, false, 1000.0, 600.0) == (788.0, 508.0)
+    assert popup_place(c, 200.0, 800.0, false, 1000.0, 600.0) == (100.0, 12.0)
+}

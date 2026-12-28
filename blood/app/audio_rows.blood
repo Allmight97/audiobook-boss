@@ -1,0 +1,216 @@
+/// The encoder choices, shared by the audio defaults and both audio popovers.
+namespace abb.app
+
+priv const LABEL_COLUMN: f32 = 116.0
+
+/// What the rows edit. No `title_ids` means the defaults.
+pub struct AudioEditor {
+    pub prefix: str
+    pub title_ids: Vec<str> = []
+    pub choice: abb.contract.AudioChoice
+    pub facts: abb.contract.AudioChoiceFacts
+    pub mixed: Vec<abb.contract.AudioField> = []
+    /// Hides the encoder's own settings behind a line that opens them.
+    pub folds: bool = false
+    /// Labels in the grey of a popover rather than of a form.
+    pub quiet: bool = false
+}
+
+priv struct AudioRow { key: str, name: str, field: abb.contract.AudioField, enabled: bool = true }
+
+pub struct BitrateEntry { pub title_ids: Vec<str>, pub current: Option<u16>, pub min: u16, pub max: u16 }
+
+/// The limits of the bitrate box `at`, and whose bitrate it edits.
+pub fn bitrate_entry(s: App, at: Box) -> Option<BitrateEntry> {
+    if at is .DefaultBitrate {
+        let f = s.audio.defaults.facts.clone()
+        return .Some(BitrateEntry { title_ids: [], current: .Some(f.bitrate_kbps), min: f.bitrate_kbps_min, max: f.bitrate_kbps_max })
+    }
+    if s.audio_panel is .Some(id) {
+        let found: Option<abb.contract.TitleAudio> = try s.audio.titles.get(id)
+        let .Some(title) = found else { return .None }
+        let f = title.facts.clone()
+        return .Some(BitrateEntry { title_ids: [id.clone()], current: .Some(f.bitrate_kbps), min: f.bitrate_kbps_min, max: f.bitrate_kbps_max })
+    }
+    let .Some(chosen) = s.audio.selection else { return .None }
+    let f = chosen.facts.clone()
+    let current: Option<u16> = if chosen.mixed.any({ m => m is .Bitrate }) { .None } else { .Some(f.bitrate_kbps) }
+    .Some(BitrateEntry { title_ids: s.selected_ids(), current, min: f.bitrate_kbps_min, max: f.bitrate_kbps_max })
+}
+
+priv fn AudioEditor.is_mixed(e: AudioEditor, field: abb.contract.AudioField) -> bool { e.mixed.any({ m => m == field }) }
+
+priv fn edit_message(e: AudioEditor, edit: abb.contract.AudioEdit) -> Msg {
+    if e.title_ids.len() == 0 { .Do(.SetDefaultAudio { edit }) } else { .Do(.SetTitleAudio { title_ids: e.title_ids.clone(), edit }) }
+}
+
+pub fn format_with_codec(options: Vec<abb.contract.FormatOption>, format: abb.contract.AudiobookFormat) -> str {
+    let codec: str = ""
+    for o in options { if o.format == format { codec = codec_label(o.codec_family) } }
+    "${format_label(format)} · ${codec}"
+}
+
+pub fn encoder_label(encoder: abb.contract.EncoderType) -> str {
+    match encoder { .Auto => "Auto", .AacAt => "Apple AAC", .NativeAac => "Native AAC (NMR)", .Faac => "FAAC", .Opus => "Opus (libopus)" }
+}
+
+priv fn profile_label(profile: abb.contract.FaacProfile) -> str { match profile { .Auto => "Automatic", .AacLc => "AAC-LC", .HeAacV1 => "HE-AAC v1" } }
+
+pub fn sample_rate_label(rate: abb.contract.SampleRateConfig) -> str {
+    match rate {
+        .Auto => "Auto (keep source)"
+        .Explicit(hz) => {
+            let s: str = ""
+            std.text.push_f64_trimmed(mut s, hz.to_f64() / 1000.0, 3u8)
+            "${s} kHz"
+        }
+    }
+}
+
+priv fn channels_choice(channels: abb.contract.ChannelConfig) -> str { match channels { .Auto => "Auto (keep source)", .Mono => "Mono (1 ch)", .Stereo => "Stereo (2 ch)" } }
+
+priv fn speed_label(speed: u8, fastest: u8) -> str {
+    if speed == 0u8 { "0 · Full search (default)" } else if speed == fastest { "${speed} · Fastest search" } else { "${speed}" }
+}
+
+pub fn summary_text(audio: abb.contract.AudioSnapshot) -> str {
+    "${format_with_codec(audio.defaults.facts.format_options, audio.defaults.choice.format)} · ${intent_label(audio.defaults.choice.intent)}"
+}
+
+pub fn audio_refusal_text(refusal: abb.contract.AudioRefusal) -> str {
+    match refusal {
+        .Locked => "Audio settings are locked while work is running."
+        .NotAccepted { labels, .. } => "Audio settings were not accepted for: ${std.text.join(labels, ", ")}"
+    }
+}
+
+priv fn encoding_summary(e: AudioEditor) -> str {
+    if e.mixed.len() > 0 { return "Mixed" }
+    let encoder = e.facts.effective_encoder
+    let rate = if encoder is .Faac && e.choice.faac_rate_control is .Vbr { "Q${e.choice.faac_quality}" } else { "${e.facts.bitrate_kbps} kbps" }
+    "${encoder_label(encoder)} · ${rate}"
+}
+
+priv fn labeled(mut v: ui.View<Msg>, p: Palette, e: AudioEditor, key: str, name: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        let words = line_ink(mut v, LABEL_TEXT, if e.quiet { ui.FACE_REGULAR } else { ui.FACE_MEDIUM }, if e.quiet { p.text_muted } else { p.text_secondary })
+        v.text_box("name", name, .Fixed { pt: LABEL_COLUMN }, .Hug, words)
+        body(mut v)
+    }
+}
+
+/// One setting with its choices. `current` names the setting's value when no choice matches it.
+priv fn choice_row(mut v: ui.View<Msg>, p: Palette, s: App, e: AudioEditor, row: AudioRow, edits: Vec<abb.contract.AudioEdit>, labels: Vec<str>, current: abb.contract.AudioEdit, current_label: str) {
+    let mixed = e.is_mixed(row.field)
+    let selected: Option<u64> = if mixed { .None } else { edits.find_index({ x => x == current }) }
+    let shown = if mixed { "Differs across titles" } else if selected is .Some(i) { labels[i].clone() } else { current_label.clone() }
+    let key = "${e.prefix}-${row.key}"
+    labeled(mut v, p, e, row.key, row.name) { mut v =>
+        dropdown(mut v, p, key, row.name, shown, labels, selected, s.menu_open(key), row.enabled, true) { i => edit_message(e, edits[i]) }
+    }
+}
+
+pub fn audio_rows(mut v: ui.View<Msg>, p: Palette, s: App, e: AudioEditor) {
+    let (c, f) = (e.choice, e.facts.clone())
+    choice_row(mut v, p, s, e, AudioRow { key: "format", name: "Output", field: .Format },
+        [.Format(o.format) for o in f.format_options], [format_with_codec(f.format_options, o.format) for o in f.format_options], .Format(c.format), format_label(c.format))
+    choice_row(mut v, p, s, e, AudioRow { key: "intent", name: "Audio handling", field: .Intent },
+        [.Intent(x) for x in f.intent_options], [intent_label(x) for x in f.intent_options], .Intent(c.intent), intent_label(c.intent))
+    if e.is_mixed(.Intent) || e.is_mixed(.Format) {
+        muted(mut v, p, "mixed", "Choose one output format and audio handling setting to edit encoding together.")
+        return
+    }
+    if !(c.intent is .Encode) { return }
+    if e.folds {
+        let summary = encoding_summary(e)
+        let id = v.scope_id().child("advanced")
+        let fold = v.style(ui.Style {
+            font: ui.Font.sized(BODY_TEXT, ui.FACE_MEDIUM)
+            pad: ui.Insets.zero()
+            radius: 4.0
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(ui.Color.clear())
+            pressed_bg: .Some(ui.Color.clear())
+            color: .Some(p.text_primary)
+            focus_for: id
+        })
+        v.button_box("advanced", "${if s.audio_advanced { "▾" } else { "▸" }} Encoding settings · ${summary}", .Fill, .Fixed { pt: 20.0 }, fold, .ToggleAdvancedAudio)
+        v.describe(if s.audio_advanced { ui.EXPANDED } else { 0u8 }, "")
+        if !s.audio_advanced { return }
+    }
+    encoder_rows(mut v, p, s, e)
+}
+
+priv fn encoder_rows(mut v: ui.View<Msg>, p: Palette, s: App, e: AudioEditor) {
+    let (c, f) = (e.choice, e.facts.clone())
+    let encoders = [o.encoder for o in f.encoder_options if o.available]
+    choice_row(mut v, p, s, e, AudioRow { key: "encoder", name: "Encoder", field: .Encoder, enabled: !f.encoder_locked },
+        [.Encoder(x) for x in encoders], [encoder_label(x) for x in encoders], .Encoder(f.effective_encoder), encoder_label(f.effective_encoder))
+    if e.is_mixed(.Encoder) { return }
+    let speeds = f.native_speed_options.clone()
+    if f.effective_encoder is .NativeAac && speeds.len() > 0 {
+        let fastest = speeds[speeds.len() - 1]
+        choice_row(mut v, p, s, e, AudioRow { key: "native-speed", name: "NMR speed", field: .NativeSpeed },
+            [.NativeSpeed(x) for x in speeds], [speed_label(x, fastest) for x in speeds], .NativeSpeed(c.native_speed), speed_label(c.native_speed, fastest))
+        v.row("speed-note", ui.Box { pad: ui.Insets { left: LABEL_COLUMN + 8.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            muted(mut v, p, "text", "Higher values trade some quality for faster encoding.")
+        }
+    }
+    rate_rows(mut v, p, s, e)
+    let rates: Vec<abb.contract.SampleRateConfig> = [.Auto]
+    for hz in f.allowed_sample_rates { rates.push(.Explicit(hz)) }
+    choice_row(mut v, p, s, e, AudioRow { key: "sample-rate", name: "Sample Rate", field: .SampleRate },
+        [.SampleRate(x) for x in rates], [sample_rate_label(x) for x in rates], .SampleRate(c.sample_rate), sample_rate_label(c.sample_rate))
+    if !f.sample_rate_supported {
+        let red = ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_error)
+        let who = if f.effective_encoder is .Faac { profile_label(c.faac_profile) } else { encoder_label(f.effective_encoder) }
+        v.text_box("rate-warning", if e.mixed.len() == 0 {
+            "${sample_rate_label(c.sample_rate)} isn’t supported by ${who}. Choose Auto or another rate."
+        } else {
+            "Some sample rates aren’t supported by the selected encoders. Choose Auto or another rate."
+        }, .Fill, .Hug, red)
+    }
+    choice_row(mut v, p, s, e, AudioRow { key: "channels", name: "Channels", field: .Channels },
+        [.Channels(x) for x in f.channel_options], [channels_choice(x) for x in f.channel_options], .Channels(c.channels), channels_choice(c.channels))
+}
+
+priv fn rate_rows(mut v: ui.View<Msg>, p: Palette, s: App, e: AudioEditor) {
+    let (c, f) = (e.choice, e.facts.clone())
+    let faac = f.effective_encoder is .Faac
+    if faac {
+        choice_row(mut v, p, s, e, AudioRow { key: "faac-profile", name: "Profile", field: .FaacProfile },
+            [.FaacProfile(x) for x in f.faac_profiles], [profile_label(x) for x in f.faac_profiles], .FaacProfile(c.faac_profile), profile_label(c.faac_profile))
+        let modes: Vec<abb.contract.FaacRateControl> = []
+        for m in f.allowed_modes { if m is .Abr { modes.push(.Abr) } else if m is .Vbr { modes.push(.Vbr) } }
+        if modes.len() > 0 {
+            choice_row(mut v, p, s, e, AudioRow { key: "faac-rate-control", name: "Rate control", field: .RateControl },
+                [.RateControl(x) for x in modes], [control_label(x) for x in modes], .RateControl(c.faac_rate_control), control_label(c.faac_rate_control))
+        }
+        if e.is_mixed(.RateControl) { return }
+        if c.faac_rate_control is .Vbr {
+            let presets: Vec<u16> = if s.audio.capabilities is .Some(k) { k.faac_quality_presets.clone() } else { [] }
+            choice_row(mut v, p, s, e, AudioRow { key: "faac-quality", name: "Quality", field: .Quality },
+                [.Quality(q) for q in presets], ["Q${q}" for q in presets], .Quality(c.faac_quality), "Q${c.faac_quality}")
+            return
+        }
+    } else {
+        fixed_profile(mut v, p, e)
+    }
+    let at: Box = if e.title_ids.len() == 0 { .DefaultBitrate } else { .TitleBitrate }
+    labeled(mut v, p, e, "bitrate", "Bitrate (kbps)") { mut v =>
+        text_box(mut v, p, s, at, "box", "Bitrate (kbps)", "Mixed", if e.is_mixed(.Bitrate) { "" } else { "${f.bitrate_kbps}" }, true)
+    }
+}
+
+priv fn control_label(control: abb.contract.FaacRateControl) -> str { if control is .Abr { "Average bitrate (ABR)" } else { "Variable quality (VBR)" } }
+
+priv fn fixed_profile(mut v: ui.View<Msg>, p: Palette, e: AudioEditor) {
+    labeled(mut v, p, e, "profile", "Profile") { mut v =>
+        let slot = v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0), radius: 6.0, border_w: 1.0, border: .Some(p.border_primary), bg: .Some(p.bg_inset) })
+        v.row("slot", ui.Box { h: .Fixed { pt: 28.0 }, align: .Center, style: slot }) { mut v =>
+            line(mut v, "value", if e.facts.codec_family is .Opus { "Opus" } else { "AAC-LC" }, BODY_TEXT, ui.FACE_REGULAR, p.text_secondary)
+            v.space()
+            chip(mut v, p, "fixed", "read-only")
+        }
+    }
+}

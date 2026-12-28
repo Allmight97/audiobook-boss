@@ -1,0 +1,51 @@
+/// Dashed boxes, which BloodUI's borders can't draw.
+namespace abb.app
+
+priv const QUARTER: f32 = 1.5707964
+/// Taller than any box; the side strip clips what it doesn't need.
+priv const SIDE_LENGTH: f32 = 1200.0
+
+@derive(Copy)
+priv struct Dash { width: f32, radius: f32, thick: f32, ink: ui.Color }
+
+priv fn dash_stroke(d: Dash) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { width: d.thick, ink: d.ink, dash_period: d.thick * 5.0 + 1.0, dash_duty: 0.6, caps: ui.CAP_DASH }
+}
+
+priv fn cap(mut c: ui.canvas.Ctx, d: Dash, top: bool) {
+    let st = dash_stroke(d)
+    let i = d.thick * 0.5
+    let r = d.radius
+    let y = if top { i } else { r - i }
+    c.line(ui.canvas.Pt { x: r, y }, ui.canvas.Pt { x: d.width - r, y }, st)
+    let turn = if top { QUARTER * 2.0 } else { QUARTER }
+    let cy = if top { r } else { 0.0 }
+    let left = ui.canvas.Pt { x: r, y: cy }
+    let right = ui.canvas.Pt { x: d.width - r, y: cy }
+    c.arc(left, r - i, turn, turn + QUARTER, st)
+    let other = if top { QUARTER * 3.0 } else { 0.0 }
+    c.arc(right, r - i, other, other + QUARTER, st)
+}
+
+/// The dashes and fill of a box `width` wide that fills its parent's height.
+pub fn dashed(mut v: ui.View<Msg>, key: str, width: f32, radius: f32, thick: f32, edge: ui.Color, fill: ui.Color) {
+    let d = Dash { width, radius, thick, ink: edge }
+    v.stack(key, ui.Box { h: .Fill }) { mut v =>
+        v.decorative()
+        let back = v.style(ui.Style { radius, bg: .Some(fill) })
+        v.rect("fill", ui.Box { w: .Fill, h: .Fill, style: back })
+        v.col("edge", ui.Box { h: .Fill }) { mut v =>
+            v.canvas("top", ui.Size { w: width, h: radius }) { mut c, _ => cap(mut c, d, true) }
+            let cut = v.style(ui.Style { clip_children: true })
+            v.col("sides", ui.Box { h: .Fill, style: cut }) { mut v =>
+                v.canvas("lines", ui.Size { w: width, h: SIDE_LENGTH }) { mut c, _ =>
+                    let i = d.thick * 0.5
+                    let st = dash_stroke(d)
+                    c.line(ui.canvas.Pt { x: i, y: 0.0 }, ui.canvas.Pt { x: i, y: SIDE_LENGTH }, st)
+                    c.line(ui.canvas.Pt { x: width - i, y: 0.0 }, ui.canvas.Pt { x: width - i, y: SIDE_LENGTH }, st)
+                }
+            }
+            v.canvas("bottom", ui.Size { w: width, h: radius }) { mut c, _ => cap(mut c, d, false) }
+        }
+    }
+}

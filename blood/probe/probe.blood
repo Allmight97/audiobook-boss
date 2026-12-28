@@ -27,6 +27,7 @@ fn take_all(mut s: State) needs { abb.mac.Desktop, std.sys.Stdio } {
                 s.hover = "no drag"
                 for p in paths { note(mut s, "dropped ${p} at ${x.to_i64()},${y.to_i64()}") }
             }
+            .QuitChosen => note(mut s, "quit chosen")
             .LookChanged => {
                 s.look = abb.mac.Desktop.look()
                 note(mut s, "look dark=${s.look.dark} reduce_motion=${s.look.reduce_motion}")

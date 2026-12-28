@@ -1,0 +1,42 @@
+/// Which row the keyboard moves to in the title list.
+namespace abb.app
+
+pub fn target_index(count: u64, selection: abb.contract.SelectionSnapshot, to: Nav) -> Option<u64> {
+    if count == 0 { return .None }
+    let last = count - 1
+    let current: Option<u64> = if selection.selected_lead is .Some(i) {
+        .Some(i)
+    } else if selection.selected_anchor is .Some(i) {
+        .Some(i)
+    } else if selection.selected_indices.len() > 0 {
+        .Some(selection.selected_indices[selection.selected_indices.len() - 1])
+    } else {
+        .None
+    }
+    let index = match to {
+        .PageUp => { let at = current ?? last; if at > 10 { at - 10 } else { 0u64 } }
+        .PageDown => { let at = (current ?? 0u64) + 10; if at < last { at } else { last } }
+        .First => 0u64
+        .Last => last
+        .Next => if current is .Some(at) { if at < last { at + 1 } else { last } } else { 0u64 }
+        .Prev => if current is .Some(at) { if at > 0 { at - 1 } else { 0u64 } } else { last }
+    }
+    .Some(index)
+}
+
+test "arrows move from the lead row and stop at the ends" {
+    let s = abb.contract.SelectionSnapshot { selected_lead: .Some(1u64), selected_indices: [0u64, 1u64] }
+    assert target_index(3, s, .Next) == .Some(2u64)
+    assert target_index(2, s, .Next) == .Some(1u64)
+    assert target_index(3, s, .Prev) == .Some(0u64)
+    assert target_index(30, s, .PageDown) == .Some(11u64)
+    assert target_index(5, s, .PageDown) == .Some(4u64)
+    assert target_index(5, s, .PageUp) == .Some(0u64)
+}
+
+test "with nothing selected, down starts at the top and up at the bottom" {
+    let s = abb.contract.SelectionSnapshot {}
+    assert target_index(4, s, .Next) == .Some(0u64)
+    assert target_index(4, s, .Prev) == .Some(3u64)
+    assert target_index(0, s, .Next) == .None
+}

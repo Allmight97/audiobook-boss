@@ -1,0 +1,9 @@
+/// `abb.cli`: ABB from a terminal, with the arguments of the Rust app's `abb-dev`.
+Package {
+    name: "abb.cli"
+    deps: [
+        Dep { name: "abb.core", caps: [] }
+        Dep { name: "abb.contract", caps: [] }
+    ]
+    caps: []
+}

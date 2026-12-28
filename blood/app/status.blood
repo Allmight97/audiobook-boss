@@ -1,0 +1,323 @@
+/// The progress bar with its buttons and queue, and the Work Center under it.
+namespace abb.app
+
+pub fn finished(state: abb.contract.OperationState) -> bool { state is .Finished { .. } }
+
+priv fn stage_label(stage: abb.contract.WorkProgressStage) -> str {
+    match stage {
+        .Pending => "Waiting"
+        .Analyzing => "Analyzing"
+        .Converting => "Converting"
+        .Writing => "Writing"
+        .Cleaning => "Cleaning up"
+        .Complete => "Complete"
+        .Failed => "Failed"
+        .Cancelled => "Cancelled"
+    }
+}
+
+priv fn operation_message(op: abb.contract.OperationSnapshot) -> str {
+    if op.progress.message.is_empty() { stage_label(op.progress.stage) } else { op.progress.message.clone() }
+}
+
+priv fn two_digits(n: i64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+
+pub fn eta_text(seconds: f64) -> str {
+    let total: i64 = if std.f64.is_finite(seconds) && seconds > 0.0 { std.f64.round(seconds).to_i64() } else { 0 }
+    let h = total / 3600
+    let rest = "${two_digits(total % 3600 / 60)}:${two_digits(total % 60)} left"
+    if h > 0 { "${h}:${rest}" } else { move rest }
+}
+
+priv fn with_elapsed(label: str, started: Option<i64>, ended: Option<i64>) -> str {
+    let .Some(from) = started else { return label.clone() }
+    let .Some(to) = ended else { return label.clone() }
+    let ms = if to > from { to - from } else { 0 }
+    let total = (ms + 500) / 1000
+    "${label} in ${two_digits(total / 60)}:${two_digits(total % 60)}"
+}
+
+priv fn operation_eta(op: abb.contract.OperationSnapshot) -> Option<str> {
+    if op.state is .Active { status, .. } && status is .Running && op.progress.eta_seconds is .Some(eta) { return .Some(eta_text(eta)) }
+    .None
+}
+
+pub fn operation_status(op: abb.contract.OperationSnapshot) -> str {
+    match op.state {
+        .Accepted => "Waiting"
+        .Active { status, .. } => if status is .Running { stage_label(op.progress.stage) } else { "Cancelling" }
+        .Finished { status, started_at_ms, finished_at_ms, .. } => match status {
+            .Completed => with_elapsed("Completed", started_at_ms, .Some(finished_at_ms))
+            .Cancelled => "Cancelled"
+            .Failed => "Failed"
+            .Mixed => with_elapsed("Finished", started_at_ms, .Some(finished_at_ms))
+        }
+    }
+}
+
+pub fn child_status(child: abb.contract.ChildJobSnapshot) -> str {
+    match child.status {
+        .Queued { cancel, .. } => if cancel is .Requested { "Cancelling" } else { "Queued" }
+        .Running { cancel, .. } => {
+            if cancel is .Requested { return "Cancelling" }
+            let running = "Running (${std.text.fmt_f32_fixed(child.progress.percentage, 1)}%)"
+            if child.progress.eta_seconds is .Some(eta) { "${running} · ${eta_text(eta)}" } else { move running }
+        }
+        .Completed { end, .. } => with_elapsed("Completed", end.started_at_ms, end.finished_at_ms)
+        .Skipped(_) => "Skipped"
+        .Cancelled(_) => "Cancelled"
+        .Failed(_) => "Failed"
+    }
+}
+
+priv fn cancellable(status: abb.contract.ChildJobStatus) -> bool {
+    match status {
+        .Queued { cancel, .. } => cancel is .Offered
+        .Running { cancel, .. } => cancel is .Offered
+        _ => false
+    }
+}
+
+priv fn active_chip(op: abb.contract.OperationSnapshot) -> str {
+    let shared: Option<abb.contract.WorkProgressStage> = .None
+    let mixed = false
+    for child in op.children {
+        if !(child.status is .Running { .. }) { continue }
+        if shared is .Some(stage) { if stage != child.progress.stage { mixed = true } } else { shared = .Some(child.progress.stage) }
+    }
+    let activity: str = if !mixed && shared is .Some(stage) && !(stage is .Complete | .Failed | .Cancelled) {
+        stage_label(stage).lower()
+    } else { "running" }
+    "${op.counts.running} ${activity}"
+}
+
+/// The operation the bar follows: a preview first, then running work, then the last preview.
+priv fn focused_operation(s: App) -> (Option<abb.contract.OperationSnapshot>, bool) {
+    if s.output.preview_run is .Some(run) && !finished(run.operation.state) { return (.Some(run.operation.clone()), true) }
+    for op in ordered(s.work) { if !finished(op.state) { return (.Some(op.clone()), false) } }
+    if s.output.preview_run is .Some(run) { return (.Some(run.operation.clone()), true) }
+    (.None, false)
+}
+
+priv fn ordered(work: abb.contract.WorkOperationsSnapshot) -> Vec<abb.contract.OperationSnapshot> {
+    let out: Vec<abb.contract.OperationSnapshot> = []
+    for id in work.order {
+        for op in work.operations { if op.operation_id == id { out.push(op.clone()); break } }
+    }
+    out
+}
+
+/// The address of the cover beside a running export: its running title, or its first queued one.
+pub fn export_cover(op: abb.contract.OperationSnapshot) -> Option<(str, str)> {
+    if !(op.kind is .ProcessingBatch) || finished(op.state) { return .None }
+    let queued: Option<(str, str)> = .None
+    for child in op.children {
+        let .Some(index) = child.input_index else { continue }
+        let found = ("export/${index}/${encoded(op.operation_id.id)}", child.label.clone())
+        if child.status is .Running { .. } { return .Some(move found) }
+        if queued.is_none() && child.status is .Queued { .. } { queued = .Some(move found) }
+    }
+    queued
+}
+
+priv fn encoded(text: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out: str = ""
+    for i in 0..text.len {
+        let b = text.byte(i)
+        let plain = b >= 48u8 && b <= 57u8 || b >= 65u8 && b <= 90u8 || b >= 97u8 && b <= 122u8 || b == 45u8 || b == 95u8 || b == 46u8
+        if plain {
+            out.push(text[i..i + 1])
+        } else {
+            let (hi, lo) = ((b / 16u8).to_u64(), (b % 16u8).to_u64())
+            out.push("%${hex[hi..hi + 1]}${hex[lo..lo + 1]}")
+        }
+    }
+    out
+}
+
+/// The cover the bar shows and the title it belongs to.
+pub fn bar_cover(s: App) -> (Option<str>, str) {
+    let (op, preview) = focused_operation(s)
+    if op is .Some(o) {
+        if preview {
+            if s.output.preview_run is .Some(run) && run.cover is .Some(c) { return (.Some(c.clone()), o.title.clone()) }
+        } else if export_cover(o) is .Some(found) {
+            return (.Some(found.0.clone()), found.1.clone())
+        }
+    }
+    let title = if s.metadata.tags.title.is_empty() { "the selected title" } else { s.metadata.tags.title.clone() }
+    (s.metadata.cover.image.clone(), title)
+}
+
+pub fn thumb(mut v: ui.View<Msg>, p: Palette, s: App, key: str, address: Option<str>, title: str, side: f32) {
+    let look: CoverLook = if address is .Some(a) { s.covers.look(a) } else { .Absent }
+    let name = match look {
+        .Ready { .. } => "Cover of ${title}"
+        .Loading => "Loading cover art for ${title}"
+        _ => "No cover art for ${title}"
+    }
+    cover_square(mut v, p, key, look, name, side, 6.0, "Art")
+}
+
+priv fn cancel_message(op: abb.contract.OperationSnapshot, preview: bool, child: Option<str>) -> Msg {
+    if preview {
+        .Do(.CancelPreview { run_id: op.operation_id.id.clone(), child_job_id: child.clone() })
+    } else {
+        .CancelWork { operation: op.operation_id.clone(), child: child.clone() }
+    }
+}
+
+priv fn queue(mut v: ui.View<Msg>, p: Palette, s: App, op: abb.contract.OperationSnapshot, preview: bool) {
+    v.row("chips", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        let c = op.counts
+        if c.running > 0 { chip(mut v, p, "running", active_chip(op)) }
+        if c.queued > 0 { chip(mut v, p, "queued", "${c.queued} queued") }
+        if c.completed + c.skipped > 0 { chip(mut v, p, "complete", "${c.completed + c.skipped} complete") }
+        if c.failed > 0 { chip(mut v, p, "failed", "${c.failed} failed") }
+        if c.cancelled > 0 { chip(mut v, p, "cancelled", "${c.cancelled} cancelled") }
+        v.space()
+        button(mut v, p, "queue-toggle", if s.queue_open { "Hide queue" } else { "View queue" }, ButtonLook { tone: .Ghost }, .ToggleQueue)
+        v.describe(if s.queue_open { ui.EXPANDED } else { 0u8 }, "")
+    }
+    if !s.queue_open { return }
+    let gutter = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: SCROLL_GUTTER, bottom: 0.0 } })
+    v.scroll("queue", ui.Box { max_h: 144.0 }) { mut v => v.col("jobs", ui.Box { style: gutter }) { mut v =>
+        for i in 0..op.children.len() {
+            let child = op.children[i]
+            v.row_at("job", i, ui.Box { h: .Fixed { pt: 24.0 }, gap: 8.0, align: .Center }) { mut v =>
+                one_line(mut v, "label", child.label, SMALL_TEXT + 1.0, ui.FACE_REGULAR, p.text_primary)
+                muted_line(mut v, p, "status", child_status(child))
+                button_named(mut v, p, "cancel", "Cancel", "Cancel ${child.label}", ButtonLook { tone: .Danger, compact: true, enabled: cancellable(child.status) }, cancel_message(op, preview, .Some(child.child_job_id.clone())))
+            }
+        }
+    } }
+}
+
+pub fn status_panel(mut v: ui.View<Msg>, p: Palette, s: App) {
+    let (focused, preview) = focused_operation(s)
+    let card = v.style(panel_style(p))
+    v.col("status-panel", ui.Box { style: card, gap: 8.0 }) { mut v =>
+        let percent: f32 = if focused is .Some(op) { op.progress.percentage } else { 0.0 }
+        v.row("bar", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            let (address, title) = bar_cover(s)
+            thumb(mut v, p, s, "cover", address, title, 44.0)
+            v.col("facts", ui.Box { gap: 4.0 }) { mut v =>
+                v.row("head", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    line(mut v, "percent", "Progress: ${std.text.fmt_f32_fixed(percent, 1)}%", LABEL_TEXT, ui.FACE_REGULAR, p.text_primary)
+                    v.space()
+                    line(mut v, "stage", if focused is .Some(op) { stage_label(op.progress.stage) } else { "Ready" }, LABEL_TEXT, ui.FACE_SEMIBOLD, p.text_primary)
+                    if focused is .Some(op) && operation_eta(op) is .Some(eta) { line(mut v, "eta", "· ${eta}", LABEL_TEXT, ui.FACE_SEMIBOLD, p.text_muted) }
+                }
+                progress(mut v, p, "progress", percent / 100.0)
+                v.row("step", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                    one_line(mut v, "text", if focused is .Some(op) { operation_message(op) } else { "Select files and press Start Processing." }, BODY_TEXT, ui.FACE_REGULAR, p.text_primary)
+                    let jobs = "${s.settings.concurrency.effective} concurrent jobs"
+                    muted_line(mut v, p, "jobs", if s.work.concurrency_locked { "${jobs} (locked while running)" } else { move jobs })
+                }
+            }
+            v.row("buttons", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                button(mut v, p, "start-processing", "Start Processing", ButtonLook { tone: .Primary, enabled: s.output.can_submit }, .Do(.Submit))
+                let can_cancel = focused is .Some(op) && op.cancellable && !finished(op.state)
+                let stop: Msg = if focused is .Some(op) { cancel_message(op, preview, .None) } else { .Nothing }
+                button_named(mut v, p, "status-cancel", "Cancel", "Cancel processing", ButtonLook { enabled: can_cancel }, move stop)
+            }
+        }
+        if s.output.submission is .Some(status) {
+            let bad = status is .Refused { .. } | .Blocked { .. } | .Failed { .. }
+            let words = ink(mut v, BODY_TEXT, ui.FACE_REGULAR, if bad { p.text_error } else { p.text_secondary })
+            v.text_box("submission", submission_text(status), .Fill, .Hug, words)
+            v.describe_live_polite()
+        }
+        if focused is .Some(op) && op.children.len() > 0 { queue(mut v, p, s, op, preview) }
+    }
+}
+
+priv fn update_text(child: abb.contract.ChildJobSnapshot) -> Option<str> {
+    let .Some(update) = child.output_update else { return .None }
+    .Some(match update.status {
+        .Applied => "Output metadata updated."
+        .Waiting => "Waiting to update output metadata."
+        .Failed { message } => "Output metadata update failed. ${message}"
+        .NotApplied => "Output metadata changes were not applied."
+    })
+}
+
+priv fn has_warning(child: abb.contract.ChildJobSnapshot) -> bool {
+    child.warnings.len() > 0 || child.supplemental_warning.is_some()
+        || child.output_update is .Some(u) && u.status is .Failed { .. } | .NotApplied
+}
+
+priv fn child_details(mut v: ui.View<Msg>, p: Palette, at: u64, child: abb.contract.ChildJobSnapshot) {
+    v.col_at("child", at, ui.Box {}) { mut v =>
+        muted(mut v, p, "status", "${child.label} · ${child_status(child)}")
+        if child.message is .Some(m) { muted(mut v, p, "message", m) }
+        let red = ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_error)
+        for i in 0..child.warnings.len() { v.row_at("warning", i, ui.Box {}) { mut v => v.text_box("text", child.warnings[i], .Fill, .Hug, red) } }
+        if child.supplemental_warning is .Some(w) { v.text_box("supplemental", w, .Fill, .Hug, red) }
+        if update_text(child) is .Some(u) { muted(mut v, p, "update", u) }
+    }
+}
+
+priv fn operation_row(mut v: ui.View<Msg>, p: Palette, s: App, at: u64, op: abb.contract.OperationSnapshot) {
+    let open = has(s.open_operations, op.operation_id.id)
+    let card = v.style(inset_style(p))
+    v.col_at("operation", at, ui.Box { style: card, gap: 4.0 }) { mut v =>
+        v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            one_line(mut v, "title", op.title, BODY_TEXT, ui.FACE_SEMIBOLD, p.text_primary)
+            line(mut v, "status", operation_status(op), LABEL_TEXT, ui.FACE_SEMIBOLD, p.text_secondary)
+            if op.children.len() > 0 || op.log_tail.len() > 0 {
+                button_named(mut v, p, "details", if open { "Hide" } else { "Details" }, "${if open { "Hide" } else { "Show" }} details for ${op.title}", ButtonLook { tone: .Ghost, compact: true }, .ToggleOperation(op.operation_id.id.clone()))
+            }
+            if op.cancellable && !finished(op.state) {
+                button_named(mut v, p, "cancel", "Cancel", "Cancel ${op.title}", ButtonLook { tone: .Danger, compact: true }, cancel_message(op, false, .None))
+            }
+        }
+        v.row("progress", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            v.col("track", ui.Box {}) { mut v => progress(mut v, p, "bar", op.progress.percentage / 100.0) }
+            let percent = "${std.text.fmt_f32_fixed(op.progress.percentage, 0)}%"
+            muted_line(mut v, p, "percent", if operation_eta(op) is .Some(eta) { "${percent} · ${eta}" } else { move percent })
+        }
+        one_line(mut v, "message", operation_message(op), LABEL_TEXT, ui.FACE_REGULAR, p.text_muted)
+        if open {
+            v.col("details", ui.Box { gap: 2.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                for i in 0..op.children.len() { child_details(mut v, p, i, op.children[i]) }
+                let words = ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_secondary)
+                for i in 0..op.log_tail.len() { v.row_at("log", i, ui.Box {}) { mut v => v.text_box("text", op.log_tail[i].message, .Fill, .Hug, words) } }
+            }
+        } else if op.children.any({ c => has_warning(c) }) {
+            line(mut v, "warning", "Warnings · See Details", LABEL_TEXT, ui.FACE_REGULAR, p.text_error)
+        }
+    }
+}
+
+pub fn work_center(mut v: ui.View<Msg>, p: Palette, s: App) {
+    let list = ordered(s.work)
+    let card = v.style(panel_style(p))
+    v.col("work-center", ui.Box { style: card, gap: 8.0 }) { mut v =>
+        v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            heading(mut v, p, "title", "Work Center")
+            muted_line(mut v, p, "count", if list.len() == 0 { "No background work." } else { plural(list.len(), "operation", "operations") })
+        }
+        if list.len() > 0 {
+            v.scroll("history", ui.Box { max_h: 126.0 }) { mut v =>
+                let gutter = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: SCROLL_GUTTER, bottom: 0.0 } })
+                v.col("rows", ui.Box { gap: 8.0, style: gutter }) { mut v =>
+                    for i in 0..list.len() { operation_row(mut v, p, s, i, list[i]) }
+                }
+            }
+        }
+    }
+}
+
+test "remaining time and elapsed time read like the Rust app's" {
+    assert eta_text(65.2) == "01:05 left"
+    assert eta_text(3700.0) == "1:01:40 left"
+    assert eta_text(-3.0) == "00:00 left"
+    assert with_elapsed("Completed", .Some(1000), .Some(62400)) == "Completed in 01:01"
+    assert with_elapsed("Completed", .None, .Some(5)) == "Completed"
+}
+
+test "an export cover address escapes the operation's id" {
+    assert encoded("op 1/ä") == "op%201%2F%C3%A4"
+}

@@ -1,0 +1,462 @@
+/// Turns messages into engine intents and window state.
+namespace abb.app
+
+pub fn send(mut s: App, move intent: abb.contract.SessionIntent) needs { abb.contract.Engine } {
+    let id = s.next_ticket
+    s.next_ticket += 1
+    s.waiting.push(id)
+    abb.contract.Engine.begin_session(abb.contract.Ticket { id }, move intent)
+}
+
+pub fn send_settings(mut s: App, intent: abb.contract.SettingsIntent) needs { abb.contract.Engine } {
+    let id = s.next_ticket
+    s.next_ticket += 1
+    abb.contract.Engine.begin_settings(abb.contract.Ticket { id }, intent)
+}
+
+pub fn refuse(mut s: App, move message: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Refused change")
+    s.refusal = .Some(move message)
+}
+
+pub fn close_menus(mut s: App) {
+    s.menu = .None
+    if s.tip_state is .Pinned { s.tip_state = .Closed }
+}
+
+priv fn close_audio(mut s: App) -> bool {
+    if s.audio_panel.is_none() && !s.selection_audio_open { return false }
+    if s.menu.is_some() { s.menu = .None; return true }
+    s.audio_panel = .None
+    s.selection_audio_open = false
+    s.audio_advanced = false
+    true
+}
+
+/// Escape closes the innermost open thing.
+priv fn escape(mut s: App) needs { abb.contract.Engine } {
+    if s.prompts.len() > 0 { answer(mut s, false); return }
+    if s.menu.is_some() { s.menu = .None; return }
+    if !(s.tip_state is .Closed) { s.tip_state = .Closed; return }
+    if s.output.collision_review is .Some(review) {
+        send(mut s, .CancelCollisionReview { review_id: review.review_id })
+        return
+    }
+    if s.output.restart_prompt is .Some(offer) {
+        send(mut s, .KeepTitleLocation { title_id: offer.title_id.clone(), revision: offer.revision })
+        return
+    }
+    if s.settings_open { close_settings(mut s); return }
+    if s.lookup.open { send(mut s, .LookupClose); return }
+    if s.remote_open { s.remote_open = false; return }
+    if close_audio(mut s) { return }
+    send(mut s, .ClearSelection)
+}
+
+pub fn import_paths(mut s: App, move paths: Vec<str>) needs { abb.contract.Engine } {
+    if paths.len() > 0 { send(mut s, .Import { paths: move paths }) }
+}
+
+priv fn select_row(mut s: App, index: u64, modifiers: abb.contract.SelectionModifiers) needs { abb.contract.Engine } {
+    if index >= s.titles.titles.len() { return }
+    let title_id = s.titles.titles[index].anchor.input_id.clone()
+    send(mut s, .SelectFile { title_id: move title_id, modifiers })
+}
+
+priv fn search_releases(mut s: App) needs { abb.contract.Engine } {
+    if s.remote.busy { return }
+    let (author, title) = (s.draft(.ReleaseAuthor), s.draft(.ReleaseTitle))
+    s.remote_view.detail_errors = Map.new()
+    send(mut s, .Remote { intent: .SearchReleases { author: move author, title: move title } })
+}
+
+priv fn open_settings(mut s: App) needs { abb.contract.Engine } {
+    s.remote_open = false
+    s.settings_open = true
+    send(mut s, .Remote { intent: .LoadConnection })
+}
+
+priv fn close_settings(mut s: App) {
+    s.settings_open = false
+    s.reset_asked = false
+    s.tip_state = .Closed
+}
+
+priv fn edit_secret(mut s: App, change: SecretMsg) needs { abb.contract.Engine } {
+    let next = secret_edit(s.draft(.IndexerKey), s.secret_all, change)
+    s.secret_all = change is .SelectAll
+    if !s.secret_all { typed(mut s, .IndexerKey, move next) }
+}
+
+priv fn entered(mut s: App, at: Box) needs { abb.contract.Engine, std.sys.Stdio } {
+    match at {
+        .CoverUrl => {
+            let edit = abb.contract.CoverEdit.Url(s.draft(.CoverUrl))
+            send(mut s, .EditCover { binding: s.metadata.binding, edit: move edit })
+        }
+        .LookupTitle | .LookupAuthor => send(mut s, .LookupSearch)
+        .ReleaseAuthor | .ReleaseTitle => {
+            search_releases(mut s)
+        }
+        .DefaultBitrate | .TitleBitrate => settle_bitrate(mut s, at)
+        _ => {}
+    }
+}
+
+priv fn typed(mut s: App, at: Box, move text: str) needs { abb.contract.Engine } {
+    s.focused = .Some(at)
+    let binding = s.metadata.binding
+    match at {
+        .Field(field) => send(mut s, .SetField { binding, field, value: text.clone() })
+        .Template => send(mut s, .SetNamingTemplate { template: text.clone() })
+        .LookupTitle => send(mut s, .LookupSetTitleQuery { value: text.clone() })
+        .LookupAuthor => send(mut s, .LookupSetAuthorQuery { value: text.clone() })
+        .IndexerUrl => send(mut s, .Remote { intent: .EditConnection { base_url: .Some(text.clone()), category_ids: .None, api_key: .None } })
+        .IndexerKey => send(mut s, .Remote { intent: .EditConnection { base_url: .None, category_ids: .None, api_key: .Some(text.clone()) } })
+        .CoverUrl | .LibrarySearch | .ReleaseAuthor | .ReleaseTitle | .ReleaseFilter | .AuthReply | .DefaultBitrate | .TitleBitrate => {}
+    }
+    s.keep_draft(at, move text)
+}
+
+pub fn description_changed(mut s: App) needs { abb.contract.Engine } {
+    let value = s.description.text.clone()
+    send(mut s, .SetField { binding: s.metadata.binding, field: .Description, value: move value })
+}
+
+priv fn choose(mut s: App, what: Pick) needs { abb.contract.Engine, ui.desktop.Host, std.sys.Stdio } {
+    let opts = match what {
+        .AudioFiles => ui.desktop.OpenFileOptions { prompt: .Some("Add Audio Files"), allows_multiple: true }
+        .AudioFolder => ui.desktop.OpenFileOptions { prompt: .Some("Add Folder"), can_choose_files: false, can_choose_directories: true, allows_multiple: true }
+        .Cover => ui.desktop.OpenFileOptions { prompt: .Some("Load Cover Image") }
+        .OutputFolder => ui.desktop.OpenFileOptions { prompt: .Some("Choose Output Folder"), can_choose_files: false, can_choose_directories: true }
+    }
+    let binding = s.metadata.binding
+    let picked = match try ui.desktop.open_files(opts) {
+        .Ok(paths) => paths ?? []
+        .Err(_) => {
+            let name = match what { .Cover => "cover", .OutputFolder => "folder", _ => "file" }
+            refuse(mut s, "The ${name} picker did not open.")
+            return
+        }
+    }
+    if picked.len() == 0 { return }
+    match what {
+        .AudioFiles | .AudioFolder => import_paths(mut s, move picked)
+        .Cover => send(mut s, .EditCover { binding, edit: .File(picked[0].clone()) })
+        .OutputFolder => send(mut s, .SetOutputDirectory { directory: picked[0].clone() })
+    }
+}
+
+/// Finishes a paste the window loop read from the clipboard.
+pub fn pasted(mut s: App, into: PasteInto, text: Option<str>) needs { abb.contract.Engine, std.sys.Stdio } {
+    match into {
+        .Cover => {
+            if text is .Some(t) && !t.is_empty() {
+                send(mut s, .EditCover { binding: s.metadata.binding, edit: .Paste(t.clone()) })
+            } else {
+                refuse(mut s, "Clipboard does not contain a cover URL or image path.")
+            }
+        }
+        .Secret => { if text is .Some(t) { edit_secret(mut s, .Insert(t.clone())) } }
+        .Description => {
+            if text is .Some(t) {
+                s.description.insert(t.replace("\r\n", "\n"), false)
+                description_changed(mut s)
+            }
+        }
+    }
+}
+
+priv fn drop_drag(mut s: App) needs { abb.contract.Engine } {
+    let .Some(drag) = std.mem.replace(mut s.drag, .None) else { return }
+    if !drag.moving || s.titles.order_locked { return }
+    let .Some(to) = drag.over else { return }
+    match drag.what {
+        .Title { title_id } => {
+            if to < s.titles.titles.len() && s.titles.titles[to].anchor.input_id != title_id {
+                send(mut s, .ReorderFiles { title_id: title_id.clone(), to })
+            }
+        }
+        .Source { title_id, from } => {
+            if from != to { send(mut s, .ReorderSources { title_id: title_id.clone(), from, to }) }
+        }
+    }
+}
+
+priv fn drag_label(s: App, what: Dragged) -> str {
+    for t in s.titles.titles {
+        match what {
+            .Title { title_id } => { if t.anchor.input_id == title_id { return t.anchor.label.clone() } }
+            .Source { title_id, from } => {
+                if t.anchor.input_id == title_id && from < t.sources.len() { return file_name(t.sources[from].file.path) }
+            }
+        }
+    }
+    ""
+}
+
+priv fn grab(mut s: App, move what: Dragged, index: u64, mods: ui.Mods, x: f32, y: f32) {
+    let label = drag_label(s, what)
+    s.drag = .Some(RowDrag { what: move what, label: move label, index, mods, start_x: x, start_y: y, x, y, over: .None, moving: false })
+}
+
+priv fn drag_to(mut s: App, x: f32, y: f32) {
+    let .Some(d) = std.mem.replace(mut s.drag, .None) else { return }
+    d.x = x
+    d.y = y
+    if !s.titles.order_locked && std.f32.abs(x - d.start_x) + std.f32.abs(y - d.start_y) > 4.0 { d.moving = true }
+    s.drag = .Some(move d)
+}
+
+/// Letting go drops what moved; a press that never moved on a title selects it.
+priv fn release(mut s: App) needs { abb.contract.Engine } {
+    if s.drag is .Some(d) && !d.moving {
+        let (index, mods) = (d.index, d.mods)
+        let title = d.what is .Title { .. }
+        s.drag = .None
+        if title { select_row(mut s, index, abb.contract.SelectionModifiers { multi: mods.cmd || mods.ctrl, range: mods.shift }) }
+        return
+    }
+    drop_drag(mut s)
+}
+
+/// Takes a typed bitrate once the box is left, or says which values fit.
+priv fn settle_bitrate(mut s: App, at: Box) needs { abb.contract.Engine, std.sys.Stdio } {
+    let typed = s.draft(at)
+    s.drop_draft(at)
+    let entry = bitrate_entry(s, at)
+    let .Some(e) = entry else { return }
+    if typed.trim().is_empty() || e.current is .Some(now) && typed.trim() == "${now}" { return }
+    let parsed: Option<u64> = try std.text.parse_u64(typed.trim())
+    let kbps = parsed ?? 0
+    if kbps < e.min.to_u64() || kbps > e.max.to_u64() {
+        refuse(mut s, "Enter a bitrate from ${e.min} to ${e.max} kbps.")
+        return
+    }
+    let edit: abb.contract.AudioEdit = .Bitrate(kbps.to_u16())
+    send(mut s, if at is .DefaultBitrate { .SetDefaultAudio { edit } } else { .SetTitleAudio { title_ids: e.title_ids.clone(), edit } })
+}
+
+priv fn tip(mut s: App, move t: Tip) {
+    let event = t.event
+    let mine = s.tip == t.key
+    let now: TipState = if mine { s.tip_state } else { .Closed }
+    let next: TipState = match event {
+        .Hover(on) => match now { .Closed => if on { .Hovered } else { .Closed }, .Hovered => if on { .Hovered } else { .Closed }, .Pinned => .Pinned }
+        .Click => if now is .Pinned { .Closed } else { .Pinned }
+        .Dismiss => .Closed
+    }
+    if !mine && event is .Hover(false) { return }
+    if !mine || s.tip_state is .Closed { s.tip_anchor = Anchor { control: t.trigger } }
+    s.tip = t.key.clone()
+    s.tip_text = t.text.clone()
+    s.tip_width = t.width
+    s.tip_state = next
+}
+
+/// Handles one message. `cmds` carries what only the window can do.
+pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.contract.Engine, abb.mac.Desktop, ui.desktop.Host, std.sys.Stdio } {
+    let back: Option<ui.Id> = if msg is .ClickedAway | .CloseMenus { .None } else if s.menu is .Some(m) { .Some(m.button) } else { .None }
+    match move msg {
+        .Nothing => {}
+        .Woke => take_events(mut s, mut cmds)
+        .Idle => { let _ = s.covers.decode_next() }
+        .Do(intent) => {
+            close_menus(mut s)
+            if intent is .Remote { .. } { s.remote_view.audible_error = "" }
+            send(mut s, move intent)
+        }
+        .Set(intent) => { close_menus(mut s); send_settings(mut s, intent) }
+        .Menu(m) => {
+            let trigger = m.trigger
+            if s.menu_open(m.key) { s.menu = .None } else {
+                s.menu_anchor = Anchor { control: trigger }
+                s.menu = .Some(move m)
+                // The rows exist only after the next frame has placed the menu.
+                cmds.after(std.time.millis(1), .FocusMenu)
+            }
+        }
+        .FocusMenu => { if s.menu is .Some(m) { cmds.focus(menu_item_id(m.selected ?? 0)); s.menu_row = m.selected ?? 0 } }
+        .StepMenu { down } => {
+            if s.menu is .Some(m) {
+                let last = m.labels.len() - 1
+                s.menu_row = if down { if s.menu_row < last { s.menu_row + 1 } else { 0u64 } } else if s.menu_row > 0 { s.menu_row - 1 } else { last }
+                cmds.focus(menu_item_id(s.menu_row))
+            }
+        }
+        .CloseMenus => close_menus(mut s)
+        .ClickedAway => { if !close_audio(mut s) { close_menus(mut s) } }
+        .Escape => escape(mut s)
+        .Focus(id) => cmds.focus(id)
+
+        .Typed { at, text } => typed(mut s, at, move text)
+        .Entered(at) => entered(mut s, at)
+        .FocusedBox(at) => s.focused = .Some(at)
+        .LeftBox(at) => {
+            if s.focused is .Some(f) && f == at { s.focused = .None }
+            if at is .DefaultBitrate | .TitleBitrate { settle_bitrate(mut s, at) }
+            s.settle_drafts()
+        }
+        .Area(change) => match s.description.on(move change) {
+            .None => {}
+            .Changed => description_changed(mut s)
+            .Copy(text) => {
+                s.copy_out = .Some(text.clone())
+                if s.description.text != field_text(s.metadata, .Description) { description_changed(mut s) }
+            }
+            .Paste => s.paste = .Some(.Description)
+        }
+
+        .Grab { what, index, mods, x, y } => {
+            close_menus(mut s)
+            let _ = close_audio(mut s)
+            grab(mut s, move what, index, mods, x, y)
+        }
+        .DragTo { x, y } => drag_to(mut s, x, y)
+        .Release => { release(mut s); cmds.focus(titles_id()) }
+        .DropDrag => s.drag = .None
+        .Navigate { to, extend } => {
+            if target_index(s.titles.titles.len(), s.selection, to) is .Some(index) {
+                select_row(mut s, index, abb.contract.SelectionModifiers { range: extend })
+                s.rows.show(index)
+            }
+        }
+        .ScrollTitles(dy) => { s.rows.reveal = .None; let _ = s.rows.list.scroll_by(dy) }
+        .GrabBar(d) => s.bar_drag = .Some(d)
+        .DragBar(y) => { if s.bar_drag is .Some(d) { s.scroll_ask = .Some((d.bar.id, dragged_offset(d, y))) } }
+        .DropBar => s.bar_drag = .None
+        .RemoveSelected => {
+            if !s.titles.order_locked { send(mut s, .RemoveTitles { title_ids: s.selected_ids() }) }
+        }
+        .ToggleExpanded(title_id) => toggle(mut s.expanded, move title_id)
+
+        .ToggleAudio { title_id, trigger } => {
+            if s.focused is .Some(at) && at is .TitleBitrate { settle_bitrate(mut s, at) }
+            s.panel_anchor = Anchor { control: trigger }
+            s.menu = .None
+            s.selection_audio_open = false
+            s.audio_advanced = false
+            let was = s.audio_panel is .Some(open) && open == title_id
+            s.audio_panel = if was { .None } else { .Some(move title_id) }
+        }
+        .ToggleSelectionAudio { trigger } => {
+            s.panel_anchor = Anchor { control: trigger }
+            s.menu = .None
+            s.audio_panel = .None
+            s.audio_advanced = false
+            s.selection_audio_open = !s.selection_audio_open
+        }
+        .ToggleAdvancedAudio => { s.menu = .None; s.audio_advanced = !s.audio_advanced }
+
+        .Choose(what) => { close_menus(mut s); choose(mut s, what) }
+        .Reveal(path) => {
+            if (try ui.desktop.reveal_file(path)).is_err() { refuse(mut s, "The folder could not be shown: ${path}") }
+        }
+        .OpenUrl(url) => {
+            if (try ui.desktop.open_url(url)).is_err() { refuse(mut s, "The link could not be opened.") }
+        }
+        .PasteCover => s.paste = .Some(.Cover)
+        .RetryCover(address) => s.covers.forget(address)
+
+        .ToggleAllTags => s.all_tags = !s.all_tags
+        .ToggleEncoder => { s.menu = .None; s.encoder_open = !s.encoder_open }
+        .ToggleQueue => s.queue_open = !s.queue_open
+        .ToggleOperation(id) => toggle(mut s.open_operations, move id)
+        .CancelWork { operation, child } => {
+            match try abb.contract.Engine.cancel_work_operation(operation, child) {
+                .Ok(_) => {}
+                .Err(e) => refuse(mut s, e.message.clone())
+            }
+        }
+
+        .Tip(t) => tip(mut s, move t)
+        .DismissRefusal => s.refusal = .None
+        .EndQuitReminder(serial) => { if serial == s.reminder_serial { s.quit_reminder = false } }
+
+        .OpenSettings => { close_menus(mut s); open_settings(mut s) }
+        .ToggleSettings => { close_menus(mut s); if s.settings_open { close_settings(mut s) } else { open_settings(mut s) } }
+        .CloseSettings => { close_menus(mut s); close_settings(mut s) }
+        .AskReset => {
+            s.reset_asked = true
+            s.reset_serial += 1
+            cmds.after(std.time.seconds(4), .EndResetAsk(s.reset_serial))
+        }
+        .AnswerReset { yes } => {
+            s.reset_asked = false
+            if yes { send_settings(mut s, .Reset) }
+        }
+        .EndResetAsk(serial) => { if serial == s.reset_serial { s.reset_asked = false } }
+        .Secret(change) => edit_secret(mut s, change)
+        .PasteSecret => s.paste = .Some(.Secret)
+
+        .OpenRemote(lane) => { close_menus(mut s); open_remote(mut s, lane) }
+        .CloseRemote => { close_menus(mut s); s.remote_open = false }
+        .CompleteAuth => {
+            let reply = s.draft(.AuthReply).trim()
+            s.remote_view.audible_error = ""
+            send(mut s, .Remote { intent: .CompleteAuth { response_url_handoff_path: if reply.is_empty() { .None } else { .Some(reply.clone()) } } })
+        }
+        .SearchReleases => search_releases(mut s)
+        .SortReleases(order) => { close_menus(mut s); s.remote_view.sort = order }
+        .FilterTitles { pdf_only, hide_unavailable } => {
+            s.remote_view.pdf_only = pdf_only
+            s.remote_view.hide_unavailable = hide_unavailable
+        }
+        .OpenRelease { key, url } => {
+            let _ = s.remote_view.detail_errors.remove(key)
+            if (try ui.desktop.open_url(url)).is_err() {
+                s.remote_view.detail_errors.insert(key.clone(), "Could not open the source page.")
+                refuse(mut s, "Could not open the source page.")
+            }
+        }
+
+        .Answer { yes } => answer(mut s, yes)
+        .QuitPressed => quit_pressed(mut s)
+        .CloseWindow => request_quit(mut s)
+        .ShutdownSlow(serial) => shutdown_slow(mut s, serial)
+    }
+    if back is .Some(id) && s.menu.is_none() { cmds.focus(id) }
+    s.unsettled = 2
+    after(mut s, mut cmds)
+}
+
+/// Work every message may leave behind: covers to fetch or decode, and leaving once shut down.
+priv fn after(mut s: App, mut cmds: ui.Cmds<Msg>) needs { abb.contract.Engine } {
+    want_covers(mut s)
+    if s.covers.has_coded() { cmds.after(std.time.millis(1), .Idle) }
+    if s.quit is .ShuttingDown && s.shutdown_asked {
+        s.shutdown_asked = false
+        s.shutdown_serial += 1
+        cmds.after(std.time.seconds(15), .ShutdownSlow(s.shutdown_serial))
+    }
+    if s.quit is .Exiting { cmds.quit() }
+}
+
+priv fn want(mut s: App, address: str) needs { abb.contract.Engine } {
+    if s.covers.want(address) { abb.contract.Engine.load_cover(address) }
+}
+
+/// Asks for every cover on show that has not been asked for yet.
+pub fn want_covers(mut s: App) needs { abb.contract.Engine } {
+    let wanted: Vec<str> = []
+    for t in s.titles.titles {
+        if t.anchor.status is .Ready(audio) && audio.cover is .Some(c) { wanted.push(c.clone()) }
+    }
+    if s.metadata.cover.image is .Some(c) { wanted.push(c.clone()) }
+    if s.output.preview_run is .Some(run) && run.cover is .Some(c) { wanted.push(c.clone()) }
+    if s.lookup.open { for r in s.lookup.results { if r.cover is .Some(c) { wanted.push(c.clone()) } } }
+    if bar_cover(s).0 is .Some(c) { wanted.push(c.clone()) }
+    if s.remote_open && s.remote.lane is .Audible {
+        let shown = visible_titles(s.library.titles, title_filter(s))
+        let (from, to) = title_window(s.remote_view.first, shown.len())
+        for i in from..to { if s.library.titles[shown[i]].cover is .Some(c) { wanted.push(c.clone()) } }
+    }
+    for address in wanted { want(mut s, address) }
+}
+
+priv fn open_remote(mut s: App, wanted: Option<abb.contract.AcquisitionLane>) needs { abb.contract.Engine } {
+    let lane = wanted ?? s.settings.settings.default_acquisition_lane
+    let provider: abb.contract.ProviderId = match lane { .Audible => .Audible, .Indexer => .Indexer }
+    s.remote_open = true
+    send(mut s, .Remote { intent: .SelectLane { lane: provider } })
+}

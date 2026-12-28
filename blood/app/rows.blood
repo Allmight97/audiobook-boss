@@ -1,0 +1,276 @@
+/// The rows of the title list, with what each one can expand to.
+namespace abb.app
+
+/// Room for the scroll bar beside the rows.
+priv const ROW_GUTTER: f32 = 12.0
+priv const ROW_SPACE: f32 = 4.0
+
+priv fn glyph(mut v: ui.View<Msg>, p: Palette, key: str, mark: str, name: str, enabled: bool, move msg: Msg) {
+    button_named(mut v, p, key, mark, name, ButtonLook { tone: .Ghost, enabled, bare: true, width: 38.0, pad_x: 0.0 }, move msg)
+}
+
+priv fn grip(mut v: ui.View<Msg>, p: Palette, width: f32, size: f32, locked: bool) {
+    let dots = v.style(ui.Style { font: ui.Font.aligned(size, ui.FACE_REGULAR, .Center), color: .Some(p.text_muted), opacity: if locked { 0.3 } else { 1.0 } })
+    v.row("grip", ui.Box { w: .Fixed { pt: width }, justify: .Center }) { mut v =>
+        v.decorative()
+        v.text_box("left", "⋮", .Fixed { pt: width * 0.5 }, .Hug, dots)
+        v.text_box("right", "⋮", .Fixed { pt: width * 0.5 }, .Hug, dots)
+    }
+}
+
+priv fn badge(mut v: ui.View<Msg>, p: Palette, s: App, title: abb.contract.TitleSnapshot, audio: abb.contract.TitleAudio) {
+    let copy = audio_copy(audio)
+    let id = title.anchor.input_id.clone()
+    let open = s.audio_panel is .Some(at) && at == id
+    let locked = s.titles.order_locked
+    let tone = if copy.needs_choice { p.text_error } else if copy.kept { p.text_success } else { p.text_secondary }
+    v.stack("badge", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 } }) { mut v =>
+        let trigger = v.scope_id()
+        let round = ui.Style {
+            font: ui.Font.aligned(SMALL_TEXT, ui.FACE_SEMIBOLD, .Center)
+            pad: ui.Insets.zero()
+            corners: .Capsule
+            border_w: 1.0
+            border: .Some(if copy.needs_choice || copy.kept { tone } else { p.border_secondary })
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(if locked { ui.Color.clear() } else { p.bg_hover })
+            pressed_bg: .Some(if locked { ui.Color.clear() } else { p.bg_hover })
+            color: .Some(tone)
+            hover_color: .Some(if locked { tone } else { p.text_primary })
+            opacity: if locked { 0.4 } else { 1.0 }
+        }
+        spoken_button(mut v, "trigger", copy.glyph, "Audio settings for ${title.anchor.label}", Spoken { w: .Fill, style: round, flags: if locked { ui.DISABLED } else if open { ui.EXPANDED } else { 0u8 } }, if locked { .Nothing } else { .ToggleAudio { title_id: id.clone(), trigger } })
+    }
+    line(mut v, "audio", copy.summary, SMALL_TEXT, ui.FACE_REGULAR, if copy.needs_choice { p.text_error } else { p.text_muted })
+}
+
+priv fn facts(mut v: ui.View<Msg>, p: Palette, s: App, title: abb.contract.TitleSnapshot, width: f32) {
+    let anchor = title.anchor.clone()
+    let audio: Option<abb.contract.TitleAudio> = if anchor.status is .RemovedFinished { .None } else { try s.audio.titles.get(anchor.input_id) }
+    let pdf = title.sources.any({ x => x.companions.len() > 0 })
+    let files = "${title.sources.len()} files"
+    // The label may use what the chips and the audio line beside it leave.
+    let beside: f32 = 0.0
+    let small = ui.Font.sized(SMALL_TEXT, ui.FACE_SEMIBOLD)
+    if title.sources.len() > 1 { beside += v.measure_text(files, small) + 22.0 }
+    if pdf { beside += v.measure_text("PDF", small) + 22.0 }
+    if audio is .Some(a) { beside += v.measure_text(audio_copy(a).summary, ui.Font.sized(SMALL_TEXT, ui.FACE_REGULAR)) + 33.0 }
+    let words = v.measure_text(anchor.label, ui.Font.sized(BODY_TEXT + 1.0, ui.FACE_SEMIBOLD)) + 2.0
+    let wraps = words + beside > width && words > width * 0.5
+    let name_w = if wraps { width } else { words }
+    v.col("facts", ui.Box { gap: 2.0 }) { mut v =>
+        if wraps { label_line(mut v, p, anchor.label, std.num.min<f32>(name_w, words)) }
+        v.row("name", ui.Box { h: .Fixed { pt: 20.0 }, gap: 6.0, align: .Center }) { mut v =>
+            if !wraps { label_line(mut v, p, anchor.label, name_w) }
+            if title.sources.len() > 1 { chip(mut v, p, "files", files) }
+            if pdf { chip(mut v, p, "pdf", "PDF") }
+            if audio is .Some(a) { badge(mut v, p, s, title, a) }
+        }
+        if audio is .Some(a) && !audio_copy(a).needs_choice && estimate_text(a.estimate) is .Some(e) {
+            line(mut v, "estimate", e, SMALL_TEXT, ui.FACE_REGULAR, p.text_muted)
+        }
+        muted(mut v, p, "details", title_details(title))
+        if title.sources.len() == 1 && anchor.status is .Ready(_) {
+            muted(mut v, p, "properties", audio_properties(anchor))
+        }
+    }
+}
+
+priv fn label_line(mut v: ui.View<Msg>, p: Palette, text: str, width: f32) {
+    let ink = line_ink(mut v, BODY_TEXT + 1.0, ui.FACE_SEMIBOLD, p.text_primary)
+    v.text_box("label", text, .Fixed { pt: width }, .Fixed { pt: 19.0 }, ink)
+}
+
+priv fn cue_note(status: abb.contract.CueStatus) -> str {
+    match status {
+        .NeedsConfirmation => "This CUE uses nonstandard timestamps. Interpret the final field as hundredths of a second?"
+        .Ignored => "CUE ignored. Converting without its chapters."
+        .Ready => "CUE chapters accepted."
+        .Invalid | .EmbeddedPreferred => ""
+    }
+}
+
+priv fn cue_notice(mut v: ui.View<Msg>, p: Palette, s: App, title: abb.contract.TitleSnapshot) {
+    let .Ready(audio) = title.anchor.status else { return }
+    let .Some(cue) = audio.cue_source else { return }
+    v.col("cue", ui.Box { gap: 4.0 }) { mut v =>
+        if !(cue.status is .Ignored | .Invalid) {
+            let source = if cue.status is .EmbeddedPreferred { "embedded audio" } else { cue.file_name.clone() }
+            muted(mut v, p, "summary", "${plural(audio.chapter_plan.chapters.len(), "chapter", "chapters")} from ${source}")
+        }
+        if !cue.message.is_empty() { muted(mut v, p, "message", cue.message) }
+        let note = cue_note(cue.status)
+        if !note.is_empty() { muted(mut v, p, "note", note) }
+        v.row("choices", ui.Box { gap: 6.0 }) { mut v =>
+            for choice in cue.actions {
+                let words = match choice { .ConfirmHundredths => "Use hundredths", .Ignore => "Ignore CUE" }
+                button_named(mut v, p, words, words, "${words} for ${title.anchor.label}", ButtonLook { enabled: !s.titles.order_locked }, .Do(.ChooseCue { input_id: title.anchor.input_id.clone(), choice }))
+            }
+        }
+    }
+}
+
+priv fn restart_offer(mut v: ui.View<Msg>, p: Palette, at: u64, offer: abb.contract.RestartOffer, name: str) {
+    v.col_at("restart", at, ui.Box { gap: 4.0 }) { mut v =>
+        muted(mut v, p, "text", "This Save moves the export from ${offer.from} to ${offer.to}.")
+        v.row("choices", ui.Box { gap: 6.0 }) { mut v =>
+            button_named(mut v, p, "restart", "Restart", "Restart ${name}", ButtonLook { tone: .Primary }, .Do(.RestartTitle { title_id: offer.title_id.clone(), revision: offer.revision }))
+            button_named(mut v, p, "keep", "Keep Location", "Keep Location for ${name}", ButtonLook {}, .Do(.KeepTitleLocation { title_id: offer.title_id.clone(), revision: offer.revision }))
+        }
+    }
+}
+
+priv fn source_row(mut v: ui.View<Msg>, p: Palette, s: App, title_id: str, at: u64, count: u64, file: abb.contract.AudioFile) {
+    let locked = s.titles.order_locked
+    let target = s.drag is .Some(d) && d.moving && d.over is .Some(o) && o == at && d.what is .Source { title_id: from, .. } && from == title_id
+    let edge = v.style(ui.Style { radius: 4.0, border_w: 1.0, border: .Some(if target { p.border_focus } else { ui.Color.clear() }) })
+    let name = file_name(file.path)
+    v.row_at("source", at, ui.Box { gap: 6.0, align: .Center, style: edge }) { mut v =>
+        v.row("grab", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            grip(mut v, p, 12.0, SMALL_TEXT, locked)
+            muted_line(mut v, p, "number", "${at + 1}")
+            v.col("text", ui.Box {}) { mut v =>
+                one_line(mut v, "name", name, 14.0, ui.FACE_REGULAR, p.text_primary)
+                one_line(mut v, "facts", "${file_details(file)} · ${audio_properties(file)}", SMALL_TEXT, ui.FACE_REGULAR, p.text_muted)
+            }
+        }
+        grabbable(mut v, s, .Source { title_id: title_id.clone(), from: at }, at)
+        let up = if at > 0 { at - 1 } else { 0u64 }
+        glyph(mut v, p, "up", "↑", "Move file ${at + 1} (${name}) up", !locked && at > 0, .Do(.ReorderSources { title_id: title_id.clone(), from: at, to: up }))
+        glyph(mut v, p, "down", "↓", "Move file ${at + 1} (${name}) down", !locked && at + 1 < count, .Do(.ReorderSources { title_id: title_id.clone(), from: at, to: at + 1 }))
+    }
+}
+
+priv fn sources(mut v: ui.View<Msg>, p: Palette, s: App, title: abb.contract.TitleSnapshot) {
+    let count = title.sources.len()
+    if count < 2 { return }
+    let id = title.anchor.input_id.clone()
+    let open = s.has_expanded(id)
+    v.col("sources", ui.Box { gap: 4.0 }) { mut v =>
+        let verb = if open { "Hide" } else { "Show" }
+        button_named(mut v, p, "toggle", "${if open { "⌄" } else { "›" }} ${count} files", "${verb} ${count} files in ${title.anchor.label}", ButtonLook { tone: .Ghost, state: if open { ui.EXPANDED } else { 0u8 } }, .ToggleExpanded(id.clone()))
+        if open {
+            v.row("tree", ui.Box { gap: 11.0 }) { mut v =>
+                v.col("list", ui.Box { gap: 4.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    for i in 0..count { source_row(mut v, p, s, id, i, count, title.sources[i].file) }
+                    button_named(mut v, p, "ungroup", "Separate into individual titles", "Separate into individual titles: ${title.anchor.label}", ButtonLook { enabled: !s.titles.order_locked }, .Do(.Ungroup { title_id: id.clone() }))
+                }
+            }
+        }
+    }
+}
+
+/// Lets the part of the row just drawn be clicked and dragged. It answers raw input because a
+/// click needs the modifier keys, which BloodUI's own drags leave out.
+priv fn grabbable(mut v: ui.View<Msg>, s: App, what: Dragged, index: u64) {
+    let held = s.drag is .Some(d) && d.what == what
+    v.on_input { move e => match e.kind {
+        .Down { button: .Left, .. } => .Send(.Grab { what: what.clone(), index, mods: e.mods, x: e.rect.x + e.x, y: e.rect.y + e.y })
+        .Move if held => .Send(.DragTo { x: e.rect.x + e.x, y: e.rect.y + e.y })
+        .Up { .. } if held => .Send(.Release)
+        .Cancel if held => .Send(.DropDrag)
+        .Wheel { dy, .. } => .Send(.ScrollTitles(dy))
+        _ => .Pass
+    } }
+}
+
+/// The label following the pointer while a title or file is dragged.
+pub fn drag_ghost(mut v: ui.View<Msg>, p: Palette, s: App) {
+    let .Some(d) = s.drag else { return }
+    if !d.moving { return }
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: d.x + 8.0, top: d.y + 8.0, right: 0.0, bottom: 0.0 } })
+    v.row("ghost", ui.Box { w: .Hug, h: .Hug, style: layer }) { mut v =>
+        v.decorative()
+        pill(mut v, "label", d.label, ui.Font.sized(14.0, ui.FACE_REGULAR), p.text_primary, ui.Style {
+            pad: ui.Insets.xy(10.0, 6.0)
+            radius: 6.0
+            border_w: 1.0
+            border: .Some(p.border_focus)
+            bg: .Some(p.bg_panel)
+            shadow_blur: 8.0
+            shadow_dy: 3.0
+            shadow_alpha: 0.14
+        })
+    }
+}
+
+priv fn title_row(mut v: ui.View<Msg>, p: Palette, s: App, at: u64, title: abb.contract.TitleSnapshot, width: f32) {
+    let id = title.anchor.input_id.clone()
+    let name = title.anchor.label.clone()
+    let locked = s.titles.order_locked
+    let selected = s.is_selected(at)
+    let target = s.drag is .Some(d) && d.moving && d.over is .Some(o) && o == at && d.what is .Title { .. }
+    let card = v.style(ui.Style {
+        pad: ui.Insets { left: if selected { 10.0 } else { 8.0 }, top: 8.0, right: 8.0, bottom: 8.0 }
+        radius: 6.0
+        border_w: 1.0
+        border: .Some(if target { p.border_focus } else if selected { p.accent } else { p.border_primary })
+        bg: .Some(if selected { p.bg_selected } else { p.bg_panel })
+    })
+    let inset = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: ROW_GUTTER, bottom: ROW_SPACE } })
+    v.stack_at("title", at, ui.Box { style: inset }) { mut v =>
+        v.col("card", ui.Box { style: card, gap: 6.0 }) { mut v =>
+            v.row("main", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                v.row("select", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    grip(mut v, p, 14.0, 14.0, locked)
+                    let cover: Option<str> = if title.anchor.status is .Ready(audio) { audio.cover.clone() } else { .None }
+                    thumb(mut v, p, s, "cover", cover, name, 40.0)
+                    let failed = title.anchor.status is .Failed { .. }
+                    let mark = v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_BOLD, .Center), color: .Some(if failed { p.text_error } else { p.text_success }) })
+                    v.text_box("mark", if failed { "✗" } else { "✓" }, .Fixed { pt: 14.0 }, .Hug, mark)
+                    v.describe_image(if failed { "Failed" } else { "Ready" })
+                    facts(mut v, p, s, title, width - 212.0)
+                }
+                grabbable(mut v, s, .Title { title_id: id.clone() }, at)
+                v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, name)
+                v.row("controls", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                    glyph(mut v, p, "up", "▲", "Move ${name} up", at > 0 && !locked, .Do(.MoveFile { title_id: id.clone(), direction: .Up }))
+                    glyph(mut v, p, "down", "▼", "Move ${name} down", at + 1 < s.titles.titles.len() && !locked, .Do(.MoveFile { title_id: id.clone(), direction: .Down }))
+                    glyph(mut v, p, "remove", "×", "Remove ${name}", !locked, .Do(.RemoveTitles { title_ids: [id.clone()] }))
+                }
+            }
+            sources(mut v, p, s, title)
+            cue_notice(mut v, p, s, title)
+            for i in 0..s.output.restart_offers.len() {
+                if s.output.restart_offers[i].title_id == id { restart_offer(mut v, p, i, s.output.restart_offers[i], name) }
+            }
+        }
+        if selected {
+            // The thick left edge that marks a selected row.
+            let bar = v.style(ui.Style { bg: .Some(p.accent), radius: 1.5 })
+            v.col("edge", ui.Box { h: .Fill, pad: ui.Insets.xy(0.0, 3.0) }) { mut v =>
+                v.decorative()
+                v.rect("bar", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: bar })
+            }
+        }
+    }
+}
+
+pub fn title_rows(mut v: ui.View<Msg>, p: Palette, s: App, width: f32) {
+    v.col("titles", ui.Box { h: .Fill }) { mut v =>
+        let at = s.rows.list.shown()
+        v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
+            for i in at.first..at.end { title_row(mut v, p, s, i, s.titles.titles[i], width - ROW_GUTTER) }
+        }
+    }
+    v.on_input { move e => match e.kind {
+        .Key { key, .. } => {
+            let shift = e.mods.shift
+            let plain = !e.mods.cmd && !e.mods.ctrl
+            match key {
+                .Down => .Send(.Navigate { to: .Next, extend: shift })
+                .Up => .Send(.Navigate { to: .Prev, extend: shift })
+                .PageDown => .Send(.Navigate { to: .PageDown, extend: false })
+                .PageUp => .Send(.Navigate { to: .PageUp, extend: false })
+                .Home => .Send(.Navigate { to: .First, extend: false })
+                .End => .Send(.Navigate { to: .Last, extend: false })
+                .Backspace | .Delete if plain => .Send(.RemoveSelected)
+                .Char { ch } if ch == 97u32 && (e.mods.cmd || e.mods.ctrl) => .Send(.Do(.SelectAll))
+                _ => .Pass
+            }
+        }
+        .Wheel { dy, .. } => .Send(.ScrollTitles(dy))
+        _ => .Pass
+    } }
+    v.describe(0u8, "Titles, ${list_counts(s.titles.titles)}")
+}

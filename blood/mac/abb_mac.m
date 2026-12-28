@@ -7,7 +7,7 @@
 
 // Event bytes: kind, then little-endian x and y (points from the top left of the window's
 // content) for drag events, then NUL-separated UTF-8 paths.
-enum { OPENED = 1, DRAG_OVER = 2, DRAG_LEFT = 3, DROPPED = 4, FACTS = 5 };
+enum { OPENED = 1, DRAG_OVER = 2, DRAG_LEFT = 3, DROPPED = 4, FACTS = 5, QUIT = 6 };
 
 static NSMutableArray<NSData *> *g_events;
 static int g_pipe[2] = {-1, -1};
@@ -103,6 +103,10 @@ static void open_urls(id self, SEL cmd, NSApplication *app, NSArray<NSURL *> *ur
     (void)context;
     post(event_of(FACTS));
 }
+- (void)quitChosen:(id)sender {
+    (void)sender;
+    post(event_of(QUIT));
+}
 - (void)optionsChanged:(NSNotification *)note {
     (void)note;
     post(event_of(FACTS));
@@ -157,6 +161,12 @@ static bool attach_menu(NSString *name) {
     services.submenu = [[NSMenu alloc] initWithTitle:@"Services"];
     NSApp.servicesMenu = services.submenu;
     [menu insertItem:NSMenuItem.separatorItem atIndex:3];
+    // BloodUI reports Quit and the window's close button as the same event, and ABB asks for a
+    // second press only for Quit.
+    NSMenuItem *quit = menu.itemArray.lastObject;
+    if (![quit.keyEquivalent isEqualToString:@"q"]) return false;
+    quit.target = g_watch;
+    quit.action = @selector(quitChosen:);
     return true;
 }
 
@@ -195,4 +205,14 @@ uint32_t abb_mac_facts(void) {
     uint32_t dark = [best isEqualToString:NSAppearanceNameDarkAqua] ? 1u : 0u;
     uint32_t still = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 2u : 0u;
     return dark | still;
+}
+
+uint64_t abb_mac_screen(void) {
+    NSSize size = NSScreen.mainScreen.visibleFrame.size;
+    return (uint64_t)size.width << 32 | (uint32_t)size.height;
+}
+
+uint32_t abb_mac_open(const uint8_t *path, uint64_t path_len) {
+    NSString *file = [[NSString alloc] initWithBytes:path length:path_len encoding:NSUTF8StringEncoding];
+    return file && [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:file]];
 }

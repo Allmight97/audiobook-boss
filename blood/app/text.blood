@@ -1,0 +1,305 @@
+/// The words the window shows for the engine's facts, as the Rust app writes them.
+namespace abb.app
+
+pub fn quit_shortcut() -> str { if std.os.macos() { "⌘Q" } else { "Ctrl+Q" } }
+
+pub fn plural(count: u64, one: str, many: str) -> str {
+    "${count} ${if count == 1 { one } else { many }}"
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+
+pub fn clock(whole: u64) -> str {
+    let h = whole / 3600
+    let m = whole % 3600 / 60
+    let s = two(whole % 60)
+    if h > 0 { "${h}:${two(m)}:${s}" } else { "${m}:${s}" }
+}
+
+pub fn format_duration(seconds: f64) -> str {
+    if !std.f64.is_finite(seconds) || seconds <= 0.0 { return "---" }
+    clock(std.f64.floor(seconds).to_u64())
+}
+
+pub fn format_file_size(bytes: f64) -> str {
+    if !std.f64.is_finite(bytes) { return "---" }
+    let units = ["B", "KB", "MB", "GB"]
+    let size = bytes
+    let unit: u64 = 0
+    while size >= 1024.0 && unit < 3 {
+        size = size / 1024.0
+        unit += 1
+    }
+    "${std.text.fmt_f64_fixed(size, 1)} ${units[unit]}"
+}
+
+priv fn trimmed(x: f64, decimals: u8) -> str {
+    let s: str = ""
+    std.text.push_f64_trimmed(mut s, x, decimals)
+    s
+}
+
+pub fn format_bitrate(bits: Option<u32>) -> str {
+    if bits is .Some(b) && b > 0 {
+        "${trimmed(std.f64.round(b.to_f64() / 100.0) / 10.0, 1u8)} kbps"
+    } else {
+        "N/A"
+    }
+}
+
+pub fn file_name(path: str) -> str {
+    let from: u64 = 0
+    for i in 0..path.len { if path.byte(i) == 47u8 && i + 1 < path.len { from = i + 1 } }
+    path[from..path.len].clone()
+}
+
+pub fn probed(file: abb.contract.AudioFile) -> Option<abb.contract.ProbedAudio> {
+    if file.status is .Ready(audio) { .Some(audio.clone()) } else { .None }
+}
+
+/// Pieces of a line of facts, the ones a caller has, separated the same way everywhere.
+priv fn ready_details(file: abb.contract.AudioFile, format: str, duration: f64, size: f64, chapters: u64) -> str {
+    let artist = if file.artist is .Some(a) { "${a} • " } else { "" }
+    let bytes = if size > 0.0 { format_file_size(size) } else { "---" }
+    let marks = if chapters > 0 { " • ${plural(chapters, "chapter", "chapters")}" } else { "" }
+    "${artist}${format_duration(duration)} • ${bytes} • ${format}${marks}"
+}
+
+pub fn file_details(file: abb.contract.AudioFile) -> str {
+    match file.status {
+        .Ready(audio) => ready_details(file, audio.format, audio.duration, audio.size, audio.chapter_plan.chapters.len())
+        .RemovedFinished => "Exported. Its download was removed to save space; acquire it again to export it again."
+        .Failed { error } => "Error: ${error}"
+    }
+}
+
+pub fn title_details(title: abb.contract.TitleSnapshot) -> str {
+    if title.sources.len() > 1 && title.anchor.status is .Ready(audio) {
+        let t = title.totals
+        return ready_details(title.anchor, audio.format, t.duration_seconds, t.size_bytes, t.chapter_count)
+    }
+    file_details(title.anchor)
+}
+
+pub fn channel_label(channels: u32) -> str {
+    match channels { 1 => "Mono", 2 => "Stereo", _ => "${channels} channels" }
+}
+
+pub fn audio_properties(file: abb.contract.AudioFile) -> str {
+    let bitrate = "Bitrate unknown"
+    let rate = "Sample rate unknown"
+    let channels = "Channels unknown"
+    let codec = "Codec unknown"
+    if file.status is .Ready(audio) {
+        if audio.bitrate is .Some(b) { bitrate = format_bitrate(.Some(b)) }
+        if audio.sample_rate is .Some(r) { rate = "${trimmed(r.to_f64() / 1000.0, 3u8)} kHz" }
+        if audio.channels is .Some(c) && c > 0 { channels = channel_label(c) }
+        if audio.codec_label is .Some(c) && !c.trim().is_empty() { codec = c.trim() }
+    }
+    "${bitrate} · ${rate} · ${channels} · ${codec}"
+}
+
+pub fn list_counts(titles: Vec<abb.contract.TitleSnapshot>) -> str {
+    let files: u64 = 0
+    for t in titles { files += t.sources.len() }
+    "${plural(titles.len(), "title", "titles")} · ${files} files"
+}
+
+pub fn sort_label(direction: abb.contract.SortDirection) -> str {
+    if direction is .Descending { "Sort: Z-A" } else { "Sort: A-Z" }
+}
+
+pub fn notice_text(notice: abb.contract.InputNotice) -> str {
+    match notice {
+        .OrderLocked => "Order locked while processing. Wait for completion to add files."
+        .NoSupportedFiles { formats_text } => "No supported audio files found. Please use ${formats_text} files."
+        .DuplicatesOnly => "No new files added. All analyzed files were already in the list."
+        .SkippedPaths { skipped } => {
+            let text: str = "Skipped what ABB could not read:"
+            for path in skipped { text.push("\n${path.path} (${path.reason})") }
+            text
+        }
+        .AnalysisFailed { error } => error.message.clone()
+    }
+}
+
+pub fn submit_refusal(reason: abb.contract.SubmitRefusal) -> str {
+    match reason {
+        .NoTitles => "Import at least one audio file before encoding."
+        .NoValidTitles => "No readable audio files are ready to encode."
+        .NoOutputDirectory => "Choose an output folder before encoding."
+        .InvalidSource => "One or more source files are not readable."
+        .AudioChoiceRequired => "Choose an audio format for grouped titles before encoding."
+        .ChapterReview { message } => message.clone()
+        .DraftInvalid { message } => message.clone()
+        .NoTarget => "No export target is selected."
+        .SaveInProgress => "Wait for metadata Save to finish before encoding."
+        .Busy => "An export is already preparing."
+        .MissingTitle { label, .. } => "${label} has no title. Select it and type a title before processing."
+        .SourceRemoved => "A source file was removed before encoding."
+        .Closing => "ABB is shutting down."
+        .RestartStale => "This restart offer is no longer current."
+    }
+}
+
+pub fn submission_text(status: abb.contract.SubmissionStatus) -> str {
+    match status {
+        .Preparing { preview } => if preview { "Preparing preview..." } else { "Preparing export..." }
+        .Refused { reason } => submit_refusal(reason)
+        .ReviewRequired => "Existing output files need a decision before encoding."
+        .Blocked { message } => message.clone()
+        .Failed { error } => error.message.clone()
+        .Submitted { title, left_out, .. } => if left_out > 0 { "Started ${title} (${left_out} left out)." } else { "Started ${title}." }
+        .Previewing => "Rendering preview..."
+        .PreviewFinished { .. } => "Preview finished."
+        .Cancelled => "Export cancelled."
+        .FinishedBeforeRestart { .. } => "This title finished before restarting."
+    }
+}
+
+priv fn unit_label(unit: abb.contract.SettingsUnit) -> str {
+    match unit {
+        .KeepAwake => "keep computer awake while working"
+        .PressQuitTwice => "press ${quit_shortcut()} twice to quit"
+        .JobLimit => "number of jobs"
+        .AcquisitionLane => "default import source"
+        .AacDecoder => "AAC decoder"
+        .IndexerConnection => "Indexer URL and categories"
+        .EncoderDefaults => "audio defaults"
+        .OutputDefaults => "output folder and naming"
+        .StartupBehavior => "startup settings"
+        .PinnedDefaults => "pinned defaults"
+    }
+}
+
+pub fn recovery_text(recovery: abb.contract.SettingsRecovery) -> str {
+    let parts: Vec<str> = []
+    if recovery.reset.len() > 0 {
+        let units: Vec<str> = []
+        for u in recovery.reset { units.push(unit_label(u)) }
+        parts.push("ABB no longer accepts these saved settings, so they are back to their defaults: ${std.text.join(units, ", ")}.")
+    }
+    if recovery.set_aside_as is .Some(file) {
+        parts.push("ABB couldn't read your settings file, so every setting is back to its default. The file was kept as ${file} in ABB's settings folder.")
+    }
+    let indexer = false
+    for u in recovery.reset { if u is .IndexerConnection { indexer = true } }
+    if indexer || recovery.set_aside_as.is_some() {
+        parts.push("A saved Indexer API key stays stored; enter the same URL to use it.")
+    }
+    std.text.join(parts, " ")
+}
+
+pub fn field_label(field: abb.contract.MetadataField) -> str {
+    match field {
+        .Title => "Book Title"
+        .Date => "Publication Date"
+        .Author => "Author"
+        .Narrator => "Narrator"
+        .Series => "Series"
+        .SeriesPart => "Book #"
+        .Subseries => "Sub-series"
+        .SubseriesPart => "Sub-series #"
+        .Genre => "Genre"
+        .Description => "Description"
+    }
+}
+
+pub fn field_hint(field: abb.contract.MetadataField) -> str {
+    match field {
+        .Title => "Book title"
+        .Date => "YYYY or YYYY-MM"
+        .Author => "Author"
+        .Narrator => "Narrator"
+        .Series => "Series name"
+        .SeriesPart | .SubseriesPart => "#"
+        .Subseries => "Sub-series name"
+        .Genre => "Genre"
+        .Description => "Description"
+    }
+}
+
+pub fn series_warning(w: abb.contract.SeriesPartWarning) -> str {
+    match w {
+        .Invalid { message } => message.clone()
+        .MatchesSubseriesPart => "Book # matches sub-series #. Keep them aligned only when both series use the same sequence."
+        .MissingBookNumber => "Series detected - add Book # (series sequence) for ABS ordering."
+    }
+}
+
+pub fn subseries_warning(w: abb.contract.SubseriesPartWarning) -> str {
+    match w {
+        .Invalid { message } => message.clone()
+        .MissingNumber => "Sub-series detected - add sub-series # (series sequence) for ABS ordering."
+    }
+}
+
+priv fn waiting_text(count: u64, text: str) -> str {
+    if count == 0 { "" } else { " ${plural(count, "file", "files")} ${text}" }
+}
+
+priv fn output_text(o: abb.contract.OutputEdits) -> str {
+    let text: str = ""
+    if o.updated > 0 { text.push(" ${plural(o.updated, "export", "exports")} updated.") }
+    if o.elsewhere > 0 { text.push(" ${plural(o.elsewhere, "export", "exports")} already finished keep their folder; their tags now name another.") }
+    if o.restart_offered > 0 { text.push(" ${plural(o.restart_offered, "export", "exports")} would move; choose whether to restart.") }
+    if o.failed > 0 { text.push(" ${plural(o.failed, "export", "exports")} could not take the edit.") }
+    text
+}
+
+pub fn metadata_status(status: abb.contract.MetadataStatus) -> str {
+    match status {
+        .DraftInvalid { message } => message.clone()
+        .SaveAlreadyInProgress => "Save already in progress..."
+        .PreparingSave => "Preparing metadata save..."
+        .SaveInvalid => "Fix metadata validation errors before saving."
+        .NoPendingChanges => "No pending metadata changes"
+        .GroupedEditsKept => "Title edits saved in this session. Process the title to write them to its merged audiobook."
+        .SaveComplete { succeeded, failed, cancelled, waiting, held, outputs } => {
+            let later = waiting_text(waiting, "will be saved when the export reading it finishes.")
+            let kept = waiting_text(held, "from a download was not changed; the edit goes with its exports.")
+            "Metadata save complete: success=${succeeded}, failed=${failed}, cancelled=${cancelled}${later}${kept}${output_text(outputs)}"
+        }
+        .TagReadFailed { label, more } => {
+            let suffix = if more == 0 { "" } else { " and ${more} other ${if more == 1 { "file" } else { "files" }}" }
+            "Could not read the tags of ${label}${suffix}. The fields shown are not its tags."
+        }
+        .SaveFailed { error } => error.message.clone()
+        .DeferredWritesFinished { written, failed } => {
+            let saved = waiting_text(written, "saved after the export reading it finished.")
+            let lost = waiting_text(failed, "could not be saved after the export finished. Save again to retry titles still in the list.")
+            "${saved}${lost}".trim()
+        }
+    }
+}
+
+pub fn cover_notice(notice: abb.contract.CoverNotice) -> str {
+    match notice {
+        .UrlRequired => "Paste an image URL first."
+        .NotAnImageUrl => "This is not an image URL."
+        .LoadedFromUrl => "Cover art loaded from URL."
+        .NoTitleForCover => "Select one usable title to set its cover."
+        .LoadFailed { error } => error.message.clone()
+    }
+}
+
+pub fn preview_text(preview: abb.contract.OutputPreview) -> str {
+    match preview {
+        .NoDirectory => "Choose an output folder to preview the path."
+        .NoTitle => "Import a title to preview the path."
+        .Path { path } => path.clone()
+        .Unavailable { message } => message.clone()
+    }
+}
+
+test "durations, sizes and bitrates read like the Rust app's" {
+    assert format_duration(0.0) == "---"
+    assert format_duration(59.9) == "0:59"
+    assert format_duration(3661.0) == "1:01:01"
+    assert format_file_size(0.0) == "0.0 B"
+    assert format_file_size(1536.0) == "1.5 KB"
+    assert format_bitrate(.Some(64000u32)) == "64 kbps"
+    assert format_bitrate(.Some(125600u32)) == "125.6 kbps"
+    assert format_bitrate(.None) == "N/A"
+    assert file_name("/a/b/c.m4b") == "c.m4b"
+}

@@ -1,0 +1,110 @@
+/// Facts about the selected files, at the foot of the title list.
+namespace abb.app
+
+priv const UNKNOWN: str = "---"
+
+pub struct Inspected {
+    /// The file's name, or how many are selected. Empty when none is.
+    pub name: str
+    pub position: str
+    pub values: [str; 8]
+}
+
+priv fn decoder_label(decoder: abb.contract.SourceDecoder) -> str {
+    match decoder {
+        .Default => "FFmpeg default decoder"
+        .Named(name) => if name == "aac_at" { "Apple AAC" } else { name.clone() }
+        .Faad => "FAAD3 (bundled)"
+    }
+}
+
+priv fn companion_summary(sources: Vec<abb.contract.SourceSnapshot>) -> str {
+    let names: Vec<str> = []
+    for s in sources { for c in s.companions { names.push(c.clone()) } }
+    if names.len() == 0 { return "None" }
+    if sources.len() == 1 {
+        if names.len() > 1 { return "${names.len()} PDFs attached" }
+        return if names[0].is_empty() { "PDF attached" } else { names[0].clone() }
+    }
+    "${plural(names.len(), "PDF", "PDFs")} across ${sources.len()} selected files"
+}
+
+priv fn known(text: str) -> str { if text.trim().is_empty() { "N/A" } else { text.trim() } }
+
+/// The value every file shares, or "Mixed" when one differs or lacks it.
+priv fn shared(values: Vec<str>) -> str {
+    let first = values[0].trim()
+    for x in values { if x.trim().is_empty() || x.trim() != first { return "Mixed" } }
+    first
+}
+
+pub fn inspected(titles: abb.contract.TitlesSnapshot, selection: abb.contract.SelectionSnapshot) -> Inspected {
+    let combined: str = if titles.titles.len() == 0 { "--- MB" } else { format_file_size(titles.total_size_bytes) }
+    let rows: u64 = 0
+    let position: u64 = 0
+    let chosen: Vec<abb.contract.SourceSnapshot> = []
+    for i in 0..titles.titles.len() {
+        let picked = selection.selected_indices.any({ x => x == i })
+        for source in titles.titles[i].sources {
+            rows += 1
+            if picked {
+                position = rows
+                chosen.push(source.clone())
+            }
+        }
+    }
+    let dash = UNKNOWN.clone()
+    let values = [dash.clone(), dash.clone(), dash.clone(), dash.clone(), dash.clone(), dash.clone(), dash.clone(), move combined]
+    if chosen.len() == 0 { return Inspected { name: "", position: "", values: move values } }
+    values[6] = companion_summary(chosen)
+    if chosen.len() == 1 {
+        let file = chosen[0].file.clone()
+        if file.status is .Ready(audio) {
+            values[0] = format_bitrate(audio.bitrate)
+            values[1] = if audio.sample_rate is .Some(r) && r > 0 { "${r} Hz" } else { "N/A" }
+            values[2] = if audio.channels is .Some(c) && c > 0 { "${c} ch" } else { "N/A" }
+            values[3] = if audio.codec_label is .Some(c) { known(c) } else { "N/A" }
+            values[4] = known(decoder_label(audio.selected_decoder))
+            values[5] = if audio.size > 0.0 { format_file_size(audio.size) } else { "N/A" }
+        }
+        return Inspected { name: file_name(file.path), position: "${position} of ${rows}", values: move values }
+    }
+    let codecs: Vec<str> = []
+    let decoders: Vec<str> = []
+    for source in chosen {
+        if source.file.status is .Ready(audio) {
+            codecs.push(if audio.codec_label is .Some(c) { c.clone() } else { "" })
+            decoders.push(decoder_label(audio.selected_decoder))
+        } else {
+            codecs.push("")
+            decoders.push("")
+        }
+    }
+    values[3] = shared(codecs)
+    values[4] = shared(decoders)
+    Inspected { name: "${chosen.len()} files selected", position: "", values: move values }
+}
+
+pub fn inspector(mut v: ui.View<Msg>, p: Palette, s: App) {
+    let facts = inspected(s.titles, s.selection)
+    let labels = ["Bitrate:", "Sample Rate:", "Channels:", "Codec:", "Decoder:", "File Size:", "Supplemental:", "Combined Size:"]
+    v.col("inspector", ui.Box { gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        v.row("context", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            if facts.name.is_empty() {
+                line(mut v, "none", "No file selected", 14.0, ui.FACE_REGULAR, p.text_muted)
+            } else {
+                one_line(mut v, "name", facts.name, 14.0, ui.FACE_SEMIBOLD, p.text_primary)
+                if !facts.position.is_empty() { line(mut v, "position", facts.position, 14.0, ui.FACE_REGULAR, p.text_muted) }
+            }
+        }
+        v.col("rows", ui.Box {}) { mut v =>
+            for i in 0..labels.len() {
+                v.row_at("fact", i, ui.Box { h: .Fixed { pt: 17.0 }, gap: 8.0, align: .Center }) { mut v =>
+                    let quiet = line_ink(mut v, SMALL_TEXT, ui.FACE_REGULAR, p.text_muted)
+                    v.text_box("label", labels[i], .Fixed { pt: 96.0 }, .Hug, quiet)
+                    one_line(mut v, "value", facts.values[i], SMALL_TEXT, ui.FACE_REGULAR, p.text_primary)
+                }
+            }
+        }
+    }
+}

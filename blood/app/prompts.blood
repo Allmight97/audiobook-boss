@@ -1,0 +1,152 @@
+/// Notices over the right column, and the dialogs that need an answer before work goes on.
+namespace abb.app
+
+priv fn titled(mut v: ui.View<Msg>, p: Palette, key: str, head: str, body: str) {
+    v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+        line(mut v, "head", head, 14.0, ui.FACE_SEMIBOLD, p.text_primary)
+        body_text(mut v, p, "body", body)
+    }
+}
+
+/// Trouble reading or saving settings, shown in the window or in the settings dialog.
+pub fn settings_notice(mut v: ui.View<Msg>, p: Palette, s: App) {
+    let recovery = if s.settings.recovery is .Some(r) { recovery_text(r) } else { "" }
+    let awake = s.settings.keep_awake_warning.clone()
+    if recovery.is_empty() && awake.is_none() && s.settings.status is .Current { return }
+    let card = v.style(ui.Style { border: .Some(p.border_focus), ..panel_style(p) })
+    v.col("settings-notice", ui.Box { style: card, gap: 8.0 }) { mut v =>
+        if !recovery.is_empty() { titled(mut v, p, "recovery", "Settings were reset", recovery) }
+        if awake is .Some(text) { titled(mut v, p, "awake", "Keep-awake unavailable", text) }
+        v.row("trouble", ui.Box { gap: 12.0, align: .End }) { mut v =>
+            match s.settings.status {
+                .Current => {}
+                .ReadFailed(e) => {
+                    titled(mut v, p, "text", "Using defaults", e.message)
+                    button(mut v, p, "retry", "Retry read", ButtonLook { tone: .Primary }, .Set(.Retry))
+                }
+                .SaveFailed(e) => {
+                    titled(mut v, p, "text", "Settings haven't been saved", "Your current choices still apply for this session. ${e.message}")
+                    button(mut v, p, "retry", "Retry save", ButtonLook { tone: .Primary }, .Set(.Retry))
+                }
+                .Recovered => titled(mut v, p, "text", "Settings recovered", "ABB can read settings.toml again. Changes you make now are saved into it. Restart ABB to use your other saved settings.")
+            }
+        }
+    }
+    v.describe_live_polite()
+}
+
+pub fn refusal_banner(mut v: ui.View<Msg>, p: Palette, s: App) {
+    let .Some(message) = s.refusal else { return }
+    let bar = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0), radius: 6.0, border_w: 1.0, border: .Some(p.border_primary), bg: .Some(p.bg_panel) })
+    v.row("refusal", ui.Box { style: bar, gap: 12.0, align: .Center }) { mut v =>
+        body_text(mut v, p, "text", message)
+        v.describe_live_polite()
+        button(mut v, p, "dismiss", "Dismiss", ButtonLook { compact: true }, .DismissRefusal)
+    }
+}
+
+pub fn quit_reminder(mut v: ui.View<Msg>, p: Palette, s: App) {
+    if !s.quit_reminder { return }
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: 0.0, top: 16.0, right: 0.0, bottom: 0.0 } })
+    v.row("quit-reminder", ui.Box { w: .Fixed { pt: v.width() }, justify: .Center, style: layer }) { mut v =>
+        pill(mut v, "text", "Press ${quit_shortcut()} again to quit", ui.Font.sized(14.0, ui.FACE_REGULAR), p.text_primary, ui.Style {
+            pad: ui.Insets.xy(18.0, 10.0)
+            radius: 6.0
+            border_w: 1.0
+            border: .Some(p.border_primary)
+            bg: .Some(p.bg_panel)
+            shadow_blur: 8.0
+            shadow_dy: 3.0
+            shadow_alpha: 0.14
+        })
+        v.describe_live_polite()
+    }
+}
+
+priv fn conflict_label(kind: abb.contract.OutputCollisionKind) -> str {
+    match kind {
+        .ExistingFile => "Already exists in the output folder"
+        .BatchDuplicate => "Duplicate output path in this batch"
+        .SourceDestinationOverlap => "Matches a source audio file path"
+        .CanonicalPathOverlap => "Resolves to the same file on disk"
+        .CaseInsensitiveMatch => "Matches a file name written with different case or accents"
+    }
+}
+
+priv fn unavailable(mut v: ui.View<Msg>, p: Palette, key: str, choice: abb.contract.ChoiceAvailability, name: str) {
+    let .Refused { reason } = choice else { return }
+    muted(mut v, p, key, "${name} is unavailable: ${if reason is .TooLong { "a numbered name would be too long for a file name" } else { "every numbered name from -1 to -99 is already taken" }}.")
+}
+
+priv fn parent_of(path: str) -> str {
+    let name = file_name(path)
+    if path.len > name.len + 1 { path[0..path.len - name.len - 1].clone() } else { "" }
+}
+
+pub fn collision_dialog(mut v: ui.View<Msg>, p: Palette, review: abb.contract.CollisionReview) {
+    let n = review.outputs.len()
+    let id = review.review_id
+    dialog(mut v, p, "collision", "Resolve Existing File Conflicts", DialogLook {}, { mut _v => }, { mut v, _ =>
+        muted(mut v, p, "text", if n == 1 {
+            "1 output conflict needs a decision before processing. How do you want to resolve it?"
+        } else {
+            "${n} output conflicts need a decision before processing. How do you want to resolve them?"
+        })
+        let row = v.style(ui.Style { pad: ui.Insets.all(8.0), radius: 6.0, border_w: 1.0, border: .Some(p.border_primary) })
+        for i in 0..n {
+            let o = review.outputs[i]
+            v.col_at("item", i, ui.Box { style: row }) { mut v =>
+                let bold = ink(mut v, 14.0, ui.FACE_SEMIBOLD, p.text_primary)
+                v.text_box("name", file_name(o.resolved_path), .Fill, .Hug, bold)
+                if o.collision is .Some(c) { muted(mut v, p, "reason", conflict_label(c.kind)) }
+                muted(mut v, p, "folder", parent_of(o.resolved_path))
+            }
+        }
+        unavailable(mut v, p, "no-replace", review.choices.replace, "Overwrite Existing")
+        unavailable(mut v, p, "no-rename", review.choices.rename, "Keep Existing")
+    }, { mut v, _ =>
+        v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            button(mut v, p, "replace", "Overwrite Existing", ButtonLook { tone: .Primary, enabled: review.choices.replace is .Available }, .Do(.ChooseCollisionPolicy { review_id: id, policy: .ReplaceExisting }))
+            button(mut v, p, "skip", "Skip Existing", ButtonLook {}, .Do(.ChooseCollisionPolicy { review_id: id, policy: .SkipExisting }))
+            button(mut v, p, "rename", "Keep Existing", ButtonLook { enabled: review.choices.rename is .Available }, .Do(.ChooseCollisionPolicy { review_id: id, policy: .RenameNew }))
+            button(mut v, p, "cancel", "Cancel", ButtonLook { tone: .Ghost }, .Do(.CancelCollisionReview { review_id: id }))
+        }
+    })
+}
+
+pub fn restart_dialog(mut v: ui.View<Msg>, p: Palette, offer: abb.contract.RestartOffer) {
+    dialog(mut v, p, "restart", "Restart this export?", DialogLook {}, { mut _v => }, { mut v, _ =>
+        muted(mut v, p, "text", "This Save changes where the audiobook goes.")
+        let card = v.style(inset_style(p))
+        v.col("paths", ui.Box { style: card, gap: 6.0 }) { mut v =>
+            v.row("from", ui.Box { gap: 6.0 }) { mut v =>
+                line(mut v, "label", "From:", 14.0, ui.FACE_SEMIBOLD, p.text_primary)
+                body_text(mut v, p, "path", offer.from)
+            }
+            v.row("to", ui.Box { gap: 6.0 }) { mut v =>
+                line(mut v, "label", "To:", 14.0, ui.FACE_SEMIBOLD, p.text_primary)
+                body_text(mut v, p, "path", offer.to)
+            }
+        }
+        muted(mut v, p, "question", "Restart it at the new location? Its unfinished output and any empty folders made for it are removed. Keep Location lets the export finish where it is.")
+    }, { mut v, _ =>
+        v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            button(mut v, p, "accept", "Restart", ButtonLook { tone: .Primary }, .Do(.RestartTitle { title_id: offer.title_id.clone(), revision: offer.revision }))
+            button(mut v, p, "keep", "Keep Location", ButtonLook {}, .Do(.KeepTitleLocation { title_id: offer.title_id.clone(), revision: offer.revision }))
+        }
+    })
+}
+
+/// The question on top, which stands in for a macOS alert.
+pub fn prompt_dialog(mut v: ui.View<Msg>, p: Palette, s: App) {
+    if s.prompts.len() == 0 { return }
+    let q = s.prompts[s.prompts.len() - 1]
+    dialog(mut v, p, "prompt", q.title, DialogLook { width: 420.0 }, { mut _v => }, { mut v, _ =>
+        body_text(mut v, p, "text", q.message)
+    }, { mut v, _ =>
+        v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            button(mut v, p, "no", q.no, ButtonLook {}, .Answer { yes: false })
+            button(mut v, p, "yes", q.yes, ButtonLook { tone: .Primary }, .Answer { yes: true })
+        }
+    })
+}

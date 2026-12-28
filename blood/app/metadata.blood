@@ -1,0 +1,142 @@
+/// The Metadata Manager: cover, form and save buttons.
+namespace abb.app
+
+priv const COVER_COLUMN: f32 = 184.0
+priv const COVER_SIDE: f32 = 180.0
+priv const FORM_GAP: f32 = 12.0
+
+priv fn cover_edit(s: App, move edit: abb.contract.CoverEdit) -> Msg { .Do(.EditCover { binding: s.metadata.binding, edit: move edit }) }
+
+priv fn cover_box(mut v: ui.View<Msg>, p: Palette, s: App) {
+    let c = s.metadata.cover.clone()
+    let look: CoverLook = if c.image is .Some(a) { s.covers.look(a) } else { .Absent }
+    let over = s.file_drag is .Some(at) && s.places.cover is .Some(r) && inside(r, at.0, at.1)
+    let here = v.scope_id().child("cover")
+    let hot = !c.loading && (over || v.hover_within(here))
+    let side: ui.Sizing = .Fixed { pt: COVER_SIDE }
+    v.stack("cover", ui.Box { w: side, h: side }) { mut v =>
+        if look is .Ready { .. } {
+            cover_square(mut v, p, "picture", look, "Cover art", COVER_SIDE, 8.0, "")
+        } else {
+            dashed(mut v, "edge", COVER_SIDE, 8.0, 2.0, if hot { p.accent } else { p.border_secondary }, if hot { p.bg_hover } else { p.bg_drag_area })
+            let words = if c.loading || c.image.is_some() && look is .Loading { "Loading…" } else if look is .Failed { "Cover could not be shown" } else { "Click or Drag Image" }
+            let quiet = v.style(ui.Style { font: ui.Font.aligned(BODY_TEXT, ui.FACE_REGULAR, .Center), color: .Some(p.text_muted) })
+            v.col("words", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => v.text_box("text", words, .Fill, .Hug, quiet) }
+        }
+        let id = v.scope_id().child("choose")
+        let clear = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), focus_for: id })
+        v.button_box("choose", if c.image.is_some() { "Replace cover" } else { "Choose cover" }, .Fill, .Fill, clear, .Choose(.Cover))
+        if c.loading { v.describe(ui.DISABLED, "") }
+        if c.image.is_some() {
+            v.row("corner", ui.Box { justify: .End, pad: ui.Insets.all(6.0) }) { mut v =>
+                let round = ui.Style {
+                    font: ui.Font.aligned(SMALL_TEXT, ui.FACE_REGULAR, .Center)
+                    pad: ui.Insets.zero()
+                    corners: .Capsule
+                    bg: .Some(p.scrim_surface)
+                    hover_bg: .Some(p.scrim_hover)
+                    pressed_bg: .Some(p.scrim_hover)
+                    color: .Some(p.text_inverse)
+                }
+                spoken_button(mut v, "clear", "✕", "Remove cover", Spoken { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, style: round }, cover_edit(s, .Clear))
+            }
+        }
+    }
+}
+
+priv fn cover_column(mut v: ui.View<Msg>, p: Palette, s: App) {
+    let c = s.metadata.cover.clone()
+    v.col("cover-column", ui.Box { w: .Fixed { pt: COVER_COLUMN }, gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, p, "label", "Cover Art")
+        cover_box(mut v, p, s)
+        v.row("url", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            text_box(mut v, p, s, .CoverUrl, "box", "Cover image URL", "Paste image URL (https://...)", "", true)
+            button_named(mut v, p, "load", "Load", "Load cover from URL", ButtonLook { compact: true, enabled: !c.loading }, .Entered(.CoverUrl))
+        }
+        button_named(mut v, p, "paste", "Paste URL", "Paste URL of cover", ButtonLook { compact: true, tone: .Ghost, enabled: !c.loading }, .PasteCover)
+        if c.image is .Some(a) && s.covers.look(a) is .Failed {
+            button_named(mut v, p, "retry", "Try again", "Try loading the cover again", ButtonLook { compact: true, tone: .Ghost }, .RetryCover(a.clone()))
+        }
+        if c.notice is .Some(n) {
+            let quiet = v.style(ui.Style { font: ui.Font { line_height: 15.0, ..ui.Font.aligned(LABEL_TEXT, ui.FACE_REGULAR, .Center) }, color: .Some(p.text_muted) })
+            v.text_box("notice", cover_notice(n), .Fill, .Hug, quiet)
+            v.describe_live_polite()
+        }
+    }
+}
+
+/// One labelled box, with Keep and Clear when several titles are selected.
+priv fn field(mut v: ui.View<Msg>, p: Palette, s: App, key: str, at: abb.contract.MetadataField, w: ui.Sizing, text_w: f32) {
+    let form = s.metadata.form.clone()
+    let .Some(i) = form.fields.find_index({ f => f.field == at }) else { return }
+    let f = form.fields[i].clone()
+    let name = field_label(at)
+    v.col(key, ui.Box { w, gap: 3.0 }) { mut v =>
+        label(mut v, p, "label", name)
+        if form.mode is .Multi {
+            v.row("actions", ui.Box { gap: 3.0 }) { mut v =>
+                let binding = s.metadata.binding
+                let keeps = f.action is .Keep
+                button_named(mut v, p, "keep", "Keep", "Keep ${name}", ButtonLook { compact: true, tone: if keeps { .Primary } else { .Secondary }, state: if keeps { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE } }, .Do(.SetFieldAction { binding, field: at, action: .Keep }))
+                button_named(mut v, p, "clear", "Clear", "Clear ${name}", ButtonLook { compact: true, tone: if keeps { .Secondary } else { .Primary }, state: if keeps { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED } }, .Do(.SetFieldAction { binding, field: at, action: .Blank }))
+            }
+        }
+        if at is .Description {
+            area(mut v, p, s.description, "box", name, field_hint(at), text_w)
+        } else {
+            text_box(mut v, p, s, .Field(at), "box", name, field_hint(at), f.value, true)
+        }
+        if f.mixed { muted_line(mut v, p, "mixed", "Multiple values") }
+    }
+}
+
+priv fn form(mut v: ui.View<Msg>, p: Palette, s: App, width: f32) {
+    let m = s.metadata.clone()
+    let half: ui.Sizing = .Fixed { pt: (width - FORM_GAP) * 0.5 }
+    let quarter: ui.Sizing = .Fixed { pt: (width - FORM_GAP * 3.0) * 0.25 }
+    let across = ui.Box { gap: FORM_GAP }
+    v.col("form", ui.Box { w: .Fixed { pt: width }, gap: 6.0 }) { mut v =>
+        if m.form.mode is .Multi { muted_line(mut v, p, "count", "${m.form.selection_count} titles selected") }
+        if m.status is .Some(status) {
+            muted(mut v, p, "status", metadata_status(status))
+            v.describe_live_polite()
+        }
+        if m.form.validation_message is .Some(message) { muted(mut v, p, "validation", message) }
+        v.row("titles", across) { mut v =>
+            field(mut v, p, s, "title", .Title, .Fill, 0.0)
+            field(mut v, p, s, "date", .Date, .Fixed { pt: 156.0 }, 0.0)
+        }
+        v.row("people", across) { mut v =>
+            field(mut v, p, s, "author", .Author, half, 0.0)
+            field(mut v, p, s, "narrator", .Narrator, half, 0.0)
+        }
+        v.row("series-row", across) { mut v =>
+            field(mut v, p, s, "series", .Series, half, 0.0)
+            field(mut v, p, s, "part", .SeriesPart, quarter, 0.0)
+        }
+        v.row("subseries-row", across) { mut v =>
+            field(mut v, p, s, "subseries", .Subseries, half, 0.0)
+            field(mut v, p, s, "subpart", .SubseriesPart, quarter, 0.0)
+            field(mut v, p, s, "genre", .Genre, quarter, 0.0)
+        }
+        field(mut v, p, s, "description", .Description, .Fill, width - 22.0)
+        if m.form.series_part_warning is .Some(w) { muted(mut v, p, "series-warning", series_warning(w)) }
+        if m.form.subseries_part_warning is .Some(w) { muted(mut v, p, "subseries-warning", subseries_warning(w)) }
+    }
+}
+
+/// The panel, `width` wide.
+pub fn metadata_panel(mut v: ui.View<Msg>, p: Palette, s: App, width: f32) {
+    let card = v.style(panel_style(p))
+    v.col("metadata", ui.Box { style: card, gap: 8.0 }) { mut v =>
+        heading(mut v, p, "title", "Metadata Manager")
+        v.row("body", ui.Box { gap: 16.0 }) { mut v =>
+            cover_column(mut v, p, s)
+            form(mut v, p, s, width - 26.0 - COVER_COLUMN - 16.0)
+        }
+        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            button(mut v, p, "lookup", "Find Metadata", ButtonLook {}, .Do(.LookupOpen))
+            button(mut v, p, "save", "Save All Changes", ButtonLook { tone: .Primary, enabled: !s.metadata.save_in_progress }, .Do(.Save))
+        }
+    }
+}

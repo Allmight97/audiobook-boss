@@ -1,0 +1,125 @@
+/// ABB's colours, light and dark, as the Rust app defines them.
+namespace abb.app
+
+@derive(Eq)
+pub struct Palette {
+    pub dark: bool
+    pub bg_main: ui.Color
+    pub bg_panel: ui.Color
+    pub bg_inset: ui.Color
+    pub bg_input: ui.Color
+    pub bg_drag_area: ui.Color
+    pub bg_hover: ui.Color
+    pub bg_selected: ui.Color
+    pub text_primary: ui.Color
+    pub text_secondary: ui.Color
+    pub text_muted: ui.Color
+    pub text_inverse: ui.Color
+    pub text_error: ui.Color
+    pub text_success: ui.Color
+    pub text_link: ui.Color
+    pub border_primary: ui.Color
+    pub border_secondary: ui.Color
+    pub border_focus: ui.Color
+    pub accent: ui.Color
+    pub accent_hover: ui.Color
+    pub button_fill: ui.Color
+    pub button_secondary: ui.Color
+    pub button_secondary_hover: ui.Color
+    pub button_disabled_fill: ui.Color
+    pub button_disabled_text: ui.Color
+    pub button_disabled_border: ui.Color
+    pub split_divider_primary: ui.Color
+    pub split_divider_secondary: ui.Color
+    pub modal_backdrop: ui.Color
+    pub scrim_surface: ui.Color
+    pub scrim_hover: ui.Color
+    pub scrollbar_thumb: ui.Color
+    pub scrollbar_thumb_hover: ui.Color
+    pub progress_track: ui.Color
+    pub progress_fill: ui.Color
+}
+
+pub fn light_palette() -> Palette {
+    Palette {
+        dark: false
+        bg_main: ui.Color.from_rgb(0xf3f4f6, 1.0)
+        bg_panel: ui.Color.from_rgb(0xffffff, 1.0)
+        bg_inset: ui.Color.from_rgb(0xf9fafb, 1.0)
+        bg_input: ui.Color.from_rgb(0xffffff, 1.0)
+        bg_drag_area: ui.Color.from_rgb(0xf9fafb, 1.0)
+        bg_hover: ui.Color.from_rgb(0xf3f4f6, 1.0)
+        bg_selected: ui.Color.from_rgb(0xeff6ff, 1.0)
+        text_primary: ui.Color.from_rgb(0x1f2937, 1.0)
+        text_secondary: ui.Color.from_rgb(0x4b5563, 1.0)
+        text_muted: ui.Color.from_rgb(0x6b7280, 1.0)
+        text_inverse: ui.Color.from_rgb(0xffffff, 1.0)
+        text_error: ui.Color.from_rgb(0xdc2626, 1.0)
+        text_success: ui.Color.from_rgb(0x047857, 1.0)
+        text_link: ui.Color.from_rgb(0x2563eb, 1.0)
+        border_primary: ui.Color.from_rgb(0xe5e7eb, 1.0)
+        border_secondary: ui.Color.from_rgb(0xd1d5db, 1.0)
+        border_focus: ui.Color.from_rgb(0x6366f1, 1.0)
+        accent: ui.Color.from_rgb(0x3b82f6, 1.0)
+        accent_hover: ui.Color.from_rgb(0x60a5fa, 1.0)
+        button_fill: ui.Color.from_rgb(0x2563eb, 1.0)
+        button_secondary: ui.Color.from_rgb(0xf3f4f6, 1.0)
+        button_secondary_hover: ui.Color.from_rgb(0xe5e7eb, 1.0)
+        button_disabled_fill: ui.Color.from_rgb(0xf9fafb, 1.0)
+        button_disabled_text: ui.Color.from_rgb(0x6b7280, 1.0)
+        button_disabled_border: ui.Color.from_rgb(0xe5e7eb, 1.0)
+        split_divider_primary: ui.Color.from_rgb(0xffffff, 0.2510)
+        split_divider_secondary: ui.Color.from_rgb(0xd1d5db, 1.0000)
+        modal_backdrop: ui.Color.from_rgb(0x000000, 0.4000)
+        scrim_surface: ui.Color.from_rgb(0x000000, 0.6275)
+        scrim_hover: ui.Color.from_rgb(0x000000, 0.8157)
+        scrollbar_thumb: ui.Color.from_rgb(0x000000, 0.3490)
+        scrollbar_thumb_hover: ui.Color.from_rgb(0x000000, 0.5020)
+        progress_track: ui.Color.from_rgb(0xe5e7eb, 1.0)
+        progress_fill: ui.Color.from_rgb(0x2563eb, 1.0)
+    }
+}
+
+pub fn dark_palette() -> Palette {
+    Palette {
+        dark: true
+        bg_main: ui.Color.from_rgb(0x111827, 1.0)
+        bg_panel: ui.Color.from_rgb(0x1f2937, 1.0)
+        bg_inset: ui.Color.from_rgb(0x243041, 1.0)
+        bg_input: ui.Color.from_rgb(0x374151, 1.0)
+        bg_drag_area: ui.Color.from_rgb(0x2b3546, 1.0)
+        bg_hover: ui.Color.from_rgb(0x4b5563, 1.0)
+        bg_selected: ui.Color.from_rgb(0x1e3a5f, 1.0)
+        text_primary: ui.Color.from_rgb(0xf9fafb, 1.0)
+        text_secondary: ui.Color.from_rgb(0xe5e7eb, 1.0)
+        text_muted: ui.Color.from_rgb(0x9ca3af, 1.0)
+        text_inverse: ui.Color.from_rgb(0xffffff, 1.0)
+        text_error: ui.Color.from_rgb(0xf87171, 1.0)
+        text_success: ui.Color.from_rgb(0x34d399, 1.0)
+        text_link: ui.Color.from_rgb(0x60a5fa, 1.0)
+        border_primary: ui.Color.from_rgb(0x374151, 1.0)
+        border_secondary: ui.Color.from_rgb(0x4b5563, 1.0)
+        border_focus: ui.Color.from_rgb(0x818cf8, 1.0)
+        accent: ui.Color.from_rgb(0x3b82f6, 1.0)
+        accent_hover: ui.Color.from_rgb(0x60a5fa, 1.0)
+        button_fill: ui.Color.from_rgb(0x2563eb, 1.0)
+        button_secondary: ui.Color.from_rgb(0x4b5563, 1.0)
+        button_secondary_hover: ui.Color.from_rgb(0x374151, 1.0)
+        button_disabled_fill: ui.Color.from_rgb(0x263142, 1.0)
+        button_disabled_text: ui.Color.from_rgb(0x9ca3af, 1.0)
+        button_disabled_border: ui.Color.from_rgb(0x374151, 1.0)
+        split_divider_primary: ui.Color.from_rgb(0xffffff, 0.2510)
+        split_divider_secondary: ui.Color.from_rgb(0xffffff, 0.1725)
+        modal_backdrop: ui.Color.from_rgb(0x000000, 0.4000)
+        scrim_surface: ui.Color.from_rgb(0x000000, 0.6275)
+        scrim_hover: ui.Color.from_rgb(0x000000, 0.8157)
+        scrollbar_thumb: ui.Color.from_rgb(0xffffff, 0.2510)
+        scrollbar_thumb_hover: ui.Color.from_rgb(0xffffff, 0.4392)
+        progress_track: ui.Color.from_rgb(0x374151, 1.0)
+        progress_fill: ui.Color.from_rgb(0x60a5fa, 1.0)
+    }
+}
+
+pub fn palette(look: abb.mac.Look) -> Palette {
+    if look.dark { dark_palette() } else { light_palette() }
+}
