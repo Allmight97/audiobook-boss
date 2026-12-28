@@ -121,10 +121,10 @@ priv fn drop_zone(mut v: ui.View<Msg>, p: Palette, s: App, width: f32) {
             bg: .Some(ui.Color.clear())
             hover_bg: .Some(ui.Color.clear())
             pressed_bg: .Some(ui.Color.clear())
+            color: .Some(ui.Color.clear())
             focus_for: id
         })
-        v.button_box("hit", "", .Fill, .Fill, clear, .Choose(.AudioFiles))
-        v.describe_click_label("Choose audio files")
+        v.button_box("hit", "Choose audio files", .Fill, .Fill, clear, .Choose(.AudioFiles))
         if !free { v.describe(ui.DISABLED, "") }
     }
 }

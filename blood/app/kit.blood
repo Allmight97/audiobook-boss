@@ -22,6 +22,8 @@ pub struct ButtonLook {
     pub pad_x: f32 = -1.0
     /// Keeps no background when it can't be pressed.
     pub bare: bool = false
+    /// What else a screen reader says, such as `ui.EXPANDED`.
+    pub state: u8 = 0
 }
 
 pub fn font(size: f32, face: u8) -> ui.Font {
@@ -104,15 +106,56 @@ pub fn button(mut v: ui.View<Msg>, p: Palette, key: str, label: str, look: Butto
     button_named(mut v, p, key, label, "", look, move msg)
 }
 
+/// How `spoken_button` looks and what it adds for a screen reader.
+pub struct Spoken {
+    pub w: ui.Sizing = .Hug
+    pub h: ui.Sizing = .Fill
+    pub style: ui.Style
+    pub flags: u8 = 0
+    pub value: str = ""
+}
+
+/// A button announced by `name` that draws `shown`. BloodUI v0.0.25 announces a button by its own
+/// text, so that text is the name in clear ink, with the words people see drawn over it.
+pub fn spoken_button(mut v: ui.View<Msg>, key: str, shown: str, name: str, look: Spoken, move msg: Msg) {
+    let face = look.style.font
+    let pad = look.style.pad
+    let w: ui.Sizing = if look.w is .Hug { .Fixed { pt: v.measure_text(shown, face) + pad.left + pad.right } } else { look.w }
+    v.stack(key, ui.Box { w, h: look.h }) { mut v =>
+        let id = v.scope_id().child("hit")
+        let ink: Option<ui.Color> = if look.style.hover_color.is_some() && v.is_hovered(id) { look.style.hover_color } else { look.style.color }
+        let hit = v.style(ui.Style { color: .Some(ui.Color.clear()), hover_color: .None, focus_for: id, ..look.style })
+        v.button_box("hit", name, .Fill, .Fill, hit, move msg)
+        v.describe(look.flags, look.value)
+        v.row("face", ui.Box { h: .Fill, align: .Center, pad }) { mut v =>
+            v.decorative()
+            let words = v.style(ui.Style { font: face, color: ink, opacity: look.style.opacity })
+            v.text_box("words", shown, .Fill, .Hug, words)
+        }
+    }
+}
+
 /// A button whose spoken name differs from its label. An empty `name` keeps the label.
 pub fn button_named(mut v: ui.View<Msg>, p: Palette, key: str, label: str, name: str, look: ButtonLook, move msg: Msg) {
-    let id = v.scope_id().child(key)
-    let style = v.style(button_style(p, look, id))
     let w: ui.Sizing = if look.wide { .Fill } else if look.width > 0.0 { .Fixed { pt: look.width } } else { .Hug }
     let h: ui.Sizing = .Fixed { pt: if look.compact { 24.0 } else { 28.0 } }
+    let flags = look.state | (if look.enabled { 0u8 } else { ui.DISABLED })
+    let id = v.scope_id().child(key)
+    if !name.is_empty() {
+        spoken_button(mut v, key, label, name, Spoken { w, h, style: button_style(p, look, id), flags }, move msg)
+        return
+    }
+    let style = v.style(button_style(p, look, id))
     v.button_box(key, label, w, h, style, move msg)
-    if !name.is_empty() { v.describe_click_label(name) }
-    if !look.enabled { v.describe(ui.DISABLED, "") }
+    if flags != 0u8 { v.describe(flags, "") }
+}
+
+/// Gives the box just drawn the spoken name and role of a text box.
+pub fn name_box(mut v: ui.View<Msg>, name: str) {
+    let .Some(node) = ui.last_scoped_node(v) else { return }
+    let at = v.decl.bytes.len().to_u32()
+    for i in 0..name.len { v.decl.bytes.push(name.byte(i)) }
+    ui.engine.insert_mark_sorted(mut v.decl, ui.engine.Mark { node, field_label: .Some((at, name.len.to_u32())), flags: 0u8, value_at: 0u32, value_len: 0u32 })
 }
 
 /// Paddings count the border's own point, which BloodUI draws inside the box.
@@ -183,7 +226,7 @@ pub fn pill(mut v: ui.View<Msg>, key: str, text: str, face: ui.Font, color: ui.C
 }
 
 /// `fraction` is 0 to 1.
-pub fn progress(mut v: ui.View<Msg>, p: Palette, key: str, name: str, fraction: f32) {
+pub fn progress(mut v: ui.View<Msg>, p: Palette, key: str, fraction: f32) {
     let share = ui.clamp01(fraction)
     let track = v.style(ui.Style { corners: .Capsule, bg: .Some(p.progress_track), clip_children: true })
     let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(p.progress_fill) })
@@ -193,8 +236,8 @@ pub fn progress(mut v: ui.View<Msg>, p: Palette, key: str, name: str, fraction: 
     ]) { mut v =>
         if share > 0.0 { v.rect("fill", ui.Box { h: .Fixed { pt: 6.0 }, style: fill }) }
     }
-    v.describe_range(share * 100.0, 0.0, 100.0)
-    v.describe_click_label(name)
+    // The words beside every bar say the same.
+    v.decorative()
 }
 
 pub fn checkbox(mut v: ui.View<Msg>, p: Palette, key: str, text: str, checked: bool, enabled: bool, move msg: Msg) {

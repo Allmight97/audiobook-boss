@@ -66,6 +66,10 @@ pub enum Msg {
     DropDrag
     Navigate { to: Nav, extend: bool }
     RemoveSelected
+    ScrollTitles(f32)
+    GrabBar(BarDrag)
+    DragBar(f32)
+    DropBar
     ToggleExpanded(str)
 
     ToggleAudio { title_id: str, panel: ui.Id }

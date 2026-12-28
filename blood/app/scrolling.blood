@@ -1,0 +1,165 @@
+/// The title list draws only the rows near the screen, and every scrolling area gets a scroll bar,
+/// which BloodUI v0.0.25 does not draw.
+namespace abb.app
+
+priv const ROW_GUESS: f32 = 92.0
+priv const SPARE: f32 = 300.0
+priv const BAR_W: f32 = 6.0
+priv const BAR_INSET: f32 = 3.0
+priv const BAR_MIN: f32 = 28.0
+
+pub struct TitleRows {
+    pub list: ui.VList
+    pub ids: Vec<str> = []
+    /// Keep this row in view until its height is known.
+    pub reveal: Option<u64> = .None
+}
+
+pub fn TitleRows.new() -> TitleRows { TitleRows { list: ui.VList.from(0, 0, [], [], 600.0, SPARE) } }
+
+/// Follows a changed title list, keeping the heights of the rows that stay.
+pub fn TitleRows.follow(mut r: TitleRows, titles: Vec<abb.contract.TitleSnapshot>) {
+    let same = r.ids.len() == titles.len()
+    if same { for i in 0..titles.len() { if r.ids[i] != titles[i].anchor.input_id { same = false; break } } }
+    if same { return }
+    let known: Map<str, i64> = Map.new()
+    for i in 0..r.ids.len() { known.insert(r.ids[i].clone(), r.list.rows.height(i)) }
+    let guess = ui.engine.units(ROW_GUESS)
+    let ids: Vec<str> = []
+    let heights: Vec<i64> = []
+    let heads: Vec<bool> = []
+    for t in titles {
+        let h: Option<i64> = try known.get(t.anchor.input_id)
+        heights.push(h ?? guess)
+        heads.push(false)
+        ids.push(t.anchor.input_id.clone())
+    }
+    let was = r.list.offset()
+    let next = ui.VList.from(titles.len(), 0, heights, heads, ui.engine.points(r.list.view), SPARE)
+    let _ = next.scroll_to(was)
+    r.list = move next
+    r.ids = move ids
+}
+
+/// Scrolls just far enough to show all of row `at`.
+priv fn TitleRows.bring(mut r: TitleRows, at: u64) -> bool {
+    if at >= r.list.len() { return false }
+    let top = r.list.rows.top(at)
+    let bottom = top + r.list.rows.height(at)
+    let now = r.list.offset()
+    if top < now { r.list.scroll_to(top) } else if bottom > now + r.list.view { r.list.scroll_to(bottom - r.list.view) } else { false }
+}
+
+pub fn TitleRows.show(mut r: TitleRows, at: u64) {
+    r.reveal = .Some(at)
+    let _ = r.bring(at)
+}
+
+/// Takes the row heights and the list's own height from the frame just laid out.
+pub fn TitleRows.measure(mut r: TitleRows, scene: ui.Scene<Msg>) -> bool {
+    let .Some(box) = scene.rect_of(title_rows_id()) else { return false }
+    let changed = false
+    let view = ui.engine.height_units(box.h)
+    if view != r.list.view {
+        r.list.view = view
+        let _ = r.list.scroll_to(r.list.offset())
+        changed = true
+    }
+    let at = r.list.shown()
+    for i in at.first..at.end {
+        if scene.rect_of(title_row_id(i)) is .Some(row) && r.list.resize(i, row.h) { changed = true }
+    }
+    if r.reveal is .Some(i) {
+        if r.bring(i) { changed = true }
+        if !changed { r.reveal = .None }
+    }
+    changed
+}
+
+/// A scrolling area as last laid out.
+@derive(Copy, Eq)
+pub struct Bar { id: ui.Id, x: f32, y: f32, h: f32, offset: f32, most: f32, dialog: bool }
+
+/// A thumb being dragged: where the pointer and the area were when it was pressed.
+@derive(Copy)
+pub struct BarDrag { bar: Bar, from: f32 }
+
+/// Where the thumb starts and how long it is.
+pub fn thumb_of(b: Bar) -> (f32, f32) {
+    let long = std.num.min<f32>(std.num.max<f32>(b.h * b.h / (b.h + b.most), BAR_MIN), b.h)
+    (b.y + (b.h - long) * ui.clamp01(b.offset / b.most), long)
+}
+
+/// How far the area is scrolled once the pointer that pressed the thumb at `d.from` is at `y`.
+pub fn dragged_offset(d: BarDrag, y: f32) -> f32 {
+    let room = d.bar.h - thumb_of(d.bar).1
+    if room <= 0.0 { return d.bar.offset }
+    std.num.min<f32>(std.num.max<f32>(d.bar.offset + (y - d.from) * d.bar.most / room, 0.0), d.bar.most)
+}
+
+/// Every area whose content runs past its edges. Menus have none, as on the Mac.
+pub fn find_bars(scene: ui.Scene<Msg>, rows: TitleRows) -> Vec<Bar> {
+    let found: Vec<Bar> = []
+    let d = scene.slab.v.decl
+    let shown = scene.slab.shown
+    for i in 0..d.len() {
+        let list = d.kind[i] is .List { .. }
+        if !(list || d.kind[i] is .Scroll) || i + 1 >= d.end[i].to_u64() { continue }
+        let layers = 0u64
+        let up = d.parent[i]
+        while up != ui.NO_NODE {
+            if d.is_overlay(up.to_u64()) { layers += 1 }
+            up = d.parent[up.to_u64()]
+        }
+        if layers > 1 || i >= shown.presented.len() { continue }
+        let r = shown.presented[i]
+        let tall = if list { ui.engine.points(rows.list.rows.total()) } else { shown.presented[i + 1].h }
+        let most = tall - r.h
+        if most < 1.0 || r.h < BAR_MIN { continue }
+        let offset = if list { ui.engine.points(rows.list.offset()) } else { scene.scroll_of(d.id[i]) }
+        found.push(Bar { id: d.id[i], x: r.x + r.w - BAR_W - BAR_INSET, y: r.y, h: r.h, offset, most, dialog: layers == 1 })
+    }
+    found
+}
+
+/// Draws the bars of the window, or of the dialog on top of it.
+pub fn scroll_bars(mut v: ui.View<Msg>, p: Palette, s: App, dialog: bool) {
+    for i in 0..s.bars.len() {
+        let b = s.bars[i]
+        if b.dialog != dialog { continue }
+        let held = s.bar_drag is .Some(d) && d.bar.id == b.id
+        let (top, long) = thumb_of(b)
+        let place = v.style(ui.Style { overlay: dialog, blocks_input: false, pad: ui.Insets { left: b.x, top, right: 0.0, bottom: 0.0 } })
+        v.row_at(if dialog { "dialog-bar" } else { "bar" }, i, ui.Box { w: .Hug, h: .Hug, style: place }) { mut v =>
+            v.decorative()
+            let ink = v.style(ui.Style { corners: .Capsule, bg: .Some(if held { p.scrollbar_thumb_hover } else { p.scrollbar_thumb }), hover_bg: .Some(p.scrollbar_thumb_hover) })
+            v.rect("thumb", ui.Box { w: .Fixed { pt: BAR_W }, h: .Fixed { pt: long }, style: ink })
+            v.on_input { move e => match e.kind {
+                .Down { button: .Left, .. } => .Send(.GrabBar(BarDrag { bar: b, from: e.rect.y + e.y }))
+                .Move if held => .Send(.DragBar(e.rect.y + e.y))
+                .Up { .. } | .Cancel if held => .Send(.DropBar)
+                _ => .Pass
+            } }
+        }
+    }
+}
+
+/// Moves an area to where its thumb was dragged. The title list keeps its own position.
+pub fn settle_scroll(mut s: App, mut scene: ui.Scene<Msg>) -> bool {
+    let .Some((id, to)) = std.mem.replace(mut s.scroll_ask, .None) else { return false }
+    if id == title_rows_id() { return s.rows.list.scroll_to(ui.engine.units(to)) }
+    for b in s.bars {
+        if b.id == id { return scene.eph.scroll_by(id, to - scene.scroll_of(id), b.most, scene.now_ns) }
+    }
+    false
+}
+
+test "a thumb is as long as the share on screen and follows the pointer" {
+    let b = Bar { id: ui.key("x"), x: 0.0, y: 10.0, h: 100.0, offset: 0.0, most: 100.0, dialog: false }
+    assert thumb_of(b) == (10.0, 50.0)
+    assert thumb_of(Bar { offset: 100.0, ..b }) == (60.0, 50.0)
+    let d = BarDrag { bar: b, from: 20.0 }
+    assert dragged_offset(d, 45.0) == 50.0
+    assert dragged_offset(d, 500.0) == 100.0
+    assert dragged_offset(d, 0.0) == 0.0
+}

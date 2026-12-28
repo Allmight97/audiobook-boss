@@ -88,15 +88,14 @@ pub fn menu_list(mut v: ui.View<Msg>, p: Palette, name: str, labels: [str], sele
                 }
             }
         }
-        v.describe_click_label(name)
+        v.describe(0u8, name)
     }
 }
 
 /// A closed list that shows its choice. `key` is also the menu's name in `App.menu`.
 pub fn dropdown(mut v: ui.View<Msg>, p: Palette, key: str, name: str, shown: str, labels: [str], selected: Option<u64>, open: Option<f32>, enabled: bool, wide: bool, pick: |u64| -> Msg) {
     v.stack(key, ui.Box { w: if wide { .Fill } else { .Hug }, h: .Fixed { pt: 28.0 } }) { mut v =>
-        let id = v.scope_id().child("trigger")
-        let trigger = v.style(ui.Style {
+        let trigger = ui.Style {
             font: ui.Font.sized(BODY_TEXT, ui.FACE_REGULAR)
             pad: ui.Insets { left: 10.0, top: 0.0, right: 28.0, bottom: 0.0 }
             radius: 7.0
@@ -107,11 +106,9 @@ pub fn dropdown(mut v: ui.View<Msg>, p: Palette, key: str, name: str, shown: str
             pressed_bg: .Some(p.bg_input)
             color: .Some(p.text_primary)
             opacity: if enabled { 1.0 } else { 0.5 }
-            focus_for: id
-        })
-        v.button_box("trigger", shown, if wide { .Fill } else { .Hug }, .Fill, trigger, .Menu { key: key.clone(), list: popup_id(v, "menu") })
-        v.describe(if !enabled { ui.DISABLED } else if open.is_some() { ui.EXPANDED } else { 0u8 }, shown)
-        v.describe_click_label(name)
+        }
+        let flags = if !enabled { ui.DISABLED } else if open.is_some() { ui.EXPANDED } else { 0u8 }
+        spoken_button(mut v, "trigger", shown, name, Spoken { w: if wide { .Fill } else { .Hug }, style: trigger, flags, value: shown.clone() }, .Menu { key: key.clone(), list: popup_id(v, "menu") })
         v.row("mark", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
             v.decorative()
             let arrow = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.text_muted), pad: ui.Insets { left: 0.0, top: 0.0, right: 10.0, bottom: 0.0 } })
@@ -155,9 +152,8 @@ pub fn split_button(mut v: ui.View<Msg>, p: Palette, key: str, text: str, tone: 
             v.rect("divider", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: divider })
             v.stack("caret", ui.Box { w: .Fixed { pt: caret_w }, h: .Fill }) { mut v =>
                 let caret_id = v.scope_id().child("hit")
-                let caret_style = v.style(ui.Style { pad: ui.Insets.zero(), focus_for: caret_id, ..half })
-                v.button_box("hit", "", .Fill, .Fill, caret_style, .Menu { key: key.clone(), list })
-                v.describe_click_label("${text} options")
+                let caret_style = v.style(ui.Style { pad: ui.Insets.zero(), color: .Some(ui.Color.clear()), hover_color: .None, focus_for: caret_id, ..half })
+                v.button_box("hit", "${text} options", .Fill, .Fill, caret_style, .Menu { key: key.clone(), list })
                 v.describe(if !enabled { ui.DISABLED } else if open.is_some() { ui.EXPANDED } else { 0u8 }, "")
                 v.row("mark", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 3.0, bottom: 0.0 } }) { mut v =>
                     v.decorative()

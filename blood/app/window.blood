@@ -8,7 +8,8 @@ priv fn main_id() -> ui.Id { ui.key("root").child("main") }
 pub fn left_id() -> ui.Id { main_id().child("left") }
 /// The title list, which takes the arrow keys.
 pub fn titles_id() -> ui.Id { left_id().child("top").child("titles") }
-pub fn title_row_id(at: u64) -> ui.Id { titles_id().child("scroll").child("rows").child("title").index(at) }
+pub fn title_rows_id() -> ui.Id { titles_id().child("rows") }
+pub fn title_row_id(at: u64) -> ui.Id { title_rows_id().child("title").index(at) }
 pub fn source_row_id(title: u64, at: u64) -> ui.Id { title_row_id(title).child("card").child("sources").child("tree").child("list").child("source").index(at) }
 pub fn cover_id() -> ui.Id { main_id().child("right").child("scroll").child("panels").child("metadata").child("body").child("cover-column").child("cover") }
 
@@ -41,6 +42,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
                 }
             }
         }
+        scroll_bars(mut v, p, s, false)
         drag_ghost(mut v, p, s)
         if s.output.collision_review is .Some(review) {
             collision_dialog(mut v, p, review)
@@ -50,6 +52,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
         lookup_dialog(mut v, p, s)
         settings_dialog(mut v, p, s)
         remote_dialog(mut v, p, s)
+        scroll_bars(mut v, p, s, true)
         prompt_dialog(mut v, p, s)
         quit_reminder(mut v, p, s)
     }
@@ -71,7 +74,12 @@ priv fn keys(mut v: ui.View<Msg>, s: App) {
 /// window. True when the window must be drawn again.
 pub fn measure(mut s: App, scene: ui.Scene<Msg>, height: f32) -> bool {
     s.places = Places { left: scene.rect_of(left_id()), cover: scene.rect_of(cover_id()) }
-    let changed = false
+    let changed = s.rows.measure(scene)
+    let bars = find_bars(scene, s.rows)
+    if bars != s.bars {
+        s.bars = move bars
+        changed = true
+    }
     if !s.menu.is_empty() && lift(scene, s.menu_node, height, s.menu_lift) is .Some(by) {
         s.menu_lift = by
         changed = true

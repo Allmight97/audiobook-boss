@@ -3,6 +3,7 @@ namespace abb.app
 
 /// Room for the scroll bar beside the rows.
 priv const ROW_GUTTER: f32 = 12.0
+priv const ROW_SPACE: f32 = 4.0
 
 priv fn glyph(mut v: ui.View<Msg>, p: Palette, key: str, mark: str, name: str, enabled: bool, move msg: Msg) {
     button_named(mut v, p, key, mark, name, ButtonLook { tone: .Ghost, enabled, bare: true, width: 38.0, pad_x: 0.0 }, move msg)
@@ -21,9 +22,8 @@ priv fn badge(mut v: ui.View<Msg>, p: Palette, s: App, title: abb.contract.Title
     let locked = s.titles.order_locked
     let tone = if copy.needs_choice { p.text_error } else if copy.kept { p.text_success } else { p.text_secondary }
     v.stack("badge", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 } }) { mut v =>
-        let hit = v.scope_id().child("trigger")
         let panel = popup_id(v, "panel")
-        let round = v.style(ui.Style {
+        let round = ui.Style {
             font: ui.Font.aligned(SMALL_TEXT, ui.FACE_SEMIBOLD, .Center)
             pad: ui.Insets.zero()
             corners: .Capsule
@@ -35,11 +35,8 @@ priv fn badge(mut v: ui.View<Msg>, p: Palette, s: App, title: abb.contract.Title
             color: .Some(tone)
             hover_color: .Some(if locked { tone } else { p.text_primary })
             opacity: if locked { 0.4 } else { 1.0 }
-            focus_for: hit
-        })
-        v.button_box("trigger", copy.glyph, .Fill, .Fill, round, if locked { .Nothing } else { .ToggleAudio { title_id: id.clone(), panel } })
-        v.describe(if locked { ui.DISABLED } else if open { ui.EXPANDED } else { 0u8 }, "")
-        v.describe_click_label("Audio settings for ${title.anchor.label}")
+        }
+        spoken_button(mut v, "trigger", copy.glyph, "Audio settings for ${title.anchor.label}", Spoken { w: .Fill, style: round, flags: if locked { ui.DISABLED } else if open { ui.EXPANDED } else { 0u8 } }, if locked { .Nothing } else { .ToggleAudio { title_id: id.clone(), panel } })
         if open && !locked { title_audio(mut v, p, s, title, audio) }
     }
     line(mut v, "audio", copy.summary, SMALL_TEXT, ui.FACE_REGULAR, if copy.needs_choice { p.text_error } else { p.text_muted })
@@ -149,8 +146,7 @@ priv fn sources(mut v: ui.View<Msg>, p: Palette, s: App, title: abb.contract.Tit
     let open = s.has_expanded(id)
     v.col("sources", ui.Box { gap: 4.0 }) { mut v =>
         let verb = if open { "Hide" } else { "Show" }
-        button_named(mut v, p, "toggle", "${if open { "⌄" } else { "›" }} ${count} files", "${verb} ${count} files in ${title.anchor.label}", ButtonLook { tone: .Ghost }, .ToggleExpanded(id.clone()))
-        v.describe(if open { ui.EXPANDED } else { 0u8 }, "")
+        button_named(mut v, p, "toggle", "${if open { "⌄" } else { "›" }} ${count} files", "${verb} ${count} files in ${title.anchor.label}", ButtonLook { tone: .Ghost, state: if open { ui.EXPANDED } else { 0u8 } }, .ToggleExpanded(id.clone()))
         if open {
             v.row("tree", ui.Box { gap: 11.0 }) { mut v =>
                 v.col("list", ui.Box { gap: 4.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
@@ -171,6 +167,7 @@ priv fn grabbable(mut v: ui.View<Msg>, s: App, what: Dragged, index: u64) {
         .Move if held => .Send(.DragTo { x: e.rect.x + e.x, y: e.rect.y + e.y })
         .Up { .. } if held => .Send(.Release)
         .Cancel if held => .Send(.DropDrag)
+        .Wheel { dy, .. } => .Send(.ScrollTitles(dy))
         _ => .Pass
     } }
 }
@@ -208,7 +205,8 @@ priv fn title_row(mut v: ui.View<Msg>, p: Palette, s: App, at: u64, title: abb.c
         border: .Some(if target { p.border_focus } else if selected { p.accent } else { p.border_primary })
         bg: .Some(if selected { p.bg_selected } else { p.bg_panel })
     })
-    v.stack_at("title", at, ui.Box {}) { mut v =>
+    let inset = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: ROW_GUTTER, bottom: ROW_SPACE } })
+    v.stack_at("title", at, ui.Box { style: inset }) { mut v =>
         v.col("card", ui.Box { style: card, gap: 6.0 }) { mut v =>
             v.row("main", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                 v.row("select", ui.Box { gap: 8.0, align: .Center }) { mut v =>
@@ -248,10 +246,9 @@ priv fn title_row(mut v: ui.View<Msg>, p: Palette, s: App, at: u64, title: abb.c
 
 pub fn title_rows(mut v: ui.View<Msg>, p: Palette, s: App, width: f32) {
     v.col("titles", ui.Box { h: .Fill }) { mut v =>
-        v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
-            v.col("rows", ui.Box { gap: 4.0, pad: ui.Insets { left: 0.0, top: 0.0, right: ROW_GUTTER, bottom: 0.0 } }) { mut v =>
-                for i in 0..s.titles.titles.len() { title_row(mut v, p, s, i, s.titles.titles[i], width - ROW_GUTTER) }
-            }
+        let at = s.rows.list.shown()
+        v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
+            for i in at.first..at.end { title_row(mut v, p, s, i, s.titles.titles[i], width - ROW_GUTTER) }
         }
     }
     v.on_input { move e => match e.kind {
@@ -270,8 +267,8 @@ pub fn title_rows(mut v: ui.View<Msg>, p: Palette, s: App, width: f32) {
                 _ => .Pass
             }
         }
+        .Wheel { dy, .. } => .Send(.ScrollTitles(dy))
         _ => .Pass
     } }
-    v.describe(0u8, list_counts(s.titles.titles))
-    v.describe_click_label("Titles")
+    v.describe(0u8, "Titles, ${list_counts(s.titles.titles)}")
 }

@@ -301,8 +301,13 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.con
         .Navigate { to, extend } => {
             if target_index(s.titles.titles.len(), s.selection, to) is .Some(index) {
                 select_row(mut s, index, abb.contract.SelectionModifiers { range: extend })
+                s.rows.show(index)
             }
         }
+        .ScrollTitles(dy) => { s.rows.reveal = .None; let _ = s.rows.list.scroll_by(dy) }
+        .GrabBar(d) => s.bar_drag = .Some(d)
+        .DragBar(y) => { if s.bar_drag is .Some(d) { s.scroll_ask = .Some((d.bar.id, dragged_offset(d, y))) } }
+        .DropBar => s.bar_drag = .None
         .RemoveSelected => {
             if !s.titles.order_locked { send(mut s, .RemoveTitles { title_ids: s.selected_ids() }) }
         }

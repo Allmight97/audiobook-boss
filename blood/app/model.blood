@@ -95,6 +95,12 @@ pub struct App {
     pub remote_open: bool = false
     pub remote_view: RemoteView = RemoteView {}
     pub drag: Option<RowDrag> = .None
+    pub rows: TitleRows
+    /// The areas that scroll, as last laid out, and a thumb being dragged.
+    pub bars: Vec<Bar> = []
+    pub bar_drag: Option<BarDrag> = .None
+    /// An area the loop should scroll, and how far.
+    pub scroll_ask: Option<(ui.Id, f32)> = .None
     /// A Finder drag is over the window at this point.
     pub file_drag: Option<(f32, f32)> = .None
 
@@ -148,7 +154,9 @@ pub fn App.new(look: abb.mac.Look, move first: abb.contract.SessionUpdate, move 
         acquisition: move acquisition
         settings: move settings
         work: move work
+        rows: TitleRows.new()
     }
+    app.rows.follow(app.titles.titles)
     app.description.show(field_text(app.metadata, .Description))
     .Some(move app)
 }
@@ -163,7 +171,10 @@ pub fn App.menu_open(s: App, key: str) -> Option<f32> { if s.menu == key { .Some
 
 /// Takes the parts of `update` that are newer than what is shown.
 pub fn App.apply(mut s: App, update: abb.contract.SessionUpdate) {
-    if update.titles is .Some(next) && next.revision > s.titles.revision { s.titles = next.clone() }
+    if update.titles is .Some(next) && next.revision > s.titles.revision {
+        s.titles = next.clone()
+        s.rows.follow(s.titles.titles)
+    }
     if update.selection is .Some(next) && next.revision > s.selection.revision { s.selection = next.clone() }
     if update.metadata is .Some(next) && next.revision > s.metadata.revision {
         let rebound = next.binding != s.metadata.binding

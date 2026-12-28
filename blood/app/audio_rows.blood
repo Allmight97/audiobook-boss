@@ -135,8 +135,7 @@ pub fn audio_rows(mut v: ui.View<Msg>, p: Palette, s: App, e: AudioEditor) {
             focus_for: id
         })
         v.button_box("advanced", "${if s.audio_advanced { "▾" } else { "▸" }} Encoding settings · ${summary}", .Fill, .Fixed { pt: 20.0 }, fold, .ToggleAdvancedAudio)
-        v.describe(if s.audio_advanced { ui.EXPANDED } else { 0u8 }, summary)
-        v.describe_click_label("Encoding settings")
+        v.describe(if s.audio_advanced { ui.EXPANDED } else { 0u8 }, "")
         if !s.audio_advanced { return }
     }
     encoder_rows(mut v, p, s, e)

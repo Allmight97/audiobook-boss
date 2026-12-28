@@ -5,25 +5,6 @@ namespace abb.shots
 priv const WIDTH: f32 = 1280.0
 priv const HEIGHT: f32 = 860.0
 
-/// Accepts every request and changes nothing, so a screen stays as its fixture made it.
-pub layer StillEngine: abb.contract.Engine {
-    fn wake_fd() -> Option<i32> { .None }
-    fn next_event() -> Option<abb.contract.EngineEvent> { .None }
-    fn begin_session(_ticket: abb.contract.Ticket, move _intent: abb.contract.SessionIntent) {}
-    fn begin_settings(_ticket: abb.contract.Ticket, move _intent: abb.contract.SettingsIntent) {}
-    fn session_snapshot() -> abb.contract.SessionUpdate { abb.contract.SessionUpdate {} }
-    fn settings_snapshot() -> abb.contract.SettingsSnapshot { abb.contract.SettingsSnapshot {} }
-    fn list_work_operations() -> abb.contract.WorkOperationsSnapshot { abb.contract.WorkOperationsSnapshot {} }
-    fn cancel_work_operation(_id: abb.contract.OperationId, _child: Option<str>) -> abb.contract.OperationSnapshot fails { abb.contract.AppErrorEnvelope } {
-        fail abb.contract.AppErrorEnvelope { message: "The demo has no work to cancel." }
-    }
-    fn load_cover(_address: str) {}
-    fn open_audio_files(_paths: Vec<str>) {}
-    fn quit_pressed() -> abb.contract.QuitPress { .Proceed }
-    fn close_for_quit(_consent: abb.contract.QuitConsent) -> Option<abb.contract.RunningWork> { .None }
-    fn begin_shutdown() {}
-}
-
 /// A plain magenta picture, the cover the Rust screenshots use.
 priv fn magenta() -> Vec<u8> needs { std.sys.Stdio } {
     let px: Vec<u8> = []

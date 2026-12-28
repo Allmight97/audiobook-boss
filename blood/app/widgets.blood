@@ -103,8 +103,7 @@ pub fn info_tip(mut v: ui.View<Msg>, p: Palette, s: App, key: str, name: str, te
     let state: TipState = if mine { s.tip_state } else { .Closed }
     let open = !(state is .Closed)
     v.stack(key, ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 } }) { mut v =>
-        let id = v.scope_id().child("trigger")
-        let round = v.style(ui.Style {
+        let round = ui.Style {
             font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
             pad: ui.Insets.zero()
             corners: .Capsule
@@ -116,11 +115,8 @@ pub fn info_tip(mut v: ui.View<Msg>, p: Palette, s: App, key: str, name: str, te
             pressed_bg: .Some(ui.Color.clear())
             color: .Some(p.text_muted)
             hover_color: .Some(p.text_primary)
-            focus_for: id
-        })
-        v.button_box("trigger", "i", .Fill, .Fill, round, .Tip { name: key.clone(), event: .Click })
-        v.describe(if open { ui.EXPANDED } else { 0u8 }, "")
-        v.describe_click_label(name)
+        }
+        spoken_button(mut v, "trigger", "i", name, Spoken { w: .Fill, style: round, flags: if open { ui.EXPANDED } else { 0u8 } }, .Tip { name: key.clone(), event: .Click })
         if open {
             popup(mut v, "card", Placement { down: 24.0, width }) { mut v =>
                 tip_card(mut v, p, text)

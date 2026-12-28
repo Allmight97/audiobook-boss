@@ -46,8 +46,9 @@ priv fn caret_place(s: App, scene: ui.Scene<Msg>) -> ui.ImeCursor {
 }
 
 /// Does what only the window can, after each turn. True when the window must be drawn again.
-pub fn after_turn(mut s: App, scene: ui.Scene<Msg>, mut w: ui.Window) -> bool needs { abb.contract.Engine, ui.WindowHost, std.sys.Stdio } {
+pub fn after_turn(mut s: App, mut scene: ui.Scene<Msg>, mut w: ui.Window) -> bool needs { abb.contract.Engine, ui.WindowHost, std.sys.Stdio } {
     let changed = s.covers.upload(mut w)
+    if settle_scroll(mut s, mut scene) { changed = true }
     if measure(mut s, scene, scene.vp().h) { changed = true }
     if std.mem.replace(mut s.copy_out, .None) is .Some(text) {
         if !w.clipboard_write(text) { refuse(mut s, "The text could not be copied."); changed = true }
@@ -95,7 +96,7 @@ pub fn run(name: str, title: str) -> u8 needs { abb.contract.Engine, abb.mac.Des
         if r.find_slot(ui.app.MAIN) is .Some(ix) {
             let slot = r.take_slot(ix)
             if move slot is .Some(held) {
-                changed = after_turn(mut s, held.session.scene, mut held.sh)
+                changed = after_turn(mut s, mut held.session.scene, mut held.sh)
                 r.restore_slot(ix, move held)
             }
         }

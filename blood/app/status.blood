@@ -208,7 +208,7 @@ pub fn status_panel(mut v: ui.View<Msg>, p: Palette, s: App) {
                     line(mut v, "stage", if focused is .Some(op) { stage_label(op.progress.stage) } else { "Ready" }, LABEL_TEXT, ui.FACE_SEMIBOLD, p.text_primary)
                     if focused is .Some(op) && operation_eta(op) is .Some(eta) { line(mut v, "eta", "· ${eta}", LABEL_TEXT, ui.FACE_SEMIBOLD, p.text_muted) }
                 }
-                progress(mut v, p, "progress", "Progress", percent / 100.0)
+                progress(mut v, p, "progress", percent / 100.0)
                 v.row("step", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
                     one_line(mut v, "text", if focused is .Some(op) { operation_message(op) } else { "Select files and press Start Processing." }, BODY_TEXT, ui.FACE_REGULAR, p.text_primary)
                     let jobs = "${s.settings.concurrency.effective} concurrent jobs"
@@ -273,7 +273,7 @@ priv fn operation_row(mut v: ui.View<Msg>, p: Palette, s: App, at: u64, op: abb.
             }
         }
         v.row("progress", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-            v.col("track", ui.Box {}) { mut v => progress(mut v, p, "bar", "${op.title} progress", op.progress.percentage / 100.0) }
+            v.col("track", ui.Box {}) { mut v => progress(mut v, p, "bar", op.progress.percentage / 100.0) }
             let percent = "${std.text.fmt_f32_fixed(op.progress.percentage, 0)}%"
             muted_line(mut v, p, "percent", if operation_eta(op) is .Some(eta) { "${percent} · ${eta}" } else { move percent })
         }

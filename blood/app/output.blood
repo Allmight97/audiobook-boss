@@ -48,8 +48,7 @@ priv fn encoder(mut v: ui.View<Msg>, p: Palette, s: App) {
         v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             label(mut v, p, "label", "Default Audio / Encoder")
             one_line(mut v, "summary", summary_text(s.audio), LABEL_TEXT, ui.FACE_REGULAR, p.text_muted)
-            button_named(mut v, p, "toggle", if s.encoder_open { "Done" } else { "Edit" }, if s.encoder_open { "Done editing audio defaults" } else { "Edit audio defaults" }, ButtonLook { compact: true }, .ToggleEncoder)
-            v.describe(if s.encoder_open { ui.EXPANDED } else { 0u8 }, "")
+            button_named(mut v, p, "toggle", if s.encoder_open { "Done" } else { "Edit" }, if s.encoder_open { "Done editing audio defaults" } else { "Edit audio defaults" }, ButtonLook { compact: true, state: if s.encoder_open { ui.EXPANDED } else { 0u8 } }, .ToggleEncoder)
         }
         if s.audio.refusal is .Some(r) {
             let red = ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_error)

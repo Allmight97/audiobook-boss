@@ -395,7 +395,7 @@ pub fn area(mut v: ui.View<Msg>, p: Palette, a: Area, key: str, name: str, hint:
         }
     }
     v.describe(0u8, a.text)
-    v.describe_click_label(name)
+    name_box(mut v, name)
 }
 
 priv fn caret_x(text: str, line: AreaLine, caret: u64, widths: Vec<f32>, other: f32) -> f32 {

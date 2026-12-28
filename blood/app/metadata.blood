@@ -24,14 +24,12 @@ priv fn cover_box(mut v: ui.View<Msg>, p: Palette, s: App) {
             v.col("words", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => v.text_box("text", words, .Fill, .Hug, quiet) }
         }
         let id = v.scope_id().child("choose")
-        let clear = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), focus_for: id })
-        v.button_box("choose", "", .Fill, .Fill, clear, .Choose(.Cover))
-        v.describe_click_label(if c.image.is_some() { "Replace cover" } else { "Choose cover" })
+        let clear = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), focus_for: id })
+        v.button_box("choose", if c.image.is_some() { "Replace cover" } else { "Choose cover" }, .Fill, .Fill, clear, .Choose(.Cover))
         if c.loading { v.describe(ui.DISABLED, "") }
         if c.image.is_some() {
             v.row("corner", ui.Box { justify: .End, pad: ui.Insets.all(6.0) }) { mut v =>
-                let hit = v.scope_id().child("clear")
-                let round = v.style(ui.Style {
+                let round = ui.Style {
                     font: ui.Font.aligned(SMALL_TEXT, ui.FACE_REGULAR, .Center)
                     pad: ui.Insets.zero()
                     corners: .Capsule
@@ -39,10 +37,8 @@ priv fn cover_box(mut v: ui.View<Msg>, p: Palette, s: App) {
                     hover_bg: .Some(p.scrim_hover)
                     pressed_bg: .Some(p.scrim_hover)
                     color: .Some(p.text_inverse)
-                    focus_for: hit
-                })
-                v.button_box("clear", "✕", .Fixed { pt: 26.0 }, .Fixed { pt: 26.0 }, round, cover_edit(s, .Clear))
-                v.describe_click_label("Remove cover")
+                }
+                spoken_button(mut v, "clear", "✕", "Remove cover", Spoken { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, style: round }, cover_edit(s, .Clear))
             }
         }
     }
@@ -81,10 +77,8 @@ priv fn field(mut v: ui.View<Msg>, p: Palette, s: App, key: str, at: abb.contrac
             v.row("actions", ui.Box { gap: 3.0 }) { mut v =>
                 let binding = s.metadata.binding
                 let keeps = f.action is .Keep
-                button_named(mut v, p, "keep", "Keep", "Keep ${name}", ButtonLook { compact: true, tone: if keeps { .Primary } else { .Secondary } }, .Do(.SetFieldAction { binding, field: at, action: .Keep }))
-                v.describe(if keeps { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-                button_named(mut v, p, "clear", "Clear", "Clear ${name}", ButtonLook { compact: true, tone: if keeps { .Secondary } else { .Primary } }, .Do(.SetFieldAction { binding, field: at, action: .Blank }))
-                v.describe(if keeps { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED }, "")
+                button_named(mut v, p, "keep", "Keep", "Keep ${name}", ButtonLook { compact: true, tone: if keeps { .Primary } else { .Secondary }, state: if keeps { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE } }, .Do(.SetFieldAction { binding, field: at, action: .Keep }))
+                button_named(mut v, p, "clear", "Clear", "Clear ${name}", ButtonLook { compact: true, tone: if keeps { .Secondary } else { .Primary }, state: if keeps { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED } }, .Do(.SetFieldAction { binding, field: at, action: .Blank }))
             }
         }
         if at is .Description {

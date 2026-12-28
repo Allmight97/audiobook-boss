@@ -79,7 +79,6 @@ priv fn release_row(mut v: ui.View<Msg>, p: Palette, s: App, r: abb.contract.Rem
             _ => .Pass
         } }
         v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-        v.describe_click_label(r.title)
         release_actions(mut v, p, s, r, status, if grabbed is .Some(g) { g.message.clone() } else { "" })
     }
 }
