@@ -436,7 +436,8 @@ priv fn want(mut s: App, address: str) needs { abb.contract.Engine } {
     if s.covers.want(address) { abb.contract.Engine.load_cover(address) }
 }
 
-priv fn want_covers(mut s: App) needs { abb.contract.Engine } {
+/// Asks for every cover on show that has not been asked for yet.
+pub fn want_covers(mut s: App) needs { abb.contract.Engine } {
     let wanted: Vec<str> = []
     for t in s.titles.titles {
         if t.anchor.status is .Ready(audio) && audio.cover is .Some(c) { wanted.push(c.clone()) }

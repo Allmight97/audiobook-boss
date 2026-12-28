@@ -66,6 +66,7 @@ pub fn run(name: str, title: str) -> u8 needs { abb.contract.Engine, abb.mac.Des
     let opened = abb.mac.Desktop.prepare()
     let first = App.new(abb.mac.Desktop.look(), abb.contract.Engine.session_snapshot(), abb.contract.Engine.settings_snapshot(), abb.contract.Engine.list_work_operations())
     let .Some(s) = move first else { return run_failure("ABB could not start", "The first session snapshot was missing a part.") }
+    want_covers(mut s)
     let wakes: Vec<i32> = []
     if opened is .Some(fd) { wakes.push(fd) }
     if abb.contract.Engine.wake_fd() is .Some(fd) { wakes.push(fd) }
