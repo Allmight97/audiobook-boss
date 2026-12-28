@@ -13,6 +13,9 @@ pub enum Box {
     LibrarySearch
     ReleaseAuthor
     ReleaseTitle
+    /// The bitrate in the audio defaults, and in the open audio popover.
+    DefaultBitrate
+    TitleBitrate
     IndexerUrl
     IndexerKey
     AuthReply
@@ -41,8 +44,11 @@ pub enum Msg {
     Do(abb.contract.SessionIntent)
     Set(abb.contract.SettingsIntent)
 
-    Menu(str)
+    /// Opens or closes a menu; `list` is where it will draw.
+    Menu { key: str, list: ui.Id }
     CloseMenus
+    /// A press outside the open menu, popover or tip.
+    ClickedAway
     Escape
     Focus(ui.Id)
 
@@ -52,14 +58,17 @@ pub enum Msg {
     LeftBox(Box)
     Area(AreaMsg)
 
-    ClickRow { index: u64, mods: ui.Mods }
+    /// The pointer went down on a title or file at a point in the window.
+    Grab { what: Dragged, index: u64, mods: ui.Mods, x: f32, y: f32 }
+    DragTo { x: f32, y: f32 }
+    Release
+    DropDrag
     Navigate { to: Nav, extend: bool }
     RemoveSelected
     ToggleExpanded(str)
-    Drag { what: Dragged, event: ui.DragEvent }
 
-    ToggleAudio(str)
-    ToggleSelectionAudio
+    ToggleAudio { title_id: str, panel: ui.Id }
+    ToggleSelectionAudio { panel: ui.Id }
     ToggleAdvancedAudio
 
     Choose(Pick)

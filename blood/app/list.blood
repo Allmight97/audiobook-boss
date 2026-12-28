@@ -1,0 +1,155 @@
+/// The left column above the title rows: grouping, jobs, imports and the drop zone.
+namespace abb.app
+
+pub const COLUMN_PAD: f32 = 14.0
+priv const FORMATS: str = "Supports MKA, MP3, M4A/M4B, AAC, WAV, and FLAC audio files"
+
+priv fn jobs_labels(s: App) -> Vec<str> {
+    let c = s.settings.concurrency.capabilities
+    let labels: Vec<str> = ["Auto · ${c.auto_effective} jobs"]
+    for n in c.fixed_options { labels.push("${n}") }
+    labels
+}
+
+priv fn jobs_choice(s: App, index: u64) -> abb.contract.ConcurrencyPreference {
+    let options = s.settings.concurrency.capabilities.fixed_options
+    if index == 0 || index > options.len() { .Auto } else { .Fixed(options[index - 1]) }
+}
+
+pub fn jobs_menu(mut v: ui.View<Msg>, p: Palette, s: App, key: str) {
+    let labels = jobs_labels(s)
+    let current = s.settings.concurrency.preference
+    let selected: Option<u64> = .None
+    for i in 0..labels.len() { if jobs_choice(s, i) == current { selected = .Some(i) } }
+    let shown = if selected is .Some(i) { labels[i].clone() } else { "" }
+    dropdown(mut v, p, key, "Number of Jobs", shown, labels, selected, s.menu_open(key), !s.work.concurrency_locked, false) { i =>
+        .Set(.SetConcurrency { preference: jobs_choice(s, i) })
+    }
+}
+
+priv fn heading_row(mut v: ui.View<Msg>, p: Palette, s: App, width: f32) {
+    let title = "Input and File Order"
+    let title_w = v.measure_text(title, ui.Font.sized(18.0, ui.FACE_BOLD)) + 1.0
+    let count = s.selection.selected_indices.len()
+    let audio_label = "Audio settings · ${count} titles"
+    let group_w = button_width(mut v, "Group as one title", false)
+    let audio_w = button_width(mut v, audio_label, false)
+    let jobs_w = v.measure_text("Number of Jobs:", ui.Font.sized(LABEL_TEXT, ui.FACE_MEDIUM)) + 6.0 + 120.0
+    let widths: Vec<f32> = [group_w]
+    if count > 1 { widths.push(audio_w) }
+    widths.push(jobs_w)
+    let controls: f32 = 0.0
+    for w in widths { controls += w + 8.0 }
+    let single = title_w + controls <= width
+    let title_ink = line_ink(mut v, 18.0, ui.FACE_BOLD, p.text_primary)
+    if !single {
+        v.text_box("title", title, .Hug, .Hug, title_ink)
+        v.describe_heading()
+    }
+    v.row("controls", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        if single {
+            v.text_box("title", title, .Fill, .Hug, title_ink)
+            v.describe_heading()
+        }
+        flow(mut v, "flow", if single { controls } else { width }, 8.0, single, widths) { mut v, i =>
+            if i == 0 {
+                button(mut v, p, "group", "Group as one title", ButtonLook { enabled: s.selection.can_group }, .Do(.GroupSelected))
+            } else if count > 1 && i == 1 {
+                selection_audio(mut v, p, s, audio_label, audio_w)
+            } else {
+                v.row("jobs", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    label(mut v, p, "label", "Number of Jobs:")
+                    jobs_menu(mut v, p, s, "jobs")
+                }
+            }
+        }
+    }
+}
+
+priv fn imports(mut v: ui.View<Msg>, p: Palette, s: App) {
+    let free = !s.titles.order_locked
+    v.row("imports", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        button(mut v, p, "settings", "Settings", ButtonLook {}, .OpenSettings)
+        v.space()
+        split_button(mut v, p, "add", "Add", .Secondary, s.menu_open("add"), free, ["Add Folder", "Add Files"], .Choose(.AudioFolder)) { i =>
+            .Choose(if i == 0 { .AudioFolder } else { .AudioFiles })
+        }
+        split_button(mut v, p, "import", "Import", .Primary, s.menu_open("import"), free, ["Audible", "Indexer"], .OpenRemote(.None)) { i =>
+            .OpenRemote(.Some(if i == 0 { .Audible } else { .Indexer }))
+        }
+        if s.titles.titles.len() > 0 {
+            button_named(mut v, p, "clear", "Clear", "Clear all titles", ButtonLook { tone: .Danger, enabled: free }, .Do(.ClearAll))
+        }
+    }
+}
+
+priv fn toolbar(mut v: ui.View<Msg>, p: Palette, s: App, width: f32) {
+    let t = s.titles
+    let restore = "Restore import order"
+    let widths: Vec<f32> = []
+    let sorts = t.titles.len() > 1
+    let restores = t.order_differs_from_import && !t.order_locked
+    if sorts { widths.push(button_width(mut v, sort_label(t.sort_direction), false)) }
+    if restores { widths.push(button_width(mut v, restore, false)) }
+    v.row("toolbar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        muted_line(mut v, p, "counts", list_counts(t.titles))
+        if t.order_locked { muted_line(mut v, p, "locked", "Order locked while processing") }
+        v.space()
+        if sorts { button(mut v, p, "sort", sort_label(t.sort_direction), ButtonLook { enabled: !t.order_locked }, .Do(.ToggleSort)) }
+        if restores { button(mut v, p, "restore", restore, ButtonLook {}, .Do(.RestoreImportOrder)) }
+    }
+}
+
+priv fn drop_zone(mut v: ui.View<Msg>, p: Palette, s: App, width: f32) {
+    let empty = s.titles.titles.len() == 0
+    let free = !s.titles.order_locked
+    let over = s.file_drag is .Some(at) && s.places.left is .Some(r) && inside(r, at.0, at.1) && !(s.places.cover is .Some(c) && inside(c, at.0, at.1))
+    let zone = v.id_at("zone", 0)
+    let hot = free && (over || v.hover_within(zone))
+    v.stack_at("zone", 0, ui.Box { h: if empty { .Fill } else { .Fixed { pt: 60.0 } }, min_h: if empty { 120.0 } else { 0.0 } }) { mut v =>
+        dashed(mut v, "edge", width, 8.0, 2.0, if hot { p.accent } else { p.border_secondary }, if hot { p.bg_hover } else { p.bg_drag_area })
+        v.col("words", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 4.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            v.decorative()
+            let main = v.style(ui.Style { font: ui.Font.aligned(BODY_TEXT, ui.FACE_REGULAR, .Center), color: .Some(p.text_secondary) })
+            v.text_box("main", "Drop files or folders here, click to choose files, or use Add Folder", .Fill, .Hug, main)
+            let small = v.style(ui.Style { font: ui.Font.aligned(SMALL_TEXT, ui.FACE_REGULAR, .Center), color: .Some(p.text_muted) })
+            v.text_box("formats", FORMATS, .Fill, .Hug, small)
+        }
+        let id = v.scope_id().child("hit")
+        let clear = v.style(ui.Style {
+            radius: 8.0
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(ui.Color.clear())
+            pressed_bg: .Some(ui.Color.clear())
+            focus_for: id
+        })
+        v.button_box("hit", "", .Fill, .Fill, clear, .Choose(.AudioFiles))
+        v.describe_click_label("Choose audio files")
+        if !free { v.describe(ui.DISABLED, "") }
+    }
+}
+
+priv fn notice(mut v: ui.View<Msg>, p: Palette, s: App) {
+    let .Some(n) = s.titles.notice else { return }
+    let edge = v.style(ui.Style { pad: ui.Insets.all(8.0), radius: 6.0, border_w: 1.0, border: .Some(p.text_error) })
+    v.col("notice", ui.Box { style: edge }) { mut v => body_text(mut v, p, "text", notice_text(n)) }
+    v.describe_live_polite()
+}
+
+/// The whole left column, `width` wide.
+pub fn left_column(mut v: ui.View<Msg>, p: Palette, s: App, width: f32) {
+    let inner = width - 2.0 - COLUMN_PAD * 2.0
+    let card = v.style(ui.Style { clip_children: true, pad: ui.Insets.zero(), ..panel_style(p) })
+    v.col("left", ui.Box { w: .Fixed { pt: width }, h: .Fill, style: card }) { mut v =>
+        v.col("top", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.all(COLUMN_PAD) }) { mut v =>
+            heading_row(mut v, p, s, inner)
+            imports(mut v, p, s)
+            notice(mut v, p, s)
+            toolbar(mut v, p, s, inner)
+            drop_zone(mut v, p, s, inner)
+            if s.titles.titles.len() > 0 { title_rows(mut v, p, s, inner) }
+        }
+        rule(mut v, p, "divider")
+        inspector(mut v, p, s)
+    }
+}

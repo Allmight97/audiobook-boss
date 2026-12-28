@@ -1,0 +1,163 @@
+/// The audio popovers of one title and of a selection, and the words that describe a title's plan.
+namespace abb.app
+
+pub const AUDIO_PANEL: f32 = 380.0
+
+pub struct AudioCopy {
+    pub needs_choice: bool
+    pub kept: bool
+    pub glyph: str
+    pub summary: str
+    pub heading: str
+    pub body: str
+}
+
+pub fn format_label(format: abb.contract.AudiobookFormat) -> str { match format { .M4b => "M4B", .M4aOpus => "M4A", .MkaOpus => "MKA" } }
+pub fn codec_label(family: abb.contract.CodecFamily) -> str { match family { .Aac => "AAC", .Opus => "Opus" } }
+
+pub fn intent_label(intent: abb.contract.AudioIntent) -> str {
+    match intent { .Auto => "Default", .Preserve => "Keep original audio", .Encode => "User Preference" }
+}
+
+pub fn requested_format(r: abb.contract.TitleAudioRequest) -> abb.contract.AudiobookFormat {
+    match r.output { .M4b { .. } => .M4b, .M4aOpus { .. } => .M4aOpus, .MkaOpus { .. } => .MkaOpus }
+}
+
+priv fn choose_copy(heading: str, body: str) -> AudioCopy {
+    AudioCopy { needs_choice: true, kept: false, glyph: "i", summary: "Choose audio", heading: heading.clone(), body: body.clone() }
+}
+
+pub fn audio_copy(title: abb.contract.TitleAudio) -> AudioCopy {
+    let codec = codec_label(title.facts.codec_family)
+    let format = format_label(requested_format(title.request))
+    let target = if title.request.intent is .Encode { "${codec} · ${format}" } else { "${intent_label(title.request.intent)} · ${format}" }
+    match title.plan {
+        .ChoiceRequired => choose_copy("Choose this title’s audio", "These sources had different audio settings. Choose settings for this title or apply App Settings.")
+        .Failed { message, .. } => choose_copy("Choose audio settings", message)
+        .Pending => AudioCopy { needs_choice: false, kept: false, glyph: "i", summary: move target, heading: "Audio plan", body: "Checking source audio…" }
+        .Resolved { plan } => if plan.handling is .Preserve {
+            AudioCopy {
+                needs_choice: false
+                kept: true
+                glyph: "✓"
+                summary: "Pass-through · ${format}"
+                heading: "Keeping original audio"
+                body: "Audio stays unchanged. Tags, artwork and chapters will be updated."
+            }
+        } else {
+            AudioCopy {
+                needs_choice: false
+                kept: false
+                glyph: "i"
+                summary: move target
+                heading: "Using ${codec} with ${format}"
+                body: "Convert ${plan.source_codec} to ${codec} and save as ${format}."
+            }
+        }
+    }
+}
+
+pub fn estimate_text(estimate: Option<abb.contract.SizeEstimate>) -> Option<str> {
+    let .Some(e) = estimate else { return .None }
+    .Some(match e {
+        .Bytes { bytes } => "Est. ~ ${format_file_size(bytes.to_f64())}"
+        .VariesWithAudio => "Size varies with audio"
+    })
+}
+
+priv fn auto_hint(reading: abb.contract.AutoReading, hertz: bool) -> Option<str> {
+    if reading.problem is .Some(problem) { return .Some(problem.clone()) }
+    match reading.outcome {
+        .Unresolved => .None
+        .Value { value } => .Some("Auto · ${value} ${if hertz { "Hz" } else { "channels" }}")
+        .Differs => .Some(if hertz { "Automatic sample rates differ by title." } else { "Automatic channel counts differ by title." })
+    }
+}
+
+priv fn fact(mut v: ui.View<Msg>, p: Palette, key: str, name: str, value: str) {
+    v.row(key, ui.Box { align: .Center }) { mut v =>
+        muted_line(mut v, p, "name", name)
+        v.space()
+        line(mut v, "value", value, LABEL_TEXT, ui.FACE_MEDIUM, p.text_primary)
+    }
+}
+
+priv fn plan_facts(mut v: ui.View<Msg>, p: Palette, title: abb.contract.TitleAudio) {
+    let .Resolved { plan } = title.plan else { return }
+    let kept = plan.handling is .Preserve
+    let opus = title.facts.codec_family is .Opus
+    rule(mut v, p, "plan-rule")
+    v.col("plan", ui.Box { gap: 4.0 }) { mut v =>
+        fact(mut v, p, "source", "Source audio", if kept { "Pass-through" } else { "Re-encoded" })
+        fact(mut v, p, "rate", if opus && !kept { "Opus input rate" } else { "Sample rate" }, sample_rate_label(.Explicit(plan.sample_rate)))
+        fact(mut v, p, "channels", "Channels", channel_label(plan.channels.to_u32()))
+        if plan.reason is .Some(reason) { muted(mut v, p, "reason", reason) }
+        if opus && !kept { muted(mut v, p, "clock", "Opus playback uses a 48 kHz clock.") }
+    }
+}
+
+priv fn opus_note(mut v: ui.View<Msg>, p: Palette, title: abb.contract.TitleAudio) {
+    if !(title.facts.codec_family is .Opus) { return }
+    let mka = requested_format(title.request) is .MkaOpus
+    v.col("compat", ui.Box { gap: 4.0 }) { mut v =>
+        muted(mut v, p, "note", if mka {
+            "Use with VLC or another Matroska-capable player. Apple and browser clients may need transcoding."
+        } else {
+            "For Opus in Audiobookshelf, try M4A first. Confirm direct playback and chapters on your device."
+        })
+        link(mut v, p, "link", "Player compatibility", .OpenUrl(if mka { "https://www.videolan.org/vlc/features.html" } else { "https://www.audiobookshelf.org/docs/faq/server/" }))
+    }
+}
+
+/// The card both popovers share. `body` draws under the title line.
+priv fn audio_card(mut v: ui.View<Msg>, p: Palette, title: str, edge: ui.Color, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let sheet = v.style(ui.Style { border: .Some(edge), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: 0.18, ..panel_style(p) })
+    v.col("sheet", ui.Box { style: sheet, gap: 8.0 }) { mut v =>
+        v.row("top", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            one_line(mut v, "heading", title, 14.0, ui.FACE_SEMIBOLD, p.text_primary)
+            v.describe_heading()
+            button_named(mut v, p, "close", "×", "Close audio settings", ButtonLook { tone: .Ghost, compact: true }, move close)
+        }
+        body(mut v)
+    }
+    v.on_input { move e => match e.kind { .Down { .. } => .Send(.CloseMenus), _ => .Pass } }
+    v.describe_pane_title(title)
+}
+
+pub fn title_audio(mut v: ui.View<Msg>, p: Palette, s: App, title: abb.contract.TitleSnapshot, audio: abb.contract.TitleAudio) {
+    let copy = audio_copy(audio)
+    let id = title.anchor.input_id.clone()
+    let panel = popup_id(v, "panel")
+    popup(mut v, "panel", Placement { down: 26.0, width: AUDIO_PANEL, lift: s.panel_lift }) { mut v =>
+        audio_card(mut v, p, copy.heading, if copy.needs_choice { p.text_error } else { p.border_secondary }, .ToggleAudio { title_id: id.clone(), panel }) { mut v =>
+            muted(mut v, p, "body", copy.body)
+            link(mut v, p, "defaults", "Apply App Settings", .Do(.ApplyDefaultAudio { title_ids: [id.clone()] }))
+            let e = AudioEditor { prefix: "title-audio", title_ids: [id.clone()], choice: audio.choice, facts: audio.facts.clone(), mixed: [], folds: true, quiet: true }
+            audio_rows(mut v, p, s, e)
+            plan_facts(mut v, p, audio)
+            opus_note(mut v, p, audio)
+        }
+    }
+}
+
+pub fn selection_audio(mut v: ui.View<Msg>, p: Palette, s: App, text: str, width: f32) {
+    let free = !s.titles.order_locked
+    v.stack("selection-audio", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 28.0 } }) { mut v =>
+        let panel = popup_id(v, "panel")
+        button(mut v, p, "trigger", text, ButtonLook { enabled: free, wide: true }, .ToggleSelectionAudio { panel })
+        if free { v.describe(if s.selection_audio_open { ui.EXPANDED } else { 0u8 }, "") }
+        if s.selection_audio_open && free && s.audio.selection is .Some(chosen) {
+            popup(mut v, "panel", Placement { down: 34.0, width: AUDIO_PANEL, lift: s.panel_lift }) { mut v =>
+                audio_card(mut v, p, "Audio for ${s.selection.selected_indices.len()} selected titles", p.border_secondary, .ToggleSelectionAudio { panel }) { mut v =>
+                    muted(mut v, p, "body", "Changes apply to these titles. Other settings stay as they are.")
+                    link(mut v, p, "defaults", "Apply App Settings", .Do(.ApplyDefaultAudio { title_ids: s.selected_ids() }))
+                    let e = AudioEditor { prefix: "selection-audio", title_ids: s.selected_ids(), choice: chosen.choice, facts: chosen.facts.clone(), mixed: chosen.mixed.clone(), folds: true, quiet: true }
+                    audio_rows(mut v, p, s, e)
+                    if auto_hint(chosen.auto_sample_rate, true) is .Some(h) { muted(mut v, p, "auto-rate", h) }
+                    if auto_hint(chosen.auto_channels, false) is .Some(h) { muted(mut v, p, "auto-channels", h) }
+                    if chosen.facts.downmix_warning { muted(mut v, p, "downmix", "Multichannel audio will be downmixed.") }
+                }
+            }
+        }
+    }
+}

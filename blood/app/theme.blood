@@ -1,7 +1,7 @@
 /// ABB's colours, light and dark, as the Rust app defines them.
 namespace abb.app
 
-@derive(Copy, Eq)
+@derive(Eq)
 pub struct Palette {
     pub dark: bool
     pub bg_main: ui.Color

@@ -18,7 +18,13 @@ pub struct Placement {
     pub edge: Edge = .Start
     /// The control's width, which only `.End` uses.
     pub control_w: f32 = 0.0
+    /// How far to move up so the popup stays inside the window.
+    pub lift: f32 = 0.0
 }
+
+/// The node of a popup opened with `popup(v, key, ...)` from the current scope, whose place on
+/// screen the window loop checks.
+pub fn popup_id(v: ui.View<Msg>, key: str) -> ui.Id { v.scope_id().child(key).child("layer") }
 
 /// Runs `body` in a layer above the window. Call it as a child of the control's `stack`.
 pub fn popup(mut v: ui.View<Msg>, key: str, at: Placement, body: |mut ui.View<Msg>| -> ()) {
@@ -28,7 +34,7 @@ pub fn popup(mut v: ui.View<Msg>, key: str, at: Placement, body: |mut ui.View<Ms
         let layer = v.style(ui.Style {
             overlay: true
             blocks_input: false
-            pad: ui.Insets { left: lead, top: at.down, right: 0.0, bottom: 0.0 }
+            pad: ui.Insets { left: lead, top: at.down - at.lift, right: 0.0, bottom: 0.0 }
         })
         v.col("layer", ui.Box { w: .Fixed { pt: at.width + lead }, h: .Hug, style: layer }) { mut v =>
             body(mut v)
@@ -46,9 +52,9 @@ priv fn menu_width(mut v: ui.View<Msg>, labels: [str]) -> f32 {
 }
 
 /// The open list of a dropdown or split button. Arrow keys move between rows.
-pub fn menu_list(mut v: ui.View<Msg>, p: Palette, name: str, labels: [str], selected: Option<u64>, edge: Edge, control_w: f32, pick: |u64| -> Msg) {
+pub fn menu_list(mut v: ui.View<Msg>, p: Palette, name: str, labels: [str], selected: Option<u64>, edge: Edge, control_w: f32, lift: f32, pick: |u64| -> Msg) {
     let width = menu_width(mut v, labels)
-    popup(mut v, "menu", Placement { width, edge, control_w }) { mut v =>
+    popup(mut v, "menu", Placement { width, edge, control_w, lift }) { mut v =>
         let sheet = v.style(ui.Style {
             pad: ui.Insets.xy(0.0, 4.0)
             radius: 8.0
@@ -87,7 +93,7 @@ pub fn menu_list(mut v: ui.View<Msg>, p: Palette, name: str, labels: [str], sele
 }
 
 /// A closed list that shows its choice. `key` is also the menu's name in `App.menu`.
-pub fn dropdown(mut v: ui.View<Msg>, p: Palette, key: str, name: str, shown: str, labels: [str], selected: Option<u64>, open: bool, enabled: bool, wide: bool, pick: |u64| -> Msg) {
+pub fn dropdown(mut v: ui.View<Msg>, p: Palette, key: str, name: str, shown: str, labels: [str], selected: Option<u64>, open: Option<f32>, enabled: bool, wide: bool, pick: |u64| -> Msg) {
     v.stack(key, ui.Box { w: if wide { .Fill } else { .Hug }, h: .Fixed { pt: 28.0 } }) { mut v =>
         let id = v.scope_id().child("trigger")
         let trigger = v.style(ui.Style {
@@ -103,20 +109,20 @@ pub fn dropdown(mut v: ui.View<Msg>, p: Palette, key: str, name: str, shown: str
             opacity: if enabled { 1.0 } else { 0.5 }
             focus_for: id
         })
-        v.button_box("trigger", shown, if wide { .Fill } else { .Hug }, .Fill, trigger, .Menu(key.clone()))
-        v.describe(if !enabled { ui.DISABLED } else if open { ui.EXPANDED } else { 0u8 }, shown)
+        v.button_box("trigger", shown, if wide { .Fill } else { .Hug }, .Fill, trigger, .Menu { key: key.clone(), list: popup_id(v, "menu") })
+        v.describe(if !enabled { ui.DISABLED } else if open.is_some() { ui.EXPANDED } else { 0u8 }, shown)
         v.describe_click_label(name)
         v.row("mark", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
             v.decorative()
             let arrow = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.text_muted), pad: ui.Insets { left: 0.0, top: 0.0, right: 10.0, bottom: 0.0 } })
             v.text("arrow", "▾", arrow)
         }
-        if open && enabled { menu_list(mut v, p, name, labels, selected, .Start, 0.0, pick) }
+        if open is .Some(lift) && enabled { menu_list(mut v, p, name, labels, selected, .Start, 0.0, lift, pick) }
     }
 }
 
 /// A pill whose main half acts and whose caret opens more choices.
-pub fn split_button(mut v: ui.View<Msg>, p: Palette, key: str, text: str, tone: Tone, open: bool, enabled: bool, labels: [str], move main: Msg, pick: |u64| -> Msg) {
+pub fn split_button(mut v: ui.View<Msg>, p: Palette, key: str, text: str, tone: Tone, open: Option<f32>, enabled: bool, labels: [str], move main: Msg, pick: |u64| -> Msg) {
     let main_w = v.measure_text(text, ui.Font.sized(BUTTON_TEXT, ui.FACE_SEMIBOLD)) + 26.0
     let caret_w: f32 = 27.0
     let primary = tone is .Primary
@@ -128,6 +134,7 @@ pub fn split_button(mut v: ui.View<Msg>, p: Palette, key: str, text: str, tone: 
     let line = if !enabled { border } else if primary { p.split_divider_primary } else { p.split_divider_secondary }
     let total = main_w + caret_w + 1.0
     v.stack(key, ui.Box { w: .Fixed { pt: total }, h: .Fixed { pt: 28.0 } }) { mut v =>
+        let list = popup_id(v, "menu")
         let pill = v.style(ui.Style { corners: .Capsule, border_w: 1.0, bg: .Some(fill), border: .Some(border), clip_children: true })
         v.row("pill", ui.Box { h: .Fill, style: pill }) { mut v =>
             let main_id = v.scope_id().child("main")
@@ -153,10 +160,10 @@ pub fn split_button(mut v: ui.View<Msg>, p: Palette, key: str, text: str, tone: 
                 focus_for: caret_id
                 ..half
             })
-            v.button_box("caret", "▾", .Fill, .Fill, caret_style, .Menu(key.clone()))
+            v.button_box("caret", "▾", .Fill, .Fill, caret_style, .Menu { key: key.clone(), list })
             v.describe_click_label("${text} options")
-            v.describe(if !enabled { ui.DISABLED } else if open { ui.EXPANDED } else { 0u8 }, "")
+            v.describe(if !enabled { ui.DISABLED } else if open.is_some() { ui.EXPANDED } else { 0u8 }, "")
         }
-        if open && enabled { menu_list(mut v, p, "${text} options", labels, .None, .End, total, pick) }
+        if open is .Some(lift) && enabled { menu_list(mut v, p, "${text} options", labels, .None, .End, total, lift, pick) }
     }
 }

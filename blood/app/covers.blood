@@ -145,7 +145,7 @@ pub fn cover_square(mut v: ui.View<Msg>, p: Palette, key: str, look: CoverLook, 
         }
     } else {
         v.stack(key, ui.Box { w: size, h: size }) { mut v =>
-            dashed(mut v, "edge", side, side, radius, 1.0, p.border_secondary, p.bg_drag_area)
+            dashed(mut v, "edge", side, radius, if side > 100.0 { 2.0 } else { 1.0 }, p.border_secondary, p.bg_drag_area)
             let ink = v.style(ui.Style {
                 font: ui.Font.aligned(SMALL_TEXT, ui.FACE_REGULAR, .Center)
                 color: .Some(p.text_muted)

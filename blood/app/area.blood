@@ -373,12 +373,12 @@ pub fn area(mut v: ui.View<Msg>, p: Palette, a: Area, key: str, name: str, hint:
             .Composing { text, .. } => .Send(.Area(.Composing(text.clone())))
             .Focus => .Send(.Area(.Focus))
             .Blur => .Send(.Area(.Blur))
-            .Key { key, .. } => match key {
+            .Key { key: pressed, .. } => match pressed {
                 .Enter => .Send(.Area(.Insert("\n")))
                 .Space if !e.mods.cmd && !e.mods.ctrl => .Send(.Area(.Insert(" ")))
                 .Up | .Down => {
                     let x = caret_x(shown, lines[at_line], caret, widths, other)
-                    let up = key is .Up
+                    let up = pressed is .Up
                     let to = if e.mods.cmd || up && at_line == 0 || !up && at_line + 1 == lines.len() {
                         if up { 0u64 } else { shown.len }
                     } else {
@@ -387,7 +387,7 @@ pub fn area(mut v: ui.View<Msg>, p: Palette, a: Area, key: str, name: str, hint:
                     .Send(.Area(.Caret { at: to, extend: e.mods.shift }))
                 }
                 _ => {
-                    let change = ui.edit_key(key, e.mods)
+                    let change = ui.edit_key(pressed, e.mods)
                     if change is .Pass { .Pass } else { .Send(.Area(.Do(change))) }
                 }
             }

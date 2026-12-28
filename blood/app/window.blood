@@ -1,0 +1,112 @@
+/// The whole window, and what the event loop reads back from its layout.
+namespace abb.app
+
+priv const GAP: f32 = 12.0
+priv const SCROLL_GUTTER: f32 = 12.0
+
+priv fn main_id() -> ui.Id { ui.key("root").child("main") }
+pub fn left_id() -> ui.Id { main_id().child("left") }
+/// The title list, which takes the arrow keys.
+pub fn titles_id() -> ui.Id { left_id().child("top").child("titles") }
+pub fn title_row_id(at: u64) -> ui.Id { titles_id().child("scroll").child("rows").child("title").index(at) }
+pub fn source_row_id(title: u64, at: u64) -> ui.Id { title_row_id(title).child("card").child("sources").child("tree").child("list").child("source").index(at) }
+pub fn cover_id() -> ui.Id { main_id().child("right").child("scroll").child("panels").child("metadata").child("body").child("cover-column").child("cover") }
+
+pub fn draw(s: App, mut v: ui.View<Msg>) {
+    let p = palette(s.look)
+    let (vw, vh) = (v.width(), v.height())
+    let inner = vw - GAP * 2.0
+    let left_w = std.num.max<f32>(inner * 0.4, 380.0)
+    let right_w = std.num.max<f32>(inner - GAP - left_w, 360.0)
+    let back = v.style(ui.Style { bg: .Some(p.bg_main), color: .Some(p.text_primary) })
+    v.stack("root", ui.Box { w: .Fixed { pt: vw }, h: .Fixed { pt: vh }, style: back }) { mut v =>
+        keys(mut v, s)
+        v.row("main", ui.Box { h: .Fill, gap: GAP, pad: ui.Insets.all(GAP) }) { mut v =>
+            left_column(mut v, p, s, left_w)
+            v.col("right", ui.Box { w: .Fixed { pt: right_w }, h: .Fill, gap: 10.0 }) { mut v =>
+                if !s.settings_open { settings_notice(mut v, p, s) }
+                refusal_banner(mut v, p, s)
+                v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
+                    v.col("panels", ui.Box { gap: 10.0, w: .Fixed { pt: right_w - SCROLL_GUTTER } }) { mut v =>
+                        metadata_panel(mut v, p, s, right_w - SCROLL_GUTTER)
+                        output_panel(mut v, p, s, right_w - SCROLL_GUTTER)
+                    }
+                }
+                v.col("work", ui.Box { gap: GAP }) { mut v =>
+                    status_panel(mut v, p, s)
+                    work_center(mut v, p, s)
+                }
+            }
+        }
+        drag_ghost(mut v, p, s)
+        if s.output.collision_review is .Some(review) {
+            collision_dialog(mut v, p, review)
+        } else if s.output.restart_prompt is .Some(offer) {
+            restart_dialog(mut v, p, offer)
+        }
+        prompt_dialog(mut v, p, s)
+        quit_reminder(mut v, p, s)
+    }
+    let popped = !s.menu.is_empty() || s.audio_panel.is_some() || s.selection_audio_open || s.tip_state is .Pinned
+    v.on_input { move e => match e.kind { .Down { .. } if popped => .Send(.ClickedAway), _ => .Pass } }
+}
+
+/// Shortcuts that work anywhere outside a dialog.
+priv fn keys(mut v: ui.View<Msg>, s: App) {
+    let command = if std.os.macos() { ui.Mods { cmd: true } } else { ui.Mods { ctrl: true } }
+    v.key(.Escape, ui.Mods {}, .Escape)
+    v.key(.Char { ch: 115u32 }, command, .Do(.Save))
+    v.key(.Char { ch: 44u32 }, command, .ToggleSettings)
+    v.key(.Char { ch: 113u32 }, command, .QuitPressed)
+}
+
+/// Reads the places the next message may need out of the frame just laid out: where files can be
+/// dropped, which row a drag is over, and how far an open popup must move to stay inside the
+/// window. True when the window must be drawn again.
+pub fn measure(mut s: App, scene: ui.Scene<Msg>, height: f32) -> bool {
+    s.places = Places { left: scene.rect_of(left_id()), cover: scene.rect_of(cover_id()) }
+    let changed = false
+    if !s.menu.is_empty() && lift(scene, s.menu_node, height, s.menu_lift) is .Some(by) {
+        s.menu_lift = by
+        changed = true
+    }
+    if (s.audio_panel.is_some() || s.selection_audio_open) && lift(scene, s.panel_node, height, s.panel_lift) is .Some(by) {
+        s.panel_lift = by
+        changed = true
+    }
+    if s.drag is .Some(d) && d.moving {
+        let over = row_under(s, scene, d)
+        if over != d.over {
+            let .Some(next) = std.mem.replace(mut s.drag, .None) else { return changed }
+            next.over = over
+            s.drag = .Some(move next)
+            changed = true
+        }
+    }
+    changed
+}
+
+priv fn row_under(s: App, scene: ui.Scene<Msg>, d: RowDrag) -> Option<u64> {
+    if !(scene.rect_of(titles_id()) is .Some(list) && inside(list, d.x, d.y)) { return .None }
+    match d.what {
+        .Title { .. } => {
+            for i in 0..s.titles.titles.len() { if scene.rect_of(title_row_id(i)) is .Some(r) && inside(r, d.x, d.y) { return .Some(i) } }
+        }
+        .Source { title_id, .. } => {
+            let .Some(t) = s.titles.titles.find_index({ x => x.anchor.input_id == title_id }) else { return .None }
+            for i in 0..s.titles.titles[t].sources.len() { if scene.rect_of(source_row_id(t, i)) is .Some(r) && inside(r, d.x, d.y) { return .Some(i) } }
+        }
+    }
+    .None
+}
+
+/// The new lift of a popup whose sheet runs past the bottom of the window.
+priv fn lift(scene: ui.Scene<Msg>, node: ui.Id, height: f32, now: f32) -> Option<f32> {
+    let .Some(r) = scene.rect_of(node.child("sheet")) else { return .None }
+    let free = r.y + r.h + now
+    let want = std.num.max<f32>(free - (height - 12.0), 0.0)
+    // Never past the top edge.
+    let most = std.num.max<f32>(r.y + now - 12.0, 0.0)
+    let by = std.num.min<f32>(want, most)
+    if std.f32.abs(by - now) > 0.5 { .Some(by) } else { .None }
+}

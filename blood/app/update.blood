@@ -63,7 +63,7 @@ priv fn select_row(mut s: App, index: u64, modifiers: abb.contract.SelectionModi
     send(mut s, .SelectFile { title_id: move title_id, modifiers })
 }
 
-priv fn entered(mut s: App, at: Box) needs { abb.contract.Engine } {
+priv fn entered(mut s: App, at: Box) needs { abb.contract.Engine, std.sys.Stdio } {
     match at {
         .CoverUrl => {
             let edit = abb.contract.CoverEdit.Url(s.draft(.CoverUrl))
@@ -74,6 +74,7 @@ priv fn entered(mut s: App, at: Box) needs { abb.contract.Engine } {
             let (author, title) = (s.draft(.ReleaseAuthor), s.draft(.ReleaseTitle))
             send(mut s, .Remote { intent: .SearchReleases { author: move author, title: move title } })
         }
+        .DefaultBitrate | .TitleBitrate => settle_bitrate(mut s, at)
         _ => {}
     }
 }
@@ -81,7 +82,6 @@ priv fn entered(mut s: App, at: Box) needs { abb.contract.Engine } {
 priv fn typed(mut s: App, at: Box, move text: str) needs { abb.contract.Engine } {
     s.focused = .Some(at)
     let binding = s.metadata.binding
-    let connection = abb.contract.RemoteUiIntent.EditConnection { base_url: .None, category_ids: .None, api_key: .None }
     match at {
         .Field(field) => send(mut s, .SetField { binding, field, value: text.clone() })
         .Template => send(mut s, .SetNamingTemplate { template: text.clone() })
@@ -89,7 +89,7 @@ priv fn typed(mut s: App, at: Box, move text: str) needs { abb.contract.Engine }
         .LookupAuthor => send(mut s, .LookupSetAuthorQuery { value: text.clone() })
         .IndexerUrl => send(mut s, .Remote { intent: .EditConnection { base_url: .Some(text.clone()), category_ids: .None, api_key: .None } })
         .IndexerKey => send(mut s, .Remote { intent: .EditConnection { base_url: .None, category_ids: .None, api_key: .Some(text.clone()) } })
-        .CoverUrl | .LibrarySearch | .ReleaseAuthor | .ReleaseTitle | .AuthReply => {}
+        .CoverUrl | .LibrarySearch | .ReleaseAuthor | .ReleaseTitle | .AuthReply | .DefaultBitrate | .TitleBitrate => {}
     }
     s.keep_draft(at, move text)
 }
@@ -170,23 +170,46 @@ priv fn drag_label(s: App, what: Dragged) -> str {
     ""
 }
 
-priv fn dragged(mut s: App, move what: Dragged, e: ui.DragEvent) needs { abb.contract.Engine } {
-    match e.kind {
-        .Start => {
-            if s.titles.order_locked { return }
-            let label = drag_label(s, what)
-            s.drag = .Some(RowDrag { what: move what, label: move label, x: e.x, y: e.y, over: .None, moving: false })
-        }
-        .Move => {
-            let .Some(d) = std.mem.replace(mut s.drag, .None) else { return }
-            d.x = e.x
-            d.y = e.y
-            if std.f32.abs(e.dx) + std.f32.abs(e.dy) > 4.0 { d.moving = true }
-            s.drag = .Some(move d)
-        }
-        .End => drop_drag(mut s)
-        .Cancel => s.drag = .None
+priv fn grab(mut s: App, move what: Dragged, index: u64, mods: ui.Mods, x: f32, y: f32) {
+    let label = drag_label(s, what)
+    s.drag = .Some(RowDrag { what: move what, label: move label, index, mods, start_x: x, start_y: y, x, y, over: .None, moving: false })
+}
+
+priv fn drag_to(mut s: App, x: f32, y: f32) {
+    let .Some(d) = std.mem.replace(mut s.drag, .None) else { return }
+    d.x = x
+    d.y = y
+    if !s.titles.order_locked && std.f32.abs(x - d.start_x) + std.f32.abs(y - d.start_y) > 4.0 { d.moving = true }
+    s.drag = .Some(move d)
+}
+
+/// Letting go drops what moved; a press that never moved on a title selects it.
+priv fn release(mut s: App) needs { abb.contract.Engine } {
+    if s.drag is .Some(d) && !d.moving {
+        let (index, mods) = (d.index, d.mods)
+        let title = d.what is .Title { .. }
+        s.drag = .None
+        if title { select_row(mut s, index, abb.contract.SelectionModifiers { multi: mods.cmd || mods.ctrl, range: mods.shift }) }
+        return
     }
+    drop_drag(mut s)
+}
+
+/// Takes a typed bitrate once the box is left, or says which values fit.
+priv fn settle_bitrate(mut s: App, at: Box) needs { abb.contract.Engine, std.sys.Stdio } {
+    let typed = s.draft(at)
+    s.drop_draft(at)
+    let entry = bitrate_entry(s, at)
+    let .Some(e) = entry else { return }
+    if typed.trim().is_empty() || e.current is .Some(now) && typed.trim() == "${now}" { return }
+    let parsed: Option<u64> = try std.text.parse_u64(typed.trim())
+    let kbps = parsed ?? 0
+    if kbps < e.min.to_u64() || kbps > e.max.to_u64() {
+        refuse(mut s, "Enter a bitrate from ${e.min} to ${e.max} kbps.")
+        return
+    }
+    let edit: abb.contract.AudioEdit = .Bitrate(kbps.to_u16())
+    send(mut s, if at is .DefaultBitrate { .SetDefaultAudio { edit } } else { .SetTitleAudio { title_ids: e.title_ids.clone(), edit } })
 }
 
 priv fn tip(mut s: App, move name: str, event: TipEvent) {
@@ -210,8 +233,13 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.con
         .Idle => { let _ = s.covers.decode_next() }
         .Do(intent) => { close_menus(mut s); send(mut s, move intent) }
         .Set(intent) => { close_menus(mut s); send_settings(mut s, intent) }
-        .Menu(key) => s.menu = if s.menu == key { "" } else { move key }
+        .Menu { key, list } => {
+            s.menu_node = list
+            s.menu_lift = 0.0
+            s.menu = if s.menu == key { "" } else { move key }
+        }
         .CloseMenus => close_menus(mut s)
+        .ClickedAway => { if !close_audio(mut s) { close_menus(mut s) } }
         .Escape => escape(mut s)
         .Focus(id) => cmds.focus(id)
 
@@ -220,6 +248,7 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.con
         .FocusedBox(at) => s.focused = .Some(at)
         .LeftBox(at) => {
             if s.focused is .Some(f) && f == at { s.focused = .None }
+            if at is .DefaultBitrate | .TitleBitrate { settle_bitrate(mut s, at) }
             s.settle_drafts()
         }
         .Area(change) => match s.description.on(move change) {
@@ -232,10 +261,14 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.con
             .Paste => s.paste = .Some(.Description)
         }
 
-        .ClickRow { index, mods } => {
+        .Grab { what, index, mods, x, y } => {
             close_menus(mut s)
-            select_row(mut s, index, abb.contract.SelectionModifiers { multi: mods.cmd || mods.ctrl, range: mods.shift })
+            let _ = close_audio(mut s)
+            grab(mut s, move what, index, mods, x, y)
         }
+        .DragTo { x, y } => drag_to(mut s, x, y)
+        .Release => { release(mut s); cmds.focus(titles_id()) }
+        .DropDrag => s.drag = .None
         .Navigate { to, extend } => {
             if target_index(s.titles.titles.len(), s.selection, to) is .Some(index) {
                 select_row(mut s, index, abb.contract.SelectionModifiers { range: extend })
@@ -245,16 +278,20 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.con
             if !s.titles.order_locked { send(mut s, .RemoveTitles { title_ids: s.selected_ids() }) }
         }
         .ToggleExpanded(title_id) => toggle(mut s.expanded, move title_id)
-        .Drag { what, event } => dragged(mut s, move what, event)
 
-        .ToggleAudio(title_id) => {
+        .ToggleAudio { title_id, panel } => {
+            if s.focused is .Some(at) && at is .TitleBitrate { settle_bitrate(mut s, at) }
+            s.panel_node = panel
+            s.panel_lift = 0.0
             s.menu = ""
             s.selection_audio_open = false
             s.audio_advanced = false
             let was = s.audio_panel is .Some(open) && open == title_id
             s.audio_panel = if was { .None } else { .Some(move title_id) }
         }
-        .ToggleSelectionAudio => {
+        .ToggleSelectionAudio { panel } => {
+            s.panel_node = panel
+            s.panel_lift = 0.0
             s.menu = ""
             s.audio_panel = .None
             s.audio_advanced = false
@@ -330,8 +367,8 @@ priv fn want_covers(mut s: App) needs { abb.contract.Engine } {
     for address in wanted { want(mut s, address) }
 }
 
-priv fn open_remote(mut s: App, lane: Option<abb.contract.AcquisitionLane>) needs { abb.contract.Engine } {
-    let lane = lane ?? s.settings.settings.default_acquisition_lane
+priv fn open_remote(mut s: App, wanted: Option<abb.contract.AcquisitionLane>) needs { abb.contract.Engine } {
+    let lane = wanted ?? s.settings.settings.default_acquisition_lane
     let provider: abb.contract.ProviderId = match lane { .Audible => .Audible, .Indexer => .Indexer }
     s.remote_open = true
     send(mut s, .Remote { intent: .SelectLane { lane: provider } })

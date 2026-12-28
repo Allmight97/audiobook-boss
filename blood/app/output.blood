@@ -1,0 +1,149 @@
+/// Output folder, naming, audio defaults and the preview of the tags.
+namespace abb.app
+
+priv fn folder(mut v: ui.View<Msg>, p: Palette, s: App) {
+    let slot = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 4.0, right: 4.0, bottom: 4.0 }, radius: 8.0, bg: .Some(p.bg_input) })
+    v.row("folder", ui.Box { gap: 8.0, align: .Center, style: slot }) { mut v =>
+        if s.output.directory is .Some(path) {
+            one_line(mut v, "path", path, 14.0, ui.FACE_REGULAR, p.text_primary)
+            button(mut v, p, "reveal", "Reveal", ButtonLook { compact: true }, .Reveal(path.clone()))
+        } else {
+            one_line(mut v, "path", "No output folder chosen", 14.0, ui.FACE_REGULAR, p.text_muted)
+        }
+        button(mut v, p, "browse", "Browse...", ButtonLook { tone: .Primary }, .Choose(.OutputFolder))
+    }
+}
+
+priv fn naming(mut v: ui.View<Msg>, p: Palette, s: App) {
+    let o = s.output.clone()
+    let labels = ["ABS Default", "Custom Template"]
+    let custom = o.preset is .CustomTemplate
+    let at: u64 = if custom { 1 } else { 0 }
+    v.col("naming", ui.Box { gap: 6.0 }) { mut v =>
+        v.row("preset-row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            let words = line_ink(mut v, LABEL_TEXT, ui.FACE_MEDIUM, p.text_secondary)
+            v.text_box("label", "Naming preset", .Fixed { pt: 96.0 }, .Hug, words)
+            dropdown(mut v, p, "naming-preset", "Naming preset", labels[at], labels, .Some(at), s.menu_open("naming-preset"), true, false) { i =>
+                .Do(.SetNamingPreset { preset: if i == 0 { .AbsDefault } else { .CustomTemplate } })
+            }
+            info_tip(mut v, p, s, "naming-info", "About naming presets", "ABS Default keeps Audiobookshelf-compatible paths. Custom Template stores your draft template.", 260.0)
+        }
+        if custom {
+            text_box(mut v, p, s, .Template, "template", "Naming template", "{{author}}/{{title}}", o.template, true)
+            if o.template.trim().is_empty() { muted(mut v, p, "template-note", "Enter a naming template.") }
+        } else {
+            checkbox(mut v, p, "year", "Include year segment (YYYY)", o.include_year, true, .Do(.SetIncludeYear { include_year: !o.include_year }))
+        }
+        v.row("example", ui.Box { gap: 6.0 }) { mut v =>
+            label(mut v, p, "label", "Example:")
+            let quiet = ink(mut v, 14.0, ui.FACE_REGULAR, p.text_muted)
+            v.text_box("path", preview_text(o.preview), .Fill, .Hug, quiet)
+        }
+    }
+}
+
+priv fn encoder(mut v: ui.View<Msg>, p: Palette, s: App) {
+    v.col("encoder", ui.Box { gap: 6.0 }) { mut v =>
+        rule(mut v, p, "rule")
+        v.spacer("space", .Fill, .Fixed { pt: 2.0 })
+        v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            label(mut v, p, "label", "Default Audio / Encoder")
+            one_line(mut v, "summary", summary_text(s.audio), LABEL_TEXT, ui.FACE_REGULAR, p.text_muted)
+            button_named(mut v, p, "toggle", if s.encoder_open { "Done" } else { "Edit" }, if s.encoder_open { "Done editing audio defaults" } else { "Edit audio defaults" }, ButtonLook { compact: true }, .ToggleEncoder)
+            v.describe(if s.encoder_open { ui.EXPANDED } else { 0u8 }, "")
+        }
+        if s.audio.refusal is .Some(r) {
+            let red = ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_error)
+            v.text_box("refusal", audio_refusal_text(r), .Fill, .Hug, red)
+            v.describe_live_polite()
+        }
+        if s.encoder_open {
+            let d = s.audio.defaults.clone()
+            audio_rows(mut v, p, s, AudioEditor { prefix: "enc", choice: d.choice, facts: d.facts.clone() })
+        }
+    }
+}
+
+priv fn tag_rows(t: abb.contract.TagPreview, all: bool) -> Vec<(str, str)> {
+    if !all {
+        return [
+            ("Title", t.title.clone())
+            ("Author", t.artist.clone())
+            ("Narrator", t.composer.clone())
+            ("Series", t.series.clone())
+            ("Book #", t.series_part.clone())
+            ("Genre", t.genre.clone())
+            ("Year", t.year.clone())
+        ]
+    }
+    [
+        ("Title (Book Title)", t.title.clone())
+        ("Album (Book Title)", t.album.clone())
+        ("Artist (Author)", t.artist.clone())
+        ("Album Artist (Author)", t.album_artist.clone())
+        ("Composer (Narrator)", t.composer.clone())
+        ("SERIES (Series)", t.series.clone())
+        ("SERIES-PART (Book #)", t.series_part.clone())
+        ("SERIES (Sub-series)", t.subseries.clone())
+        ("SERIES-PART (Sub-series #)", t.subseries_part.clone())
+        ("TSOA (Title Sort Order)", t.album_sort.clone())
+        ("©day (Publication Date)", t.year.clone())
+        ("TCON (Genre)", t.genre.clone())
+    ]
+}
+
+priv fn tags(mut v: ui.View<Msg>, p: Palette, s: App, width: f32) {
+    let running: Option<str> = if s.output.preview_run is .Some(run) && !finished(run.operation.state) { .Some(run.operation.operation_id.id.clone()) } else { .None }
+    let title_w = v.measure_text("Tags Preview", ui.Font.sized(15.0, ui.FACE_SEMIBOLD))
+    let cancel_w = if running.is_some() { button_width(mut v, "Cancel Preview", true) + 6.0 } else { 0.0 }
+    let stacked = title_w + 8.0 + cancel_w + button_width(mut v, "Preview Audio", true) > width
+    if stacked { heading(mut v, p, "title", "Tags Preview") }
+    v.row("head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        if !stacked { heading(mut v, p, "title", "Tags Preview") }
+        v.space()
+        if running is .Some(id) { button(mut v, p, "cancel", "Cancel Preview", ButtonLook { compact: true, tone: .Danger }, .Do(.CancelPreview { run_id: id.clone(), child_job_id: .None })) }
+        button(mut v, p, "preview", "Preview Audio", ButtonLook { compact: true, tone: .Primary, enabled: s.output.can_submit }, .Do(.Preview))
+    }
+    let table = v.style(ui.Style { pad: ui.Insets.xy(10.0, 2.0), radius: 6.0, bg: .Some(p.bg_input) })
+    let rows = tag_rows(s.metadata.tags, s.all_tags)
+    let name_w: f32 = if s.all_tags { 168.0 } else { 96.0 }
+    v.col("table", ui.Box { style: table }) { mut v =>
+        for i in 0..rows.len() {
+            v.row_at("tag", i, ui.Box { h: .Fixed { pt: 17.0 }, gap: 8.0, align: .Center }) { mut v =>
+                let quiet = line_ink(mut v, LABEL_TEXT, ui.FACE_REGULAR, p.text_muted)
+                v.text_box("name", rows[i].0, .Fixed { pt: name_w }, .Fixed { pt: 17.0 }, quiet)
+                one_line(mut v, "value", if rows[i].1.is_empty() { "—" } else { rows[i].1.clone() }, LABEL_TEXT, ui.FACE_REGULAR, p.text_primary)
+            }
+        }
+    }
+    let id = v.scope_id().child("all")
+    let bar = v.style(ui.Style {
+        font: ui.Font.aligned(LABEL_TEXT, ui.FACE_SEMIBOLD, .Center)
+        radius: 7.0
+        bg: .Some(p.button_secondary)
+        hover_bg: .Some(p.button_secondary_hover)
+        pressed_bg: .Some(p.button_secondary_hover)
+        color: .Some(p.text_secondary)
+        hover_color: .Some(p.text_primary)
+        border_w: 1.0
+        border: .Some(p.border_secondary)
+        focus_for: id
+    })
+    v.button_box("all", if s.all_tags { "Show Fewer Tags" } else { "Show All Tags" }, .Fill, .Fixed { pt: 24.0 }, bar, .ToggleAllTags)
+}
+
+/// The panel, `width` wide.
+pub fn output_panel(mut v: ui.View<Msg>, p: Palette, s: App, width: f32) {
+    let card = v.style(panel_style(p))
+    let inner = width - 26.0 - 10.0
+    let tags_w = inner / 2.15
+    v.row("output", ui.Box { style: card, gap: 10.0 }) { mut v =>
+        let inset = v.style(inset_style(p))
+        v.col("settings", ui.Box { w: .Fixed { pt: inner - tags_w }, style: inset, gap: 8.0 }) { mut v =>
+            folder(mut v, p, s)
+            naming(mut v, p, s)
+            encoder(mut v, p, s)
+        }
+        v.col("tags", ui.Box { w: .Fixed { pt: tags_w }, style: inset, gap: 6.0 }) { mut v => tags(mut v, p, s, tags_w - 22.0) }
+    }
+}

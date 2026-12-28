@@ -221,24 +221,14 @@ pub fn checkbox(mut v: ui.View<Msg>, p: Palette, key: str, text: str, checked: b
     }
 }
 
-/// A filled box with a dashed edge, which BloodUI's borders can't draw.
-pub fn dashed(mut v: ui.View<Msg>, key: str, w: f32, h: f32, radius: f32, thick: f32, edge: ui.Color, fill: ui.Color) {
-    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
-        let back = v.style(ui.Style { radius, bg: .Some(fill) })
-        v.rect("fill", ui.Box { w: .Fill, h: .Fill, style: back })
-        v.canvas("dashes", ui.Size { w, h }) { mut c, _ =>
-            let st = ui.canvas.StrokeStyle { width: thick, ink: edge, dash_period: thick * 5.0 + 1.0, dash_duty: 0.6 }
-            let i = thick * 0.5
-            c.line(ui.canvas.Pt { x: radius, y: i }, ui.canvas.Pt { x: w - radius, y: i }, st)
-            c.line(ui.canvas.Pt { x: radius, y: h - i }, ui.canvas.Pt { x: w - radius, y: h - i }, st)
-            c.line(ui.canvas.Pt { x: i, y: radius }, ui.canvas.Pt { x: i, y: h - radius }, st)
-            c.line(ui.canvas.Pt { x: w - i, y: radius }, ui.canvas.Pt { x: w - i, y: h - radius }, st)
-            let r = radius - i
-            let quarter: f32 = 1.5707964
-            c.arc(ui.canvas.Pt { x: radius, y: radius }, r, quarter * 2.0, quarter * 3.0, st)
-            c.arc(ui.canvas.Pt { x: w - radius, y: radius }, r, quarter * 3.0, quarter * 4.0, st)
-            c.arc(ui.canvas.Pt { x: w - radius, y: h - radius }, r, 0.0, quarter, st)
-            c.arc(ui.canvas.Pt { x: radius, y: h - radius }, r, quarter, quarter * 2.0, st)
-        }
-    }
+/// One line as wide as its words.
+pub fn line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
+    let style = line_ink(mut v, size, face, color)
+    v.text_box(key, text, .Hug, .Hug, style)
+}
+
+/// One line that takes the space left over and is cut when its words don't fit.
+pub fn one_line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
+    let style = line_ink(mut v, size, face, color)
+    v.text_box(key, text, .Fill, .Fixed { pt: std.f32.ceil(size * 1.4) }, style)
 }

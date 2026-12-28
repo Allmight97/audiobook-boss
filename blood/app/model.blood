@@ -11,6 +11,7 @@ priv struct Draft {
 pub enum TipState { Closed, Hovered, Pinned }
 
 /// A question that stops the window until someone answers it.
+@derive(Copy)
 pub enum Question {
     RemoveTitles(abb.contract.RemovalReview)
     QuitWhileWorking(abb.contract.QuitConsent)
@@ -29,6 +30,10 @@ pub struct Prompt {
 pub struct RowDrag {
     pub what: Dragged
     pub label: str
+    pub index: u64
+    pub mods: ui.Mods
+    pub start_x: f32
+    pub start_y: f32
     pub x: f32
     pub y: f32
     /// The row under the pointer, once the frame's layout has been read.
@@ -66,6 +71,11 @@ pub struct App {
 
     /// The open menu's key, or empty.
     pub menu: str = ""
+    /// Where the open menu and the open audio popover draw, and how far each moved up to fit.
+    pub menu_node: ui.Id = ui.NO_KEY
+    pub menu_lift: f32 = 0.0
+    pub panel_node: ui.Id = ui.NO_KEY
+    pub panel_lift: f32 = 0.0
     pub tip: str = ""
     pub tip_state: TipState = .Closed
     pub expanded: Vec<str> = []
@@ -140,6 +150,9 @@ pub fn field_text(m: abb.contract.MetadataSnapshot, field: abb.contract.Metadata
     for f in m.form.fields { if f.field == field { return f.value.clone() } }
     ""
 }
+
+/// How far the menu `key` is lifted, when it is the open one.
+pub fn App.menu_open(s: App, key: str) -> Option<f32> { if s.menu == key { .Some(s.menu_lift) } else { .None } }
 
 /// Takes the parts of `update` that are newer than what is shown.
 pub fn App.apply(mut s: App, update: abb.contract.SessionUpdate) {

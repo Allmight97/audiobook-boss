@@ -1,0 +1,201 @@
+/// Text boxes, dialogs, info tips and links, built from BloodUI's fields and layers.
+namespace abb.app
+
+pub fn button_width(mut v: ui.View<Msg>, label: str, compact: bool) -> f32 {
+    let size = if compact { LABEL_TEXT } else { BUTTON_TEXT }
+    v.measure_text(label, ui.Font.sized(size, ui.FACE_SEMIBOLD)) + (if compact { 20.0 } else { 28.0 }) + 1.0
+}
+
+/// Lays out items of known width left to right, starting a new line when one does not fit.
+pub fn flow(mut v: ui.View<Msg>, key: str, width: f32, gap: f32, end: bool, widths: [f32], draw: |mut ui.View<Msg>, u64| -> ()) {
+    v.col(key, ui.Box { gap }) { mut v =>
+        let from: u64 = 0
+        let line: u64 = 0
+        while from < widths.len() {
+            let to = from + 1
+            let used = widths[from]
+            while to < widths.len() && used + gap + widths[to] <= width {
+                used += gap + widths[to]
+                to += 1
+            }
+            let (lo, hi) = (from, to)
+            v.row_at("line", line, ui.Box { gap, align: .Center, justify: if end { .End } else { .Start } }) { mut v =>
+                for i in lo..hi { draw(mut v, i) }
+            }
+            from = to
+            line += 1
+        }
+    }
+}
+
+/// A single-line text box. It shows the draft while someone types and says when it gains or loses
+/// the keyboard, so the engine's own value can take over again afterwards.
+pub fn text_box(mut v: ui.View<Msg>, p: Palette, s: App, at: Box, key: str, name: str, hint: str, engine: str, enabled: bool) {
+    let value = s.shown(at, engine)
+    let active = s.focused is .Some(f) && f == at
+    v.stack(key, ui.Box { h: .Fixed { pt: 28.0 } }) { mut v =>
+        let id = v.scope_id().child("field")
+        let frame = v.style(ui.Style {
+            font: ui.Font.sized(BODY_TEXT, ui.FACE_REGULAR)
+            pad: ui.Insets.xy(10.0, 0.0)
+            radius: 7.0
+            border_w: 1.0
+            border: .Some(if active { p.border_focus } else { p.border_primary })
+            bg: .Some(p.bg_input)
+            hover_bg: .Some(p.bg_input)
+            pressed_bg: .Some(p.bg_input)
+            color: .Some(p.text_primary)
+            caret_ink: .Some(p.text_primary)
+            shadow_blur: 3.0
+            shadow_dy: 1.0
+            shadow_alpha: 0.06
+            opacity: if enabled { 1.0 } else { 0.5 }
+            focus_for: id
+        })
+        v.field("field", name, value, ui.FieldSpec { h: .Fill, style: frame }) { move text => if enabled { .Typed { at, text: move text } } else { .Nothing } }
+        v.on_input { move e => match e.kind {
+            .Focus => .Send(.FocusedBox(at))
+            .Blur => .Send(.LeftBox(at))
+            .Key { key: pressed, .. } => if pressed is .Enter { .Send(.Entered(at)) } else { .Pass }
+            _ => .Pass
+        } }
+        if !enabled { v.describe(ui.DISABLED, "") }
+        if value.is_empty() {
+            let quiet = v.style(ui.Style {
+                font: ui.Font.sized(BODY_TEXT, ui.FACE_REGULAR)
+                color: .Some(p.text_muted.with_alpha(0.65))
+                pad: ui.Insets.xy(11.0, 0.0)
+            })
+            v.row("hint", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                v.decorative()
+                v.text_box("text", hint, .Fill, .Fixed { pt: 18.0 }, quiet)
+            }
+        }
+    }
+}
+
+/// Underlined words that act, such as a web link.
+pub fn link(mut v: ui.View<Msg>, p: Palette, key: str, text: str, move msg: Msg) {
+    let face = ui.Font.sized(LABEL_TEXT, ui.FACE_REGULAR)
+    let w = v.measure_text(text, face)
+    v.stack(key, ui.Box { w: .Fixed { pt: w + 1.0 }, h: .Fixed { pt: 17.0 } }) { mut v =>
+        let id = v.scope_id().child("hit")
+        let ink = v.style(ui.Style {
+            font: face
+            color: .Some(p.text_link)
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(ui.Color.clear())
+            pressed_bg: .Some(ui.Color.clear())
+            radius: 3.0
+            pad: ui.Insets.zero()
+            focus_for: id
+        })
+        v.button_box("hit", text, .Fill, .Fill, ink, move msg)
+        let line = v.style(ui.Style { bg: .Some(p.text_link) })
+        v.col("under", ui.Box { h: .Fill, justify: .End }) { mut v =>
+            v.decorative()
+            v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
+        }
+    }
+}
+
+/// A round "i" whose card opens on hover and stays open once clicked.
+pub fn info_tip(mut v: ui.View<Msg>, p: Palette, s: App, key: str, name: str, text: str, width: f32) {
+    let mine = s.tip == key
+    let state: TipState = if mine { s.tip_state } else { .Closed }
+    let open = !(state is .Closed)
+    v.stack(key, ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 } }) { mut v =>
+        let id = v.scope_id().child("trigger")
+        let round = v.style(ui.Style {
+            font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
+            pad: ui.Insets.zero()
+            corners: .Capsule
+            border_w: 1.0
+            border: .Some(p.border_secondary)
+            hover_border: .Some(p.accent)
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(ui.Color.clear())
+            pressed_bg: .Some(ui.Color.clear())
+            color: .Some(p.text_muted)
+            hover_color: .Some(p.text_primary)
+            focus_for: id
+        })
+        v.button_box("trigger", "i", .Fill, .Fill, round, .Tip { name: key.clone(), event: .Click })
+        v.describe(if open { ui.EXPANDED } else { 0u8 }, "")
+        v.describe_click_label(name)
+        if open {
+            popup(mut v, "card", Placement { down: 24.0, width }) { mut v =>
+                tip_card(mut v, p, text)
+            }
+        }
+    }
+    v.on_input { move e => match e.kind {
+        .Move if !open => .Send(.Tip { name: key.clone(), event: .Hover(true) })
+        .Leave if state is .Hovered => .Send(.Tip { name: key.clone(), event: .Hover(false) })
+        _ => .Pass
+    } }
+}
+
+priv fn tip_card(mut v: ui.View<Msg>, p: Palette, text: str) {
+    let card = v.style(ui.Style {
+        pad: ui.Insets.all(10.0)
+        radius: 8.0
+        border_w: 1.0
+        border: .Some(p.border_secondary)
+        bg: .Some(p.bg_panel)
+        shadow_blur: 8.0
+        shadow_dy: 3.0
+        shadow_alpha: 0.14
+    })
+    v.col("sheet", ui.Box { style: card, gap: 4.0 }) { mut v =>
+        let body = ink(mut v, SMALL_TEXT, ui.FACE_REGULAR, p.text_secondary)
+        v.text_box("text", text, .Fill, .Hug, body)
+    }
+}
+
+@derive(Copy)
+pub struct DialogLook {
+    pub width: f32 = 560.0
+    /// Draws a line under the title, as dialogs with a button beside it do.
+    pub ruled: bool = false
+}
+
+/// A window-blocking sheet: title, scrolling body, then buttons.
+pub fn dialog(mut v: ui.View<Msg>, p: Palette, key: str, title: str, look: DialogLook, header: |mut ui.View<Msg>| -> (), body: |mut ui.View<Msg>, f32| -> (), footer: |mut ui.View<Msg>, f32| -> ()) {
+    let (vw, vh) = (v.width(), v.height())
+    let width = std.num.min<f32>(look.width, vw - 32.0)
+    let shade = v.style(ui.Style { overlay: true, bg: .Some(p.modal_backdrop), pad: ui.Insets.all(16.0) })
+    v.col(key, ui.Box { w: .Fixed { pt: vw }, h: .Fixed { pt: vh }, style: shade, align: .Center, justify: .Center }) { mut v =>
+        v.describe_dialog()
+        v.key(.Escape, ui.Mods {}, .Escape)
+        let sheet = v.style(ui.Style {
+            pad: ui.Insets.all(16.0)
+            radius: 10.0
+            border_w: 1.0
+            border: .Some(p.border_primary)
+            bg: .Some(p.bg_panel)
+            shadow_blur: 20.0
+            shadow_dy: 8.0
+            shadow_alpha: 0.22
+        })
+        v.col("sheet", ui.Box { w: .Fixed { pt: width }, max_h: vh * 0.85, gap: 10.0, style: sheet }) { mut v =>
+            v.row("top", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                heading(mut v, p, "title", title)
+                v.space()
+                header(mut v)
+            }
+            if look.ruled { rule(mut v, p, "rule") }
+            v.scroll("body", ui.Box { max_h: vh * 0.85 - 110.0 }) { mut v =>
+                v.col("inner", ui.Box { gap: 8.0 }) { mut v => body(mut v, width - 34.0) }
+            }
+            v.col("bottom", ui.Box {}) { mut v => footer(mut v, width - 34.0) }
+        }
+        v.on_input { move e => match e.kind { .Down { .. } => .Send(.CloseMenus), _ => .Pass } }
+    }
+    v.describe_pane_title(title)
+}
+
+pub fn rule(mut v: ui.View<Msg>, p: Palette, key: str) {
+    let line = v.style(ui.Style { bg: .Some(p.border_primary) })
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
+}
