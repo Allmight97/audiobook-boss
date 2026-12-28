@@ -1,0 +1,31 @@
+/// The real window over the demo books, for trying it by hand without the real engine.
+namespace abb.shots
+
+/// Shows the demo books, prints which kind of request the window made, and closes when asked.
+priv layer DemoEngine: abb.contract.Engine needs { std.sys.Stdio } {
+    let closing: std.sync.Shared<std.sync.Mutex<bool>> = std.sync.Shared.new_mutex<bool>(false)
+
+    fn wake_fd() -> Option<i32> { .None }
+    fn next_event() -> Option<abb.contract.EngineEvent> {
+        let closed = std.sync.Shared.with_mutex<bool, bool>(closing) { mut c => std.mem.replace(mut c, false) }
+        if closed { .Some(.ShutDown { outcome: .Settled }) } else { .None }
+    }
+    fn begin_session(_ticket: abb.contract.Ticket, move _intent: abb.contract.SessionIntent) { std.sys.Stdio.eprintln("asked the session") }
+    fn begin_settings(_ticket: abb.contract.Ticket, move _intent: abb.contract.SettingsIntent) { std.sys.Stdio.eprintln("asked the settings") }
+    fn session_snapshot() -> abb.contract.SessionUpdate { session(true) }
+    fn settings_snapshot() -> abb.contract.SettingsSnapshot { settings() }
+    fn list_work_operations() -> abb.contract.WorkOperationsSnapshot { finished_work(20) }
+    fn cancel_work_operation(_id: abb.contract.OperationId, _child: Option<str>) -> abb.contract.OperationSnapshot fails { abb.contract.AppErrorEnvelope } {
+        fail abb.contract.AppErrorEnvelope { message: "The demo has no work to cancel." }
+    }
+    fn load_cover(_address: str) { std.sys.Stdio.eprintln("asked for a cover") }
+    fn open_audio_files(paths: Vec<str>) { std.sys.Stdio.eprintln("opened ${paths.len()} files") }
+    fn quit_pressed() -> abb.contract.QuitPress { std.sys.Stdio.eprintln("quit chosen"); .Proceed }
+    fn close_for_quit(_consent: abb.contract.QuitConsent) -> Option<abb.contract.RunningWork> { .None }
+    fn begin_shutdown() {
+        std.sys.Stdio.eprintln("shutting down")
+        std.sync.Shared.with_mutex<bool, ()>(closing) { mut c => { c = true } }
+    }
+}
+
+priv bundle Demo = { abb.mac.Native, abb.mac.Live, ui.desktop.Host.Live, DemoEngine }

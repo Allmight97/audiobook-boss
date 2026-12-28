@@ -104,8 +104,9 @@ priv fn shoot(out: str, dark: bool, scene: str) -> u8 needs { ui.WindowHost, std
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, abb.mac.Native, abb.mac.Live, ui.desktop.Host.Memory, StillEngine } {
         let args = std.os.args()
+        if args.len() == 1 && args[0] == "window" { return provide { Demo } { abb.app.run("ABB Demo", "ABB Demo") } }
         if args.len() < 3 {
-            std.sys.Stdio.eprintln("usage: shots <out.png> <dark|light> <scene>")
+            std.sys.Stdio.eprintln("usage: shots <out.png> <dark|light> <scene>, or shots window")
             return 1
         }
         shoot(args[0], args[1] == "dark", args[2])
