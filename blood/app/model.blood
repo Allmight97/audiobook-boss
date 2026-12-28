@@ -120,6 +120,7 @@ pub struct App {
     pub paste: Option<PasteInto> = .None
     /// Turns the loop must take without waiting, so it can read the layout a change led to.
     pub unsettled: u8 = 0
+    pub repaint: Repaint = Repaint {}
 }
 
 /// Where the last frame put the parts that take dropped files.

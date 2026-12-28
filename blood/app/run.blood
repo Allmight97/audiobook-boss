@@ -98,6 +98,9 @@ pub fn run(name: str, title: str) -> u8 needs { abb.contract.Engine, abb.mac.Des
             let slot = r.take_slot(ix)
             if move slot is .Some(held) {
                 changed = after_turn(mut s, mut held.session.scene, mut held.sh)
+                if s.repaint.drew(held.sh.core.presented, std.os.macos() && held.sh.last_gpu_us == 0) {
+                    held.session.scene.later.push(ui.engine.Later<Msg> { due_ns: r.now_ns() + QUIET_MS.to_u64() * 1000000, msg: .Quiet })
+                }
                 r.restore_slot(ix, move held)
             }
         }

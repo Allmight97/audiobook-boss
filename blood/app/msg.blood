@@ -40,6 +40,8 @@ pub enum Msg {
     Nothing
     /// The engine or the Mac bridge has events waiting.
     Woke
+    /// The window has been still for a moment since it was last drawn.
+    Quiet
     /// One quiet turn, used to decode the next cover without holding up the window.
     Idle
     Do(abb.contract.SessionIntent)

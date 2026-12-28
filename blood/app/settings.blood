@@ -25,7 +25,8 @@ priv fn radio(mut v: ui.View<Msg>, p: Palette, key: str, text: str, chosen: bool
             focus_for: id
         })
         v.button_box("hit", text, .Hug, .Fill, hit, if enabled { .Set(intent) } else { .Nothing })
-        v.describe_radio(chosen)
+        // BloodUI v0.0.25 tells the Mac that a radio button is a plain group.
+        if std.os.macos() { v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "") } else { v.describe_radio(chosen) }
         if !enabled { v.describe(ui.DISABLED, "") }
         v.row("mark", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
             v.decorative()

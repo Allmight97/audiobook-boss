@@ -1,0 +1,74 @@
+/// Draws the window once more when it goes quiet. On macOS, BloodUI v0.0.25 can lose a frame: it
+/// forgets a frame the system had no surface for, and nothing asks for another, so the window kept
+/// showing a closed menu. The repeat puts the right picture up within a moment.
+namespace abb.app
+
+pub const QUIET_MS: i64 = 100
+/// Repeats after one change while the system still refuses frames.
+priv const MOST_TRIES: u8 = 8
+
+@derive(Copy, Eq)
+pub struct Repaint {
+    /// Frames drawn when the loop last looked.
+    seen: u64 = 0
+    waiting: bool = false
+    /// Frames drawn when the wait began.
+    since: u64 = 0
+    /// The next frame comes from the end of a wait, not from a change.
+    own: bool = false
+    tries: u8 = 0
+}
+
+/// Notes the frames drawn so far. True when the caller should start a wait.
+pub fn Repaint.drew(mut r: Repaint, frames: u64, lost: bool) -> bool {
+    if frames == r.seen { return false }
+    r.seen = frames
+    if r.own {
+        r.own = false
+        if r.waiting { r.since = frames }
+        if !lost || r.tries >= MOST_TRIES { return false }
+    } else {
+        r.tries = 0
+    }
+    if r.waiting { return false }
+    r.waiting = true
+    r.since = frames
+    true
+}
+
+pub enum Quiet { Repeat, WaitMore }
+
+/// The wait is over: this draws the repeat, or waits again when other frames came meanwhile.
+pub fn Repaint.waited(mut r: Repaint) -> Quiet {
+    r.own = true
+    if r.seen != r.since { return .WaitMore }
+    r.waiting = false
+    r.tries += 1
+    .Repeat
+}
+
+test "a change is drawn once more after a quiet moment and then the window rests" {
+    let r = Repaint {}
+    assert r.drew(1, false)
+    assert !r.drew(2, false)
+    assert r.waited() is .WaitMore
+    assert !r.drew(3, false)
+    assert r.waited() is .Repeat
+    assert !r.drew(4, false)
+    assert !r.drew(4, false)
+    assert r.drew(5, false)
+}
+
+test "a repeat the system refuses is tried again, but not for ever" {
+    let r = Repaint {}
+    let frames: u64 = 1
+    let repeats: u64 = 0
+    let more = r.drew(frames, true)
+    while more && repeats < 100 {
+        assert r.waited() is .Repeat
+        repeats += 1
+        frames += 1
+        more = r.drew(frames, true)
+    }
+    assert repeats == 8
+}

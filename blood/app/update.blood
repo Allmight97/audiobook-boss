@@ -260,6 +260,10 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { abb.con
     match move msg {
         .Nothing => {}
         .Woke => take_events(mut s, mut cmds)
+        .Quiet => match s.repaint.waited() {
+            .Repeat => {}
+            .WaitMore => cmds.after(std.time.millis(QUIET_MS), .Quiet)
+        }
         .Idle => { let _ = s.covers.decode_next() }
         .Do(intent) => {
             close_menus(mut s)
