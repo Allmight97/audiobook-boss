@@ -151,6 +151,31 @@ test "a changed PDF is a warning beside a finished book" {
     }
 }
 
+test "a source that ends early is said beside the finished book" {
+    provide { Machine, JobSlots.Live(2) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let paths = write_wavs(dir.path(), [50, 10])?
+        let read = picked(paths)
+        for s in mut read {
+            let .Ready(facts) = s.file.status else { continue }
+            let longer = facts.clone()
+            longer.duration += 1.5
+            s.file.status = .Ready(longer)
+        }
+        let request = batch([title_of(read, named("A"), .Encode)], std.path.join(dir.path(), "out"))
+        let result = plan_and_run(request, std.path.join(dir.path(), "cache"))?
+        assert result.terminal_class is .Success
+        assert result.results[0].warnings.len() == 2
+        assert result.results[0].warnings[0].contains("0.wav ended at 0:05, but its length is given as 0:07")
+        assert result.results[0].warnings[0].ends_with("Chapters after it start too late.")
+    }
+}
+
+test "lengths are said as a clock shows them" {
+    assert [clock(s) for s in [0.4f64, 65.0, 3599.6, 3600.0, 37230.0]] == ["0:00", "1:05", "1:00:00", "1:00:00", "10:20:30"]
+}
+
 test "a file damaged after its import fails alone" {
     provide { Machine, JobSlots.Live(2) } {
         let dir = std.r#test.TempDir.new()?

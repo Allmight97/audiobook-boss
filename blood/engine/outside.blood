@@ -8,7 +8,7 @@ pub shareable service Web {
     fn cover(url: str, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> Vec<u8> fails { abb.core.AppError };
 }
 
-pub layer Web.Live: Web needs { abb.remote.Bridge, std.Log } {
+pub layer Web.Live: Web needs { abb.remote.Bridge, std.tasks.Tasks, std.Log } {
     fn search(query: str, sources: Vec<abb.remote.LookupSource>, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> abb.remote.LookupResponse fails { abb.core.AppError } {
         provide { abb.remote.Cancel.Flagged(closing) } { abb.remote.search_metadata(query, sources, .Some(abb.session.LOOKUP_RESULTS))? }
     }

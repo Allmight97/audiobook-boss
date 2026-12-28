@@ -43,3 +43,18 @@ test "work goes on without a hold, and the user can be told" {
         assert KeepAwake.problem().is_none()
     }
 }
+
+test "the process that holds is one that answered, and one that failed says why" {
+    provide { std.sys.Host } {
+        let good = std.sys.command("/bin/sh")
+        for word in ["-c", "echo held; exec cat"] { std.sys.arg(mut good, word) }
+        let held = start_hold(good)?
+        std.sys.IoChild.abort(move held)
+        let bad = std.sys.command("/bin/sh")
+        for word in ["-c", "echo no session >&2; exit 1"] { std.sys.arg(mut bad, word) }
+        match move try start_hold(bad) {
+            .Ok(child) => { std.sys.IoChild.abort(move child); assert false }
+            .Err(e) => assert e.reason == "no session"
+        }
+    }
+}

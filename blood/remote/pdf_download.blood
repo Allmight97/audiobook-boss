@@ -155,6 +155,8 @@ priv fn pdf_failure_of(f: HttpFailure, otherwise: PdfFault) -> PdfFailure { PdfF
 
 priv fn redirect_target(from: Link, header: Option<str>, https_only: bool) -> Link needs { Bridge } fails { PdfFailure } {
     let .Some(location) = header else { fail PdfFailure { fault: .MissingLocation } }
+    // Empty also when it was no plain text. Joined, it would lead back to the same page.
+    if location.is_empty() { fail PdfFailure { fault: .InvalidLocation } }
     let .Some(next) = from.join(location) else { fail PdfFailure { fault: .InvalidLocation } }
     if !(next.is_https() || !https_only && next.is_web()) { fail PdfFailure { fault: .RedirectNonHttps } }
     next

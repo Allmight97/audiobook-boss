@@ -43,12 +43,12 @@ priv struct Endpoints {
 }
 
 /// Searches for `query`. It can hold an Audible identifier, or a region such as `[de]`.
-pub fn search_metadata(query: str, sources: Vec<LookupSource>, limit: Option<u32>) -> LookupResponse needs { Bridge, Cancel, std.Log } fails { abb.core.AppError } {
+pub fn search_metadata(query: str, sources: Vec<LookupSource>, limit: Option<u32>) -> LookupResponse needs { std.tasks.Tasks, Bridge, Cancel, std.Log } fails { abb.core.AppError } {
     let at = Endpoints { audnexus: "https://api.audnex.us", audible: API_HOST_PREFIX, audible_by_country: true, open_library: "https://openlibrary.org" }
     search_at(at, query, sources, limit)?
 }
 
-priv fn search_at(at: Endpoints, typed: str, sources: Vec<LookupSource>, most: Option<u32>) -> LookupResponse needs { Bridge, Cancel, std.Log } fails { abb.core.AppError } {
+priv fn search_at(at: Endpoints, typed: str, sources: Vec<LookupSource>, most: Option<u32>) -> LookupResponse needs { Bridge, Cancel, std.tasks.Tasks, std.Log } fails { abb.core.AppError } {
     let query = abb.core.trim(typed).to_owned()
     if query.len() < 3 { fail abb.core.invalid_input("Search query must be at least 3 characters.") }
     let limit = std.num.min(std.num.max(most ?? DEFAULT_RESULTS, 1), MAX_RESULTS)
@@ -62,12 +62,13 @@ priv fn search_at(at: Endpoints, typed: str, sources: Vec<LookupSource>, most: O
     let text = without_regions(query)
     if text.is_empty() { fail abb.core.invalid_input("Search query must include a title, author, or ASIN.") }
 
-    // Both services work at the same time; Audnexus needs a second round, so it is read first.
-    let open_library = if sources.contains(.OpenLibrary) { start_open_library(at, text, limit) } else { Option<Exchange>.None }
-    let audnexus: Option<Vec<LookupResult>> = if sources.contains(.Audnexus) { search_audnexus(at, text, market, limit, mut notes) } else { .Some([]) }
-    let library: Option<Vec<LookupResult>> = if sources.contains(.OpenLibrary) { finish_open_library(move open_library) } else {
-        drop_request(move open_library)
-        .Some([])
+    // Each service has its own time to answer, so one that hangs cannot cost the other's results.
+    let audnexus: Option<Vec<LookupResult>> = .Some([])
+    let library: Option<Vec<LookupResult>> = .Some([])
+    scope {
+        let shelf = fork { if sources.contains(.OpenLibrary) { finish_open_library(start_open_library(at, text, limit)) } else { Option<Vec<LookupResult>>.Some([]) } }
+        if sources.contains(.Audnexus) { audnexus = search_audnexus(at, text, market, limit, mut notes) }
+        library = shelf.join_ok()
     }
     stop_lookup_if_cancelled()?
     if audnexus.is_none() { notes.push(source_failed(.Audnexus)) }
@@ -92,13 +93,6 @@ priv fn start_lookup(url: str) -> Option<Exchange> needs { Bridge } {
     let x = (try open_request(.MetadataLookup, "GET", url)).ok()
     if x is .Some(x) { start_request(x) }
     x
-}
-
-priv fn drop_request(move started: Option<Exchange>) needs { Bridge } {
-    match move started {
-        .Some(x) => close_request(move x)
-        .None => {}
-    }
 }
 
 /// The answer to a request, or nothing if it failed. The log says why, without the search.

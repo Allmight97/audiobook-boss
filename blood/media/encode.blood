@@ -32,6 +32,8 @@ pub struct EncodeReport {
     pub bytes: u64
     /// One line for each source.
     pub inputs: Vec<str>
+    /// Seconds that each source turned out to hold.
+    pub lengths: Vec<f64>
     pub details: str
 }
 
@@ -46,6 +48,9 @@ struct Pace {
     /// Samples of each file that a preview takes; `.None` takes all.
     excerpt: Option<u64>
     left: u64 = 0
+    /// Seconds decoded of each file so far begun.
+    lengths: Vec<f64> = []
+    rested_ns: u64
 }
 
 const PROGRESS_EVERY_NS: u64 = 1000000000
@@ -63,9 +68,9 @@ pub fn encode_title(job: EncodeJob) -> EncodeReport
     let session = open_session(job.path, settings, job.sample_rate, channels, job.dressing)?
     let written = try encode_sources(mut session, job)
     let report = match written {
-        .Ok(inputs) => EncodeReport {
+        .Ok((inputs, lengths)) => EncodeReport {
             rate: session.encoder.sound.rate, channels, samples: session.submitted, packets: session.stats.packets
-            bytes: session.stats.bytes, inputs: inputs.clone(), details: session.describe(settings)
+            bytes: session.stats.bytes, inputs: inputs.clone(), lengths: lengths.clone(), details: session.describe(settings)
         }
         .Err(e) => {
             let reason = e.clone()
@@ -78,7 +83,7 @@ pub fn encode_title(job: EncodeJob) -> EncodeReport
 }
 
 /// Runs the title through the encoder, alone or with a crew, and ends the file.
-fn encode_sources(mut session: Session, job: EncodeJob) -> Vec<str>
+fn encode_sources(mut session: Session, job: EncodeJob) -> (Vec<str>, Vec<f64>)
     needs { Av, Job, SpareCores, std.tasks.Tasks, std.sys.Clock, std.Log } fails { abb.core.AppError }
 {
     let lengths = [source.duration for source in job.sources]
@@ -89,6 +94,7 @@ fn encode_sources(mut session: Session, job: EncodeJob) -> Vec<str>
         total_seconds: (if job.preview { preview_seconds(lengths) } else { total }).max(0.001)
         files: job.sources.len()
         shown_ns: std.sys.Clock.now()
+        rested_ns: std.sys.Clock.now()
         excerpt: if job.preview { .Some(preview_samples(job.sources.len(), rate)) } else { .None }
     }
     let recipe = Recipe {
@@ -130,7 +136,7 @@ fn encode_sources(mut session: Session, job: EncodeJob) -> Vec<str>
     }
     stop_if_cancelled()?
     session.finish()?
-    inputs
+    (inputs, pace.lengths)
 }
 
 fn decode_sources(mut session: Session, sources: Vec<SourceFile>, mut pace: Pace, mut inputs: Vec<str>, crew: Option<view Crew>, mut parts: Parts)
@@ -164,9 +170,11 @@ fn decode_source(mut session: Session, source: SourceFile, mut pace: Pace, mut i
     let found = source_of(input, source.path) catch { e => { input.close(); fail e } }
     let window = he_window(input, is_he(found.kind)) catch { e => { input.close(); fail e } }
     if window.is_some() {
-        // The edit list hides the units that hold SBR's late sound.
+        // An MP4's edit list hides the units that hold SBR's late sound. Other formats have none,
+        // and FFmpeg refuses an option that the format does not know.
+        let options = if is_mp4_family(input.format) { Tags.from_pairs([("ignore_editlist", "1")]) } else { Tags {} }
         input.close()
-        input = Input.open_with(source.path, Tags.from_pairs([("ignore_editlist", "1")])) catch { e => fail abb.core.failed("Cannot open HE-AAC access units: ${e.reason}") }
+        input = Input.open_with(source.path, options) catch { e => fail abb.core.failed("Cannot open HE-AAC access units: ${e.reason}") }
     }
     defer input.close()
     let decoder = Decoder.open(input, source_of(input, source.path)?, source.decoder)?
@@ -202,6 +210,7 @@ fn decode_source(mut session: Session, source: SourceFile, mut pace: Pace, mut i
                 .Ready => {}
             }
             stop_if_cancelled()?
+            lend_core(mut pace)
             if frame.sound == to {
                 hear(mut session, frame, mut pace, mut held, crew, mut parts)?
                 continue
@@ -212,6 +221,7 @@ fn decode_source(mut session: Session, source: SourceFile, mut pace: Pace, mut i
             hear(mut session, out, mut pace, mut held, crew, mut parts)?
         }
     }
+    pace.lengths.push(decoder.seconds())
     while pace.left > 0 {
         shape_frame(mut out, to, FLUSH_SAMPLES, 0)?
         resampler.run(.None, mut out) catch { e => fail abb.core.failed("Resampler flush failed: ${e.reason}") }
@@ -220,6 +230,20 @@ fn decode_source(mut session: Session, source: SourceFile, mut pace: Pace, mut i
         if resampler.held(1) == 0 { break }
     }
     decoder.log_summary(pace.name)
+}
+
+/// How long a title may keep its core from work that waits for one, such as an answer to a click.
+const LEND_EVERY_NS: u64 = 100000000
+/// Shorter pauses often end before a waiting task has taken the core.
+const LEND_NS: u64 = 200000
+
+/// Blood runs as many tasks as there are cores and never interrupts one, so a title pauses for a
+/// moment now and then. With every core busy encoding, nothing else would run otherwise.
+fn lend_core(mut pace: Pace) needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if now - pace.rested_ns < LEND_EVERY_NS { return }
+    std.sys.Clock.sleep(std.time.nanos(LEND_NS))
+    pace.rested_ns = now
 }
 
 const FLUSH_SAMPLES: u64 = 1024

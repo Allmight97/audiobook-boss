@@ -171,6 +171,14 @@ test "a damaged moov leaves the lock unknown, and no MP4 is an error" {
     }
 }
 
+test "a box header that does not fit in its parent is damage" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let moov = box("moov", box("trak", box("mdia", box("minf", box("stbl", zeros(4))))))
+        let .Some(facts) = facts_of([ftyp("aax "), moov, text_bytes("stsd"), zeros(64)])? else { assert false; return }
+        assert facts.major_brand == "aax " && facts.drm.is_none()
+    }
+}
+
 test "box headers come short, large and open-ended" {
     assert box_header([0, 0, 0, 24, 'f', 't', 'y', 'p']) == .Some((box_kind("ftyp"), 8, .Some(24)))
     assert box_header([0, 0, 0, 1, 'm', 'd', 'a', 't', 0, 0, 0, 1, 42, 5, 242, 0]) == .Some((box_kind("mdat"), 16, .Some(5000000000)))

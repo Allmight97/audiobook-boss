@@ -62,7 +62,8 @@ pub layer SleepHold.System: SleepHold needs { std.sys.Process, std.Log } {
 
     fn take() fails { abb.core.AppError } {
         child.with_mutex({ mut c => {
-            if std.mem.replace(mut c, .Some(start_hold()?)) is .Some(older) { std.sys.IoChild.abort(move older) }
+            let .Some(cmd) = hold_command() else { fail abb.core.failed("idle-sleep prevention is supported on macOS and Linux") }
+            if std.mem.replace(mut c, .Some(start_hold(cmd)?)) is .Some(older) { std.sys.IoChild.abort(move older) }
         } })
     }
 
@@ -87,8 +88,8 @@ priv fn hold_command() -> Option<std.sys.Command> {
     .Some(cmd)
 }
 
-priv fn start_hold() -> std.sys.IoChild needs { std.sys.Process } fails { abb.core.AppError } {
-    let .Some(cmd) = hold_command() else { fail abb.core.failed("idle-sleep prevention is supported on macOS and Linux") }
+/// Starts `cmd`, which says something once it holds and then runs until it is stopped.
+priv fn start_hold(cmd: std.sys.Command) -> std.sys.IoChild needs { std.sys.Process } fails { abb.core.AppError } {
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true, detached: false }) catch {
         e => fail abb.core.failed("${cmd.program}: ${e.kind.message()}")
     }

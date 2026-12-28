@@ -3,7 +3,7 @@ static archives into blood/media/build, which Git ignores. Nothing here is GPL o
 build.sh stops unless FFmpeg reports "LGPL version 2.1 or later".
 
 FFmpeg    https://github.com/FFmpeg/FFmpeg
-          master, af0e760de077e781286603f4da79b59923933ac2 (28 December 2026)
+          master, 1c4f17aa39e2778e5927f9e6df234af45c8c2dd0 (28 December 2026)
           LGPL 2.1 or later. One patch: patches/mov-chapter-start.patch.
 FAAC      https://github.com/FreewareAdvancedAudio/faac
 FAAD3     tag faac-3.1.2, fdfc7da3486674b26309b20e7726d945bff96468 (both come from one tree)
@@ -23,7 +23,8 @@ What abb.media relies on. Check these before moving a pin:
 - FFmpeg's HE-AAC decoder makes up for its own SBR delay, as FAAD3 does. The HE window in
   he_window.blood therefore trims the encoder's priming alone.
 - discard_samples() in libavcodec/decode.c, which Trimmer in faad.blood mirrors. The table of
-  upstream's api-skip-samples test is in faad.blood's tests.
+  upstream's api-skip-samples test is in faad.blood's tests. 4bb354233e only changed packets of
+  several frames, which FAAD3 never gets.
 - The chapter patch. movenc.c still needs it at this pin: without it the test "an MP4 with a
   cover keeps chapters of any length" fails for a first chapter that starts after zero.
 
@@ -35,6 +36,20 @@ FFmpeg played up to 156 samples (3 ms) too many.
 Upstream FFmpeg commits after 66415b5ac95a, up to this pin, in files that ABB compiles
 (vendor/ffmpeg-sys-next/ffmpeg-used-files.txt):
 
+d669cfd113 2026-12-28 avformat/mov: use the no-index sentinel for unavailable track IDs
+80b968044d 2026-12-28 avformat/movenc: only use a DVD subtitle palette parsed in full
+f86e40ac22 2026-12-28 avformat/mov: clean up trun index on timestamp overflow
+ceb29c65c8 2026-12-28 avformat/movenc: prefer mp2v for generic MPEG-2 video
+028320552f 2026-12-28 avformat/isom_tags: prefer mp1v for MPEG-1 video in MOV
+3696c04bc9 2026-12-28 avformat/movenc: use one audio trim rule in fragmented files
+4bb354233e 2026-12-28 avcodec/decode: spread an end discard over the frames of a packet
+00b6b73508 2026-12-28 avformat/movenc: write AAC and Opus roll groups in fragments
+be76dd7498 2026-12-28 avformat/movenc: write gaps and start times of fragments in tfdt
+1fe9674b8c 2026-12-28 avformat/movenc: write the live manifest with a delayed moov
+5583278b15 2026-12-28 avformat/movenc: write edit lists in fragmented files by default
+9c91b8b77c 2026-12-28 avformat/movenc: write durations like QuickTime
+ebf012ccb7 2026-12-28 avformat/mov: preserve trailing audio trim
+73c9d5426f 2026-12-28 avcodec/decode: reset skip_samples in ff_decode_flush_buffers()
 4d05880f51 2026-12-28 avformat/hlsenc: add hls_enc_key_uri option
 77904f3679 2026-12-28 avcodec/cbs: avoid empty type table
 32cac593ef 2026-12-27 avformat/isom: take the ALAC and FLAC packet size from the extradata

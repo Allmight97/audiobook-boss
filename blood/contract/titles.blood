@@ -109,6 +109,8 @@ pub enum AudioStatus {
 pub struct ProbedAudio {
     pub size: f64 = 0.0
     pub duration: f64 = 0.0
+    /// Worked out from the bit rate, because the file does not say.
+    pub length_estimated: bool = false
     pub format: str = ""
     pub bitrate: Option<u32> = .None
     pub sample_rate: Option<u32> = .None

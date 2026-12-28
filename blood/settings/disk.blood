@@ -149,6 +149,7 @@ pub fn run_disk(work: DiskWork) -> DiskDone needs { abb.remote.Bridge, std.sys.F
         .Save { live, source, aside } => {
             let kept = aside.clone()
             let result = try save_from(work.place, live, source, mut kept)
+            if result is .Err(e) { std.Log.error("settings_save status=failed error=${e.code.log_label()}") }
             .Saved { aside: kept, result }
         }
     }

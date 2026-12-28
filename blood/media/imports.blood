@@ -89,6 +89,8 @@ fn search(mut found: Found, mut folder: Folder) needs { std.sys.Fs, std.Log } {
             if is_pdf(shown) || (try import_format(shown)).is_ok() { found.skip(shown, abb.core.invalid_file("Path is not valid UTF-8. Rename the file or folder and try again.")) }
         }
         for entry in listing.entries {
+            // Scratch files that a crash during a save left beside a book.
+            if entry.name.starts_with(".abb_") { continue }
             let path = std.path.join(dir, entry.name)
             // Links inside a folder are passed over: what they lead to may be anywhere.
             match entry.kind {

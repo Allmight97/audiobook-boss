@@ -93,7 +93,7 @@ fn Core.follow(core: Core, move first: abb.session.Step, asker: Option<Asker>) n
             .Save(work) => core.save(work)
             .LoadCover(load) => {
                 let cover = match load.source {
-                    .File(path) => try { abb.files.cover_for_write(abb.remote.read_cover_file(path)?.into_vec())? }
+                    .File(path) => try { abb.files.cover_for_write(abb.remote.read_cover_file(abb.media.check_image_path(path)?)?.into_vec())? }
                     .Url(url) => core.whole_cover(url)
                 }
                 core.step({ mut s => s.session.finish_cover(load, cover.clone()) })

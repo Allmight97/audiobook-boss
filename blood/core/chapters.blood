@@ -178,7 +178,8 @@ pub fn normalize_embedded_chapters(chapters: Vec<Chapter>, audio_end_ms: Option<
         let c = sorted[kept[k]].clone()
         let has_next = k + 1 < kept.len()
         let end_ms = if has_next { sorted[kept[k + 1]].start_ms } else { audio_end_ms ?? c.end_ms }
-        let away = if end_ms > c.end_ms { end_ms - c.end_ms } else { c.end_ms - end_ms }
+        // A last chapter that runs past the end has only one place to stop.
+        let away = if end_ms > c.end_ms { end_ms - c.end_ms } else if has_next { c.end_ms - end_ms } else { 0 }
         if away > MAX_REPAIR_MS {
             let shown = ""
             shown.push_f64_ties_even(away.to_f64() / 1000.0, 1)

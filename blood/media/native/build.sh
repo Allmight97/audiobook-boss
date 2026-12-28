@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ffmpeg_commit=af0e760de077e781286603f4da79b59923933ac2
+ffmpeg_commit=1c4f17aa39e2778e5927f9e6df234af45c8c2dd0
 faac_commit=fdfc7da3486674b26309b20e7726d945bff96468
 faac_version=3.1.2
 opus_version=1.6.1

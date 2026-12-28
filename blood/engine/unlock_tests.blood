@@ -1,0 +1,28 @@
+/// Unlocking with the real FFmpeg. Its own MP4 encryption stands in for Audible's, which only
+/// Audible can make; the path through ABB is the same but for the names of the options.
+namespace abb.engine
+
+const LOCK_KEY: str = "00112233445566778899aabbccddeeff"
+
+test "a protected file opens with its key alone, and a stop ends the copy" {
+    provide { Machine, abb.jobs.JobSlots.Live(1) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (sound, locked, open) = (dir.join("a.wav")?, dir.join("locked.mp4")?, dir.join("open.m4b")?)
+        std.sys.Fs.write(sound, wav(20))?
+        let home = std.sys.Env.var("HOME") ?? "/root"
+        let cmd = std.sys.command(std.sys.Env.var("ABB_FFMPEG") ?? "$home/.local/share/audiobook-boss/bin/ffmpeg")
+        for word in ["-loglevel", "error", "-y", "-i", sound, "-c:a", "aac", "-encryption_scheme", "cenc-aes-ctr", "-encryption_key", LOCK_KEY, "-encryption_kid", LOCK_KEY, locked.clone()] { std.sys.arg(mut cmd, word) }
+        let _ = std.sys.Process.run(cmd)?
+        assert std.sys.Fs.stat(locked)?.len > 0
+
+        let key = [abb.remote.DemuxerOption { name: "decryption_key", value: LOCK_KEY }]
+        unlock_copy(locked, open, key, { _ => true })?
+        abb.media.check_plays(open)?
+        let wrong = [abb.remote.DemuxerOption { name: "decryption_key", value: "ffeeddccbbaa99887766554433221100" }]
+        let noise = dir.join("noise.m4b")?
+        unlock_copy(locked, noise, wrong, { _ => true })?
+        assert (try abb.media.check_plays(noise)).is_err()
+        assert (try unlock_copy(locked, dir.join("stopped.m4b")?, key, { _ => false })) is .Err(e) && e.is_cancelled()
+    }
+}

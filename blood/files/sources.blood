@@ -101,7 +101,9 @@ pub fn prepare_output_cover(
     let out = OutputTags { metadata: metadata.clone(), carried: carried.clone() }
     let wish: Option<Vec<u8>> = if carried is .Some(c) { c.cover.clone() } else { .None }
     let chosen: Option<Vec<u8>> = if metadata is .Some(m) { m.cover_art.clone() } else { .None }
-    let picture = if chosen.is_some() { chosen } else { wish }
+    // An empty cover tag in the first file must not hide the picture another file has.
+    let is_picture = if chosen is .Some(c) { !c.is_empty() || wish.is_none() } else { false }
+    let picture = if is_picture { chosen } else { wish }
     let .Some(bytes) = picture else { return out }
     let m = (metadata ?? abb.core.Metadata {}).clone()
     if bytes.is_empty() {

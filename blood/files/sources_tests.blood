@@ -60,6 +60,12 @@ test "a source's cover only fills a gap, and only a chosen one may stop the expo
         let cover_only = prepare_output_cover(.None, .Some(Passthrough { cover: .Some([1]) }), .Preserve)?
         assert cover_only.metadata.is_some() && cover_only.carried.is_none()
 
+        let empty: Option<abb.core.Metadata> = .Some(abb.core.Metadata { cover_art: .Some([]) })
+        let found = prepare_output_cover(empty, .Some(carried.clone()), .Preserve)?
+        assert found.metadata is .Some(m) && m.cover_art == .Some(b"\xff\xd8\xffsmall".to_vec())
+        let cleared = prepare_output_cover(empty, CoverPolicy.Cleared.apply(.Some(carried.clone())), .Cleared)?
+        assert cleared.metadata is .Some(m) && m.cover_art == .Some([])
+
         let bad: Option<abb.core.Metadata> = .Some(abb.core.Metadata { cover_art: .Some(b"bad".to_vec()) })
         let refused = try prepare_output_cover(bad, .Some(carried.clone()), .Chosen)
         assert refused is .Err(e) && e.code is .ImageProcessingError

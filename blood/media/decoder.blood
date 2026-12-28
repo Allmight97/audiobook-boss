@@ -141,8 +141,11 @@ fn Decoder.log_open(decoder: Decoder, label: str) needs { std.Log } {
     std.Log.info("decode_open input=$label decoder=${decoder.name} rate=${decoder.sound.rate} channels=${decoder.sound.channels} format=${decoder.sound.format} bit_rate=${decoder.bit_rate}$faad")
 }
 
+/// How much sound it has given so far.
+fn Decoder.seconds(decoder: Decoder) -> f64 { decoder.samples.to_f64() / std.num.max(decoder.sound.rate, 1).to_f64() }
+
 fn Decoder.log_summary(decoder: Decoder, label: str) needs { std.Log } {
-    let seconds = decoder.samples.to_f64() / std.num.max(decoder.sound.rate, 1).to_f64()
+    let seconds = decoder.seconds()
     let spent = decoder.spent_ns.to_f64() / 1000000000.0
     let speed = if spent > 0.0 { seconds / spent } else { 0.0 }
     let c = decoder.pcm.counts()

@@ -95,6 +95,22 @@ test "a chosen cover is written, and a cleared one is gone" {
     }
 }
 
+test "a chosen cover must be a picture file and no link" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import_one(book("$root/library/alpha.wav")?)
+            put("$root/library/cover.jpg", jpeg())?
+            put("$root/library/cover.txt", jpeg())?
+            expect((try std.sys.Fs.symlink("$root/library/cover.jpg", "$root/library/link.jpg")).is_ok())
+            for name in ["cover.txt", "link.jpg", "missing.jpg"] {
+                let _ = core.send(.EditCover { binding: core.metadata().binding, edit: .File("$root/library/$name") })
+                core.until("$name is refused") { => !core.metadata().cover.loading }
+                expect(core.metadata().cover.image.is_none(), name)
+            }
+        } }?
+    }
+}
+
 test "titles with edits leave the list only once the person has seen them" {
     provide { Machine, abb.jobs.JobSlots.Live(2) } {
         trial() { core, root => try {

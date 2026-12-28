@@ -48,6 +48,8 @@ test "CUE sheets that are unsafe or ambiguous are refused by line" {
 test "a file's own chapters are sorted and joined within a second" {
     let repaired = normalize_embedded_chapters([chapter("Two", 5000, 10030), chapter("Marker", 4200, 4200), chapter("One", 0, 4990)], .Some(10000))?
     assert repaired == [chapter("One", 0, 5000), chapter("Two", 5000, 10000)]
+    let overrun = normalize_embedded_chapters([chapter("One", 0, 5000), chapter("Two", 5000, 20000)], .Some(10000))?
+    assert overrun == [chapter("One", 0, 5000), chapter("Two", 5000, 10000)]
     let kept = normalize_embedded_chapters([chapter("One", 0, 4990), chapter("Two", 5000, 90000)], .None)?
     assert kept == [chapter("One", 0, 5000), chapter("Two", 5000, 90000)]
 }
@@ -56,6 +58,7 @@ test "chapters beyond repair are refused by number and name" {
     let cases: Vec<(Vec<Chapter>, str)> = [
         ([chapter("One", 0, 5000), chapter("Epilogue", 10000, 12000)], "Chapter 2 “Epilogue” starts outside the audio.")
         ([chapter("One", 0, 3000), chapter("Two", 5000, 10000)], "Chapter 1 “One” ends 2.0 s from where the next chapter starts.")
+        ([chapter("One", 0, 5000), chapter("Two", 5000, 7500)], "Chapter 2 “Two” ends 2.5 s from the end of the audio.")
         ([chapter("One", 0, 5000), chapter("Backwards", 6000, 4000)], "Chapter 2 “Backwards” ends before it starts.")
     ]
     for (chapters, reason) in cases {

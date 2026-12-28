@@ -111,7 +111,7 @@ priv fn child_boxes(fd: std.os.Fd, start: u64, end: u64, wanted: Vec<u32>) -> Ve
         let _ = std.sys.Fs.read_at(fd, at, 16, mut head)?
         let .Some((kind, header, size)) = box_header(head) else { fail BadBox { reason: "no MP4 box at byte $at" } }
         let size = size ?? end - at
-        if size > end - at { fail BadBox { reason: "MP4 box at byte $at runs past the end of its parent" } }
+        if header > size || size > end - at { fail BadBox { reason: "MP4 box at byte $at runs past the end of its parent" } }
         children.push(BoxSpan { kind, payload: at + header, end: at + size })
         at += size
     }

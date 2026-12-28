@@ -110,8 +110,12 @@ pub fn is_cross_device(e: std.sys.IoError) -> bool { e.kind is .Other { code } &
 
 priv fn replace_by_displacing(source: str, path: str) needs { std.sys.Fs, std.Log } fails { std.sys.IoError } {
     let aside = displaced_name(path)?
-    // `path` is present, so anything already set aside is a leftover of a finished replacement.
-    remove_quiet(aside)
+    // `path` is present, so what is already set aside should be a leftover. It might still be
+    // someone's only copy, so it keeps a name of its own.
+    if std.sys.Fs.exists(aside)? {
+        std.sys.Fs.rename(aside, sibling(path, "replaced", "")?)?
+        std.Log.warn("kept a file that an earlier replacement had set aside")
+    }
     std.sys.Fs.rename(path, aside)?
     try { std.sys.Fs.rename(source, path)? } catch {
         e => {

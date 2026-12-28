@@ -22,14 +22,10 @@ priv fn without_repeats(v: std.json.Value) -> std.json.Value {
         }
         .Object { keys, values } => {
             let object = std.json.object()
-            for i in 0..keys.len() {
-                let first = true
-                for j in 0..i { if keys[j] == keys[i] { first = false } }
-                if !first { continue }
-                let last = i
-                for j in i + 1..keys.len() { if keys[j] == keys[i] { last = j } }
-                object.push(keys[i], without_repeats(values[last]))
-            }
+            // A key set again keeps its place in the map.
+            let last: Map<str, u64> = Map.new()
+            for i in 0..keys.len() { last.insert(keys[i].clone(), i) }
+            for (key, i) in last.entries() { object.push(key, without_repeats(values[i])) }
             object.finish()
         }
         _ => v.clone()

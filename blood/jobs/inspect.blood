@@ -69,6 +69,7 @@ priv fn read_into(mut out: ReadFile, decoder: abb.contract.AacDecoder)
     out.file.status = .Ready(abb.contract.ProbedAudio {
         size: facts.size.to_f64()
         duration: facts.duration
+        length_estimated: facts.length_estimated
         format: facts.format.clone()
         bitrate: facts.bit_rate
         sample_rate: .Some(facts.sample_rate)

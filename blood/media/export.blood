@@ -15,7 +15,7 @@ pub struct ExportJob {
 
 pub struct Exported {
     pub path: str
-    /// Seconds of each source as they lie in the file, when audio was joined unchanged.
+    /// Seconds that each source turned out to hold. Empty for a lone copy, which is not read.
     pub lengths: Vec<f64> = []
     pub report: Option<EncodeReport> = .None
 }
@@ -38,7 +38,7 @@ pub fn run_export(job: ExportJob) -> Exported
         dressing: if job.preview { Dressing { chapters: [], ..job.dressing.clone() } } else { job.dressing.clone() }
         preview: job.preview
     })?
-    Exported { path, report: .Some(report) }
+    Exported { path, lengths: report.lengths.clone(), report: .Some(report) }
 }
 
 /// The sources are copied first, so that nothing that happens to them later can reach the result.

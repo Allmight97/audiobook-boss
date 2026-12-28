@@ -126,6 +126,34 @@ test "damage in the middle of a source fails the title and leaves no file" {
     }
 }
 
+test "a source cut short tells how much it held" {
+    provide { Rig, SpareCores.Off, std.tasks.Tasks.Deterministic } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        ffmpeg(at, "${tone(2, 12)} -c:a libmp3lame -b:a 128k @/a.mp3")
+        let bytes = std.sys.Fs.read("$at/a.mp3")?
+        std.sys.Fs.write("$at/a.mp3", bytes[..bytes.len() / 2].to_vec())?
+        let stated = probe("$at/a.mp3", .Auto)?
+        let made = encode(["$at/a.mp3"], "$at/a.m4b", STEREO, Dressing {})?
+        assert made.lengths.len() == 1 && (made.lengths[0] - 6.0).abs() < 0.2
+        assert (stated.duration - 12.0).abs() < 0.2 && !stated.length_estimated
+    }
+}
+
+test "HE-AAC that names ABB's encoder is read from files other than MP4 too" {
+    provide { Rig, SpareCores.Off, std.tasks.Tasks.Deterministic } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        ffmpeg(at, "${tone(2, 4)} -c:a pcm_s16le @/a.wav")
+        let _ = encode(["$at/a.wav"], "$at/he.m4b", EncoderSettings { channels: .Stereo, encoder: .Faac, bitrate_mode: .Abr, faac_profile: .HeAacV1 }, Dressing {})?
+        ffmpeg(at, "-i @/he.m4b -c copy @/he.mka")
+        let _ = encode(["$at/he.mka"], "$at/again.m4b", STEREO, Dressing {})?
+        assert (probe("$at/again.m4b", .Auto)?.duration - 4.0).abs() < 0.2
+    }
+}
+
 test "an MP4 whose audio was cut off is refused at import" {
     provide { Rig } {
         let dir = std.r#test.TempDir.new()?
@@ -230,11 +258,36 @@ test "a planned title is encoded, kept or joined in its folder, and a changed so
             let folder = "$at/job$n"
             std.sys.Fs.make_dir_all(folder)?
             let made = run_export(ExportJob { plan, sources: sources.clone(), folder: folder.clone(), dressing: Dressing {} })?
-            assert made.path.starts_with(folder) && made.report.is_some() == (n == 3) && made.lengths.len() == (if n == 2 { 2 } else { 0 })
+            assert made.path.starts_with(folder) && made.report.is_some() == (n == 3) && made.lengths.len() == (if n == 1 { 0 } else { 2 })
             let length = probe(made.path, .Auto)?.duration
             assert (length - one[0].facts.duration * sources.len().to_f64()).abs() < 0.002
         }
         std.sys.Fs.write("$at/a.m4a", std.sys.Fs.read("$at/p.aac")?)?
         assert (try run_export(ExportJob { plan: plan_audio(request, one, false)?, sources: one.clone(), folder: at.clone(), dressing: Dressing {} })) is .Err(e) && e.reason.contains("changed")
+    }
+}
+
+/// Adds a byte to the file at `path` as soon as the job reports anything.
+priv layer Job.Meddling(path: str): Job needs { std.sys.Fs } {
+    fn is_cancelled() -> bool { false }
+    fn progress(_update: Progress) {
+        let _ = try {
+            let fd = std.sys.Fs.open(path, .Append)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.Fs.write_all(fd, b"x")?
+        }
+    }
+}
+
+test "a kept file that changes, or a cancel, in the middle of its copy ends the title" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (from, to) = (dir.join("a.m4a")?, dir.join("copy.m4a")?)
+        std.sys.Fs.write(from, [7u8 for _ in 0..3 * 1048576])?
+        let mark = source_fingerprint(std.sys.Fs.stat(from)?)
+        provide { CancelAfter(3) } { assert (try copy_source(from, mark, to, 0.0, 1.0)) is .Err(e) && e.is_cancelled() }
+        assert std.sys.Fs.stat(to)?.len < 3 * 1048576
+        provide { Job.Meddling(from.clone()) } { assert (try copy_source(from, mark, to, 0.0, 1.0)) is .Err(e) && e.reason.contains("changed") }
     }
 }

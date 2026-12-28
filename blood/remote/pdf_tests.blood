@@ -89,6 +89,16 @@ test "redirects end after five" {
     }
 }
 
+test "a redirect to an address that is not plain text is refused at once" {
+    provide { Machine, Cancel.WithTask } {
+        for place in ["/companion-file/é", ""] {
+            let got = fetch_from([moved_to(place)])?
+            assert fault_of_pdf(got) is .Some(f) && f.fault is .InvalidLocation
+            assert got.requests.len() == 1
+        }
+    }
+}
+
 test "a stop in the middle leaves no PDF" {
     provide { Machine, Cancel.After(4) } {
         let half = raw("HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\n%PDF")

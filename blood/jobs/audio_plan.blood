@@ -62,7 +62,7 @@ priv fn probe_of(path: str, facts: abb.contract.ProbedAudio, join: Option<abb.me
         size: facts.size.to_u64()
         fingerprint: facts.chapter_plan.source_fingerprint.clone()
         duration: facts.duration
-        length_estimated: false
+        length_estimated: facts.length_estimated
         format: facts.format.clone()
         container: ""
         bit_rate: facts.bitrate

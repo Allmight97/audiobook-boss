@@ -13,7 +13,7 @@ test "folders are searched to the bottom, each file is found once, and links are
         let dir = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move dir)
         let at = std.sys.Fs.resolve(dir.path())?
-        for name in ["Series 10/Book 10.m4b", "Series 2/Book 2.MP3", "Series 2/cover.jpg", "Series 2/Book.mp3", "Series 2/Über 10.wav", "Series 2/über 9.wav"] { put("$at/$name", "audio")? }
+        for name in ["Series 10/Book 10.m4b", "Series 2/Book 2.MP3", "Series 2/cover.jpg", "Series 2/Book.mp3", "Series 2/Über 10.wav", "Series 2/über 9.wav", "Series 2/.abb_meta_7_1.m4b"] { put("$at/$name", "audio")? }
         std.sys.Fs.symlink("$at/Series 10/Book 10.m4b", "$at/Series 2/Link.m4b")?
         let found = find_audio([at.clone(), "$at/Series 2/Book 2.MP3", "$at/Series 2/cover.jpg"])
         assert names(found.audio) == ["Book 2.MP3", "Book.mp3", "über 9.wav", "Über 10.wav", "Book 10.m4b"]

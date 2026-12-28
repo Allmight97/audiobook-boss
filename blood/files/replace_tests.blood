@@ -51,6 +51,18 @@ test "a replacement counts as done when only the old file cannot be removed" {
     }
 }
 
+test "a file still set aside from before is kept under another name" {
+    provide { std.sys.MemFs, std.Log.Null } {
+        put("/new", "new")?
+        put("/book", "old")?
+        put(displaced_name("/book")?, "older")?
+        replace_by_displacing("/new", "/book")?
+        assert holds("/book", "new") && !std.sys.Fs.exists(displaced_name("/book")?)?
+        let kept = [name.clone() for name in names_in("/")? if name.starts_with(".abb_replaced_")]
+        assert kept.len() == 1 && holds("/${kept[0]}", "older")
+    }
+}
+
 test "a move across volumes fails without setting the old file aside" {
     provide { std.sys.MemFs, std.Log.Null } {
         put("/new", "new")?

@@ -121,7 +121,9 @@ priv fn TitleRun.encode(mut run: TitleRun, settings: abb.media.EncoderSettings) 
     let (began_ns, began_wall_ns) = (std.sys.Clock.now(), std.sys.Clock.wall().ns)
     let outcome = try run.export(dressing)
     log_encoding(run.names, run.title, std.path.join(run.folder, "merged.${run.title.audio.format.extension()}"), EncodingRun { settings, began_ns, began_wall_ns, outcome: outcome.clone() })
-    let path = outcome?.path
+    let made = outcome?
+    let path = made.path
+    if !preview { for warning in short_sources(run.title.sources, made.lengths) { run.warnings.push(warning.clone()) } }
     stop_if_cancelled()?
     // Only an MP4 needs more tags than the encoder could write.
     let more = run.title.audio.format.muxer() is .Mp4
@@ -130,6 +132,30 @@ priv fn TitleRun.encode(mut run: TitleRun, settings: abb.media.EncoderSettings) 
     if more { report(.Writing, abb.media.FINALIZING_PERCENT, "Finalizing...") }
     path
 }
+
+/// How much less than its stated length a source may hold before the user hears of it, in seconds.
+const SHORT_BY: f64 = 1.0
+
+/// A sentence for each source that ended before the length it gives itself, as an incomplete
+/// download does. The chapters were placed by the stated lengths.
+priv fn short_sources(sources: Vec<abb.media.SourceAudio>, lengths: Vec<f64>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..std.num.min(sources.len(), lengths.len()) {
+        let stated = sources[i].facts.duration
+        if sources[i].facts.length_estimated || stated - lengths[i] <= SHORT_BY { continue }
+        let after = if i + 1 < sources.len() { " Chapters after it start too late." } else { "" }
+        out.push("${abb.core.path_for_display(sources[i].path)} ended at ${clock(lengths[i])}, but its length is given as ${clock(stated)}. The file may be incomplete.$after")
+    }
+    out
+}
+
+/// `1:02:03`, or `2:03` within the first hour.
+priv fn clock(seconds: f64) -> str {
+    let whole = seconds.round().to_u64()
+    if whole < 3600 { "${whole / 60}:${two(whole % 60)}" } else { "${whole / 3600}:${two(whole / 60 % 60)}:${two(whole % 60)}" }
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 priv fn cover_to_embed(cover: Option<Vec<u8>>) -> Option<abb.media.Cover> {
     let .Some(bytes) = cover else { return .None }
