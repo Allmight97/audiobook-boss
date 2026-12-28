@@ -8,7 +8,7 @@ pub fn button_width(mut v: ui.View<Msg>, label: str, compact: bool) -> f32 {
 
 /// Lays out items of known width left to right, starting a new line when one does not fit.
 pub fn flow(mut v: ui.View<Msg>, key: str, width: f32, gap: f32, end: bool, widths: [f32], draw: |mut ui.View<Msg>, u64| -> ()) {
-    v.col(key, ui.Box { gap }) { mut v =>
+    v.col(key, ui.Box { w: .Fixed { pt: width }, gap }) { mut v =>
         let from: u64 = 0
         let line: u64 = 0
         while from < widths.len() {

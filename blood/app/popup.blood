@@ -111,6 +111,11 @@ pub fn open_menu(mut v: ui.View<Msg>, p: Palette, s: App) {
     }
 }
 
+/// The width a `dropdown` takes for the choice it shows.
+pub fn dropdown_width(mut v: ui.View<Msg>, shown: str) -> f32 {
+    v.measure_text(shown, ui.Font.sized(BODY_TEXT, ui.FACE_REGULAR)) + 41.0
+}
+
 /// A closed list that shows its choice. `key` is also the menu's name in `App.menu`.
 pub fn dropdown(mut v: ui.View<Msg>, p: Palette, key: str, name: str, shown: str, labels: [str], selected: Option<u64>, open: bool, enabled: bool, wide: bool, pick: |u64| -> Msg) {
     v.stack(key, ui.Box { w: if wide { .Fill } else { .Hug }, h: .Fixed { pt: 28.0 } }) { mut v =>

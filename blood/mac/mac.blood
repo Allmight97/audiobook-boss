@@ -33,7 +33,7 @@ pub service Desktop {
     /// Starts keeping files Finder opens. Call it before the window opens. Watch the returned
     /// descriptor and call `next` when it is readable.
     fn prepare() -> Option<i32>
-    /// Adds file drops and the About menu to the open window. `false` when either is missing.
+    /// Adds an ordinary title bar, file drops and the About menu to the open window. `false` when either is missing.
     fn attach(name: str) -> bool
     /// The oldest waiting event.
     fn next() -> Option<Event>

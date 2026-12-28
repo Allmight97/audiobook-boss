@@ -375,3 +375,22 @@ test "every button and box in the window has a spoken name" {
         assert bad == ""
     }
 }
+
+test "the controls above the list stay inside their panel at every window size" {
+    provide { Bench } {
+        for wide in [1280.0f32, 1440.0f32, 1600.0f32, 1920.0f32, 2560.0f32] {
+            let d = Desk { app: app_with(crowd(3))?, w: ui.Scene.open<abb.app.Msg>(4096, wide, H), sh: ui.FakeShell {} }
+            d.w.invalidate()
+            d.settle()
+            let .Some(panel) = d.w.rect_of(abb.app.left_id()) else { assert false; return }
+            let before = panel.x
+            for name in ["Group as one title", "Number of Jobs"] {
+                let .Some(id) = d.named(name) else { assert false; return }
+                let .Some(r) = d.w.rect_of(id) else { assert false; return }
+                assert r.x >= before && r.x + r.w <= panel.x + panel.w - abb.app.COLUMN_PAD + 0.5
+                assert r.h <= 30.0
+                before = r.x + r.w
+            }
+        }
+    }
+}

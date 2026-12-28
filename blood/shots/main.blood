@@ -2,8 +2,10 @@
 /// only draw offscreen when the process also gets `--headless-render <file>`.
 namespace abb.shots
 
-priv const WIDTH: f32 = 1280.0
-priv const HEIGHT: f32 = 860.0
+/// The size the Rust app's pictures have.
+priv const SMALL: (f32, f32) = (1280.0, 860.0)
+/// The size the window opens at on a large screen.
+priv const LARGE: (f32, f32) = (1600.0, 1000.0)
 
 /// A plain magenta picture, the cover the Rust screenshots use.
 priv fn magenta() -> Vec<u8> needs { std.sys.Stdio } {
@@ -20,7 +22,7 @@ priv fn settle(mut app: abb.app.App, mut w: ui.Scene<abb.app.Msg>, mut sh: ui.Wi
         w.invalidate()
         let kind = w.step_host_text_with(app, mut sh, sh.host_text(), abb.app.draw)
         let _ = sh.present_offscreen(mut w, kind, false)
-        let _ = abb.app.measure(mut app, w, HEIGHT)
+        let _ = abb.app.measure(mut app, w, w.vp().h)
     }
 }
 
@@ -70,8 +72,9 @@ priv fn press(mut app: abb.app.App, mut w: ui.Scene<abb.app.Msg>, name: str) -> 
     false
 }
 
-priv fn shoot(out: str, dark: bool, scene: str) -> u8 needs { ui.WindowHost, std.sys.Stdio, abb.contract.Engine, abb.mac.Desktop, ui.desktop.Host } {
-    let sh = ui.Window.open(WIDTH, HEIGHT, "ABB", if dark { .Dark } else { .Light }, .Headless)
+priv fn shoot(out: str, dark: bool, scene: str, size: (f32, f32)) -> u8 needs { ui.WindowHost, std.sys.Stdio, abb.contract.Engine, abb.mac.Desktop, ui.desktop.Host } {
+    let (width, height) = size
+    let sh = ui.Window.open(width, height, "ABB", if dark { .Dark } else { .Light }, .Headless)
     if !sh.is_open() {
         std.sys.Stdio.eprintln("no offscreen window")
         return 2
@@ -85,10 +88,10 @@ priv fn shoot(out: str, dark: bool, scene: str) -> u8 needs { ui.WindowHost, std
     stage(mut app, scene)
     let _ = app.covers.want(COVER)
     app.covers.loaded(COVER, .Some(magenta()))
-    let w = ui.Scene.open<abb.app.Msg>(4096, WIDTH, HEIGHT)
+    let w = ui.Scene.open<abb.app.Msg>(4096, width, height)
     settle(mut app, mut w, mut sh)
     if scene == "settings_end" || scene == "indexer_help" {
-        feed(mut app, mut w, .Wheel { x: WIDTH * 0.5, y: HEIGHT * 0.5, dy: if scene == "indexer_help" { 380.0 } else { 5000.0 }, precise: true })
+        feed(mut app, mut w, .Wheel { x: width * 0.5, y: height * 0.5, dy: if scene == "indexer_help" { 380.0 } else { 5000.0 }, precise: true })
         settle(mut app, mut w, mut sh)
     }
     for name in clicks(scene) {
@@ -106,9 +109,9 @@ pub fn main() -> u8 {
         let args = std.os.args()
         if args.len() == 1 && args[0] == "window" { return provide { Demo } { abb.app.run("ABB Demo", "ABB Demo") } }
         if args.len() < 3 {
-            std.sys.Stdio.eprintln("usage: shots <out.png> <dark|light> <scene>, or shots window")
+            std.sys.Stdio.eprintln("usage: shots <out.png> <dark|light> <scene> [large], or shots window")
             return 1
         }
-        shoot(args[0], args[1] == "dark", args[2])
+        shoot(args[0], args[1] == "dark", args[2], if args.len() > 3 && args[3] == "large" { LARGE } else { SMALL })
     }
 }

@@ -148,6 +148,19 @@ static bool attach_drops(void) {
     return true;
 }
 
+// BloodUI draws under a clear title bar, which puts the window buttons over ABB's left panel.
+static void plain_title_bar(NSString *title) {
+    NSWindow *window = NSApp.windows.firstObject;
+    if (!(window.styleMask & NSWindowStyleMaskFullSizeContentView)) return;
+    NSSize content = window.contentView.frame.size;
+    window.styleMask &= ~NSWindowStyleMaskFullSizeContentView;
+    window.titlebarAppearsTransparent = NO;
+    window.titleVisibility = NSWindowTitleVisible;
+    window.title = title;
+    [window setContentSize:content];
+    [window center];
+}
+
 static bool attach_menu(NSString *name) {
     NSMenu *menu = NSApp.mainMenu.itemArray.firstObject.submenu;
     if (!menu) return false;
@@ -181,6 +194,7 @@ uint32_t abb_mac_attach(const uint8_t *name, uint64_t name_len) {
            selector:@selector(optionsChanged:)
                name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
              object:nil];
+    plain_title_bar(title);
     bool menu = attach_menu(title);
     bool drops = attach_drops();
     return menu && drops ? 1 : 0;

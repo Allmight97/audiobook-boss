@@ -16,13 +16,18 @@ priv fn jobs_choice(s: App, index: u64) -> abb.contract.ConcurrencyPreference {
     if index == 0 || index > options.len() { .Auto } else { .Fixed(options[index - 1]) }
 }
 
+priv fn jobs_shown(s: App) -> str {
+    let labels = jobs_labels(s)
+    for i in 0..labels.len() { if jobs_choice(s, i) == s.settings.concurrency.preference { return labels[i].clone() } }
+    ""
+}
+
 pub fn jobs_menu(mut v: ui.View<Msg>, p: Palette, s: App, key: str) {
     let labels = jobs_labels(s)
     let current = s.settings.concurrency.preference
     let selected: Option<u64> = .None
     for i in 0..labels.len() { if jobs_choice(s, i) == current { selected = .Some(i) } }
-    let shown = if selected is .Some(i) { labels[i].clone() } else { "" }
-    dropdown(mut v, p, key, "Number of Jobs", shown, labels, selected, s.menu_open(key), !s.work.concurrency_locked, false) { i =>
+    dropdown(mut v, p, key, "Number of Jobs", jobs_shown(s), labels, selected, s.menu_open(key), !s.work.concurrency_locked, false) { i =>
         .Set(.SetConcurrency { preference: jobs_choice(s, i) })
     }
 }
@@ -34,7 +39,7 @@ priv fn heading_row(mut v: ui.View<Msg>, p: Palette, s: App, width: f32) {
     let audio_label = "Audio settings · ${count} titles"
     let group_w = button_width(mut v, "Group as one title", false)
     let audio_w = button_width(mut v, audio_label, false)
-    let jobs_w = v.measure_text("Number of Jobs:", ui.Font.sized(LABEL_TEXT, ui.FACE_MEDIUM)) + 6.0 + 120.0
+    let jobs_w = v.measure_text("Number of Jobs:", ui.Font.sized(LABEL_TEXT, ui.FACE_MEDIUM)) + 1.0 + 6.0 + dropdown_width(mut v, jobs_shown(s))
     let widths: Vec<f32> = [group_w]
     if count > 1 { widths.push(audio_w) }
     widths.push(jobs_w)
