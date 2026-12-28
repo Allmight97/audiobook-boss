@@ -1,0 +1,74 @@
+namespace abb.files
+
+test "an owned folder is emptied but never followed out of" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = OwnedRoot { path: dir.join("sessions")?, label: "session" }
+        let inside = std.path.join(dir.path(), "sessions/one")
+        std.sys.Fs.make_dir_all(inside)?
+        std.sys.Fs.make_dir_all(dir.join("elsewhere")?)?
+        put(std.path.join(dir.path(), "elsewhere/book.m4b"), "book")?
+        std.sys.Fs.symlink(dir.join("elsewhere")?, std.path.join(dir.path(), "sessions/link"))?
+
+        let out = try root.remove_child(std.path.join(dir.path(), "sessions/link"))
+        assert out is .Err(e) && e.message() == "Resource cleanup failed: Refusing to cleanup path outside ABB session root"
+        let up = try root.remove_child(std.path.join(dir.path(), "sessions/../elsewhere"))
+        assert up is .Err(_)
+        root.remove_child(inside)?
+        root.remove_child(inside)?
+        assert !std.sys.Fs.exists(inside)?
+        let linked = try OwnedRoot { path: std.path.join(dir.path(), "sessions/link"), label: "x" }.remove_root()
+        assert linked is .Err(e) && e.message().ends_with("Refusing to follow x symlink during cleanup")
+        assert holds(std.path.join(dir.path(), "elsewhere/book.m4b"), "book")
+        root.remove_root()?
+        assert holds(std.path.join(dir.path(), "elsewhere/book.m4b"), "book") && !std.sys.Fs.exists(root.path)?
+    }
+}
+
+test "results arrive in order whatever order they finish in, and stop when told" {
+    provide { std.tasks.PoolTasks } {
+        let heavy: Vec<u8> = Vec.filled(1000000, 7u8)
+        let items = [i for i in 0..40u64]
+        let doubled: Vec<u64> = []
+        for_each_in_order(items, { i => {
+            // Every third one takes far longer than the rest.
+            if i % 3 == 0 && abb.core.sha256_hex(heavy).is_empty() { 0 } else { i * 2 }
+        } }, { move n => {
+            doubled.push(n)
+            true
+        } })
+        assert doubled == [i * 2 for i in 0..40u64]
+        let seen: u64 = 0
+        for_each_in_order(items, { i => i }, { move i => { seen += 1; i < 5 } })
+        assert seen == 6
+    }
+}
+
+test "a second writer waits for the first to let go" {
+    provide { Machine, Writers.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("book.m4b")?
+        let order = std.sync.Mutex.new<Vec<str>>([])
+        let entered = std.sync.Atomic.new<bool>(false)
+        let asking = std.sync.Atomic.new<bool>(false)
+        scope {
+            let first = fork { with_output_lock(path, { =>
+                entered.store(true, .SeqCst)
+                while !asking.load(.SeqCst) { let _ = target_exists(path) }
+                // Time enough for a second writer that does not wait to get ahead.
+                for _ in 0..5000 { let _ = target_exists(path) }
+                order.with({ mut o => o.push("first done") })
+            }) }
+            while !entered.load(.SeqCst) { let _ = target_exists(path) }
+            asking.store(true, .SeqCst)
+            with_output_lock(std.path.join(dir.path(), "./book.m4b"), { => order.with({ mut o => o.push("second") }) })
+            first.join_ok()
+        }
+        assert order.into_inner() == ["first done", "second"]
+        let failed = try with_output_lock(path, { => std.sys.Fs.read(path)? })
+        assert failed is .Err(_)
+        with_output_lock(path, { => () })
+    }
+}

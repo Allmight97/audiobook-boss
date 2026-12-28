@@ -1,0 +1,158 @@
+/// What a license reply says about a title's audio file.
+namespace abb.remote
+
+/// How ABB turns the download into a book it can import.
+@derive(Copy, Eq, Show)
+pub enum Strategy {
+    ImportReady
+    Decrypt(DecryptKind)
+    Dash
+    ProtectedUnsupported
+    /// The reply names no audio file ABB knows.
+    Unusable
+}
+
+@derive(Copy, Eq, Show)
+pub enum DecryptKind { Aax, Aaxc }
+
+@derive(Eq, Show)
+pub struct LicenseFacts {
+    pub status_code: Option<str>
+    pub content_url: Option<str>
+    /// The keys that led to the address, for the log.
+    pub content_url_path: Vec<PathStep>
+    pub content_format: Option<str>
+    pub container: abb.core.ContainerKind
+    pub protection: abb.core.ProtectionKind
+    pub drm: Option<str>
+    pub pdf_url: Option<str>
+    pub license_response_present: bool
+    pub asin_present: bool
+    /// Why Audible refused, when it did. The list can be empty.
+    pub denial: Option<Vec<DenialReason>>
+}
+
+@derive(Eq, Show)
+pub struct DenialReason {
+    pub rejection_reason: str
+    pub validation_type: str
+}
+
+pub fn is_throttled(denial: Vec<DenialReason>) -> bool {
+    denial.any({ reason => reason.rejection_reason == "CustomerThrottled" })
+}
+
+pub fn license_facts(reply: std.json.Value) -> LicenseFacts {
+    let (content_url, content_url_path) = content_url_of(reply)
+    let drm = nearest_text(reply, DRM_KEYS)
+    let container = if content_url is .Some(url) { container_of_url(url) } else { abb.core.ContainerKind.Unknown }
+    LicenseFacts {
+        status_code: text_under(reply, ["content_license", "status_code"])
+        content_url
+        content_url_path
+        content_format: text_under(reply, ["content_license", "content_metadata", "content_reference", "content_format"])
+        container
+        protection: abb.core.protection_of(container, drm)
+        drm
+        pdf_url: nearest_text(reply, PDF_URL_KEYS)
+        license_response_present: first_text_of(reply, LICENSE_RESPONSE_KEYS).is_some()
+        asin_present: first_text_of(reply, ASIN_KEYS).is_some()
+        denial: denial_of(reply)
+    }
+}
+
+/// One key is looked for in the whole reply before the next, since the later ones also name
+/// covers and samples.
+priv fn content_url_of(reply: std.json.Value) -> (Option<str>, Vec<PathStep>) {
+    for key in CONTENT_URL_KEYS {
+        let found = find_in_tree(reply) { object, path =>
+            if non_empty_text(object, [key.clone()]) is .Some(url) {
+                let steps = path.clone()
+                steps.push(.Key(key.clone()))
+                Option.Some((url, steps))
+            } else { Option.None }
+        }
+        if found is .Some((url, steps)) { return (.Some(url.clone()), steps.clone()) }
+    }
+    (.None, [])
+}
+
+priv fn container_of_url(url: str) -> abb.core.ContainerKind {
+    abb.core.container_of_path(url[..url.find("?") ?? url.len()])
+}
+
+priv fn denial_of(reply: std.json.Value) -> Option<Vec<DenialReason>> {
+    let license = under(reply, ["content_license"])?
+    let status = text_in(license, "status_code")?
+    if !status.eq_ignore_ascii_case("Denied") { return .None }
+    let reasons: Vec<DenialReason> = []
+    if list_in(license, "license_denial_reasons") is .Some(given) {
+        for reason in given {
+            reasons.push(DenialReason {
+                rejection_reason: owned_text_in(reason, "rejectionReason") ?? ""
+                validation_type: owned_text_in(reason, "validationType") ?? ""
+            })
+        }
+    }
+    .Some(reasons)
+}
+
+pub fn choose_strategy(facts: LicenseFacts) -> Strategy {
+    if facts.content_url.is_none() { return .Unusable }
+    match facts.protection {
+        .None => if facts.container.is_import_ready_audio() { .ImportReady } else { .Unusable }
+        .AudibleAax => .Decrypt(.Aax)
+        .AudibleAaxc => .Decrypt(.Aaxc)
+        .AudibleDash => .Dash
+        .Widevine | .UnknownProtected => .ProtectedUnsupported
+    }
+}
+
+/// The reply's shape for the log: codes and key names, never a value that could be private.
+pub fn license_reply_shape(reply: std.json.Value, facts: LicenseFacts) -> str {
+    let license = under(reply, ["content_license"])
+    let metadata = under(reply, ["content_license", "content_metadata"])
+    "status_code=${code_or_none(facts.status_code)} denial_reasons=${denial_codes(facts.denial)} drm_type=${code_or_none(facts.drm)} content_format=${code_or_none(facts.content_format)} reply_keys=${key_names(.Some(reply))} content_license_keys=${key_names(license)} content_metadata_keys=${key_names(metadata)} url_key_path=${url_key_path(facts)}"
+}
+
+priv fn is_code(text: str) -> bool {
+    if text.is_empty() || text.len() > 64 { return false }
+    for b in std.bytes.of_str(text) {
+        if !std.text.is_ascii_alnum(b) && b != '_' && b != '-' && b != '.' { return false }
+    }
+    true
+}
+
+priv fn code_or_none(text: Option<str>) -> str {
+    if text is .Some(code) && is_code(code) { code.clone() } else { "none" }
+}
+
+priv fn denial_codes(denial: Option<Vec<DenialReason>>) -> str {
+    let codes: Vec<str> = []
+    if denial is .Some(reasons) {
+        for reason in reasons {
+            codes.push("${code_or_none(.Some(reason.rejection_reason.clone()))}/${code_or_none(.Some(reason.validation_type.clone()))}")
+        }
+    }
+    if codes.is_empty() { "none" } else { std.text.join(codes, ",") }
+}
+
+priv fn key_names(v: Option<view std.json.Value>) -> str {
+    if v is .Some(object) && object is .Object { keys, .. } && keys.len() > 0 {
+        std.text.join([if is_code(key) { key.clone() } else { "?" } for key in keys.view_of()], ",")
+    } else { "none" }
+}
+
+priv fn url_key_path(facts: LicenseFacts) -> str {
+    if facts.content_url_path.is_empty() { return "none" }
+    let out: str = "$$"
+    for step in facts.content_url_path {
+        match step {
+            .Key(name) => { out.push("."); out.push(if is_code(name) { name } else { "?" }) }
+            .Index(i) => out.push("[$i]")
+        }
+    }
+    out
+}
+
+pub fn DecryptKind.label(kind: DecryptKind) -> str { match kind { .Aax => "Aax", .Aaxc => "Aaxc" } }

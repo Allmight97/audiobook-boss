@@ -1,0 +1,93 @@
+/// Saving tag edits to a user's file. The file is always one whole version or the other: a copy
+/// is finished and checked before it takes the name, or the change is journaled in place.
+namespace abb.files
+
+/// Saves an edit to the file at `path`.
+pub fn save_edit(path: str, patch: abb.core.Patch) needs { std.sys.Fs, std.sys.Clock, std.Log, Media, Volume } fails { abb.core.AppError } {
+    save_plan(path, plan_for(path, patch)?)?
+}
+
+/// What an edit writes. Only an edit of the series, which is stored joined with the subseries,
+/// needs to read the file.
+pub fn plan_for(path: str, patch: abb.core.Patch) -> abb.core.WritePlan needs { std.sys.Fs, std.sys.Clock, std.Log, Media } fails { abb.core.AppError } {
+    let source = if patch.touches_series() { read_metadata(path)? } else { abb.core.Metadata {} }
+    abb.core.WritePlan.from_patch(patch, move source)?
+}
+
+pub fn save_plan(path: str, plan: abb.core.WritePlan) needs { std.sys.Fs, std.sys.Clock, std.Log, Media, Volume } fails { abb.core.AppError } {
+    let _ = recover(path)?
+    let container = classify(path)?
+    refuse_unholdable(container, plan)?
+    try {
+        let stamp = fingerprint(path)?
+        if container is .Mp4 { save_mp4(path, plan, stamp)? } else { save_by_remux(path, plan, container, stamp)? }
+    } catch {
+        std.sys.IoError { kind, path: at } => fail abb.core.AppError.from_io(std.sys.io(kind, at))
+        _ => ?
+    }
+}
+
+/// The scratch name a save works under, with the file's extension so that FFmpeg knows it.
+priv fn save_sibling(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    sibling(path, "meta", ".${std.path.extension(path) ?? "m4b"}")?
+}
+
+/// FFmpeg writes a tagged copy, which must hold the same audio before it takes the name.
+priv fn save_by_remux(path: str, plan: abb.core.WritePlan, container: Container, stamp: str) needs { std.sys.Fs, std.Log, Media } fails { abb.core.AppError, std.sys.IoError } {
+    let temp = save_sibling(path)?
+    defer remove_quiet(temp)
+    log_plan(plan, "ffmpeg_remux", artifact(path))
+    let info = Media.probe(path)?
+    Media.remux(path, temp, remux_plan(info, .Some(plan.clone()), .None, container)?)?
+    check_saved_audio(path, temp)?
+    replace_if_unchanged(temp, path, stamp)?
+}
+
+priv fn replace_if_unchanged(temp: str, path: str, stamp: str) needs { std.sys.Fs, std.Log } fails { abb.core.AppError, std.sys.IoError } {
+    settle(temp, path)?
+    // As late as can be: whatever changed the file since the save began must not be lost.
+    expect_fingerprint(stat_target(path)?, stamp)?
+    replace_file(temp, path)?
+}
+
+/// Clones the file and edits the clone where the volume can; elsewhere edits in place, and
+/// copies the whole file only when that is not safe.
+priv fn save_mp4(path: str, plan: abb.core.WritePlan, stamp: str) needs { std.sys.Fs, std.sys.Clock, std.Log, Media, Volume } fails { abb.core.AppError, std.sys.IoError } {
+    log_plan(plan, "mp4_native", artifact(path))
+    let tag = read_tag(path, true)?
+    apply_plan(mut tag, plan)?
+    let patch = plan_tag(path, tag)?
+    let audio = audio_ranges(path)?
+    refuse_audio_edits(patch, audio)?
+
+    let temp = save_sibling(path)?
+    defer remove_quiet(temp)
+    let how = if Volume.clone_file(path, temp)? { "cow_clone" } else if patched_in_place(path, patch, audio, stamp)? { "journaled_patch" } else { "data_copy" }
+    std.Log.info("metadata_save artifact=${artifact(path)} strategy=$how edits=${patch.edits.len()} bytes=${patch.bytes_written()}")
+    if how == "journaled_patch" { return }
+    if how == "data_copy" { let _ = copy_for_save(path, temp, Volume.kind_of(path))? }
+    // The clone or copy was taken after the edits were planned, so it must be of the same file.
+    expect_fingerprint(stat_target(path)?, stamp)?
+    mp4tag.apply(temp, patch)?
+    verify_mp4(temp, audio)?
+    replace_if_unchanged(temp, path, stamp)?
+}
+
+priv fn patched_in_place(path: str, patch: mp4tag.Patch, audio: [(u64, u64)], stamp: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.Log, Media } fails { abb.core.AppError, std.sys.IoError } {
+    match move lock_for_patch(path)? {
+        .Some(fd) => {
+            defer std.sys.Fs.close_quiet(move fd)
+            patch_in_place(fd, path, patch, audio, stamp)?
+            true
+        }
+        .None => false
+    }
+}
+
+priv fn plan_tag(path: str, tag: mp4tag.Tag) -> mp4tag.Patch needs { std.sys.Fs } fails { abb.core.AppError } {
+    mp4tag.plan(path, tag) catch {
+        std.sys.IoError { kind, path: at } => fail abb.core.AppError.from_io(std.sys.io(kind, at))
+        mp4tag.TagError.Invalid(reason) => fail abb.core.invalid_file(reason)
+        mp4tag.TagError.Failed(reason) => fail abb.core.failed(reason)
+    }
+}

@@ -1,0 +1,156 @@
+/// What a running export needs from the program around it.
+namespace abb.media
+
+@derive(Copy, Eq, Show)
+pub enum Stage { Analyzing, Converting, Writing, Completed, Skipped, Failed, Cancelled }
+
+@derive(Eq, Show)
+pub struct Progress {
+    pub stage: Stage
+    /// From 0 to 100.
+    pub percentage: f64
+    pub message: str
+    pub current_file: Option<str> = .None
+    pub eta_seconds: Option<f64> = .None
+}
+
+/// One job's link to whoever started it. Work asks between packets whether to stop.
+pub shareable service Job {
+    fn is_cancelled() -> bool;
+    fn progress(update: Progress);
+}
+
+/// A job nobody watches and nobody stops.
+pub layer Job.Alone: Job {
+    fn is_cancelled() -> bool { false }
+    fn progress(_update: Progress) {}
+}
+
+/// Processor cores that other jobs leave idle. A long title borrows them to encode its parts
+/// side by side; each successful `try_take` is paid back with one `give_back`.
+pub shareable service SpareCores default SpareCores.Off {
+    /// How many cores all jobs share, this one's own among them.
+    fn limit() -> u64;
+    fn try_take() -> bool;
+    fn give_back();
+}
+
+pub layer SpareCores.Off: SpareCores {
+    fn limit() -> u64 { 1 }
+    fn try_take() -> bool { false }
+    fn give_back() {}
+}
+
+const CONVERTING_FROM: f64 = 10.0
+const CONVERTING_TO: f64 = 79.0
+pub const WRITING_PERCENT: f64 = 90.0
+pub const FINALIZING_PERCENT: f64 = 95.0
+
+/// Where `fraction` of the conversion lies on the whole job's bar.
+pub fn converting_percentage(fraction: f64) -> f64 {
+    let part = if fraction.is_nan() { 0.0 } else { fraction.max(0.0).min(1.0) }
+    CONVERTING_FROM + part * (CONVERTING_TO - CONVERTING_FROM)
+}
+
+priv fn stop_if_cancelled() needs { Job } fails { abb.core.AppError } { if Job.is_cancelled() { fail abb.core.cancelled() } }
+
+priv fn report_converting(fraction: f64, message: str) needs { Job } {
+    Job.progress(Progress { stage: .Converting, percentage: converting_percentage(fraction), message: message.clone() })
+}
+
+/// Guesses the time left from the recent speed.
+@derive(Copy, Default)
+priv struct Eta { at_ns: Option<u64> = .None, done: f64 = 0.0, rate: Option<f64> = .None, readings: u32 = 0 }
+
+const NEWEST_WEIGHT: f64 = 0.3
+/// One reading says too little about the speed.
+const READINGS_NEEDED: u32 = 2
+
+priv fn eta_update(mut eta: Eta, now_ns: u64, done: f64, total: f64) -> Option<f64> {
+    if eta.at_ns is .Some(then) {
+        // Work that seems to go backwards is a new file's clock, not progress undone.
+        if done >= eta.done && now_ns > then {
+            let speed = (done - eta.done) / ((now_ns - then).to_f64() / 1000000000.0)
+            eta.rate = .Some(if eta.rate is .Some(before) { NEWEST_WEIGHT * speed + (1.0 - NEWEST_WEIGHT) * before } else { speed })
+            eta.readings += 1
+            eta.at_ns = .Some(now_ns)
+            eta.done = done
+        }
+    } else {
+        eta.at_ns = .Some(now_ns)
+        eta.done = done
+    }
+    let rate = eta.rate ?? 0.0
+    if eta.readings < READINGS_NEEDED || rate < 0.000000001 { return .None }
+    .Some((total - done.max(eta.done)).max(0.0) / rate)
+}
+
+pub const PREVIEW_SECONDS: f64 = 90.0
+const PREVIEW_LEAST_SECONDS: f64 = 5.0
+
+/// Each file's share of a preview.
+pub fn preview_share(files: u64) -> f64 { (PREVIEW_SECONDS / files.to_f64()).max(PREVIEW_LEAST_SECONDS) }
+
+/// The length of a preview of files this long.
+pub fn preview_seconds(durations: [f64]) -> f64 {
+    let share = preview_share(durations.len())
+    let total = 0.0
+    for duration in durations { total += duration.min(share) }
+    total
+}
+
+priv fn preview_samples(files: u64, rate: u32) -> u64 { (preview_share(files) * rate.to_f64()).round().to_u64() }
+
+/// Identifies a file's contents by size and date; another program may write a source while ABB
+/// reads it.
+pub fn source_fingerprint(stat: std.sys.Stat) -> str { "${stat.len}:${stat.modified.ns}" }
+
+pub fn check_fingerprint(stat: std.sys.Stat, expected: str) fails { abb.core.AppError } {
+    if source_fingerprint(stat) != expected { fail source_changed() }
+}
+
+priv fn source_changed() -> abb.core.AppError {
+    abb.core.invalid_input("The audio file changed while ABB was using it. Try again.")
+}
+
+test "converting keeps to its part of the bar" {
+    assert converting_percentage(0.0) == 10.0 && converting_percentage(0.5) == 44.5
+    assert converting_percentage(5.0) == 79.0 && converting_percentage(0.0 / 0.0) == 10.0
+}
+
+test "a steady speed gives the rest over the speed" {
+    let eta = Eta {}
+    assert eta_update(mut eta, 0, 0.0, 100.0) == .None
+    assert eta_update(mut eta, 1000000000, 10.0, 100.0) == .None
+    let left = eta_update(mut eta, 2000000000, 20.0, 100.0) ?? 0.0
+    assert (left - 8.0).abs() < 0.25
+    let stalled = eta_update(mut eta, 3000000000, 20.0, 100.0) ?? 0.0
+    assert stalled > left
+    let last: Option<f64> = .Some(stalled)
+    for second in 4u64..80 { last = eta_update(mut eta, second * 1000000000, 20.0, 100.0) }
+    assert last == .None
+}
+
+test "repeated and backward readings do not spoil the speed" {
+    let eta = Eta {}
+    let _ = eta_update(mut eta, 0, 0.0, 100.0)
+    let _ = eta_update(mut eta, 0, 5.0, 100.0)
+    let _ = eta_update(mut eta, 1000000000, 10.0, 100.0)
+    let _ = eta_update(mut eta, 1500000000, 5.0, 100.0)
+    let left = eta_update(mut eta, 2000000000, 10.0, 100.0) ?? 0.0
+    assert (left - 90.0 / 7.0).abs() < 0.5
+}
+
+test "work past the total leaves nothing" {
+    let eta = Eta {}
+    let _ = eta_update(mut eta, 0, 0.0, 100.0)
+    let _ = eta_update(mut eta, 1000000000, 60.0, 100.0)
+    assert eta_update(mut eta, 2000000000, 120.0, 100.0) == .Some(0.0)
+}
+
+test "a preview is ninety seconds, but at least five of each file" {
+    assert preview_seconds([10.0]) == 10.0 && preview_seconds([10.0, 600.0]) == 55.0
+    for (files, at_44k1, at_22k05) in [(1u64, 3969000u64, 1984500u64), (5, 793800, 396900), (18, 220500, 110250), (30, 220500, 110250)] {
+        assert preview_samples(files, 44100) == at_44k1 && preview_samples(files, 22050) == at_22k05
+    }
+}

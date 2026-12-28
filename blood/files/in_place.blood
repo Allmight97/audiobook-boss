@@ -1,0 +1,186 @@
+/// Changing a file's tags where they lie, for volumes that cannot clone a file cheaply.
+/// The journal reaches the disk before the first change and leaves after the last.
+namespace abb.files
+
+const LOCK_WAIT_NS: u64 = 2_000_000_000
+const LOCK_STEP_NS: i64 = 25_000_000
+
+@derive(Copy, Eq, Show)
+pub enum Recovery {
+    None
+    /// The journal was damaged or cut short, so the save it belongs to never began.
+    Discarded
+    /// The file is no longer the one the journal describes; the journal was renamed out of the way.
+    SetAside
+    RolledBack
+}
+
+/// Undoes whatever an interrupted save left of `target`. Call before reading or writing it.
+pub fn recover(target: str) -> Recovery needs { std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    try { recover_raw(target)? } catch { std.sys.IoError { kind, path } => fail abb.core.AppError.from_io(std.sys.io(kind, path)), _ => ? }
+}
+
+priv fn recover_raw(target: str) -> Recovery needs { std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError, std.sys.IoError } {
+    let _ = restore_displaced(target)?
+    let at = journal_path(target)?
+    let bytes = try { std.sys.Fs.read(at)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None
+        _ => ?
+    }
+    let .Some(journal) = Journal.from_bytes(bytes) else {
+        std.Log.warn("discarding a damaged metadata journal of ${artifact(target)}")
+        remove_quiet(at)
+        return .Discarded
+    }
+    let fd = std.sys.Fs.open(target, .ReadWrite)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let _ = lock_within(fd, target, LOCK_WAIT_NS)?
+    // The save that held the lock may have finished and taken its journal along.
+    if !std.sys.Fs.exists(at)? { return .None }
+    let standing = journal.standing(fd)?
+    if standing is .Foreign {
+        set_aside(at)?
+        std.Log.warn("set aside a metadata journal that does not match ${artifact(target)}; the file is unchanged")
+        return .SetAside
+    }
+    // The bytes may be the original's only in memory, so even then they are synced before the
+    // journal goes.
+    if standing is .Interrupted { journal.undo(fd)? } else { std.sys.Fs.sync(fd, .Stable)? }
+    remove_journal(at)?
+    std.Log.warn("rolled back an interrupted metadata write of ${artifact(target)}")
+    .RolledBack
+}
+
+priv fn remove_journal(at: str) needs { std.sys.Fs, std.Log } fails { std.sys.IoError } {
+    let removed = try std.sys.Fs.remove(at)
+    if removed is .Err(e) && !(e.kind is .NotFound) { fail e }
+    sync_names_or_warn(at)
+}
+
+priv fn set_aside(at: str) needs { std.sys.Fs, std.Log } fails { std.sys.IoError } {
+    let (pid, nonce) = std.sys.Fs.temp_seed(at)
+    let stem = at[..at.len() - ".jrn".len()].clone()
+    let name = loop (n: u64 = nonce) {
+        let name = "$stem.${pid}_$n.unmatched"
+        if !std.sys.Fs.exists(name)? { break name }
+        continue(n.wrapping_add(1))
+    }
+    std.sys.Fs.rename(at, name)?
+    sync_names_or_warn(at)
+}
+
+priv fn sync_names_or_warn(path: str) needs { std.sys.Fs, std.Log } {
+    try { sync_names(path)? } catch { e => std.Log.warn("a folder did not sync: ${e.kind}") }
+}
+
+/// A name for a file in logs, which never hold paths a reader could learn a title from.
+pub fn artifact(path: str) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(path))[..8]) }
+
+/// Whether the error says that the volume has no locks at all.
+priv fn locks_unsupported(e: std.sys.IoError) -> bool {
+    let .Other { code } = e.kind else { return false }
+    // `ENOLCK`, and on macOS `EOPNOTSUPP`, which std does not name.
+    let unnamed = if std.os.target() is .MacOs { code == 77 || code == 102 } else { code == 37 }
+    unnamed || code == std.os.ENOTSUP || code == std.os.ENOSYS
+}
+
+/// Takes the file's exclusive lock, trying for `wait_ns`. Answers `false` where the volume has none.
+priv fn lock_within(fd: std.os.Fd, target: str, wait_ns: u64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { abb.core.AppError, std.sys.IoError } {
+    let deadline = std.sys.Clock.now() + wait_ns
+    loop {
+        let locked = try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)
+        let .Err(e) = locked else { return true }
+        if locks_unsupported(e) { return false }
+        if !(e.kind is .WouldBlock) { fail e }
+        if std.sys.Clock.now() >= deadline {
+            fail abb.core.invalid_file("Timed out waiting for exclusive file lock on '${abb.core.path_for_display(target)}'")
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: LOCK_STEP_NS })
+    }
+}
+
+/// `target` open and locked for an in-place save, or `.None` when only a copy is safe: another
+/// name shares its bytes, or the volume has no locks.
+priv fn lock_for_patch(target: str) -> Option<std.os.Fd> needs { std.sys.Fs, std.sys.Clock } fails { abb.core.AppError, std.sys.IoError } {
+    let fd = std.sys.Fs.open(target, .ReadWrite)?
+    let locked = {
+        errdefer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.stat_fd(fd)?.nlink <= 1 && lock_within(fd, target, LOCK_WAIT_NS)?
+    }
+    if !locked {
+        std.sys.Fs.close_quiet(move fd)
+        return .None
+    }
+    .Some(move fd)
+}
+
+/// `len:modified`, by which a save notices that someone else changed the file.
+pub fn fingerprint(path: str) -> str needs { std.sys.Fs } fails { abb.core.AppError, std.sys.IoError } {
+    fingerprint_of(stat_target(path)?)?
+}
+
+pub fn fingerprint_of(st: std.sys.Stat) -> str fails { abb.core.AppError } {
+    if st.modified.ns < 0 { fail abb.core.invalid_input("Audio modification time is invalid") }
+    "${st.len}:${st.modified.ns}"
+}
+
+pub fn expect_fingerprint(st: std.sys.Stat, expected: str) fails { abb.core.AppError } {
+    if fingerprint_of(st)? != expected { fail abb.core.invalid_input("The audio file changed while ABB was using it. Try again.") }
+}
+
+/// Applies `patch` to the locked file and checks the result, or leaves the file as it was.
+priv fn patch_in_place(
+    fd: std.os.Fd,
+    target: str,
+    patch: mp4tag.Patch,
+    audio: [(u64, u64)],
+    expected: str,
+) needs { std.sys.Fs, std.Log, Media } fails { abb.core.AppError, std.sys.IoError } {
+    refuse_audio_edits(patch, audio)?
+    let at = journal_path(target)?
+    let st = std.sys.Fs.stat_fd(fd)?
+    expect_fingerprint(st, expected)?
+    let journal = capture(fd, st.len, patch)?
+    write_atomically(at, journal.to_bytes())?
+    let changed: Option<abb.core.AppError> = try {
+        // Unlike other names, this one must be on disk before the file changes.
+        sync_names(at)?
+        expect_fingerprint(stat_target(target)?, expected)?
+        .None
+    } catch {
+        std.sys.IoError { kind, path } => .Some(abb.core.AppError.from_io(std.sys.io(kind, path)))
+        e => .Some(e)
+    }
+    if changed is .Some(e) {
+        remove_quiet(at)
+        fail e
+    }
+    let problem: Option<abb.core.AppError> = try {
+        for edit in patch.edits { write_exact(fd, edit.offset, edit.data)? }
+        if patch.final_len != st.len { std.sys.Fs.truncate(fd, patch.final_len)? }
+        std.sys.Fs.sync(fd, .Stable)?
+        verify_mp4(target, audio)?
+        .None
+    } catch {
+        std.sys.IoError { kind, path } => .Some(abb.core.AppError.from_io(std.sys.io(kind, path)))
+        e => .Some(e)
+    }
+    if problem is .Some(e) {
+        try { journal.undo(fd)? } catch {
+            undo => fail abb.core.failed("${e.message()}; rollback on '${abb.core.path_for_display(target)}' also failed (journal kept at ${abb.core.path_for_display(at)}): ${undo.kind}")
+        }
+        try { remove_journal(at)? } catch { e => std.Log.warn("a finished journal could not be removed: ${e.kind}") }
+        fail e
+    }
+    remove_journal(at)?
+}
+
+priv fn refuse_audio_edits(patch: mp4tag.Patch, audio: [(u64, u64)]) fails { abb.core.AppError } {
+    for edit in patch.edits {
+        for (start, end) in audio {
+            if edit.offset < end && edit.offset + edit.data.len() > start {
+                fail abb.core.invalid_file("Refusing surgical MP4 write overlapping mdat [$start..$end)")
+            }
+        }
+    }
+}

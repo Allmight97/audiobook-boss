@@ -1,0 +1,216 @@
+/// The PDF that comes with some titles. Audible's website hands it out to a signed-in browser.
+namespace abb.remote
+
+const MAX_PDF_REDIRECTS: u64 = 5
+const SIGN_IN_PATH: str = "/ap/signin"
+const SIGN_IN_SCAN_BYTES: u64 = 65536
+
+@derive(Copy, Eq, Show)
+priv enum PdfFault {
+    InvalidLocation
+    MissingCookieAuth
+    InvalidCookieAuth
+    MissingLocation
+    RedirectNonHttps
+    Request
+    Cancelled
+    File
+    Empty
+    /// Audible wants the person to sign in again.
+    SignIn
+    PdfMagic
+    RedirectLimit
+    Status
+    SizeLimit
+    Read
+}
+
+/// `status` is 0 when no answer came into it.
+@derive(Copy, Eq, Show)
+priv struct PdfFailure {
+    fault: PdfFault
+    status: u32 = 0
+}
+
+@derive(Eq, Show)
+pub struct StagedPdf {
+    pub path: str
+    pub size_bytes: u64
+    pub sha256: str
+}
+
+/// Where the PDF is asked for, and what proves who is asking.
+priv struct PdfRequest {
+    start: Link
+    cookie: str
+    /// Only addresses at this website get the cookie.
+    website: str
+}
+
+priv fn PdfFault.label(fault: PdfFault) -> str {
+    match fault {
+        .InvalidLocation => "invalid_location"
+        .MissingCookieAuth => "missing_cookie_auth"
+        .InvalidCookieAuth => "invalid_cookie_auth"
+        .MissingLocation => "missing_location"
+        .RedirectNonHttps => "redirect_non_https"
+        .Request => "request"
+        .Cancelled => "cancelled"
+        .File => "file"
+        .Empty => "empty"
+        .SignIn => "sign_in"
+        .PdfMagic => "pdf_magic"
+        .RedirectLimit => "redirect_limit"
+        .Status => "status"
+        .SizeLimit => "size_limit"
+        .Read => "read"
+    }
+}
+
+priv fn pdf_failure_message(f: PdfFailure) -> str {
+    match f.fault {
+        .SignIn => "Sign in to Audible again to get the PDF."
+        .MissingCookieAuth | .InvalidCookieAuth => "Audible Supplemental PDF authentication material was unavailable. Provider-private details were withheld from UI and logs."
+        _ => "Audible Supplemental PDF could not be downloaded through the authenticated companion-file route. Provider-private details were withheld from UI and logs."
+    }
+}
+
+priv fn log_pdf_failure(t: TitleJob, f: PdfFailure) needs { std.Log } {
+    std.Log.warn("remote_source audible stage=supplemental_pdf_failed ${log_fields_of(t)} category=${f.fault.label()} http_status=${f.status}")
+}
+
+/// Fetches a title's PDF into `dir`. `on_bytes` hears how much has arrived, and of how much.
+priv fn download_pdf(t: TitleJob, auth: Auth, offered: bool, dir: str, on_bytes: (u64, Option<u64>) -> () from { on_bytes }) -> StagedPdf needs { Bridge, Cancel, std.sys.Fs, std.Log } fails { PdfFailure } {
+    let website = "audible.${auth.domain}"
+    let address = "https://www.$website/companion-file/"
+    std.url.encode_component(mut address, t.title_id)
+    let .Some(start) = parse_link(address) else { fail PdfFailure { fault: .InvalidLocation } }
+    download_pdf_from(t, PdfRequest { start, cookie: website_cookie(auth)?, website }, offered, dir, on_bytes)?
+}
+
+priv fn download_pdf_from(t: TitleJob, request: PdfRequest, offered: bool, dir: str, on_bytes: (u64, Option<u64>) -> () from { on_bytes }) -> StagedPdf needs { Bridge, Cancel, std.sys.Fs, std.Log } fails { PdfFailure } {
+    if Cancel.requested() { fail PdfFailure { fault: .Cancelled } }
+    let path = new_staged_path(dir, "pdf") catch { _ => fail PdfFailure { fault: .File } }
+    let partial = new_partial(path) catch {
+        e => {
+            std.Log.warn("remote_source audible stage=supplemental_pdf_failed ${log_fields_of(t)} category=create error=${e.message()}")
+            fail PdfFailure { fault: .File }
+        }
+    }
+    defer discard_file(partial)
+    std.Log.info("remote_source audible stage=supplemental_pdf_download_start ${log_fields_of(t)} endpoint=companion_file method=get api_pdf_hint_present=$offered auth=cookie")
+    let id = fetch_pdf(t, request, partial, on_bytes)?
+    if id.size_bytes == 0 { fail PdfFailure { fault: .Empty } }
+    if !id.has_pdf_magic { fail PdfFailure { fault: if is_sign_in_page(partial) { .SignIn } else { .PdfMagic } } }
+    commit_partial(partial, path) catch {
+        e => {
+            std.Log.warn("remote_source audible stage=supplemental_pdf_failed ${log_fields_of(t)} category=output_commit error=${e.message()}")
+            fail PdfFailure { fault: if e.is_cancelled() { .Cancelled } else { .File } }
+        }
+    }
+    std.Log.info("remote_source audible stage=supplemental_pdf_download_complete ${log_fields_of(t)} bytes=${id.size_bytes}")
+    StagedPdf { path, size_bytes: id.size_bytes, sha256: id.sha256.clone() }
+}
+
+/// Follows redirects by hand, so the cookie goes only where it belongs.
+priv fn fetch_pdf(t: TitleJob, request: PdfRequest, partial: str, on_bytes: (u64, Option<u64>) -> () from { on_bytes }) -> abb.core.PdfIdentity needs { Bridge, Cancel, std.sys.Fs, std.Log } fails { PdfFailure } {
+    let link = request.start.clone()
+    let redirects: u64 = 0
+    loop {
+        let x = ask_for_pdf(request, link) catch { f => fail pdf_failure_of(f, .Request) }
+        defer close_request(move x)
+        let status = send_request(x) catch { f => fail pdf_failure_of(f, .Request) }
+        let https = link.is_https()
+        if !is_redirect(status) {
+            let id = try { save_pdf(x, status, partial, on_bytes)? } catch {
+                f => {
+                    log_pdf_status(t, status, redirects, https, 0, false)
+                    fail f
+                }
+            }
+            log_pdf_status(t, status, redirects, https, id.size_bytes, true)
+            return id
+        }
+        log_pdf_status(t, status, redirects, https, 0, false)
+        if redirects >= MAX_PDF_REDIRECTS { fail PdfFailure { fault: .RedirectLimit, status } }
+        let next = redirect_target(link, reply_header(x, "location"), request.start.is_https())?
+        if is_sign_in_link(next) { fail PdfFailure { fault: .SignIn, status } }
+        redirects += 1
+        link = next
+    }
+}
+
+priv fn ask_for_pdf(request: PdfRequest, link: Link) -> Exchange needs { Bridge } fails { HttpFailure } {
+    let x = open_request(.PdfDownload, "GET", link.text)?
+    errdefer close_request(move x)
+    set_header(x, "user-agent", std.bytes.of_str(DOWNLOAD_USER_AGENT))?
+    set_header(x, "accept", std.bytes.of_str("application/pdf,*/*"))?
+    if takes_cookie(link, request.website) { set_header(x, "cookie", std.bytes.of_str(request.cookie))? }
+    x
+}
+
+priv fn takes_cookie(link: Link, website: str) -> bool { link.has_host() && (link.host() == website || link.host().ends_with(".$website")) }
+
+priv fn pdf_failure_of(f: HttpFailure, otherwise: PdfFault) -> PdfFailure { PdfFailure { fault: if f.fault is .Cancelled { .Cancelled } else { otherwise } } }
+
+priv fn redirect_target(from: Link, header: Option<str>, https_only: bool) -> Link needs { Bridge } fails { PdfFailure } {
+    let .Some(location) = header else { fail PdfFailure { fault: .MissingLocation } }
+    let .Some(next) = from.join(location) else { fail PdfFailure { fault: .InvalidLocation } }
+    if !(next.is_https() || !https_only && next.is_web()) { fail PdfFailure { fault: .RedirectNonHttps } }
+    next
+}
+
+priv fn is_sign_in_link(link: Link) -> bool { link.host().to_owned().split(".").contains("amazon") && link.path().starts_with(SIGN_IN_PATH) }
+
+priv fn save_pdf(x: Exchange, status: u32, partial: str, on_bytes: (u64, Option<u64>) -> () from { on_bytes }) -> abb.core.PdfIdentity needs { Bridge, Cancel, std.sys.Fs } fails { PdfFailure } {
+    if !is_success(status) { fail PdfFailure { fault: .Status, status } }
+    let total = content_length(x)
+    if (total ?? 0) > abb.core.MAX_SUPPLEMENTAL_PDF_BYTES { fail PdfFailure { fault: .SizeLimit } }
+    let id = abb.core.PdfIdentifier.new()
+    try {
+        let fd = std.sys.Fs.open(partial, .Truncate)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let chunk = std.bytes.Bytes.new()
+        while read_chunk(x, mut chunk)? {
+            if id.size_bytes() + chunk.len() > abb.core.MAX_SUPPLEMENTAL_PDF_BYTES { fail PdfFailure { fault: .SizeLimit } }
+            id.update(chunk)
+            on_bytes(id.size_bytes(), total)
+            std.sys.Fs.write_all(fd, chunk)?
+        }
+        std.sys.Fs.sync(fd, .Stable)?
+    } catch {
+        std.sys.IoError { .. } => fail PdfFailure { fault: .File }
+        HttpFailure { fault, reason } => fail pdf_failure_of(HttpFailure { fault, reason }, .Read)
+        _ => ?
+    }
+    id.finish()
+}
+
+/// Audible can answer with its sign-in page instead of the PDF.
+priv fn is_sign_in_page(path: str) -> bool needs { std.sys.Fs } {
+    let head = std.bytes.Bytes.new()
+    (try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let _ = std.sys.Fs.read_at(fd, 0, SIGN_IN_SCAN_BYTES, mut head)?
+    }).ok().is_some() && holds(head, SIGN_IN_PATH)
+}
+
+/// The website's cookies from the sign-in, in one order whatever order they were kept in.
+priv fn website_cookie(auth: Auth) -> str fails { PdfFailure } {
+    let parts: Vec<(str, str)> = []
+    for cookie in auth.registration.website_cookies {
+        if trimmed(cookie.name) is .Some(name) && trimmed(cookie.value) is .Some(value) { parts.push((name.clone(), "$name=$value")) }
+    }
+    parts.sort_by_key({ part => part.0.clone() })
+    let values = [part.1.clone() for part in parts]
+    if trimmed(auth.registration.store_authentication_cookie) is .Some(store) { values.push(store) }
+    if values.is_empty() { fail PdfFailure { fault: .MissingCookieAuth } }
+    let header = std.text.join(values, "; ")
+    if !is_header_value(std.bytes.of_str(header)) { fail PdfFailure { fault: .InvalidCookieAuth } }
+    header
+}
+
+priv fn log_pdf_status(t: TitleJob, status: u32, redirects: u64, https: bool, bytes: u64, downloaded: bool) needs { std.Log } {
+    std.Log.info("remote_source audible stage=supplemental_pdf_download_status ${log_fields_of(t)} endpoint=companion_file http_status=$status redirect_count=$redirects final_https=$https bytes=$bytes downloaded=$downloaded")
+}

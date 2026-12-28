@@ -1,0 +1,181 @@
+/// Giving a finished output its final name. The staged file stays whole until the new name
+/// holds a complete book, and a name that was free is never taken from another program.
+namespace abb.files
+
+/// Moves or copies `staged` to `path` the way the reviewed plan said. The caller holds
+/// `with_output_lock` for `path`, and removes `staged` if it is still there afterwards.
+pub fn publish_output(staged: str, path: str, action: abb.core.OutputAction) needs { std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    let dir = std.path.parent(path) ?? ""
+    if !dir.is_empty() {
+        std.sys.Fs.make_dir_all(dir) catch {
+            e => fail abb.core.invalid_file("Cannot create output directory '${abb.core.path_for_display(dir)}': ${e.kind.message()}")
+        }
+    }
+    let started = std.sys.Clock.now()
+    let method = match action {
+        .Write | .RenameNew => publish_new(staged, path)?
+        .ReplaceExisting => publish_over(staged, path)?
+        .SkipExisting | .ReviewRequired => fail abb.core.invalid_file("Output commit is not allowed for '${abb.core.path_for_display(path)}'. Review the output plan and retry.")
+    }
+    std.Log.info("finalize_move method=$method status=ok elapsed_ms=${(std.sys.Clock.now() - started) / 1_000_000} dest=${artifact(path)}")
+}
+
+priv fn publish_new(staged: str, path: str) -> str needs { std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    if is_taken(path)? { fail state_changed(path) }
+    flush_staged(staged)?
+    if link_new(staged, path)? {
+        after_publish(path)
+        return "hard-link"
+    }
+    publish_copy(staged, path)?
+}
+
+/// Publishes a copy of `source` under the free name `path` and leaves `source` alone.
+pub fn publish_copy(source: str, path: str) -> str needs { std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    let temp = scratch_for(path)?
+    defer remove_quiet(temp)
+    copy_staged(source, temp, path)?
+    let method = if link_new(temp, path)? {
+        "copy-link"
+    } else {
+        fill_placeholder(temp, path, { _ => () })?
+        "copy-placeholder-rename"
+    }
+    after_publish(path)
+    method
+}
+
+priv fn publish_over(staged: str, path: str) -> str needs { std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    flush_staged(staged)?
+    let moved = try install(staged, path)
+    let method = if moved is .Err(e) {
+        if !is_cross_device(e) { fail refused(path, e) }
+        let temp = scratch_for(path)?
+        defer remove_quiet(temp)
+        copy_staged(staged, temp, path)?
+        install(temp, path) catch { e => fail refused(path, e) }
+        "copy-replace"
+    } else {
+        "rename-replace"
+    }
+    remove_stale_scratch(path)
+    method
+}
+
+/// Gives `source` the second name `path`. Answers `false` when this volume cannot.
+priv fn link_new(source: str, path: str) -> bool needs { std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    let linked = try std.sys.Fs.link_os(std.path.OsPath.from_str(source), std.path.OsPath.from_str(path))
+    let .Err(e) = linked else { return true }
+    if e.kind is .Exists | .Denied | .NotPermitted && is_taken(path)? { fail state_changed(path) }
+    if !is_cross_device(e) && !(e.kind is .Denied | .NotPermitted) {
+        std.Log.warn("finalize_move method=hard-link status=err dest=${artifact(path)} err=${e.kind.message()}")
+    }
+    false
+}
+
+/// For volumes without hard links: claims the name with an empty file, which fails if another
+/// program was first, then moves the book over that. `before_move` lets a test get in between.
+priv fn fill_placeholder(temp: str, path: str, before_move: str -> () from { before_move }) needs { std.sys.Fs } fails { abb.core.AppError } {
+    try { std.sys.Fs.close(move std.sys.Fs.open(path, .CreateNew)?)? } catch {
+        std.sys.IoError { kind: .Exists, .. } => fail state_changed(path)
+        std.sys.IoError { kind, path: at } => fail refused(path, std.sys.io(kind, at))
+    }
+    before_move(path)
+    if !is_empty_file(path) {
+        fail refused_because(path, "destination placeholder was modified before commit")
+    }
+    try { std.sys.Fs.rename(temp, path)? } catch {
+        e => {
+            if is_empty_file(path) { remove_quiet(path) }
+            fail refused(path, e)
+        }
+    }
+}
+
+priv fn is_empty_file(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.lstat(path)?
+        st.kind is .File && st.len == 0
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Whether anything has this name, a link that leads nowhere included.
+priv fn is_taken(path: str) -> bool needs { std.sys.Fs } fails { abb.core.AppError } {
+    std.sys.Fs.exists(path) catch {
+        e => fail abb.core.invalid_file("Failed to inspect output path '${abb.core.path_for_display(path)}': ${e.kind.message()}")
+    }
+}
+
+priv fn flush_staged(staged: str) needs { std.sys.Fs } fails { abb.core.AppError } {
+    sync_file(staged) catch {
+        e => fail abb.core.invalid_file("Cannot flush temporary output '${abb.core.path_for_display(staged)}' before publishing: ${e.kind.message()}")
+    }
+}
+
+/// Copies to `temp`, which is on the volume of `path`, and waits until the disk has it.
+priv fn copy_staged(staged: str, temp: str, path: str) needs { std.sys.Fs } fails { abb.core.AppError } {
+    try {
+        let _ = copy_new(staged, temp)?
+        sync_file(temp)?
+    } catch {
+        e => {
+            if e.kind is .NotFound && !target_exists(staged) {
+                fail abb.core.invalid_file("Staged output '${abb.core.path_for_display(staged)}' is missing before publishing: ${e.kind.message()}")
+            }
+            fail refused(path, e)
+        }
+    }
+}
+
+priv fn after_publish(path: str) needs { std.sys.Fs, std.Log } {
+    sync_names_or_warn(path)
+    remove_stale_scratch(path)
+}
+
+priv fn state_changed(path: str) -> abb.core.AppError {
+    abb.core.invalid_file("Output collision state changed for '${abb.core.path_for_display(path)}'. Review collisions and try again.")
+}
+
+priv fn refused(path: str, e: std.sys.IoError) -> abb.core.AppError { refused_because(path, e.kind.message()) }
+
+priv fn refused_because(path: str, why: str) -> abb.core.AppError {
+    abb.core.invalid_file("The destination refused the final file commit for '${abb.core.path_for_display(path)}': $why. If the output folder is a network share, external drive, or cloud-synced folder, check write permissions and free space, or retry with a local output folder.")
+}
+
+/// Ties a scratch copy to the output it is for, so a later export can clear up after a crash.
+priv fn scratch_tag(path: str) -> str fails { std.sys.IoError } { "replace_install_${name_hash(path)?[..16]}" }
+
+priv fn scratch_for(path: str) -> str needs { std.sys.Fs } fails { abb.core.AppError } {
+    try { sibling(path, scratch_tag(path)?, "")? } catch {
+        e => fail abb.core.invalid_file("Output path '${abb.core.path_for_display(path)}' has no parent directory: ${e.kind.message()}")
+    }
+}
+
+priv fn remove_stale_scratch(path: str) needs { std.sys.Fs, std.Log } {
+    try {
+        let dir = parent_of(path)?
+        let prefix = ".abb_${scratch_tag(path)?}_"
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.starts_with(prefix) && entry.kind is .File {
+                std.sys.Fs.remove(std.path.join(dir, entry.name))?
+                std.Log.info("finalize_move stale_replacement_temp=removed")
+            }
+        }
+    } catch { e => std.Log.warn("finalize_move stale_replacement_temp=remove_failed err=${e.kind.message()}") }
+}
+
+/// What to tell the user about an output that is in place.
+pub struct PublishedMessage { pub status: str, pub result: str }
+
+pub const CLEANUP_WARNING: str = "The output is ready, but some temporary files could not be removed."
+
+/// `cleanup_failed` adds that scratch files were left behind.
+pub fn published_message(kind: abb.core.OutputKind, path: str, cleanup_failed: bool) -> PublishedMessage {
+    let (done, noun) = match kind {
+        .Preview => ("Preview created successfully", "preview")
+        .Final => ("Processing complete", "audiobook")
+    }
+    let result = "Successfully created $noun: $path"
+    if !cleanup_failed { return PublishedMessage { status: done, result } }
+    PublishedMessage { status: "Output created; temporary cleanup needs attention", result: "$result. $CLEANUP_WARNING" }
+}

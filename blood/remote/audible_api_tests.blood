@@ -1,0 +1,118 @@
+namespace abb.remote
+
+priv fn library_page(first: u64, count: u64) -> str {
+    let items = ["{\"asin\":\"B${padded(id, 9)}\",\"title\":\"Book $id\"}" for id in first..first + count]
+    "{\"items\":[${std.text.join(items, ",")}]}"
+}
+
+/// How loading a whole library ended.
+priv fn load_from(base: str) -> Result<Vec<str>, str> needs { Bridge, Cancel, std.sys.Clock } {
+    provide { std.Log.Null } {
+        try {
+            let api = open_api_at(signing_auth(), base)?
+            defer close_api(move api)
+            .Ok([title.title_id.clone() for title in all_library_titles(api)?])
+        } catch {
+            AudibleFailure.AuthRejected => .Err("rejected")
+            AudibleFailure.Failed(e) => .Err(e.message())
+            abb.core.AppError { reason, .. } => .Err(reason)
+        }
+    }
+}
+
+test "a refused sign-in is known from its status, however short the reply" {
+    provide { Machine, Cancel.WithTask } {
+        for status in ["401", "403"] {
+            for length in [2u64, 100] {
+                let (loaded, _) = serving(port()?, [raw("HTTP/1.1 $status Stub\r\nContent-Length: $length\r\nConnection: close\r\n\r\n{}")]) { base => load_from(base) }
+                assert loaded == .Err("rejected")
+            }
+        }
+    }
+}
+
+test "a page that fails loads no part of the library" {
+    provide { Machine, Cancel.WithTask } {
+        let (loaded, requests) = serving(port()?, [ok_json(library_page(0, LIBRARY_PAGE_SIZE)), status_reply("500 Stub", "{\"items\":[]}")]) { base => load_from(base) }
+        assert loaded is .Err(message) && message.contains("No partial library was loaded")
+        assert requests[0].target.starts_with("/1.0/library?") && requests[1].target.contains("page=1")
+    }
+}
+
+test "a short first page ends the library, which asks for what ABB shows" {
+    provide { Machine, Cancel.WithTask } {
+        let (loaded, requests) = serving(port()?, [ok_json(library_page(0, 3))]) { base => load_from(base) }
+        assert loaded == .Ok(["B000000000", "B000000001", "B000000002"])
+        assert requests.len() == 1
+        let query = requests[0].target
+        assert query.contains("num_results=1000") && query.contains("sort_by=-PurchaseDate") && !query.contains("page=")
+        for group in ["is_playable", "is_visible", "is_downloaded", "pdf_url"] { assert query.contains(group) }
+    }
+}
+
+test "every title of a paged library loads once" {
+    let page = LIBRARY_PAGE_SIZE
+    provide { Machine, Cancel.WithTask } {
+        for (pages, expected) in [
+            ([library_page(0, page), library_page(500, page), library_page(1500, 10)], 1510u64)
+            ([library_page(0, page), library_page(0, page), library_page(page, 5)], page + 5)
+            ([library_page(0, page), library_page(page, page), library_page(page, page)], 2 * page)
+        ] {
+            let (loaded, requests) = serving(port()?, [ok_json(body) for body in pages]) { base => load_from(base) }
+            let .Ok(ids) = loaded else { assert false; return }
+            let distinct = Set.new<str>()
+            for id in ids { distinct.insert(id.clone()) }
+            assert ids.len() == expected && distinct.len() == expected
+            assert requests.len() == 3 && !requests[0].target.contains("page=") && requests[1].target.ends_with("page=1") && requests[2].target.ends_with("page=2")
+        }
+    }
+}
+
+test "a request signs the path, query and body it sends" {
+    provide { Machine, Cancel.WithTask, std.Log.Null } {
+        let (sent, requests) = serving(port()?, [ok_json("{}"), ok_json("{}")]) { base =>
+            try {
+                let api = open_api_at(signing_auth(), base)?
+                defer close_api(move api)
+                let _ = api_post(api, "/1.0/content/B0TEST/licenserequest", license_request(), account_call("license request"))?
+                let _ = api_get(api, "/1.0/library", [("response_groups", "a,b c")], account_call("library request"))?
+                "sent"
+            } catch {
+                AudibleFailure.AuthRejected => "rejected"
+                AudibleFailure.Failed(e) => e.reason
+                abb.core.AppError { reason, .. } => reason
+            }
+        }
+        assert sent == "sent"
+        let api = open_api(signing_auth())?
+        defer close_api(move api)
+        for request in requests {
+            let given = header_of(request, "x-adp-signature") ?? ""
+            let date = given[given.find(":")? + 1..].clone()
+            assert signature_of(api, request.method, request.target, std.bytes.of_str(request.body), date) == .Some(given)
+            for (name, value) in [("x-adp-token", "adp-token"), ("x-adp-alg", "SHA256withRSA:1.0"), ("accept", "application/json"), ("accept-charset", "utf-8"), ("content-type", "application/json")] {
+                assert header_of(request, name) == .Some(value.clone())
+            }
+        }
+        assert requests[0].body.contains("High") && requests[1].target.contains("?response_groups=a%2Cb+c")
+    }
+}
+
+test "an address outside the API is refused, not signed" {
+    provide { Machine, Cancel.WithTask, std.Log.Null } {
+        let (failure, requests) = serving(port()?, []) { base =>
+            try {
+                let api = open_api_at(signing_auth(), base)?
+                defer close_api(move api)
+                let _ = api_get(api, "@127.0.0.1:1/1.0/library", [], account_call("library"))?
+                ""
+            } catch {
+                AudibleFailure.AuthRejected => "rejected"
+                AudibleFailure.Failed(e) => e.reason
+                abb.core.AppError { reason, .. } => reason
+            }
+        }
+        assert failure.starts_with("Audible library path failed")
+        assert requests.is_empty()
+    }
+}

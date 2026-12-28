@@ -1,0 +1,109 @@
+namespace abb.remote
+
+const SERIAL: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij0123"
+/// As the audible-api crate, which ABB once used, saved it.
+const SAVED: str = r#"{"locale":{"country_code":"us","domain":"com","market_place_id":"AF2M0KC94RCEA"},"device_registration":{"device_serial":"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij0123","client_id":"4142434445464748494a4b4c4d4e4f505152535455565758595a6162636465666768696a30313233234132435a4a5a474c4b324a4a564d","adp_token":"{enc:fake-adp}{key:fake}{iv:fake}{name:fake}{serial:Mg==}","device_private_key":"-----BEGIN RSA PRIVATE KEY-----\nfake\n-----END RSA PRIVATE KEY-----\n","access_token":"Atna|fake-access","refresh_token":"Atnr|fake-refresh","expires":1793003600,"website_cookies":{"session-id":"000-0000000-0000000"},"store_authentication_cookie":"fake-store-cookie","device_info":{"device_name":"Listener's Audible for iPhone","device_serial_number":"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij0123","device_type":"A2CZJZGLK2JJVM"},"customer_info":{"account_pool":"Amazon","given_name":"Fixture","home_region":"NA","name":"Fixture Listener","user_id":"amzn1.account.FAKE"}},"authorization_code":"ANfakecode","code_verifier":"fake-verifier"}"#
+
+test "a sign-in saved by Rust ABB reads and saves unchanged" {
+    let .Some(auth) = auth_from_json(std.bytes.of_str(SAVED)) else { assert false; return }
+    assert auth_json(auth).encode() == json(SAVED).encode()
+    assert auth.domain == DOMAIN && auth.country_code == COUNTRY_CODE && auth.marketplace_id == SAVED_MARKETPLACE_ID
+    assert auth.registration.client_id == client_id(SERIAL)
+    let .Some(lock) = voucher_lock(auth) else { assert false; return }
+    assert lock.device_serial == SERIAL && lock.amazon_account_id == "amzn1.account.FAKE"
+}
+
+test "the sign-in address equals the audible-api crate's" {
+    assert sign_in_url("9xZ1W4VLYM59hr_aabYhTfo6pfI0LAZ0sN1Aylk3q1s", SERIAL) == "https://www.amazon.com/ap/signin?openid.oa2.response_type=code&openid.oa2.code_challenge_method=S256&openid.oa2.code_challenge=4HJc70goUa6Fe3i1noBSwHvNvC_xK2Ba0qLm3usvKK4&openid.return_to=https%3A%2F%2Fwww.amazon.com%2Fap%2Fmaplanding&openid.assoc_handle=amzn_audible_ios_us&openid.identity=http%3A%2F%2Fspecs.openid.net%2Fauth%2F2.0%2Fidentifier_select&pageId=amzn_audible_ios&accountStatusPolicy=P1&openid.claimed_id=http%3A%2F%2Fspecs.openid.net%2Fauth%2F2.0%2Fidentifier_select&openid.mode=checkid_setup&openid.ns.oa2=http%3A%2F%2Fwww.amazon.com%2Fap%2Fext%2Foauth%2F2&openid.oa2.client_id=device%3A4142434445464748494a4b4c4d4e4f505152535455565758595a6162636465666768696a30313233234132435a4a5a474c4b324a4a564d&openid.ns.pape=http%3A%2F%2Fspecs.openid.net%2Fextensions%2Fpape%2F1.0&marketPlaceId=ATVPDKIKX0DER&openid.oa2.scope=device_auth_access&forceMobileLayout=true&openid.ns=http%3A%2F%2Fspecs.openid.net%2Fauth%2F2.0&openid.pape.max_auth_age=0"
+}
+
+test "each sign-in has its own secret and device" {
+    provide { Bridge } {
+        let (url, first) = start_sign_in()?
+        let (_, second) = start_sign_in()?
+        assert first.code_verifier.len() == 43 && first.code_verifier != second.code_verifier
+        assert first.device_serial.len() == 40 && first.device_serial != second.device_serial
+        for b in std.bytes.of_str(first.device_serial) { assert std.text.is_ascii_alnum(b) }
+        assert url.contains("device%3A${client_id(first.device_serial)}")
+    }
+}
+
+test "the code comes from the address Amazon ends on, which no error repeats" {
+    provide { Bridge } {
+        assert authorization_code("https://www.amazon.com/ap/maplanding?openid.oa2.authorization_code=ANcode123&openid.mode=id_res")? == "ANcode123"
+        for address in ["https://www.amazon.com/ap/maplanding?openid.mode=id_res", "not-a-url token=fake-secret license=fake-license"] {
+            let .Err(e) = (try check_response_url(address)) else { assert false; return }
+            assert e.message().contains("Audible auth response URL was not accepted") && !e.message().contains("fake-") && !e.message().contains("maplanding")
+        }
+    }
+}
+
+const REGISTERED: str = r#"{"response":{"success":{"tokens":{"mac_dms":{"adp_token":"adp","device_private_key":"key"},"bearer":{"access_token":"access","refresh_token":"refresh","expires_in":"3600"},"store_authentication_cookie":{"cookie":"store"},"website_cookies":[{"Name":"session-id","Value":"\"abc\""}]},"extensions":{"device_info":{"device_type":"A2CZJZGLK2JJVM"},"customer_info":{"user_id":"u"}}}}}"#
+
+test "a registration reply becomes the saved device" {
+    let .Some(r) = registration_of(json(REGISTERED), "serial", 100) else { assert false; return }
+    assert r.adp_token == "adp" && r.device_private_key == "key" && r.refresh_token == "refresh" && r.expires == 3700
+    assert r.website_cookies.len() == 1 && r.website_cookies[0].name == "session-id" && r.website_cookies[0].value == "abc"
+    assert text_under(r.customer_info, ["user_id"]) == .Some("u")
+    assert registration_of(json(REGISTERED.replace(",\"device_private_key\":\"key\"", "")), "serial", 0).is_none()
+}
+
+test "registering sends the device and its code, and logs neither" {
+    let lines = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move lines)
+    provide { Machine, Cancel.WithTask, std.Log.Null, std.Log.Kept(lines.share()) } {
+        let pending = PendingSignIn { code_verifier: "verifier", device_serial: SERIAL }
+        let (auth, requests) = serving(port()?, [ok_json(REGISTERED)]) { base => try register_at("$base/auth/register", pending, "the-code") }
+        let .Ok(auth) = auth else { assert false; return }
+        assert auth.registration.access_token == "access" && !auth.rejected
+        let sent = json(requests[0].body)
+        assert requests[0].method == "POST" && header_of(requests[0], "content-type") == .Some("application/json")
+        assert text_under(sent, ["registration_data", "device_serial"]) == .Some(SERIAL)
+        assert text_under(sent, ["auth_data", "client_id"]) == .Some(client_id(SERIAL))
+        assert text_under(sent, ["auth_data", "authorization_code"]) == .Some("the-code")
+        assert text_under(sent, ["cookies", "domain"]) == .Some(".amazon.com")
+
+        let (refused, _) = serving(port()?, [status_reply("400 Bad Request", "{\"message\":\"the-code is bad\"}")]) { base => try register_at("$base/auth/register", pending, "the-code") }
+        let .Err(e) = refused else { assert false; return }
+        assert e.message().contains("withheld") && !e.message().contains("the-code")
+        assert !kept_lines(lines).contains("the-code") && !kept_lines(lines).contains("verifier")
+    }
+}
+
+priv fn kept_lines(lines: std.sync.Shared<std.sync.Mutex<Vec<str>>>) -> str { std.sync.Shared.with_mutex(lines, { mut lines => std.text.join(lines, "\n") }) }
+
+priv fn vault_with(entries: Vec<(str, str)>) -> std.sync.Shared<std.sync.Mutex<MemoryVault>> { std.sync.Shared.new_mutex(MemoryVault { entries: entries.clone() }) }
+
+test "a refused sign-in is remembered until a new one or a sign-out" {
+    provide { Vault.Memory(vault_with([]), "", true) } {
+        assert !account_state()?.connected
+        assert save_auth(signing_auth())? == AccountState { connected: true, message: .None }
+        mark_sign_in_rejected()?
+        assert account_state()? == AccountState { connected: false, message: .Some(SIGN_IN_REJECTED) }
+        assert save_auth(stored_auth()?)?.connected
+        mark_sign_in_rejected()?
+        sign_out()?
+        assert account_state()? == AccountState { connected: false, message: .Some("Connect Audible to load your library.") }
+    }
+}
+
+test "a store that forgets at a restart says so" {
+    provide { Vault.Memory(vault_with([]), "", false) } {
+        assert account_state()?.message == .Some("Connect Audible to load your library. Sign-in won't be remembered after a restart.")
+        assert save_auth(signing_auth())? == AccountState { connected: true, message: .Some("Sign-in won't be remembered after a restart.") }
+    }
+}
+
+test "a store that fails is an error, not a missing sign-in" {
+    provide { Vault.Memory(vault_with([]), "reads", true) } { assert (try account_state()) is .Err(e) && e.code is .SecureStorageFailed }
+    provide { Vault.Memory(vault_with([]), "writes", true) } { assert (try save_auth(signing_auth())) is .Err(e) && e.code is .SecureStorageFailed }
+}
+
+test "a damaged sign-in is refused without repeating any of it" {
+    for damaged in ["not-valid-json{sensitive-token-value}", SAVED.replace("1793003600", "\"sensitive-token-value\"")] {
+        provide { Vault.Memory(vault_with([(AUTH_KEY, damaged.clone())]), "", true) } {
+            assert (try account_state()) is .Err(e) && !e.message().contains("sensitive-token-value")
+            assert (try stored_auth()) is .Err(e) && !e.message().contains("sensitive-token-value")
+        }
+    }
+}

@@ -1,0 +1,135 @@
+namespace abb.files
+
+test "write_atomically keeps the replaced file's permissions and leaves nothing beside it" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("settings.toml")?
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600)?
+        std.sys.Fs.close(move fd)?
+        write_atomically(path, b"new")?
+        assert holds(path, "new")
+        assert permissions(std.sys.Fs.stat(path)?) == 0o600
+        assert names_in(dir.path())? == ["settings.toml"]
+    }
+}
+
+test "a sibling name skips scratch files a crash left behind" {
+    provide { std.sys.MemFs } {
+        let first = sibling("/a/book.m4b", "meta", ".m4b")?
+        std.sys.Fs.make_dir_all("/a")?
+        put(first, "stale")?
+        let second = sibling("/a/book.m4b", "meta", ".m4b")?
+        assert first != second && second.starts_with("/a/.abb_meta_") && second.ends_with(".m4b")
+    }
+}
+
+test "a replacement that fails after the old file stepped aside puts it back" {
+    provide { std.sys.MemFs, std.Log.Null } {
+        put("/new", "new")?
+        put("/book", "old")?
+        provide { std.sys.Fs.RenameFails([(1, std.os.EEXIST), (3, std.os.EACCES)]) } {
+            let result = try replace_file("/new", "/book")
+            assert result is .Err(e) && e.kind is .Exists | .Denied
+        }
+        assert holds("/book", "old") && holds("/new", "new")
+        assert !std.sys.Fs.exists(displaced_name("/book")?)?
+    }
+}
+
+test "a replacement counts as done when only the old file cannot be removed" {
+    provide { std.sys.MemFs, std.Log.Null } {
+        put("/new", "new")?
+        put("/book", "old")?
+        provide { std.sys.Fs.RemoveFails(".abb_replace_") } {
+            provide { std.sys.Fs.RenameFails([(1, std.os.EEXIST)]) } { replace_file("/new", "/book")? }
+        }
+        assert holds("/book", "new") && !std.sys.Fs.exists("/new")?
+        assert holds(displaced_name("/book")?, "old")
+        assert !restore_displaced("/book")?
+        assert holds("/book", "new")
+    }
+}
+
+test "a move across volumes fails without setting the old file aside" {
+    provide { std.sys.MemFs, std.Log.Null } {
+        put("/new", "new")?
+        put("/book", "old")?
+        provide { std.sys.Fs.RenameFails([(1, std.os.EXDEV)]) } {
+            let result = try replace_file("/new", "/book")
+            assert result is .Err(e) && is_cross_device(e)
+        }
+        assert names_in("/")? == ["book", "new"]
+    }
+}
+
+priv layer std.sim.CutSweepTarget.Install: std.sim.CutSweepTarget needs { std.sys.Fs, std.Log } {
+    fn setup() fails { std.sys.IoError } {
+        put("/book", "old book")?
+        put("/new", "new book")?
+    }
+    fn run() fails { std.sys.IoError } { write_atomically("/book", b"new book")? }
+    fn verify() -> bool { holds("/book", "old book") || holds("/book", "new book") }
+}
+
+test "a power loss at any step of a replacement leaves the old file or the new one" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.Log.Null, std.sim.CutSweepTarget.Install } {
+        let sweep = std.sim.sim_fs_cut_sweep()?
+        assert sweep.edges() >= 4
+        assert sweep.first_bad() == (0, false)
+        assert sweep.passed()
+    }
+}
+
+/// The same on a volume that refuses to rename over a file, with recovery before looking.
+priv layer std.sim.CutSweepTarget.Displace: std.sim.CutSweepTarget needs { std.sys.Fs, std.Log } {
+    fn setup() fails { std.sys.IoError } {
+        put("/book", "old book")?
+        put("/new", "new book")?
+    }
+    fn run() fails { std.sys.IoError } { replace_by_displacing("/new", "/book")? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        let _ = restore_displaced("/book")?
+        holds("/book", "old book") || holds("/book", "new book")
+    }
+}
+
+test "a power loss while the old file is set aside is repaired at the next look" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.Log.Null, std.sim.CutSweepTarget.Displace } {
+        let sweep = std.sim.sim_fs_cut_sweep()?
+        assert sweep.first_bad() == (0, false)
+        assert sweep.passed()
+    }
+}
+
+test "copies are byte for byte, never overwrite and leave nothing when they fail" {
+    provide { Machine, Volume.Plain } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        for size in [0u64, 4096, 5 * 1048576 + 123] {
+            let bytes = [(i % 251).to_u8() for i in 0..size]
+            std.sys.Fs.write(dir.join("from")?, bytes)?
+            assert copy_for_save(dir.join("from")?, dir.join("to")?, "smbfs")? == size
+            assert std.sys.Fs.read(dir.join("to")?)? == bytes
+            let again = try copy_new(dir.join("from")?, dir.join("to")?)
+            assert again is .Err(e) && e.kind is .Exists
+            assert std.sys.Fs.read(dir.join("to")?)? == bytes
+            std.sys.Fs.remove(dir.join("to")?)?
+        }
+    }
+}
+
+test "the system volume clones a file whole or leaves nothing" {
+    provide { Machine, std.os.Libc, VolumeSys, Volume.System } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        put(dir.join("from")?, "bytes")?
+        if Volume.clone_file(dir.join("from")?, dir.join("to")?)? {
+            assert holds(dir.join("to")?, "bytes")
+        } else {
+            assert !std.sys.Fs.exists(dir.join("to")?)?
+        }
+        assert Volume.kind_of(dir.path()) != ""
+        Volume.copy_attributes(dir.join("from")?, dir.join("from")?)?
+    }
+}

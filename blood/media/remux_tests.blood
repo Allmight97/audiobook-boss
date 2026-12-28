@@ -1,0 +1,160 @@
+/// Copies that must leave the sound alone.
+namespace abb.media
+
+/// Each audio packet's bytes, time and length in seconds, hidden units included.
+priv fn packets_of(path: str) -> Vec<(Vec<u8>, i64, i64)> needs { Av } fails { abb.core.AppError } {
+    let input = Input.open_with(path, if path.ends_with(".mka") { Tags {} } else { Tags.from_pairs([("ignore_editlist", "1")]) })?
+    defer input.close()
+    let packet = Packet.new()?
+    defer packet.free()
+    let out: Vec<(Vec<u8>, i64, i64)> = []
+    while input.read(mut packet)? {
+        let stream = input.streams[packet.stream.to_u64()]
+        if stream.medium is .Audio { out.push((packet.data(), packet.pts ?? -1, packet.duration)) }
+    }
+    out
+}
+
+priv fn no_size(_picture: [u8]) -> Option<(u32, u32)> { .None }
+
+test "an MP4 copy keeps every unit, those past the edit list too, with its tags, chapters and cover" {
+    provide { Rig } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        ffmpeg(at, "-f lavfi -i color=red:s=64x48 -frames:v 1 @/cover.jpg")
+        ffmpeg(at, "${tone(2, 4)} -i @/cover.jpg -map 0 -map 1 -c:a aac -c:v copy -disposition:v attached_pic -t 3.01 @/a.m4a")
+        let before = packets_of("$at/a.m4a")?
+        let tags = Tags.from_pairs([("title", "Kept")])
+        remux("$at/a.m4a", "$at/b.m4a", RemuxPlan { muxer: "mp4", tags: tags.clone(), chapters: .Some([chapter(0, 1000, "One"), chapter(1000, 3010, "Two")]) }, no_size)?
+        assert packets_of("$at/b.m4a")? == before
+        assert audio_shape("$at/b.m4a")? == audio_shape("$at/a.m4a")?
+        let made = probe("$at/b.m4a", .Auto)?
+        assert made.tags.text("title") == .Some("Kept") && made.chapters.len() == 2 && made.cover == .Some(std.sys.Fs.read("$at/cover.jpg")?)
+        remux("$at/b.m4a", "$at/c.m4a", RemuxPlan { muxer: "mp4", tags, drop_covers: true }, no_size)?
+        let bare = probe("$at/c.m4a", .Auto)?
+        assert bare.cover is .None && bare.chapters == made.chapters
+    }
+}
+
+test "an MP3 or FLAC copy says that its new picture is the front cover" {
+    provide { Rig } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        ffmpeg(at, "-f lavfi -i color=red:s=64x48 -frames:v 1 @/cover.jpg")
+        for (extension, codec) in [("mp3", "libmp3lame"), ("flac", "flac")] {
+            ffmpeg(at, "${tone(1, 1)} -c:a $codec @/a.$extension")
+            let cover = Cover { bytes: std.sys.Fs.read("$at/cover.jpg")?, kind: .Jpeg, size: .Some((64, 48)), required: true }
+            remux("$at/a.$extension", "$at/b.$extension", RemuxPlan { muxer: extension.clone(), tags: Tags {}, cover: .Some(cover) }, no_size)?
+            let input = Input.open("$at/b.$extension")?
+            defer input.close()
+            let said = [s.tags.text("comment") for s in input.streams if s.is_picture()]
+            assert said == [.Some("Cover (front)")]
+        }
+    }
+}
+
+test "Opus goes from Matroska to MP4 and back with exact times" {
+    provide { Rig } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        ffmpeg(at, "${tone(2, 3)} -c:a libopus @/a.mka")
+        remux("$at/a.mka", "$at/b.m4a", RemuxPlan { muxer: "mp4", tags: Tags {} }, no_size)?
+        let (before, after) = (packets_of("$at/a.mka")?, packets_of("$at/b.m4a")?)
+        assert before.len() == after.len()
+        for i in 0..before.len() {
+            assert before[i].0 == after[i].0
+            if i > 0 { assert after[i].1 - after[i - 1].1 == 960 }
+        }
+        remux("$at/b.m4a", "$at/c.mka", RemuxPlan { muxer: "matroska", tags: Tags {} }, no_size)?
+        let again = packets_of("$at/c.mka")?
+        for i in 0..before.len() { assert again[i].0 == before[i].0 }
+    }
+}
+
+test "files that fit are joined packet for packet, and others are refused without a file" {
+    provide { Rig } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        let whole: Vec<Vec<u8>> = []
+        for i in 1u32..=2 {
+            // A detour through ADTS loses the edit list, so nothing is trimmed.
+            ffmpeg(at, "${tone(1, i)} -c:a aac -f adts @/p.aac")
+            ffmpeg(at, "-i @/p.aac -c copy @/$i.m4a")
+            for (data, _, _) in packets_of("$at/$i.m4a")? { whole.push(data.clone()) }
+        }
+        let lengths = join_audio(["$at/1.m4a", "$at/2.m4a"], "$at/all.m4b")?
+        let joined = packets_of("$at/all.m4b")?
+        assert joined.len() == whole.len()
+        for i in 0..whole.len() { assert joined[i].0 == whole[i] && joined[i].1 == (i * 1024).to_i64() }
+        assert (lengths[0] + lengths[1] - (whole.len() * 1024).to_f64() / 44100.0).abs() < 0.000001
+        ffmpeg(at, "${tone(2, 1)} -c:a aac -f adts @/p.aac")
+        ffmpeg(at, "-i @/p.aac -c copy @/other.m4a")
+        assert (try join_audio(["$at/1.m4a", "$at/other.m4a"], "$at/bad.m4b")).is_err()
+        assert (try std.sys.Fs.stat("$at/bad.m4b")).is_err()
+        ffmpeg(at, "${tone(1, 1)} -c:a aac @/primed.m4a")
+        assert probe("$at/1.m4a", .Auto)?.join.is_ok() && probe("$at/primed.m4a", .Auto)?.join.is_err()
+    }
+}
+
+test "a source changed since it was probed is not copied" {
+    provide { Rig } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        ffmpeg(at, "${tone(1, 1)} -c:a aac @/a.m4a")
+        let found = probe("$at/a.m4a", .Auto)?
+        copy_source(found.path, found.fingerprint, "$at/b.m4a", 0.0, 1.0)?
+        let bytes = std.sys.Fs.read("$at/a.m4a")?
+        assert std.sys.Fs.read("$at/b.m4a")? == bytes
+        bytes.push(0)
+        std.sys.Fs.write("$at/a.m4a", bytes)?
+        assert (try copy_source(found.path, found.fingerprint, "$at/c.m4a", 0.0, 1.0)).is_err()
+    }
+}
+
+/// The chapters around an MP4's 32-bit limits: FFmpeg's sample durations wrap past them.
+test "an MP4 with a cover keeps chapters of any length" {
+    provide { Rig } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        ffmpeg(at, "-f lavfi -i anullsrc=r=44100:cl=mono -t 1 -c:a aac @/a.m4a")
+        ffmpeg(at, "-f lavfi -i color=red:s=64x48 -frames:v 1 @/cover.jpg")
+        let day: i64 = 14 * 3600000
+        let cases: Vec<Vec<abb.core.Chapter>> = [
+            [chapter(0, 600000, "One"), chapter(600000, 1200000, "Two"), chapter(1200000, 1201000, "Three")]
+            [chapter(0, day, "Whole day"), chapter(day, day + 1000, "Epilogue")]
+            [chapter(0, 1000, "Prologue"), chapter(day, day + 1000, "Epilogue")]
+            // `native/patches/mov-chapter-start.patch` is for this one.
+            [chapter(300, 600, "Late start"), chapter(600, 1000, "End")]
+        ]
+        for chapters in cases {
+            let cover = Cover { bytes: std.sys.Fs.read("$at/cover.jpg")?, kind: .Jpeg, size: .Some((64, 48)), required: true }
+            remux("$at/a.m4a", "$at/b.m4b", RemuxPlan { muxer: "mp4", tags: Tags {}, chapters: .Some(chapters.clone()), cover: .Some(cover) }, no_size)?
+            verify_chapters("$at/b.m4b", chapters)?
+            let titles = std.sys.command(tool("ffprobe"))
+            for arg in ["-v", "error", "-select_streams", "s", "-show_entries", "packet=pts_time", "-of", "csv=p=0", "-ignore_chapters", "1", "$at/b.m4b"] { std.sys.arg(mut titles, arg) }
+            let shown = std.sys.Process.run(titles)?.stdout
+            let starts = [std.num.parse_f64(line.replace(",", ""))? for line in std.text.split_whitespace(shown)]
+            // The text track that players without Nero support read must agree.
+            assert starts == [c.start_ms.to_f64() / 1000.0 for c in chapters]
+        }
+    }
+}
+
+test "a download is moved to MP4 with its sound untouched, and a stop is a stop" {
+    provide { Rig } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        ffmpeg(at, "${tone(1, 2)} -metadata title=Down -c:a aac @/a.m4a")
+        stream_copy_to_mp4("$at/a.m4a", "$at/b.m4b", Tags {})?
+        let made = probe("$at/b.m4b", .Auto)?
+        assert made.tags.text("title") == .Some("Down") && made.duration == probe("$at/a.m4a", .Auto)?.duration
+        assert (try stream_copy_to_mp4("$at/a.m4a", "$at/c.m4b", Tags.from_pairs([("no_such_option", "secret")]))) is .Err(e) && e.reason.contains("no_such_option") && !e.reason.contains("secret")
+    }
+}

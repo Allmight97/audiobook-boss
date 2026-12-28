@@ -1,0 +1,94 @@
+namespace abb.core
+
+priv fn text_set(field: TextField, value: str) -> FieldOp { .Text { field, op: .Set(value.clone()) } }
+
+priv fn text_clear(field: TextField) -> FieldOp { .Text { field, op: .Clear } }
+
+priv fn position_set(field: PositionField, number: u32, total: u32) -> FieldOp {
+    .Position { field, op: .Set(Position { number, total: .Some(total) }) }
+}
+
+test "an edit plans the fields it names and nothing else" {
+    let plan = WritePlan.from_patch(Patch {
+        title: .Some(.Set("Project Hail Mary")), artist: .Some(.Clear), date: .Some(.Clear)
+        album_sort: .Some(.Clear), cover_art: .Some(.Clear)
+    }, Metadata {})?
+    assert plan == WritePlan {
+        ops: [text_set(.Title, "Project Hail Mary"), text_clear(.Artist), text_clear(.Date)]
+        album_sort: .Some(.Clear), cover: .Some(.Clear), series_touched: false
+    }
+}
+
+test "an edit to a blank value or a zero position plans a clear" {
+    let plan = WritePlan.from_patch(Patch {
+        genre: .Some(.Set("   ")), track: .Some(.Set(Position { number: 0, total: .Some(9) }))
+        album_sort: .Some(.Set("  ")), cover_art: .Some(.Set([]))
+    }, Metadata {})?
+    assert plan == WritePlan {
+        ops: [text_clear(.Genre), .Position { field: .Track, op: .Clear }]
+        album_sort: .Some(.Clear), cover: .Some(.Clear), series_touched: false
+    }
+}
+
+test "a date is written shortened, and a wrong one is refused" {
+    let plan = WritePlan.from_patch(Patch { date: .Some(.Set(" 2024-09-01 ")) }, Metadata {})?
+    assert plan.ops == [text_set(.Date, "2024-09")]
+    assert (try WritePlan.from_patch(Patch { date: .Some(.Set("2024-13")) }, Metadata {})) is .Err
+}
+
+test "a series edit is joined with the half it does not name" {
+    let source = Metadata { series: .Some("Primary"), series_part: .Some("1"), subseries: .Some("Sub"), subseries_part: .Some("2") }
+    let part = WritePlan.from_patch(Patch { series_part: .Some(.Set("4")) }, source.clone())?
+    assert part.ops == [text_set(.SeriesPart, "4; 2")] && part.series_touched
+    let name = WritePlan.from_patch(Patch { subseries: .Some(.Set("Other")) }, move source)?
+    assert name.ops == [text_set(.Series, "Primary; Other")]
+}
+
+test "only an edit to the series is held to the series rules" {
+    let orphan = Metadata { series_part: .Some("7") }
+    let plan = WritePlan.from_patch(Patch { title: .Some(.Set("Retitled")) }, move orphan)?
+    assert plan.ops == [text_set(.Title, "Retitled")] && !plan.series_touched
+    assert (try WritePlan.from_patch(Patch { subseries: .Some(.Set("Sub")) }, Metadata {})) is .Err
+}
+
+test "copying tags plans every field in write order" {
+    let plan = WritePlan.from_metadata(Metadata {
+        title: .Some(" Padded "), artist: .Some("Author"), album: .Some("Album"), composer: .Some("Narrator")
+        genre: .Some("Genre"), date: .Some(" 2020-05 "), comment: .Some("Note"), description: .Some("About")
+        series: .Some("Wheel of Time"), series_part: .Some("3"), album_sort: .Some("Sort"), cover_art: .Some([1])
+        track: .Some(Position { number: 7, total: .Some(42) }), disk: .Some(Position { number: 2, total: .Some(5) })
+    })
+    assert plan == WritePlan {
+        ops: [
+            text_set(.Title, " Padded "), text_set(.Artist, "Author"), text_set(.Album, "Album")
+            text_set(.Composer, "Narrator"), text_set(.Genre, "Genre"), text_set(.Date, "2020-05")
+            text_set(.Comment, "Note"), text_set(.Description, "About"), text_set(.Series, "Wheel of Time")
+            text_set(.SeriesPart, "3"), position_set(.Track, 7, 42), position_set(.Disk, 2, 5)
+        ]
+        album_sort: .Some(.Set("Sort")), cover: .Some(.Set([1])), series_touched: true
+    }
+    let fields = [op.field() for op in plan.ops]
+    for i in 0..TAG_FIELDS.len() { assert fields[i] == TAG_FIELDS[i] }
+}
+
+test "copying tags clears what is blank, zero or empty" {
+    let plan = WritePlan.from_metadata(Metadata {
+        comment: .Some("   "), genre: .Some(""), track: .Some(Position { number: 0 })
+        album_sort: .Some(" "), cover_art: .Some([])
+    })
+    assert plan == WritePlan {
+        ops: [text_clear(.Genre), text_clear(.Comment), .Position { field: .Track, op: .Clear }]
+        album_sort: .Some(.Clear), cover: .Some(.Clear), series_touched: false
+    }
+    assert plan.ops.all { op => op.clears() }
+}
+
+test "a subseries name does not clear the series number" {
+    let plan = WritePlan.from_metadata(Metadata { series: .Some("Primary"), subseries: .Some("Sub") })
+    assert plan.ops == [text_set(.Series, "Primary; Sub")]
+}
+
+test "a tag field shows as its own name" {
+    let field: TagField = .Text(.SeriesPart)
+    assert "$field" == "SeriesPart"
+}

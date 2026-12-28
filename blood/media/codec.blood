@@ -1,0 +1,136 @@
+/// Samples in FFmpeg's hands, and the resampler that converts them.
+namespace abb.media
+
+/// How audio is laid out. `mask` names the speakers; 0 means the source does not say.
+@derive(Copy, Eq, Show)
+pub struct Sound {
+    pub format: i32
+    pub rate: u32
+    pub channels: u32
+    pub mask: u64
+}
+
+pub const SAMPLES_S16: i32 = 1
+pub const SAMPLES_FLOAT: i32 = 3
+/// One plane of floats for each channel.
+pub const SAMPLES_FLOAT_PLANAR: i32 = 8
+
+priv const PROFILE_LOW: i32 = 1
+priv const PROFILE_HE: i32 = 4
+
+/// The usual speakers for `channels`.
+pub fn default_mask(channels: u32) -> u64 needs { Av } { Av.default_mask(channels.to_i32()) }
+
+/// Samples in FFmpeg's hands. Reused from one decoder call to the next.
+linear struct Frame {
+    priv handle: FrameHandle
+    sound: Sound
+    samples: u64
+}
+
+fn Frame.new() -> Frame needs { Av } fails { abb.core.AppError } {
+    let .Some(handle) = Av.frame_new() else { fail av_failure("out of memory to allocate an audio frame") }
+    Frame { handle, sound: Sound { format: -1, rate: 0, channels: 0, mask: 0 }, samples: 0 }
+}
+
+fn Frame.free(move frame: Frame) needs { Av } {
+    let Frame { handle, .. } = frame
+    Av.frame_free(handle)
+}
+
+priv fn load_frame(mut frame: Frame) needs { Av } {
+    let raw = RawSound {}
+    Av.frame_get(frame.handle, mut raw)
+    frame.sound = Sound { format: raw.format, rate: raw.rate.to_u32(), channels: raw.channels.to_u32(), mask: raw.mask }
+    frame.samples = raw.samples.to_u64()
+}
+
+/// Makes room for `samples` in `sound`'s layout.
+priv fn shape_frame(mut frame: Frame, sound: Sound, samples: u64, pts: i64) needs { Av } fails { abb.core.AppError } {
+    let code = Av.frame_shape(frame.handle, raw_sound(sound, samples), pts)
+    if code < 0 { fail abb.core.failed("Cannot allocate an audio frame: ${av_error("allocate an audio frame", code).message()}") }
+    load_frame(mut frame)
+}
+
+/// Puts `values`, laid out as `sound` says, into the frame.
+priv fn fill_frame(mut frame: Frame, sound: Sound, values: [f32], pts: i64) needs { Av } fails { abb.core.AppError } {
+    shape_frame(mut frame, sound, values.len() / sound.channels.to_u64(), pts)?
+    if Av.frame_write(frame.handle, values) < 0 { fail frame_mismatch() }
+}
+
+/// The frame's samples as floats: channel after channel when planar, interleaved when packed.
+fn Frame.floats(frame: Frame) -> Vec<f32> needs { Av } fails { abb.core.AppError } {
+    let out: Vec<f32> = Vec.filled(frame.samples * frame.sound.channels.to_u64(), 0.0)
+    if Av.frame_read(frame.handle, mut out) < 0 { fail frame_mismatch() }
+    out
+}
+
+priv fn frame_mismatch() -> abb.core.AppError {
+    abb.core.failed("Audio frame does not match its format: FFmpeg error: the audio frame lacks the requested plane")
+}
+
+priv fn raw_sound(sound: Sound, samples: u64) -> RawSound {
+    RawSound {
+        mask: sound.mask, format: sound.format, rate: sound.rate.to_i32()
+        channels: sound.channels.to_i32(), samples: samples.to_i32()
+    }
+}
+
+/// What a codec answers when asked for its next piece. `Broken` holds FFmpeg's error code.
+@derive(Copy, Eq, Show)
+priv enum Received { Ready, NeedsInput, Finished, Broken(i32) }
+
+const AV_AGAIN_LINUX: i32 = -11
+const AV_AGAIN_MACOS: i32 = -35
+
+priv fn received(code: i32) -> Received {
+    let again = if std.os.target() is .MacOs { AV_AGAIN_MACOS } else { AV_AGAIN_LINUX }
+    if code >= 0 { .Ready } else if code == again { .NeedsInput } else if code == AV_EOF { .Finished } else { .Broken(code) }
+}
+
+/// Whether an FFmpeg code is an operating system error rather than one of FFmpeg's own.
+priv fn is_os_error(code: i32) -> bool { code < 0 && code > -4096 }
+
+priv fn codec_sound(raw: RawCodec) -> Sound {
+    Sound { format: raw.format, rate: raw.rate.to_u32(), channels: raw.channels.to_u32(), mask: raw.mask }
+}
+
+pub fn has_decoder(codec: i32) -> bool needs { Av } { Av.has_decoder(codec, "") != 0 }
+pub fn has_decoder_named(name: str) -> bool needs { Av } { Av.has_decoder(0, name) != 0 }
+
+/// Whether this build has the encoder and it knows every option in `options`.
+pub fn encoder_takes(name: str, options: Tags) -> bool needs { Av } {
+    let .Ok(packed) = try pack_tags(options, "open the encoder") else { return false }
+    Av.encoder_takes(name, packed) != 0
+}
+
+/// Converts decoded audio to what the encoder takes.
+linear struct Resampler {
+    priv handle: ResamplerHandle
+    from_rate: u32
+    to: Sound
+}
+
+/// `decoder`, when given, lends its own layout, which `from` may not express.
+fn Resampler.open(from: Sound, to: Sound, decoder: Option<CodecHandle>) -> Resampler needs { Av } fails { abb.core.AppError } {
+    let status = Status {}
+    let opened = Av.resampler_open(decoder, raw_sound(from, 0), raw_sound(to, 0), mut status)
+    check("create the resampler", status.code)?
+    let .Some(handle) = opened else { fail av_failure("out of memory to create the resampler") }
+    Resampler { handle, from_rate: from.rate, to }
+}
+
+fn Resampler.close(move resampler: Resampler) needs { Av } {
+    let Resampler { handle, .. } = resampler
+    Av.resampler_free(handle)
+}
+
+/// Samples still inside, counted at `rate`.
+fn Resampler.held(resampler: Resampler, rate: u32) -> i64 needs { Av } { Av.resampler_delay(resampler.handle, rate.to_i64()) }
+
+/// Converts `input` into `out`, which has room already; `.None` takes out what is still inside.
+fn Resampler.run(resampler: Resampler, input: Option<view Frame>, mut out: Frame) needs { Av } fails { abb.core.AppError } {
+    let source: Option<FrameHandle> = match input { .Some(frame) => .Some(frame.handle), .None => .None }
+    check("resample audio", Av.resample(resampler.handle, out.handle, resampler.to.rate.to_i32(), source))?
+    load_frame(mut out)
+}

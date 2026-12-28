@@ -1,0 +1,232 @@
+/// Plans where each output of a run goes, so that no two take the same path and none
+/// overwrites a source book.
+namespace abb.core
+
+priv struct DiskName { name: str, key: str }
+
+/// The paths a run has planned so far, and what it has read from the disk to plan them.
+pub struct OutputLedger {
+    /// Paths this run will write, by [[name_key]]. A second claim on a key is always renamed.
+    priv claimed: Map<str, str>
+    /// Keys of outputs waiting for the user's decision.
+    priv reviewed: Set<str>
+    priv listings: Map<str, Vec<DiskName>>
+    priv real_sources: Map<str, Option<str>>
+}
+
+pub fn OutputLedger.new() -> OutputLedger {
+    OutputLedger { claimed: Map.new(), reviewed: Set.new(), listings: Map.new(), real_sources: Map.new() }
+}
+
+/// Plans the output for a book that should end up at `final_path`.
+pub fn OutputLedger.plan(
+    mut ledger: OutputLedger, final_path: str, kind: OutputKind, policy: CollisionPolicy, sources: Vec<str>,
+) -> OutputPlan needs { std.sys.Fs, std.Log } fails { AppError } {
+    ledger.plan_at(output_path(final_path, kind)?, kind, policy, sources)?
+}
+
+/// Plans an earlier plan's output again, against the disk as it is now.
+pub fn OutputLedger.refresh(
+    mut ledger: OutputLedger, earlier: OutputPlan, policy: CollisionPolicy, sources: Vec<str>,
+) -> OutputPlan needs { std.sys.Fs, std.Log } fails { AppError } {
+    ledger.plan_at(earlier.requested_path, earlier.kind, policy, sources)?
+}
+
+priv fn OutputLedger.plan_at(
+    mut ledger: OutputLedger, path: str, kind: OutputKind, policy: CollisionPolicy, sources: Vec<str>,
+) -> OutputPlan needs { std.sys.Fs, std.Log } fails { AppError } {
+    let requested = tidy_path(path)
+    check_output_name_lengths(requested)?
+    let tidy_sources = [tidy_path(s) for s in sources]
+    let collision = ledger.find_collision(requested, tidy_sources)?
+    let found: Option<CollisionKind> = if collision is .Some(c) { .Some(c.kind) } else { .None }
+    let claimed = if collision is .Some(c) { ledger.has_claimed(c.path) } else { false }
+    let rename = if collision is .Some(c) && !c.kind.is_hard_block() {
+        ledger.free_name(requested, tidy_sources)?
+    } else {
+        RenameOption.Unneeded
+    }
+    let action = resolve_action(found, claimed, policy)
+    let resolved = match action {
+        .RenameNew => renamed_path(rename, requested)?
+        // The file on disk may be spelled in another letter case; replacing keeps its name.
+        .ReplaceExisting => if collision is .Some(c) { c.path.clone() } else { requested.clone() }
+        .Write | .SkipExisting | .ReviewRequired => requested.clone()
+    }
+    let key = name_key(requested)
+    let contested = claimed || ledger.reviewed.contains(key)
+    if action.writes() {
+        ledger.claimed.insert(name_key(resolved), resolved.clone())
+    } else if action is .ReviewRequired {
+        let _ = ledger.reviewed.insert(key)
+    }
+    OutputPlan {
+        kind
+        choices: output_choices(found, contested, rename)
+        requested_path: requested
+        resolved_path: resolved
+        rename
+        collision
+        action
+    }
+}
+
+priv fn renamed_path(rename: RenameOption, requested: str) -> str fails { AppError } {
+    match rename {
+        .Free(path) => path.clone()
+        .TooLong => fail invalid_input("A renamed output name would be too long for a file name. Shorten the title or the naming template, or choose another way to handle the collision.")
+        .Unneeded => fail failed("A rename was planned for an output with no collision.")
+        .Exhausted => {
+            let stem = file_stem(requested) ?? ""
+            let ext = std.path.extension(requested) ?? ""
+            fail invalid_file("Every renamed name from \"$stem-1.$ext\" to \"$stem-99.$ext\" is already taken. Choose another way to handle the collision, or change the title or naming template.")
+        }
+    }
+}
+
+priv fn OutputLedger.has_claimed(ledger: OutputLedger, path: str) -> bool {
+    if ledger.claimed.get_view(name_key(path)) is .Some(claim) { claim == path } else { false }
+}
+
+priv fn OutputLedger.find_collision(
+    mut ledger: OutputLedger, path: str, sources: Vec<str>,
+) -> Option<Collision> needs { std.sys.Fs, std.Log } fails { AppError } {
+    let overlap = ledger.find_source_overlap(path, sources)
+    if overlap.is_some() { return overlap }
+    if ledger.claimed.get_view(name_key(path)) is .Some(claim) {
+        return .Some(if claim == path {
+            Collision { kind: .BatchDuplicate, path: path.clone(), detail: "Another output in this run already targets the same path." }
+        } else {
+            Collision {
+                kind: .CaseInsensitiveMatch
+                path: claim.to_owned()
+                detail: "Another output in this run already targets the same path when compared case-insensitively."
+            }
+        })
+    }
+    let exists = entry_exists(path)?
+    let on_disk = ledger.find_on_disk(path)? ?? (if exists { path.clone() } else { "" })
+    if on_disk.is_empty() { return .None }
+    if on_disk != path {
+        let spelled = ledger.find_source_overlap(on_disk, sources)
+        if spelled.is_some() { return spelled }
+    }
+    .Some(if exists {
+        Collision { kind: .ExistingFile, path: on_disk, detail: "An existing file already occupies the destination path." }
+    } else {
+        Collision {
+            kind: .CaseInsensitiveMatch
+            path: on_disk
+            detail: "An existing file already occupies the destination path when compared case-insensitively."
+        }
+    })
+}
+
+/// Whether something is at `path`, a link that leads nowhere included.
+priv fn entry_exists(path: str) -> bool needs { std.sys.Fs } fails { AppError } {
+    try {
+        let _ = std.sys.Fs.lstat(path)?
+        true
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) {
+                fail invalid_file("Failed to inspect output path '${path_for_display(path)}': ${kind.message()}")
+            }
+            false
+        }
+    }
+}
+
+priv fn OutputLedger.find_source_overlap(
+    mut ledger: OutputLedger, path: str, sources: Vec<str>,
+) -> Option<Collision> needs { std.sys.Fs, std.Log } {
+    let real = real_path(path)
+    for source in sources {
+        if source == path {
+            return .Some(Collision {
+                kind: .SourceDestinationOverlap
+                path: source.clone()
+                detail: "Output path resolves to an input source file."
+            })
+        }
+        if real is .Some(to) && ledger.real_source(source) is .Some(from) && is_same_place(to, from) {
+            return .Some(Collision {
+                kind: .CanonicalPathOverlap
+                path: source.clone()
+                detail: "Output path canonically resolves to an input source file."
+            })
+        }
+    }
+    .None
+}
+
+/// Whether two resolved paths are one file. Resolving does not correct letter case, so on a
+/// disk that ignores it, paths that differ only in case are settled by the file's identity.
+priv fn is_same_place(a: str, b: str) -> bool needs { std.sys.Fs } {
+    if a == b { return true }
+    if name_key(a) != name_key(b) { return false }
+    try { std.sys.Fs.lstat(a)?.file_id() == std.sys.Fs.lstat(b)?.file_id() } catch { std.sys.IoError { .. } => false }
+}
+
+/// `path` with links resolved. It need not exist yet; `.None` when it cannot be resolved.
+priv fn real_path(path: str) -> Option<str> needs { std.sys.Fs, std.Log } {
+    try { .Some(std.sys.Fs.resolve(path)?) } catch {
+        std.sys.IoError { kind, .. } => {
+            std.Log.warn("output_plan path resolution failed path=${path_for_display(path)} error=${kind.message()}")
+            .None
+        }
+    }
+}
+
+priv fn OutputLedger.real_source(mut ledger: OutputLedger, source: str) -> Option<str> needs { std.sys.Fs, std.Log } {
+    if !ledger.real_sources.contains(source) { ledger.real_sources.insert(source.clone(), real_path(source)) }
+    ledger.real_sources.lookup(source) ?? .None
+}
+
+/// The entry that already has this name, preferring the exact spelling.
+priv fn OutputLedger.find_on_disk(
+    mut ledger: OutputLedger, path: str,
+) -> Option<str> needs { std.sys.Fs, std.Log } fails { AppError } {
+    let name = std.path.file_name(path) catch { NotFound {} => fail invalid_input("Invalid output filename") }
+    let dir = std.path.parent(path) ?? ""
+    if !ledger.listings.contains(dir) { ledger.listings.insert(dir.clone(), list_names(dir)?) }
+    let key = name_key(name)
+    let match_name: Option<str> = .None
+    if ledger.listings.get_view(dir) is .Some(entries) {
+        for entry in entries {
+            if entry.name == name { return .Some(path.clone()) }
+            if entry.key == key && match_name.is_none() { match_name = .Some(entry.name.clone()) }
+        }
+    }
+    if match_name is .Some(other) { .Some(std.path.join(dir, other)) } else { .None }
+}
+
+priv fn list_names(dir: str) -> Vec<DiskName> needs { std.sys.Fs, std.Log } fails { AppError } {
+    let listed = try { std.sys.Fs.list(if dir.is_empty() { "." } else { dir })? } catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) {
+                let shown = path_for_display(dir)
+                std.Log.warn("output_plan directory inspection failed dir=$shown error=${kind.message()}")
+                fail invalid_file("Failed to inspect output directory '$shown'. See logs for details.")
+            }
+            []
+        }
+    }
+    [DiskName { key: name_key(e.name), name: e.name.clone() } for e in listed]
+}
+
+/// The first of `name-1` to `name-99` that nothing holds.
+priv fn OutputLedger.free_name(
+    mut ledger: OutputLedger, path: str, sources: Vec<str>,
+) -> RenameOption needs { std.sys.Fs, std.Log } fails { AppError } {
+    let ext = std.path.extension(path) catch { NotFound {} => fail invalid_input("Invalid output filename") }
+    let stem = file_stem(path) ?? ""
+    let dir = std.path.parent(path) ?? ""
+    for n in 1..=99 {
+        let name = "$stem-$n.$ext"
+        if !name_fits(name) { return .TooLong }
+        let candidate = std.path.join(dir, name)
+        if ledger.find_collision(candidate, sources)?.is_none() { return .Free(candidate) }
+    }
+    .Exhausted
+}

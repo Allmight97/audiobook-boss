@@ -1,0 +1,264 @@
+/// The encoders ABB offers and the settings each one takes.
+namespace abb.media
+
+@derive(Copy, Eq, Show)
+pub enum EncoderType { Auto, AacAt, NativeAac, Faac, Opus }
+
+pub const ALL_ENCODERS: [EncoderType; 5] = [.Auto, .AacAt, .NativeAac, .Faac, .Opus]
+
+/// What `Auto` stands for.
+pub const AUTO_ENCODER: EncoderType = .NativeAac
+
+@derive(Copy, Eq, Show)
+pub enum FaacProfile { Auto, AacLc, HeAacV1 }
+
+@derive(Copy, Eq, Show)
+pub enum BitrateMode {
+    Cbr
+    Cvbr
+    Abr
+    /// A FAAC quality in place of a bit rate.
+    Vbr(u16)
+    VbrTarget
+}
+
+@derive(Copy, Eq, Show)
+pub enum BitrateModeKind { Cbr, Cvbr, Abr, Vbr }
+
+@derive(Copy, Eq, Show)
+pub enum ChannelConfig { Auto, Mono, Stereo }
+
+@derive(Copy, Eq, Show)
+pub enum SampleRate { Auto, Explicit(u32) }
+
+@derive(Copy, Eq, Show)
+pub struct EncoderSettings {
+    pub encoder: EncoderType = .NativeAac
+    pub bitrate_kbps: u16 = 65
+    pub bitrate_mode: BitrateMode = .Cbr
+    pub channels: ChannelConfig = .Auto
+    /// How little effort FFmpeg's AAC encoder spends: 0 is the best sound.
+    pub native_aac_speed: u8 = 0
+    pub faac_profile: FaacProfile = .Auto
+}
+
+pub const FAAC_QUALITY_PRESETS: [u16; 3] = [50, 100, 200]
+pub const DEFAULT_FAAC_QUALITY: u16 = 100
+pub const NATIVE_SPEED_MAX: u8 = 4
+const MAX_ENCODER_BITRATE: u16 = 1152
+
+/// MPEG-4 AAC's own list.
+pub const SAMPLE_RATES: [u32; 13] = [7350, 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200, 96000]
+
+/// The name in settings files and messages.
+pub fn EncoderType.name(encoder: EncoderType) -> str {
+    match encoder {
+        .Auto => "auto"
+        .AacAt => "aac_at"
+        .NativeAac => "native_aac"
+        .Faac => "faac"
+        .Opus => "opus"
+    }
+}
+
+/// The name of the library's own encoder.
+pub fn EncoderType.codec_name(encoder: EncoderType) -> str {
+    match encoder {
+        .Auto | .NativeAac => "aac"
+        .AacAt => "aac_at"
+        .Faac => "faac"
+        .Opus => "libopus"
+    }
+}
+
+pub fn EncoderType.bitrate_range(encoder: EncoderType) -> (u16, u16) {
+    if encoder is .Opus { (6, 510) } else { (1, MAX_ENCODER_BITRATE) }
+}
+
+pub fn EncoderType.modes(encoder: EncoderType) -> Vec<BitrateModeKind> {
+    match encoder {
+        .Opus => [.Vbr]
+        .AacAt => [.Cvbr]
+        .Auto | .NativeAac => [.Cbr]
+        .Faac => [.Abr, .Vbr]
+    }
+}
+
+pub fn EncoderType.default_mode(encoder: EncoderType) -> BitrateMode {
+    match encoder {
+        .Auto | .NativeAac => .Cbr
+        .AacAt => .Cvbr
+        .Faac => .Abr
+        .Opus => .VbrTarget
+    }
+}
+
+pub fn EncoderType.sample_rates(encoder: EncoderType, profile: FaacProfile) -> Vec<u32> {
+    match encoder {
+        .Opus => [8000, 12000, 16000, 24000, 48000]
+        .Faac if profile is .HeAacV1 => [32000, 44100, 48000]
+        _ => [rate for rate in SAMPLE_RATES]
+    }
+}
+
+pub fn BitrateMode.kind(mode: BitrateMode) -> BitrateModeKind {
+    match mode {
+        .Cbr => .Cbr
+        .Cvbr => .Cvbr
+        .Abr => .Abr
+        .Vbr(_) | .VbrTarget => .Vbr
+    }
+}
+
+/// The bit rate to expect, or `.None` when only a quality is set.
+pub fn BitrateMode.fixed_kbps(mode: BitrateMode, kbps: u16) -> Option<u16> { if mode is .Vbr(_) { .None } else { .Some(kbps) } }
+
+pub fn ChannelConfig.forced(channels: ChannelConfig) -> Option<u32> {
+    match channels {
+        .Auto => .None
+        .Mono => .Some(1)
+        .Stereo => .Some(2)
+    }
+}
+
+/// Settles on `encoder`. A mode picked while the choice was `Auto` may not suit it.
+pub fn EncoderSettings.resolved(settings: EncoderSettings, encoder: EncoderType) -> EncoderSettings {
+    let keeps = !(settings.encoder is .Auto) || encoder.modes().contains(settings.bitrate_mode.kind())
+    EncoderSettings {
+        encoder
+        bitrate_mode: if keeps { settings.bitrate_mode } else { encoder.default_mode() }
+        ..settings
+    }
+}
+
+/// A variant without the `Type.` that a derived `Show` puts first.
+priv fn bare_variant(shown: str) -> str { shown[(shown.find(".") ?? 0) + 1..].clone() }
+
+priv fn has<T: std.Eq + std.Copy>(value: T, list: [T]) -> bool {
+    for item in list { if item == value { return true } }
+    false
+}
+
+pub fn check_encoder_settings(settings: EncoderSettings) fails { abb.core.AppError } {
+    let encoder = settings.encoder
+    let mode = settings.bitrate_mode
+    if (encoder is .Opus) != (mode is .VbrTarget) { fail abb.core.invalid_input("Opus uses a VBR target bitrate.") }
+    let (low, high) = encoder.bitrate_range()
+    if !(mode is .Vbr(_)) && (settings.bitrate_kbps < low || settings.bitrate_kbps > high) {
+        fail abb.core.invalid_input("Target bitrate must be $low..=$high kbps; the encoder, sample rate and channels may lower this ceiling.")
+    }
+    if encoder is .NativeAac | .Auto && settings.native_aac_speed > NATIVE_SPEED_MAX {
+        fail abb.core.invalid_input("NMR speed must be 0..=$NATIVE_SPEED_MAX")
+    }
+    if !encoder.modes().contains(mode.kind()) {
+        fail abb.core.invalid_input("Bitrate mode ${bare_variant("$mode")} is not supported for encoder ${bare_variant("$encoder")}")
+    }
+    if mode is .Vbr(quality) && !has(quality, FAAC_QUALITY_PRESETS) {
+        fail abb.core.invalid_input("Unsupported VBR quality $quality for ${encoder.name()}.")
+    }
+}
+
+pub fn check_sample_rate(rate: SampleRate) fails { abb.core.AppError } {
+    if rate is .Explicit(hz) && !has(hz, SAMPLE_RATES) {
+        fail abb.core.invalid_input("Unsupported sample rate: $hz. Valid rates: ${[r for r in SAMPLE_RATES]}")
+    }
+}
+
+pub fn check_encoder_rate(encoder: EncoderType, profile: FaacProfile, rate: SampleRate) fails { abb.core.AppError } {
+    check_sample_rate(rate)?
+    let allowed = encoder.sample_rates(profile)
+    if rate is .Explicit(hz) && !allowed.contains(hz) {
+        fail abb.core.invalid_input("${encoder.name()} does not support $hz Hz. Choose one of $allowed.")
+    }
+}
+
+/// AAC packs at most 6 bits into a sample.
+priv fn check_native_bitrate(kbps: u16, rate: u32, channels: u32) fails { abb.core.AppError } {
+    let most = 6 * rate.to_u64() * channels.to_u64()
+    if kbps.to_u64() * 1000 > most {
+        fail abb.core.invalid_input("Native target bitrate exceeds ${most / 1000} kbps at $rate Hz / $channels channel(s)")
+    }
+}
+
+/// The slowest rate the encoder takes that loses nothing of the source.
+pub fn automatic_rate(encoder: EncoderType, profile: FaacProfile, source: u32) -> u32 {
+    let rates = encoder.sample_rates(profile)
+    for rate in rates { if rate >= source { return rate } }
+    rates[rates.len() - 1]
+}
+
+pub fn encoder_available(encoder: EncoderType) -> bool needs { Av } {
+    match encoder {
+        .Auto => false
+        .Faac => true
+        .Opus => encoder_takes("libopus", Tags {})
+        .AacAt => std.os.target() is .MacOs && encoder_takes("aac_at", Tags {})
+        .NativeAac => encoder_takes("aac", Tags.from_pairs([("aac_coder", "nmr"), ("aac_nmr_speed", "$NATIVE_SPEED_MAX")]))
+    }
+}
+
+pub fn check_encoder_available(encoder: EncoderType, available: bool) fails { abb.core.AppError } {
+    if available { return }
+    let macos = std.os.target() is .MacOs
+    fail abb.core.invalid_input(match encoder {
+        .AacAt if macos => "Apple AAC is unavailable in this build."
+        .AacAt => "Apple AAC (aac_at) is only available on macOS."
+        .Opus => "Opus is unavailable in this build."
+        _ => "Native AAC (FFmpeg) is unavailable in this build."
+    })
+}
+
+/// Turns `Auto` into an encoder this build has, and checks the settings for it.
+pub fn resolve_encoder(settings: EncoderSettings) -> EncoderType needs { Av } fails { abb.core.AppError } {
+    let encoder = if settings.encoder is .Auto { AUTO_ENCODER } else { settings.encoder }
+    check_encoder_available(encoder, encoder_available(encoder))?
+    check_encoder_settings(settings.resolved(encoder))?
+    encoder
+}
+
+test "the automatic rate changes only to satisfy the encoder" {
+    assert automatic_rate(.Faac, .HeAacV1, 22050) == 32000
+    assert automatic_rate(.Faac, .HeAacV1, 96000) == 48000
+    assert automatic_rate(.Faac, .AacLc, 22050) == 22050
+    assert automatic_rate(.NativeAac, .Auto, 44100) == 44100
+    assert automatic_rate(.Opus, .Auto, 22050) == 24000
+    assert automatic_rate(.Opus, .Auto, 44100) == 48000
+}
+
+test "FAAC HE-AAC refuses a rate below 32 kHz by name" {
+    assert (try check_encoder_rate(.Faac, .HeAacV1, .Explicit(22050))) is .Err(e) && e.reason == "faac does not support 22050 Hz. Choose one of [32000, 44100, 48000]."
+}
+
+test "each encoder has its own bitrate bounds" {
+    for (kbps, native, opus) in [(0u16, false, false), (1, true, false), (5, true, false), (6, true, true), (510, true, true), (511, true, false), (1152, true, false), (1153, false, false)] {
+        assert (try check_encoder_settings(EncoderSettings { bitrate_kbps: kbps })).is_ok() == native
+        assert (try check_encoder_settings(EncoderSettings { encoder: .Opus, bitrate_mode: .VbrTarget, bitrate_kbps: kbps })).is_ok() == opus
+    }
+}
+
+test "speed is checked only for the encoder that uses it" {
+    let encoders: Vec<EncoderType> = [.NativeAac, .Auto]
+    for encoder in encoders {
+        for speed in [0u8, 4] { assert (try check_encoder_settings(EncoderSettings { encoder, native_aac_speed: speed })).is_ok() }
+        assert (try check_encoder_settings(EncoderSettings { encoder, native_aac_speed: 5 })).is_err()
+    }
+    let quality = EncoderSettings { encoder: .Faac, bitrate_mode: .Vbr(100), bitrate_kbps: 0, native_aac_speed: 255 }
+    assert (try check_encoder_settings(quality)).is_ok()
+}
+
+test "a mode the encoder lacks is refused" {
+    let cases: Vec<(EncoderType, BitrateMode)> = [
+        (.AacAt, .Cbr), (.NativeAac, .Cvbr), (.NativeAac, .Vbr(100)), (.Auto, .Cvbr), (.Auto, .Vbr(100))
+        (.Faac, .Cbr), (.Faac, .Vbr(0)), (.Faac, .Vbr(3)), (.Faac, .Vbr(5001))
+    ]
+    for (encoder, mode) in cases {
+        assert (try check_encoder_settings(EncoderSettings { encoder, bitrate_mode: mode })).is_err()
+    }
+}
+
+test "this build has the encoders ABB relies on" {
+    provide { Av } {
+        assert encoder_available(.NativeAac) && encoder_available(.Faac) && encoder_available(.Opus)
+        assert encoder_available(.AacAt) == (std.os.target() is .MacOs)
+    }
+}

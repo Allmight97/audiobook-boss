@@ -1,0 +1,108 @@
+/// One coded piece of a stream, and what may be changed about it.
+namespace abb.media
+
+/// Samples a decoder must drop around a packet, counted at the stream's sample rate.
+@derive(Copy, Eq, Show, Default)
+pub struct Trim {
+    pub start: u32 = 0
+    pub end: u32 = 0
+    pub reasons: u32 = 0
+}
+
+/// The fields are plain data; they reach FFmpeg when the packet is written or decoded.
+pub linear struct Packet {
+    pub pts: Option<i64>
+    pub dts: Option<i64>
+    pub duration: i64
+    pub position: Option<i64>
+    pub stream: u32
+    pub size: u64
+    pub discard: bool
+    pub key: bool
+    pub trim: Option<Trim>
+    /// The packet carries a trim ABB cannot read.
+    pub bad_trim: bool
+    priv handle: PacketHandle
+    priv raw: RawPacket
+}
+
+const FLAG_KEY: i32 = 1
+const FLAG_DISCARD: i32 = 4
+
+pub fn Packet.new() -> Packet needs { Av } fails { abb.core.AppError } {
+    let .Some(handle) = Av.packet_new() else { fail av_failure("out of memory to allocate a packet") }
+    Packet {
+        pts: .None, dts: .None, duration: 0, position: .None, stream: 0, size: 0
+        discard: false, key: false, trim: .None, bad_trim: false, handle, raw: RawPacket {}
+    }
+}
+
+pub fn Packet.of(data: [u8]) -> Packet needs { Av } fails { abb.core.AppError } {
+    let packet = Packet.new()?
+    errdefer packet.free()
+    fill_packet(mut packet, data)?
+    packet
+}
+
+/// Replaces everything in `packet`.
+priv fn fill_packet(mut packet: Packet, data: [u8]) needs { Av } fails { abb.core.AppError } {
+    Av.packet_clear(packet.handle)
+    check("allocate a packet", Av.packet_fill(packet.handle, data))?
+    load_packet(mut packet)
+}
+
+pub fn Packet.free(move packet: Packet) needs { Av } {
+    let Packet { handle, .. } = packet
+    Av.packet_free(handle)
+}
+
+pub fn Packet.data(packet: Packet) -> Vec<u8> needs { Av } { copy_blob(Av.packet_data(packet.handle)) }
+
+/// Moves the packet's times to another clock.
+pub fn Packet.rescale(mut packet: Packet, from: Rational, to: Rational) {
+    if packet.pts is .Some(t) { packet.pts = .Some(rescale(t, from, to)) }
+    if packet.dts is .Some(t) { packet.dts = .Some(rescale(t, from, to)) }
+    if packet.duration > 0 { packet.duration = rescale(packet.duration, from, to) }
+}
+
+priv fn load_packet(mut packet: Packet) needs { Av } {
+    Av.packet_get(packet.handle, mut packet.raw)
+    let raw = packet.raw
+    packet.pts = known_time(raw.pts)
+    packet.dts = known_time(raw.dts)
+    packet.duration = raw.duration
+    packet.position = if raw.position >= 0 { .Some(raw.position) } else { .None }
+    packet.stream = raw.stream.to_u32()
+    packet.size = std.num.max(raw.size, 0).to_u64()
+    packet.discard = raw.flags & FLAG_DISCARD != 0
+    packet.key = raw.flags & FLAG_KEY != 0
+    packet.trim = kept_trim(raw)
+    packet.bad_trim = raw.trim < 0
+}
+
+/// Writes the fields back to FFmpeg's packet.
+priv fn store_packet(mut packet: Packet) needs { Av } fails { abb.core.AppError } {
+    let flags = packet.raw.flags & ~(FLAG_KEY | FLAG_DISCARD)
+    let raw = RawPacket {
+        pts: packet.pts ?? AV_NO_TIME
+        dts: packet.dts ?? AV_NO_TIME
+        duration: packet.duration
+        position: packet.position ?? -1
+        stream: packet.stream.to_i32()
+        flags: flags | (if packet.key { FLAG_KEY } else { 0 }) | (if packet.discard { FLAG_DISCARD } else { 0 })
+        ..packet.raw
+    }
+    let with_trim = packet.trim != kept_trim(packet.raw)
+    if packet.trim is .Some(trim) {
+        raw.skip_start = trim.start
+        raw.skip_end = trim.end
+        raw.reasons = trim.reasons
+    }
+    check("add packet side data", Av.packet_set(packet.handle, raw, if with_trim { 1 } else { 0 }))?
+}
+
+priv fn kept_trim(raw: RawPacket) -> Option<Trim> {
+    if raw.trim > 0 { .Some(Trim { start: raw.skip_start, end: raw.skip_end, reasons: raw.reasons }) } else { .None }
+}
+
+priv fn known_time(ticks: i64) -> Option<i64> { if ticks == AV_NO_TIME { .None } else { .Some(ticks) } }

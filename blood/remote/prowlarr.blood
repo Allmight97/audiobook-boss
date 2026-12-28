@@ -1,0 +1,279 @@
+/// Searching Prowlarr and handing it a release to download.
+namespace abb.remote
+
+const DIAGNOSIS_TIMEOUT_MS: u64 = 10000
+const MAX_MESSAGE_CHARS: u64 = 200
+const BAD_BASE_URL: str = "Indexer URL must be a valid http or https URL."
+const KEY_REJECTED: str = "Indexer rejected the API key."
+const NOT_RESPONDING: str = "Prowlarr is not responding. Check that it is running, then Retry."
+const NOT_CONFIRMED: str = "Prowlarr did not answer in time, so this release may already be sent. Check your downloader before you Retry."
+const ANSWER_UNREADABLE: str = "Prowlarr's answer could not be read. Details are in the log."
+const MAYBE_SENT: str = "Prowlarr's answer could not be read, so this release may already be sent. Check your downloader before you Retry."
+
+/// How to reach the person's Prowlarr. It has no `Show`, since it holds the API key.
+pub linear struct Indexer {
+    /// From `normalize_base_url`.
+    pub base_url: str
+    pub category_ids: Vec<u32>
+    pub api_key: std.crypto.Secret<std.bytes.Bytes>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Protocol { Usenet, Torrent, Unknown }
+
+@derive(Eq, Show)
+pub struct ReleaseCategory {
+    pub id: u32
+    pub name: str
+}
+
+@derive(Eq, Show)
+pub struct Release {
+    /// Tells releases apart: the same `guid` can come from two indexers.
+    pub key: str
+    pub guid: str
+    pub indexer_id: i64
+    pub title: str
+    pub indexer: str
+    pub detail_url: Option<str>
+    pub size_bytes: u64
+    pub protocol: Protocol
+    pub seeders: Option<u32>
+    pub categories: Vec<ReleaseCategory>
+}
+
+@derive(Eq, Show)
+pub struct SearchResult {
+    pub releases: Vec<Release> = []
+    pub diagnostics: Vec<Diagnostic> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum Delivery {
+    Sent
+    /// Prowlarr may have it, so sending it again could fetch it twice.
+    Unconfirmed
+    Failed
+}
+
+@derive(Eq, Show)
+pub struct GrabResult {
+    pub delivery: Delivery
+    pub message: str
+    pub diagnostics: Vec<Diagnostic>
+}
+
+@derive(Eq, Show)
+pub struct ConnectionTest {
+    pub ok: bool
+    pub message: str
+}
+
+priv struct DownloadClient {
+    id: i64
+    name: str
+    protocol: str
+    priority: i64
+}
+
+/// Prowlarr's download clients for a release, first choice first, and those that failed a test.
+priv struct DownloaderFacts {
+    clients: Vec<DownloadClient>
+    failing: Vec<i64>
+}
+
+pub fn Indexer.close(move ix: Indexer) {
+    let Indexer { api_key, .. } = move ix
+    api_key.wipe()
+}
+
+priv fn trouble(kind: FailureKind, message: str) -> Diagnostic { Diagnostic { kind, title_id: .None, message: message.clone() } }
+
+pub fn search_releases(ix: Indexer, author: Option<str>, title: Option<str>) -> SearchResult needs { Bridge, Cancel } fails { abb.core.AppError } {
+    let address = with_query(api_address(ix, "/api/v1/search")?, search_query(author, title, ix.category_ids)?)
+    let (status, body) = ask_prowlarr(ix, "GET", address) catch { f => fail abb.core.failed("Indexer search request failed: ${f.reason}") }
+    search_result(status, body)?
+}
+
+pub fn test_connection(ix: Indexer) -> ConnectionTest needs { Bridge, Cancel } fails { abb.core.AppError } {
+    let address = api_address(ix, "/api/v1/system/status")?
+    let (status, body) = ask_prowlarr(ix, "GET", address) catch { f => fail abb.core.failed("Indexer connection test request failed: ${f.reason}") }
+    connection_result(status, body)
+}
+
+pub fn grab_release(ix: Indexer, release: Release) -> GrabResult needs { Bridge, Cancel, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    if abb.core.trim(release.guid).is_empty() { fail abb.core.invalid_input("Select a release before grabbing.") }
+    let address = api_address(ix, "/api/v1/search")?
+    let log = "remote_source indexer_grab request_id=${new_uuid()?.text()}"
+    let started = std.sys.Clock.now()
+    std.Log.info("$log stage=start indexer_id=${release.indexer_id} indexer=${release.indexer} protocol=${release.protocol}")
+    let result = send_release(ix, release, address, log)
+    let outcome = match result.delivery { .Sent => "handoff_confirmed", .Unconfirmed => "unconfirmed", .Failed => "rejected" }
+    std.Log.info("$log stage=complete outcome=$outcome elapsed_ms=${(std.sys.Clock.now() - started) / 1000000}")
+    result
+}
+
+/// Once the request may have left, only Prowlarr's own refusal counts as a failure.
+priv fn send_release(ix: Indexer, release: Release, address: str, log: str) -> GrabResult needs { Bridge, Cancel, std.Log } {
+    let status: u32 = 0
+    let body = try {
+        let x = open_request(.Indexer, "POST", address)?
+        defer close_request(move x)
+        set_header(x, "x-api-key", ix.api_key.expose_bytes())?
+        set_header(x, "content-type", std.bytes.of_str("application/json"))?
+        let request = json_object([("guid", json_text(release.guid)), ("indexerId", json_whole(release.indexer_id))]).encode()
+        status = send_request(x, .Some(std.bytes.of_str(request)))?
+        std.Log.info("$log stage=prowlarr_response http_status=$status")
+        lossy_text(read_body(x)?)
+    } catch { f => {
+        if status > 0 {
+            std.Log.warn("$log stage=prowlarr_answer_unreadable http_status=$status error=${f.reason}")
+            return if is_success(status) { not_confirmed(MAYBE_SENT) } else { grab_failed(ANSWER_UNREADABLE) }
+        }
+        if f.fault is .Connect | .Invalid {
+            std.Log.warn("$log stage=prowlarr_unreachable error=${f.reason}")
+            return grab_failed(NOT_RESPONDING)
+        }
+        std.Log.warn("$log stage=prowlarr_send_unconfirmed error=${f.reason}")
+        return not_confirmed(NOT_CONFIRMED)
+    } }
+    if rejects_key(status) { return GrabResult { delivery: .Failed, message: KEY_REJECTED, diagnostics: [trouble(.AuthRequired, KEY_REJECTED)] } }
+    if is_success(status) { return GrabResult { delivery: .Sent, message: "Release sent to downloader.", diagnostics: [] } }
+    let told = safe_message(body)
+    std.Log.warn("$log stage=prowlarr_failure http_status=$status${if told is .Some(message) { " message=$message" } else { "" }}")
+    grab_failed(status_line(status, release) ?? downloader_line(release.protocol, downloader_facts(ix, release.protocol, log)))
+}
+
+priv fn grab_failed(line: str) -> GrabResult { GrabResult { delivery: .Failed, message: line.clone(), diagnostics: [trouble(.ReleaseGrabFailed, line)] } }
+
+priv fn not_confirmed(line: str) -> GrabResult { GrabResult { delivery: .Unconfirmed, ..grab_failed(line) } }
+
+priv fn rejects_key(status: u32) -> bool { status == 401 || status == 403 }
+
+/// Prowlarr answers with an error's status when it has one, and the reason in the body.
+priv fn ask_prowlarr(ix: Indexer, method: str, address: str, timeout_ms: u64 = 0) -> (u32, str) needs { Bridge, Cancel } fails { HttpFailure } {
+    let x = open_request(.Indexer, method, address)?
+    defer close_request(move x)
+    set_header(x, "x-api-key", ix.api_key.expose_bytes())?
+    let status = send_request(x, .None, timeout_ms)?
+    (status, lossy_text(read_body(x)?))
+}
+
+/// Why sending failed, as far as Prowlarr's own checks tell.
+priv fn downloader_facts(ix: Indexer, protocol: Protocol, log: str) -> Option<DownloaderFacts> needs { Bridge, Cancel, std.Log } {
+    try {
+        let clients = matching_clients(diagnose(ix, "GET", "/api/v1/downloadclient")?, protocol) ?? fail unexpected_diagnosis()
+        // Prowlarr answers a failed test with 400 and still says which client it was.
+        let failing = if clients.is_empty() { Vec<i64>.new() } else { failing_clients(diagnose(ix, "POST", "/api/v1/downloadclient/testall")?) ?? fail unexpected_diagnosis() }
+        .Some(DownloaderFacts { clients, failing })
+    } catch {
+        HttpFailure { reason, .. } => no_facts(log, reason)
+        abb.core.AppError { reason, .. } => no_facts(log, reason)
+    }
+}
+
+priv fn no_facts(log: str, reason: str) -> Option<DownloaderFacts> needs { std.Log } {
+    std.Log.warn("$log stage=downloader_check_failed error=$reason")
+    .None
+}
+
+priv fn unexpected_diagnosis() -> abb.core.AppError { abb.core.failed("unexpected answer") }
+
+priv fn diagnose(ix: Indexer, method: str, path: str) -> std.json.Value needs { Bridge, Cancel } fails { HttpFailure, abb.core.AppError } {
+    let (status, body) = ask_prowlarr(ix, method, api_address(ix, path)?, DIAGNOSIS_TIMEOUT_MS)?
+    if !is_success(status) && !(method == "POST" && status == 400) { fail abb.core.failed("$path answered ${status_text(status)}") }
+    parse_json(std.bytes.of_str(body)) catch { _ => fail unexpected_diagnosis() }
+}
+
+/// Nothing if the answer is not a list of download clients.
+priv fn matching_clients(v: std.json.Value, protocol: Protocol) -> Option<Vec<DownloadClient>> {
+    let .List { items } = v else { return .None }
+    let clients: Vec<DownloadClient> = []
+    for item in items.view_of() {
+        let enabled = under(item, ["enable"])?.as_bool()?
+        let client = DownloadClient { id: under(item, ["id"])?.as_i64()?, name: owned_text_in(item, "name")?, protocol: owned_text_in(item, "protocol")?, priority: under(item, ["priority"])?.as_i64()? }
+        let fits = match protocol {
+            .Torrent => client.protocol.eq_ignore_ascii_case("torrent")
+            .Usenet => client.protocol.eq_ignore_ascii_case("usenet")
+            .Unknown => true
+        }
+        if enabled && fits { clients.push(client) }
+    }
+    clients.sort_by_key({ client => client.priority })
+    .Some(clients)
+}
+
+priv fn failing_clients(v: std.json.Value) -> Option<Vec<i64>> {
+    let .List { items } = v else { return .None }
+    let failing: Vec<i64> = []
+    for item in items.view_of() {
+        let id = under(item, ["id"])?.as_i64()?
+        if !under(item, ["isValid"])?.as_bool()? { failing.push(id) }
+    }
+    .Some(failing)
+}
+
+priv fn downloader_line(protocol: Protocol, told: Option<DownloaderFacts>) -> str {
+    let .Some(facts) = told else { return "Prowlarr could not send this release. Details are in the log." }
+    if facts.clients.is_empty() {
+        return match protocol {
+            .Torrent => "Prowlarr has no torrent downloader set up."
+            .Usenet => "Prowlarr has no usenet downloader set up."
+            .Unknown => "Prowlarr has no downloader set up."
+        }
+    }
+    let first = facts.clients[0]
+    // Prowlarr shares releases out among the clients of the best priority.
+    for client in facts.clients {
+        if client.priority == first.priority && facts.failing.contains(client.id) { return "${client.name} is not responding. Check that it is running, then Retry." }
+    }
+    "Prowlarr could not send this release, but ${first.name} is responding now. Retry."
+}
+
+priv fn status_line(status: u32, release: Release) -> Option<str> {
+    let name = trimmed(release.indexer) ?? "Indexer ${release.indexer_id}"
+    match status {
+        404 => .Some("This search result has expired. Search again.")
+        409 => .Some("$name did not provide this release. Retry, or pick another release.")
+        _ => .None
+    }
+}
+
+priv fn failure_line(what: str, status: u32, body: str) -> str needs { Bridge } {
+    let line = "$what with status ${status_text(status)}"
+    if safe_message(body) is .Some(message) { "$line: $message" } else { line }
+}
+
+/// Prowlarr's own words without the links in them, which can hold keys.
+priv fn safe_message(body: str) -> Option<str> {
+    let answer = (try parse_json(std.bytes.of_str(body))).ok()?
+    let message = owned_text_in(answer, "message")?
+    let words = std.text.join([if looks_like_url(word) { "<url>" } else { word.clone() } for word in abb.core.split_words(message)], " ")
+    let kept: str = ""
+    let count: u64 = 0
+    for c in words.chars() {
+        if count == MAX_MESSAGE_CHARS { break }
+        kept.push_char(c)
+        count += 1
+    }
+    .Some(kept)
+}
+
+priv fn looks_like_url(word: str) -> bool {
+    let lower = std.text.ascii_lower_str(word)
+    if lower.contains("://") || lower.starts_with("www.") || lower.starts_with("magnet:") { return true }
+    if std.bytes.find_byte_opt(std.bytes.of_str(lower), '?') is .Some(at) { lower[at..].contains("=") } else { false }
+}
+
+/// Where `path` lives on the server, which can sit below a path of its own.
+priv fn api_address(ix: Indexer, path: str) -> str needs { Bridge } fails { abb.core.AppError } {
+    check_key_bytes(ix.api_key.expose_bytes())?
+    let .Some(base) = parse_link(ix.base_url) else { fail abb.core.invalid_input(BAD_BASE_URL.clone()) }
+    "${base.origin()}${without_end_slashes(base.path())}$path"
+}
+
+priv fn without_end_slashes(path: str) -> view str {
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) == '/' { end -= 1 }
+    path[..end]
+}

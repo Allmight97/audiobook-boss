@@ -1,0 +1,67 @@
+/// Chapters between a file's own clock and ABB's milliseconds.
+namespace abb.media
+
+const MILLISECOND: Rational = Rational { num: 1, den: 1000 }
+
+/// The file's chapters in milliseconds, rounded as FFmpeg rounds.
+pub fn Input.chapters(input: Input) -> Vec<abb.core.Chapter> needs { Av } { in_milliseconds(input.raw_chapters()) }
+
+priv fn in_milliseconds(marks: Vec<RawMark>) -> Vec<abb.core.Chapter> {
+    [abb.core.Chapter {
+        title: mark.tags.text("title")
+        start_ms: rescale(mark.start, mark.time_base, MILLISECOND)
+        end_ms: rescale(mark.end, mark.time_base, MILLISECOND)
+    } for mark in marks]
+}
+
+/// Adds `chapters` before the header is written.
+pub fn add_chapters(output: Output, chapters: Vec<abb.core.Chapter>) needs { Av } fails { abb.core.AppError } {
+    for i in 0..chapters.len() {
+        let chapter = chapters[i]
+        // Players show an untitled chapter by an empty title, so it has one all the same.
+        let tags = Tags {}
+        tags.push("title", chapter.title ?? "")
+        output.add_mark(RawMark { id: i.to_i64(), time_base: MILLISECOND, start: chapter.start_ms, end: chapter.end_ms, tags }) catch {
+            e => fail abb.core.failed("Failed to add chapter $i: ${e.reason}")
+        }
+    }
+}
+
+/// A chapter as it was, but always with a title and with nothing else.
+priv fn titled(mark: RawMark) -> RawMark {
+    let tags = Tags {}
+    tags.items.push(Tag { key: std.bytes.of_str("title"), value: if mark.tags.find("title") is .Some(tag) { tag.value.clone() } else { [] } })
+    RawMark { id: mark.id, time_base: mark.time_base, start: mark.start, end: mark.end, tags }
+}
+
+/// The first place where a file's chapters are not the ones it should have. MP4 stores no ends.
+priv fn chapter_mismatch(actual: Vec<abb.core.Chapter>, expected: Vec<abb.core.Chapter>, ends_stored: bool) -> Option<u64> {
+    let both = std.num.min(actual.len(), expected.len())
+    for i in 0..both {
+        let (a, e) = (actual.get_view(i), expected.get_view(i))
+        if a is .Some(x) && e is .Some(y) && ((x.title ?? "") != (y.title ?? "") || x.start_ms != y.start_ms || (ends_stored && x.end_ms != y.end_ms)) { return .Some(i) }
+    }
+    if actual.len() != expected.len() { .Some(both) } else { .None }
+}
+
+/// Refuses a finished file whose chapters are not the ones the user accepted. An empty list
+/// expects nothing.
+pub fn verify_chapters(path: str, expected: Vec<abb.core.Chapter>) needs { Av, std.Log } fails { abb.core.AppError } {
+    if expected.is_empty() { return }
+    let input = Input.open(path)?
+    defer input.close()
+    let actual = input.chapters()
+    let mismatch = chapter_mismatch(actual, expected, !is_mp4_family(input.format))
+    std.Log.info("metadata_chapters expected=${expected.len()} actual=${actual.len()} first_mismatch=$mismatch")
+    if mismatch.is_some() { fail abb.core.invalid_input("Final output did not preserve the accepted chapter names and positions.") }
+}
+
+fn one(move title: Option<str>, end_ms: i64) -> abb.core.Chapter { abb.core.Chapter { title, start_ms: 0, end_ms } }
+
+test "a chapter's end counts only where the container stores it" {
+    let named = one(.Some("One"), 1000)
+    assert chapter_mismatch([named.clone()], [one(.Some("One"), 1200)], false) == .None
+    assert chapter_mismatch([named.clone()], [one(.Some("One"), 1200)], true) == .Some(0)
+    assert chapter_mismatch([named.clone(), named.clone()], [named.clone()], false) == .Some(1)
+    assert chapter_mismatch([one(.None, 5)], [one(.Some(""), 5)], true) == .None
+}

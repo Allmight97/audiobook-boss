@@ -1,0 +1,201 @@
+/// One title being encoded into one file.
+namespace abb.media
+
+@derive(Copy, Eq, Show, Default)
+priv struct WriteStats {
+    packets: u64 = 0
+    bytes: u64 = 0
+    postroll_packets: u64 = 0
+    trailing_padding: i64 = 0
+    first_pts: Option<i64> = .None
+    last_pts: Option<i64> = .None
+}
+
+/// Takes the title's samples in order and writes them as packets.
+linear struct Session {
+    priv output: Output
+    priv encoder: Encoder
+    priv packet: Packet
+    priv stream: u32
+    /// The clock the file settled on for the stream.
+    priv clock: Rational
+    /// Samples taken so far, which is where the title ends.
+    submitted: i64
+    stats: WriteStats
+    /// Where the next packet from a separately encoded part must start.
+    priv next_pts: Option<i64>
+    finished: bool
+}
+
+/// A cover ready to embed: JPEG or PNG.
+pub struct Cover {
+    pub bytes: Vec<u8>
+    pub kind: PictureKind
+    /// Pixels, `.None` when the picture does not say.
+    pub size: Option<(u32, u32)>
+    /// Whether the job fails when the cover cannot be embedded, or goes on without it.
+    pub required: bool
+}
+
+/// What goes into the file beside the sound.
+@derive(Default)
+pub struct Dressing {
+    pub tags: Tags = Tags {}
+    pub chapters: Vec<abb.core.Chapter> = []
+    pub cover: Option<Cover> = .None
+}
+
+/// Creates the file at `path` with its header, ready for samples.
+priv fn open_session(path: str, settings: EncoderSettings, rate: u32, channels: u32, dressing: Dressing) -> Session needs { Av, std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    let muxer = muxer_for_path(path)?
+    let output = Output.create(path, muxer.ffmpeg_name()) catch { e => fail abb.core.failed("Create output failed: ${e.reason}") }
+    errdefer output.abandon()
+    output.set_tags(dressing.tags)?
+    let encoder = open_encoder(settings, rate, channels, output.global_header)?
+    errdefer encoder.close()
+    let stream = output.encoder_stream(encoder) catch { e => fail abb.core.failed("Add output stream failed: ${e.reason}") }
+    output.set_time_base(stream, encoder.time_base)
+    let picture = embed_cover(output, muxer, dressing.cover)?
+    add_chapters(output, dressing.chapters)?
+    output.start(Tags {}) catch { e => fail abb.core.failed("Write header failed: ${e.reason}") }
+    if encoder.tool() is .Some(tool) {
+        output.late_tag("encoding_tool", tool) catch { _ => fail abb.core.failed("Cannot record FAAC output provenance.") }
+    }
+    write_cover(output, picture, dressing.cover)?
+    let packet = Packet.new()?
+    std.Log.info("encoder_effective encoder=${settings.encoder.name()} rate=${encoder.sound.rate} channels=${encoder.sound.channels} format=${encoder.sound.format} frame_samples=${encoder.frame_size} bitrate_kbps=${settings.bitrate_kbps}")
+    Session { clock: output.time_base(stream), output, encoder, packet, stream, submitted: 0, stats: WriteStats {}, next_pts: .None, finished: false }
+}
+
+/// Adds the cover's stream; `.None` when its bytes are not still to come.
+priv fn embed_cover(output: Output, muxer: Muxer, cover: Option<Cover>) -> Option<u32> needs { Av, std.Log } fails { abb.core.AppError } {
+    let .Some(picture) = cover else { return .None }
+    if picture.bytes.is_empty() { return .None }
+    std.Log.info("cover_art_plan decision=embed format=${picture.kind} bytes=${picture.bytes.len()}")
+    try {
+        if muxer is .Matroska {
+            let png = picture.kind is .Png
+            let tags = Tags.from_pairs([("filename", if png { "cover.png" } else { "cover.jpg" }), ("mimetype", if png { "image/png" } else { "image/jpeg" })])
+            let _ = output.attachment(if png { CODEC_PNG } else { CODEC_MJPEG }, picture.bytes, tags)?
+            return .None
+        }
+        let .Some((width, height)) = picture.size else {
+            fail abb.core.failed("Cannot detect dimensions for the cover art (${picture.bytes.len()} bytes); skipping embedding")
+        }
+        return .Some(output.picture_stream(picture.kind, width, height)?)
+    } catch { e => go_without_cover(picture.required, e)? }
+    .None
+}
+
+priv fn write_cover(output: Output, stream: Option<u32>, cover: Option<Cover>) needs { Av, std.Log } fails { abb.core.AppError } {
+    if stream is .Some(index) && cover is .Some(picture) {
+        output.write_picture(index, picture.bytes) catch { e => go_without_cover(picture.required, e)? }
+    }
+}
+
+fn go_without_cover(required: bool, e: abb.core.AppError) needs { std.Log } fails { abb.core.AppError } {
+    if required { fail e.clone() }
+    std.Log.warn("Failed to embed cover art: ${e.reason}")
+}
+
+fn Session.close(move session: Session, keep: bool) needs { Av, std.sys.Fs, std.Log } {
+    let Session { output, encoder, packet, .. } = session
+    encoder.close()
+    packet.free()
+    if !keep { output.abandon() } else { output.release() }
+}
+
+/// Encodes the next frame of the title.
+fn Session.submit(mut s: Session, samples: [f32]) needs { Av } fails { abb.core.AppError } {
+    s.encoder.send(samples, s.submitted) catch { e => fail abb.core.failed("Encoder send failed: ${e.reason}") }
+    s.submitted += (samples.len() / s.encoder.sound.channels.to_u64()).to_i64()
+    s.write_ready()?
+}
+
+/// Writes what the encoder still holds.
+fn Session.drain(mut s: Session) needs { Av } fails { abb.core.AppError } {
+    s.encoder.send_end() catch { e => fail abb.core.failed("Encoder flush failed: ${e.reason}") }
+    s.write_ready()?
+}
+
+fn Session.write_ready(mut s: Session) needs { Av } fails { abb.core.AppError } {
+    while (s.encoder.receive(mut s.packet) catch { e => fail abb.core.failed("Encoder receive failed: ${e.reason}") }) {
+        // libopus counts its trims at the rate it runs at, the file at 48 kHz.
+        let rate = s.encoder.sound.rate
+        if s.encoder.codec == CODEC_OPUS && rate.to_i32() != OPUS_RATE {
+            if s.packet.bad_trim { fail abb.core.failed("Invalid Opus trim metadata.") }
+            if s.packet.trim is .Some(trim) {
+                s.packet.trim = .Some(Trim { start: at_opus_rate(trim.start, rate), end: at_opus_rate(trim.end, rate), ..trim })
+            }
+        }
+        s.write()?
+    }
+}
+
+fn at_opus_rate(samples: u32, rate: u32) -> u32 { (samples.to_u64() * OPUS_RATE.to_u64() / rate.to_u64()).to_u32() }
+
+/// Writes the packets of a part that was encoded on its own. Packets that do not follow on from
+/// the part before would leave a gap nobody hears about.
+fn Session.write_part(mut s: Session, part: Vec<Coded>) needs { Av } fails { abb.core.AppError } {
+    for coded in part {
+        if s.next_pts is .Some(expected) && coded.pts != expected { fail abb.core.failed("The encoded parts of this title do not line up.") }
+        s.next_pts = .Some(coded.pts + coded.duration)
+        fill_packet(mut s.packet, coded.data)?
+        s.packet.pts = .Some(coded.pts)
+        s.packet.dts = .Some(coded.pts)
+        s.packet.duration = coded.duration
+        s.packet.key = coded.key
+        s.packet.trim = coded.trim
+        s.write()?
+    }
+}
+
+/// Writes `s.packet`, cut to the title's end. The encoder fills its last frame with silence.
+fn Session.write(mut s: Session) needs { Av } fails { abb.core.AppError } {
+    let .Some(pts) = s.packet.pts else { fail abb.core.failed("Encoded audio packet has no sample timestamp.") }
+    let past_end = std.num.clamp(pts + s.packet.duration - s.submitted, 0, s.packet.duration)
+    if s.encoder.keeps_postroll() {
+        // SBR sounds late: the decoder needs these packets, but must not play them.
+        if pts >= s.submitted {
+            s.packet.discard = true
+            s.stats.postroll_packets += 1
+        } else if past_end > 0 {
+            s.packet.trim = .Some(Trim { end: past_end.to_u32() })
+            s.stats.trailing_padding += past_end
+        }
+    } else {
+        if pts >= s.submitted { return }
+        s.stats.trailing_padding += past_end
+        s.packet.duration -= past_end
+    }
+    s.stats.packets += 1
+    s.stats.bytes += s.packet.size
+    if s.stats.first_pts.is_none() { s.stats.first_pts = .Some(pts) }
+    s.stats.last_pts = .Some(pts)
+    s.packet.stream = s.stream
+    s.packet.rescale(s.encoder.time_base, s.clock)
+    s.output.write(mut s.packet) catch { e => fail abb.core.failed("Write packet failed: ${e.reason}") }
+}
+
+/// Ends the file. It is complete only when this succeeds.
+fn Session.finish(mut s: Session) needs { Av } fails { abb.core.AppError } {
+    s.output.end() catch { e => fail abb.core.failed("Write trailer failed: ${e.reason}") }
+    s.finished = true
+}
+
+/// Facts for the encoding log.
+fn Session.describe(s: Session, settings: EncoderSettings) -> str needs { Av } {
+    let codec = match settings.encoder {
+        .Faac => {
+            let f = s.encoder.faac
+            let profile = if f.object_type == FAAC_HE { "HE-AAC-v1" } else { "AAC-LC" }
+            "faac_version=${c_text(Av.faac_version())} profile=$profile rate_control=${if f.vbr != 0 { "VBR" } else { "ABR" }} target_bitrate_bps=${f.bit_rate} quality=${f.quality} bandwidth=${f.bandwidth} core_priming_samples=${f.delay}"
+        }
+        .Opus => "codec=Opus encoder=libopus rate_control=VBR"
+        .AacAt => "profile=AAC-LC encoder=AudioToolbox"
+        _ => "profile=AAC-LC aac_coder=nmr aac_rc=cbr options_verified=true"
+    }
+    let seconds = s.submitted.to_f64() / s.encoder.sound.rate.to_f64()
+    let kbps = if seconds > 0.0 { s.stats.bytes.to_f64() * 8.0 / seconds / 1000.0 } else { 0.0 }
+    "ffmpeg_version=${ffmpeg_version()}\n$codec\noutput_rate=${s.encoder.sound.rate} output_channels=${s.encoder.sound.channels} pcm_format=${s.encoder.sound.format} frame_samples=${s.encoder.frame_size}\nsubmitted_samples=${s.submitted} encoded_packets=${s.stats.packets} encoded_payload_bytes=${s.stats.bytes} achieved_payload_kbps=${std.text.fmt_f64_fixed(kbps, 3)}\nfirst_packet_pts=${s.stats.first_pts} last_packet_pts=${s.stats.last_pts} postroll_packets=${s.stats.postroll_packets} trailing_padding_samples=${s.stats.trailing_padding} mux_finished=${s.finished}\n"
+}

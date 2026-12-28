@@ -1,0 +1,106 @@
+/// Saves through FFmpeg itself, on files made here byte by byte.
+namespace abb.files
+
+priv fn push_le(mut out: Vec<u8>, value: u32, len: u32) { for i in 0..len { out.push(((value >> (8 * i)) & 255).to_u8()) } }
+
+/// Half a second of silence.
+priv fn wav() -> Vec<u8> {
+    let samples: u32 = 8000
+    let out = b"RIFF".to_vec()
+    push_le(mut out, 36 + samples, 4)
+    out.push_bytes(b"WAVEfmt ")
+    for (value, len) in [(16u32, 4u32), (1, 2), (1, 2), (16000, 4), (16000, 4), (1, 2), (8, 2)] { push_le(mut out, value, len) }
+    out.push_bytes(b"data")
+    push_le(mut out, samples, 4)
+    out.push_bytes(Vec.filled(samples.to_u64(), 128u8))
+    out
+}
+
+/// Forty silent frames of MPEG layer 3 at 128 kbit/s after a title in Latin-1.
+priv fn mp3() -> Vec<u8> {
+    let out = b"ID3\x03\x00\x00\x00\x00\x00\x0fTIT2\x00\x00\x00\x05\x00\x00\x00Caf\xe9".to_vec()
+    for _ in 0..40 {
+        out.push_bytes(b"\xff\xfb\x90\xc4")
+        out.push_bytes(Vec.filled(413, 0u8))
+    }
+    out
+}
+
+priv const REAL_JPEG: [u8; 22] = b"\xff\xd8\xff\xc0\x00\x11\x08\x00\x03\x00\x05\x03\x01\x11\x00\x02\x11\x01\x03\x11\x01\xff"
+
+test "a WAV and an MP3 keep their audio through a save" {
+    provide { Machine, std.sys.Clock.Live, abb.media.Av, Pictures.Fake, VolumeSys, Volume.System, Media.Ffmpeg } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        for (name, bytes) in [("a.wav", wav()), ("b.mp3", mp3())] {
+            let path = std.path.join(dir.path(), name)
+            std.sys.Fs.write(path, bytes)?
+            let before = Media.audio_shape(path)?
+            save_edit(path, abb.core.Patch { genre: .Some(.Set("Genre")), artist: .Some(.Set("Élodie")) })?
+            let m = read_metadata(path)?
+            assert m.genre == .Some("Genre") && m.artist == .Some("Élodie")
+            assert m.title == if name == "b.mp3" { .Some(SHOWN_LATIN.clone()) } else { .None }
+            assert Media.audio_shape(path)?.streams == before.streams && before.streams.len() == 1
+            assert names_in(dir.path())?.len() == if name == "a.wav" { 1u64 } else { 2 }
+        }
+    }
+}
+
+test "an MP3 takes a cover, replaces it and lets it go" {
+    provide { Machine, std.sys.Clock.Live, abb.media.Av, Pictures.Fake, VolumeSys, Volume.System, Media.Ffmpeg } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(dir.path(), "a.mp3")
+        std.sys.Fs.write(path, mp3())?
+        let other = REAL_JPEG.to_vec()
+        other[8] = 4
+        for cover in [REAL_JPEG.to_vec(), other] {
+            save_edit(path, abb.core.Patch { cover_art: .Some(.Set(cover.clone())) })?
+            assert read_metadata(path)?.cover_art == .Some(cover.clone())
+        }
+        save_edit(path, abb.core.Patch { title: .Some(.Set("T")) })?
+        assert read_metadata(path)?.cover_art.is_some()
+        save_edit(path, abb.core.Patch { cover_art: .Some(.Clear) })?
+        let m = read_metadata(path)?
+        assert m.cover_art.is_none() && m.title == .Some("T")
+    }
+}
+
+test "a finished output holds the book's tags, chapters and cover in every container" {
+    provide { Machine, std.sys.Clock.Live, abb.media.Av, Pictures.Fake, VolumeSys, Volume.System, Media.Ffmpeg } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let source = std.path.join(dir.path(), "source.mp3")
+        std.sys.Fs.write(source, mp3())?
+        let chapters: Vec<abb.core.Chapter> = [abb.core.Chapter { title: .Some("One"), start_ms: 0, end_ms: 400 }, abb.core.Chapter { title: .None, start_ms: 400, end_ms: 1000 }]
+        let book = abb.core.Metadata { title: .Some("Book"), artist: .Some("Author"), series: .Some("S"), series_part: .Some("2"), cover_art: .Some(REAL_JPEG.to_vec()) }
+        for (name, muxer) in [("a.mka", "matroska"), ("b.m4a", "mp4")] {
+            let path = std.path.join(dir.path(), name)
+            Media.remux(source, path, abb.media.RemuxPlan { muxer: muxer.clone(), tags: abb.media.Tags {} })?
+            finalize_artifact(path, .Some(book.clone()), .Some(Passthrough { chapters: chapters.clone() }))?
+            let m = read_metadata(path)?
+            assert m.title == book.title && m.artist == book.artist && m.series == book.series && m.series_part == book.series_part
+            assert m.cover_art == book.cover_art
+            verify_chapters(path, chapters)?
+            let wrong: Vec<abb.core.Chapter> = [abb.core.Chapter { title: .Some("Two"), start_ms: 0, end_ms: 400 }]
+            assert (try verify_chapters(path, wrong)).is_err()
+        }
+        // Bringing the finished Matroska file into an MP4 keeps all of it, with new chapters.
+        let moved = std.path.join(dir.path(), "a.mka")
+        remux_preserved(moved, "m4a", [abb.core.Chapter { title: .Some("Whole"), start_ms: 0, end_ms: 1000 }])?
+        let m = read_metadata(moved)?
+        assert Container.of_format(Media.probe(moved)?.format) == .Mp4
+        assert m.title == book.title && m.series == book.series && m.cover_art == book.cover_art
+    }
+}
+
+test "a file that is no media is refused and left alone" {
+    provide { Machine, std.sys.Clock.Live, abb.media.Av, Pictures.Fake, VolumeSys, Volume.System, Media.Ffmpeg } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(dir.path(), "a.mp3")
+        put(path, "not audio at all")?
+        assert (try save_edit(path, abb.core.Patch { title: .Some(.Set("T")) })).is_err()
+        assert holds(path, "not audio at all") && names_in(dir.path())?.len() == 1
+    }
+}

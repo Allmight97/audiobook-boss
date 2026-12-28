@@ -1,0 +1,44 @@
+/// Decoding and encoding covers. A package of its own because `image` comes with Blood, not with
+/// the language, and a dependency of that kind needs the workspace's lock file.
+namespace abb.pictures
+
+const QUALITY: u32 = 85
+const WHITE: u32 = 0xffffff
+
+pub layer abb.files.Pictures.Live: abb.files.Pictures {
+    fn to_jpeg(picture: [u8], fit: u32, max_side: u32) -> Vec<u8> fails { abb.core.AppError } {
+        let limits = image.Caps { max_pixels: max_side.to_u64() * max_side.to_u64() }
+        let .Some(header) = image.probe(picture, limits) else { fail cannot("decode image", "it is not a picture ABB can read") }
+        if !(header.format is .Png | .Jpeg | .Webp) { fail cannot("decode image", "its format is not supported") }
+        if header.w > max_side || header.h > max_side { fail cannot("decode image", "it is wider or taller than $max_side pixels") }
+        let whole = image.decode(picture, limits) catch { e => fail cannot("decode image", why(e)) }
+        let (w, h) = fitted(whole.w, whole.h, fit)
+        try { image.jpeg_encode(image.flatten_rgba(image.resample(whole, w, h, .Box)?, WHITE)?, QUALITY)? } catch { e => fail cannot("encode JPEG", why(e)) }
+    }
+
+    fn webp_size(picture: [u8]) -> Option<(u32, u32)> {
+        if image.probe(picture, image.Caps {}) is .Some(header) && header.format is .Webp { .Some((header.w, header.h)) } else { .None }
+    }
+}
+
+fn cannot(what: str, why: str) -> abb.core.AppError { abb.core.AppError.new(.ImageProcessingError, "Failed to $what: $why") }
+
+fn why(e: image.Error) -> str {
+    match e {
+        .Malformed => "it is damaged"
+        .Unsupported => "its format is not supported"
+        _ => "it is too large"
+    }
+}
+
+/// The largest size of the same shape inside a square of `fit` pixels; never larger than it was.
+fn fitted(w: u32, h: u32, fit: u32) -> (u32, u32) {
+    let longest = std.num.max(w, h)
+    if longest <= fit { return (w, h) }
+    (scaled(w, fit, longest), scaled(h, fit, longest))
+}
+
+fn scaled(side: u32, to: u32, of: u32) -> u32 {
+    let doubled = side.to_u64() * to.to_u64() * 2 + of.to_u64()
+    std.num.max(doubled / (of.to_u64() * 2), 1).to_u32()
+}

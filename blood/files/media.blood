@@ -1,0 +1,58 @@
+/// What this package needs of FFmpeg and of a picture library. Most tests use stand-ins.
+namespace abb.files
+
+pub struct StreamInfo {
+    medium: abb.media.Medium
+    tags: abb.media.Tags = abb.media.Tags {}
+    /// The picture's bytes for a stream that holds one still picture, whether the container calls
+    /// it an attached picture or an attachment with an image type.
+    picture: Option<Vec<u8>> = .None
+}
+
+pub struct MediaInfo {
+    /// The name of FFmpeg's reader, such as `mov,mp4,m4a,3gp,3g2,mj2` or `mp3`.
+    format: str
+    tags: abb.media.Tags = abb.media.Tags {}
+    /// Times rounded to the nearest millisecond as `av_rescale_q` does.
+    chapters: Vec<abb.core.Chapter> = []
+    streams: Vec<StreamInfo> = []
+}
+
+pub shareable service Media {
+    /// Opens a file and describes it without decoding audio.
+    fn probe(path: str) -> MediaInfo fails { abb.core.AppError };
+    /// Reads every packet and adds up the audio ones.
+    fn audio_shape(path: str) -> abb.media.AudioShape fails { abb.core.AppError };
+    /// Writes a copy of `from` to the new path `to`, its packets unchanged; a failure removes it.
+    fn remux(from: str, to: str, plan: abb.media.RemuxPlan) fails { abb.core.AppError };
+}
+
+/// Decoding and encoding still pictures. The package `abb.pictures` provides it.
+pub shareable service Pictures {
+    /// A JPEG, PNG or WebP picture as an opaque JPEG of quality 85, transparency over white.
+    /// It shrinks to fit a square of `fit` pixels, keeping its shape. One wider or taller than
+    /// `max_side` is refused before it is decoded. Fails with `ImageProcessingError`.
+    fn to_jpeg(picture: [u8], fit: u32, max_side: u32) -> Vec<u8> fails { abb.core.AppError };
+    /// The pixel size of a WebP picture.
+    fn webp_size(picture: [u8]) -> Option<(u32, u32)>;
+}
+
+/// The real thing. Provide `abb.media.Av` below it.
+pub layer Media.Ffmpeg: Media needs { abb.media.Av, std.sys.Fs, std.Log, Pictures } {
+    fn probe(path: str) -> MediaInfo fails { abb.core.AppError } {
+        let input = abb.media.Input.open(path)?
+        defer input.close()
+        MediaInfo {
+            format: input.format.clone()
+            tags: input.tags.clone()
+            chapters: input.chapters()
+            streams: [StreamInfo { medium: s.medium, tags: s.tags.clone(), picture: input.picture(s.index) } for s in input.streams]
+        }
+    }
+
+    fn audio_shape(path: str) -> abb.media.AudioShape fails { abb.core.AppError } { abb.media.audio_shape(path)? }
+
+    fn remux(from: str, to: str, plan: abb.media.RemuxPlan) fails { abb.core.AppError } {
+        abb.media.remux(from, to, plan, { bytes => picture_size(bytes) })?
+    }
+}

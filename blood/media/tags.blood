@@ -1,0 +1,148 @@
+/// Tags as FFmpeg holds them. Old files hold text in other encodings, and a copy must keep it,
+/// so names and values are bytes until someone reads them.
+namespace abb.media
+
+@derive(Eq)
+pub struct Tag {
+    pub key: Vec<u8>
+    pub value: Vec<u8>
+}
+
+@derive(Eq, Default)
+pub struct Tags { pub items: Vec<Tag> = [] }
+
+/// `bytes` as text; those that are not UTF-8 read as Latin-1.
+pub fn display_text(bytes: [u8]) -> str {
+    if std.bytes.is_valid_utf8(bytes) { return std.text.from_utf8_lossy(bytes) }
+    let out = ""
+    for byte in bytes { std.text.push_char(mut out, std.text.Char(byte.to_u32())) }
+    out
+}
+
+pub fn Tag.name(tag: Tag) -> str { display_text(tag.key) }
+pub fn Tag.text(tag: Tag) -> str { display_text(tag.value) }
+
+pub fn Tags.push(mut tags: Tags, key: str, value: str) {
+    tags.items.push(Tag { key: std.bytes.of_str(key), value: std.bytes.of_str(value) })
+}
+
+pub fn Tags.from_pairs(pairs: [(str, str)]) -> Tags {
+    let tags = Tags {}
+    for (key, value) in pairs { tags.push(key, value) }
+    tags
+}
+
+/// The first tag called `key`, whatever its case.
+pub fn Tags.find(tags: Tags, key: str) -> Option<view Tag> {
+    for i in 0..tags.items.len() {
+        if same_name(tags.items[i].key, std.bytes.of_str(key)) { return tags.items.get_view(i) }
+    }
+    .None
+}
+
+pub fn Tags.text(tags: Tags, key: str) -> Option<str> {
+    match tags.find(key) { .Some(tag) => .Some(tag.text()), .None => .None }
+}
+
+priv fn same_name(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if ascii_lower(a[i]) != ascii_lower(b[i]) { return false }
+    }
+    true
+}
+
+priv fn ascii_lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+/// `key\0value\0...`, the shape tags cross to C in.
+priv fn pack_tags(tags: Tags, step: str) -> std.bytes.Bytes fails { abb.core.AppError } {
+    let out = std.bytes.Bytes.new()
+    for tag in tags.items {
+        if holds_nul(tag.key) || holds_nul(tag.value) { fail nul_error(step) }
+        out.push_bytes(tag.key)
+        out.push_byte(0)
+        out.push_bytes(tag.value)
+        out.push_byte(0)
+    }
+    out
+}
+
+priv fn unpack_tags(bytes: [u8]) -> Tags {
+    let tags = Tags {}
+    let at: u64 = 0
+    while at < bytes.len() {
+        let key = until_nul(bytes, mut at)
+        if at >= bytes.len() { break }
+        tags.items.push(Tag { key, value: until_nul(bytes, mut at) })
+    }
+    tags
+}
+
+/// The names alone, for options FFmpeg did not take. The buffer is zeroes past the last one.
+priv fn names_of(bytes: [u8]) -> str {
+    let names: Vec<str> = []
+    for tag in unpack_tags(bytes).items { if !tag.key.is_empty() { names.push(tag.name()) } }
+    std.text.join(names, ", ")
+}
+
+priv fn until_nul(bytes: [u8], mut at: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    while at < bytes.len() && bytes[at] != 0 {
+        out.push(bytes[at])
+        at += 1
+    }
+    at += 1
+    out
+}
+
+priv fn holds_nul(bytes: [u8]) -> bool {
+    for byte in bytes { if byte == 0 { return true } }
+    false
+}
+
+priv fn nul_error(step: str) -> abb.core.AppError {
+    av_failure("cannot $step: a text value holds a NUL byte")
+}
+
+/// An FFmpeg call that failed: what ABB asked for, then FFmpeg's words.
+priv fn av_error(step: str, code: i32) -> abb.core.AppError needs { Av } {
+    let text: Vec<u8> = Vec.filled(128, 0)
+    let known = Av.error_text(code, mut text) >= 0
+    let at: u64 = 0
+    let words = if known { display_text(until_nul(text, mut at)) } else { "FFmpeg error $code" }
+    av_failure("cannot $step: $words")
+}
+
+priv fn av_failure(move reason: str) -> abb.core.AppError { abb.core.AppError.new(.FfmpegError, move reason) }
+
+priv fn check(step: str, code: i32) needs { Av } fails { abb.core.AppError } {
+    if code < 0 { fail av_error(step, code) }
+}
+
+/// Copies out bytes that C still owns.
+priv fn copy_blob(blob: Blob) -> Vec<u8> needs { Av } {
+    let out: Vec<u8> = Vec.filled(blob.size, 0)
+    Av.blob_read(move blob, mut out)
+    out
+}
+
+priv fn c_text(text: std.ffi.CStr) -> str { text.to_str() ?? "unknown" }
+
+test "text that is not UTF-8 reads as Latin-1, and tag names ignore case" {
+    assert display_text(b"caf\xe9") == "café"
+    assert display_text("Åse") == "Åse"
+    let tags = Tags.from_pairs([("Title", "One"), ("title", "Two")])
+    assert tags.text("TITLE") == .Some("One")
+    assert tags.text("artist") == .None
+    assert unpack_tags(pack_tags(tags, "set tags")?) == tags
+}
+
+test "a tag holding a NUL is refused before C could cut it short" {
+    let tags = Tags { items: [Tag { key: std.bytes.of_str("title"), value: [65, 0, 66] }] }
+    assert (try pack_tags(tags, "set tags")).is_err()
+}
+
+test "an option FFmpeg took leaves nothing to report" {
+    assert names_of(Vec.filled(20, 0u8)) == ""
+    assert names_of(b"speed\x004\x00\x00\x00") == "speed"
+}

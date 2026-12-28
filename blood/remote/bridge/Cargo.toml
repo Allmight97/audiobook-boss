@@ -1,0 +1,39 @@
+[package]
+name = "abb-remote-bridge"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+doctest = false
+
+[dependencies]
+aes = "0.9.4"
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
+bytes = "1.12.1"
+cbc = "0.2.1"
+keyring-core = "1.1.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "stream"] }
+rustls-pki-types = "1.16.0"
+tokio = { version = "1.54.2", features = ["net", "rt", "rt-multi-thread", "sync", "time"] }
+url = "2.5.9"
+zeroize = "1.9.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+linux-keyutils-keyring-store = "1.0.0"
+zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-async-io-crypto-rust"] }
+
+[dev-dependencies]
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
+tokio = { version = "1.54.2", features = ["io-util", "macros"] }
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"

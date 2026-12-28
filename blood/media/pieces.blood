@@ -1,0 +1,172 @@
+/// Encodes a long title in parts on cores that would sit idle. Parts are cut in quiet spots, and
+/// each starts early and ends late so that the seams cannot be heard.
+namespace abb.media
+
+/// A packet between two threads.
+priv struct Coded {
+    data: Vec<u8>
+    pts: i64
+    duration: i64
+    key: bool
+    trim: Option<Trim>
+}
+
+/// Frames to encode as one part.
+struct Part {
+    number: u64
+    frames: Vec<Vec<f32>>
+    first_pts: i64
+    /// Frames at the start that belong to the part before.
+    lead: u64
+    /// Packets that belong to this part; the last part keeps all.
+    keep: Option<u64>
+}
+
+struct Finished { number: u64, coded: Result<Vec<Coded>, abb.core.AppError> }
+
+const PART_SECONDS: u64 = 30
+/// How far past that a pause may be waited for.
+const PAUSE_SECONDS: u64 = 10
+/// Frames before and after a part that let the encoder settle.
+const LEAD_FRAMES: u64 = 32
+const TRAIL_FRAMES: u64 = 4
+const SHORTEST_SPLIT: f64 = 120.0
+
+/// The AAC encoders that share nothing between far-off frames join without a seam.
+priv fn worth_splitting(encoder: EncoderType, seconds: f64, cores: u64) -> bool {
+    encoder is .NativeAac | .AacAt && seconds >= SHORTEST_SPLIT && cores > 1
+}
+
+/// How every part's encoder is opened.
+@derive(Copy)
+priv struct Recipe { settings: EncoderSettings, rate: u32, channels: u32, global_header: bool, frame_samples: u64 }
+
+/// The title's end of the two queues it shares with its helpers.
+priv linear struct Crew {
+    queue: std.sync.Sink<Part>
+    finished: std.sync.Channel<Finished>
+}
+
+priv fn end_crew(move crew: Crew) {
+    let Crew { queue, finished } = crew
+    std.sync.Sink.release(move queue)
+    std.sync.Channel.release(move finished)
+}
+
+/// A thread's work: parts until there are no more.
+priv fn help_encode(queue: std.sync.Channel<Part>, report: std.sync.Sink<Finished>, stop: std.sync.Atomic<bool>, recipe: Recipe) needs { Av, std.Log, SpareCores } {
+    while true {
+        let part = queue.recv() catch { std.sync.ChannelClosed {} => return }
+        let coded = try encode_part(stop, recipe, part)
+        SpareCores.give_back()
+        let _ = report.send(Finished { number: part.number, coded })
+    }
+}
+
+/// The parts of one title: what is heard but not yet cut, and what is out being encoded.
+priv struct Parts {
+    recipe: Recipe
+    frames: Vec<Vec<f32>>
+    loudness: Vec<f64>
+    /// The first sample of `frames`.
+    first_pts: i64 = 0
+    lead: u64 = 0
+    started: u64 = 0
+    helped: u64 = 0
+    /// Parts that came back before their turn.
+    waiting: Vec<Finished> = []
+    written: u64 = 0
+}
+
+priv fn split_title(recipe: Recipe) -> Parts { Parts { recipe, frames: [], loudness: [] } }
+
+fn Parts.frames_in(p: Parts, seconds: u64) -> u64 { seconds * p.recipe.rate.to_u64() / p.recipe.frame_samples }
+
+/// Takes the title's next frame and starts a part when enough has been heard.
+priv fn add_frame(mut p: Parts, crew: Crew, move frame: Vec<f32>) needs { Av, std.Log, SpareCores } {
+    let loudness = 0.0
+    for v in frame { loudness += v.to_f64() * v.to_f64() }
+    p.loudness.push(loudness)
+    p.frames.push(frame)
+    let earliest = p.lead + p.frames_in(PART_SECONDS)
+    let latest = earliest + p.frames_in(PAUSE_SECONDS)
+    if p.frames.len() < latest + TRAIL_FRAMES { return }
+    let cut = quietest(p.loudness, earliest, latest)
+    p.start(crew, cut + TRAIL_FRAMES, .Some(cut - p.lead))
+    let gone = cut - LEAD_FRAMES
+    p.frames.drop_front(gone)
+    p.loudness.drop_front(gone)
+    p.first_pts += (gone * p.recipe.frame_samples).to_i64()
+    p.lead = LEAD_FRAMES
+}
+
+priv fn end_title(mut p: Parts, crew: Crew) needs { Av, std.Log, SpareCores } { p.start(crew, p.frames.len(), .None) }
+
+priv fn quietest(loudness: Vec<f64>, from: u64, to: u64) -> u64 {
+    let best = from
+    let least = 0.0
+    for cut in from..to {
+        let here = loudness[cut - 2] + loudness[cut - 1] + loudness[cut] + loudness[cut + 1]
+        if cut == from || here < least {
+            best = cut
+            least = here
+        }
+    }
+    best
+}
+
+/// Hands a part to an idle core, or encodes it here, which also keeps the queue short.
+fn Parts.start(mut p: Parts, crew: Crew, count: u64, keep: Option<u64>) needs { Av, std.Log, SpareCores } {
+    let part = Part { number: p.started, frames: p.frames.slice(0, count), first_pts: p.first_pts, lead: p.lead, keep }
+    p.started += 1
+    if SpareCores.try_take() {
+        p.helped += 1
+        let _ = crew.queue.send(move part)
+        return
+    }
+    let coded = try encode_part(std.sync.Atomic.new(false), p.recipe, part)
+    p.waiting.push(Finished { number: part.number, coded })
+}
+
+/// The next part in order. `.None` when it is not done, or with `wait` when there are no more.
+priv fn take_part(mut p: Parts, crew: Crew, wait: bool) -> Option<Vec<Coded>> fails { abb.core.AppError } {
+    while p.written < p.started {
+        for i in 0..p.waiting.len() {
+            if p.waiting[i].number != p.written { continue }
+            let Some(done) = p.waiting.try_remove(i) else { continue }
+            p.written += 1
+            return .Some(done.coded?)
+        }
+        if wait {
+            p.waiting.push(crew.finished.recv() catch { std.sync.ChannelClosed {} => fail abb.core.failed("Encoding one part of the title stopped unexpectedly.") })
+        } else {
+            let .Ok(done) = crew.finished.try_recv() else { return .None }
+            p.waiting.push(done)
+        }
+    }
+    .None
+}
+
+fn encode_part(stop: std.sync.Atomic<bool>, recipe: Recipe, part: Part) -> Vec<Coded> needs { Av, std.Log } fails { abb.core.AppError } {
+    let encoder = open_encoder(recipe.settings, recipe.rate, recipe.channels, recipe.global_header)?
+    defer encoder.close()
+    let packet = Packet.new()?
+    defer packet.free()
+    let coded: Vec<Coded> = Vec.with_capacity(part.frames.len() + LEAD_FRAMES)
+    let pts = part.first_pts
+    for i in 0..part.frames.len() + 1 {
+        if stop.load(.Relaxed) { fail abb.core.cancelled() }
+        try {
+            if i < part.frames.len() {
+                encoder.send(part.frames[i], pts)?
+                pts += (part.frames[i].len() / recipe.channels.to_u64()).to_i64()
+            } else { encoder.send_end()? }
+            while encoder.receive(mut packet)? {
+                coded.push(Coded { data: packet.data(), pts: packet.pts ?? AV_NO_TIME, duration: packet.duration, key: packet.key, trim: packet.trim })
+            }
+        } catch { e => fail abb.core.failed("Encoder failed: ${e.reason}") }
+    }
+    coded.drop_front(std.num.min(part.lead, coded.len()))
+    if part.keep is .Some(keep) { coded.truncate(keep) }
+    coded
+}

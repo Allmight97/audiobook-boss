@@ -1,0 +1,113 @@
+/// Checking a title's companion PDFs and putting them beside its audiobook.
+namespace abb.files
+
+const HASH_CHUNK: u64 = 65536
+const SIZE_CHANGED: str = "Supplemental PDF source size changed before output commit."
+
+/// A companion PDF as it was when the title was planned.
+pub struct CompanionPdf { path: str, size_bytes: u64, sha256: str }
+
+/// Reads the whole PDF at `path` and says what it is.
+pub fn inspect_pdf(path: str) -> abb.core.PdfIdentity needs { std.sys.Fs } fails { abb.core.AppError } { inspect(path, .None)? }
+
+priv fn inspect(path: str, expected: Option<CompanionPdf>) -> abb.core.PdfIdentity needs { std.sys.Fs } fails { abb.core.AppError } {
+    let size = pdf_size(path)?
+    let extension = std.path.extension(path) ?? ""
+    if !std.text.eq_ignore_ascii_case(extension, "pdf") {
+        fail abb.core.invalid_file("Supplemental asset must have a .pdf extension.")
+    }
+    if expected is .Some(pdf) && pdf.size_bytes != size { fail abb.core.invalid_file(SIZE_CHANGED.clone()) }
+    let identity = identify(path, size)?
+    if !identity.has_pdf_magic { fail abb.core.invalid_file("Supplemental asset did not pass PDF magic-byte validation.") }
+    if expected is .Some(pdf) && pdf.sha256 != identity.sha256 {
+        fail abb.core.invalid_file("Supplemental PDF source hash changed before output commit.")
+    }
+    identity
+}
+
+/// The size of the PDF at `path`, refusing links and files that are too large to read.
+priv fn pdf_size(path: str) -> u64 needs { std.sys.Fs } fails { abb.core.AppError } {
+    let st = std.sys.Fs.lstat(path) catch {
+        e => fail abb.core.invalid_file("Cannot inspect Supplemental PDF source '${abb.core.path_for_display(path)}': ${e.kind.message()}")
+    }
+    if !(st.kind is .File) { fail abb.core.invalid_file("Supplemental PDF source must be a regular file.") }
+    if st.len > abb.core.MAX_SUPPLEMENTAL_PDF_BYTES {
+        fail abb.core.invalid_file("Supplemental PDF source exceeds the ${abb.core.MAX_SUPPLEMENTAL_PDF_BYTES / 1048576} MiB size limit.")
+    }
+    st.len
+}
+
+priv fn identify(path: str, size: u64) -> abb.core.PdfIdentity needs { std.sys.Fs } fails { abb.core.AppError } {
+    let id = abb.core.PdfIdentifier.new()
+    try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let chunk = std.bytes.Bytes.with_capacity(HASH_CHUNK)
+        while id.size_bytes() <= size {
+            chunk.clear()
+            if std.sys.Fs.read_at(fd, id.size_bytes(), HASH_CHUNK, mut chunk)? == 0 { break }
+            id.update(chunk)
+        }
+    } catch {
+        e => fail abb.core.invalid_file("Cannot read Supplemental PDF source '${abb.core.path_for_display(path)}': ${e.kind.message()}")
+    }
+    if id.size_bytes() != size { fail abb.core.invalid_file(SIZE_CHANGED.clone()) }
+    (move id).finish()
+}
+
+/// Copies the PDF at `source` to `path`, or to a numbered name if that is taken. Answers where
+/// it went. `expected` refuses a file that changed since the title was planned.
+pub fn publish_pdf(source: str, path: str, expected: Option<CompanionPdf>) -> str needs { std.sys.Fs, std.sys.Clock, Writers, std.Log } fails { abb.core.AppError } {
+    let identity = inspect(source, expected)?
+    let dir = std.path.parent(path) ?? ""
+    if !dir.is_empty() {
+        std.sys.Fs.make_dir_all(dir) catch {
+            e => fail abb.core.invalid_file("Cannot create Supplemental PDF output directory '${abb.core.path_for_display(dir)}': ${e.kind.message()}")
+        }
+    }
+    let placed = with_output_lock(path, { =>
+        let free = free_pdf_name(path)?
+        let _ = publish_copy(source, free)?
+        free
+    })?
+    std.Log.info("supplemental_pdf_commit status=ok bytes=${identity.size_bytes}")
+    placed
+}
+
+/// The same for one PDF without an audiobook, making its folders under `root` as a run would.
+pub fn publish_pdf_alone(
+    cache_dir: str, root: str, source: str, path: str, expected: Option<CompanionPdf>,
+) -> str needs { std.sys.Fs, std.sys.Clock, Writers, OutputFolders, std.Log } fails { abb.core.AppError } {
+    let folders = OutputFolders.prepare(cache_dir, root, [.Some(path.clone())])?
+    defer OutputFolders.close(move folders)
+    let placed = publish_pdf(source, path, expected)?
+    OutputFolders.keep(mut folders)
+    placed
+}
+
+/// Puts a finished audiobook's PDFs beside it; previews get none.
+pub fn publish_companions(
+    kind: abb.core.OutputKind, audio_path: str, pdfs: Vec<CompanionPdf>,
+) needs { std.sys.Fs, std.sys.Clock, Writers, std.Log } fails { abb.core.AppError } {
+    if kind is .Preview { return }
+    for pdf in pdfs {
+        let _ = publish_pdf(pdf.path, abb.core.supplemental_pdf_path(audio_path), .Some(pdf.clone())) catch {
+            e => {
+                let why = if e.code is .FileValidationFailed { e.reason.clone() } else { e.message() }
+                fail abb.core.invalid_file("Audiobook output '${abb.core.path_for_display(audio_path)}' was created, but one or more requested Supplemental PDFs could not be committed: $why")
+            }
+        }
+    }
+}
+
+priv fn free_pdf_name(path: str) -> str needs { std.sys.Fs } fails { abb.core.AppError } {
+    if !is_taken(path)? { return path.clone() }
+    let dir = std.path.parent(path) ?? "."
+    let stem = abb.core.file_stem(path) ?? "Supplemental PDF"
+    for n in 2..=999 {
+        let next = std.path.join(dir, "$stem ($n).pdf")
+        abb.core.check_output_name_lengths(next)?
+        if !is_taken(next)? { return next }
+    }
+    fail abb.core.invalid_file("Could not find an available Supplemental PDF destination next to '${abb.core.path_for_display(path)}'.")
+}

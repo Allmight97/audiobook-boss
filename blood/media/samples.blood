@@ -1,0 +1,134 @@
+/// Cuts decoded audio of any length into the frames an encoder wants.
+namespace abb.media
+
+/// Holds samples in the encoder's own layout: a plane for each channel, or one interleaved.
+priv struct Accumulator {
+    planes: Vec<Vec<f32>>
+    /// Values each plane holds for one sample.
+    width: u64
+    frame_size: u64
+    taken: u64 = 0
+}
+
+/// Louder than this is damage or a wrong gain rather than an encoder's overshoot.
+const LOUD_PEAK: f32 = 1.122
+
+priv fn accumulator_for(sound: Sound, frame_size: u64) -> Accumulator fails { abb.core.AppError } {
+    let planar = sound.format == SAMPLES_FLOAT_PLANAR
+    if frame_size == 0 { fail abb.core.failed("The encoder reported no frame size.") }
+    if !planar && sound.format != SAMPLES_FLOAT && sound.format != SAMPLES_S16 {
+        fail abb.core.failed("Unsupported encoder sample format ${sound.format}; ABB feeds encoders 16-bit or float samples")
+    }
+    let channels = sound.channels.to_u64()
+    Accumulator { planes: Vec.from_fn(if planar { channels } else { 1 }, { _i => Vec.with_capacity<f32>(frame_size * 4) }), width: if planar { 1 } else { channels }, frame_size }
+}
+
+/// Adds the first `samples` of `values`, which holds `total` samples.
+priv fn accumulate(mut a: Accumulator, values: [f32], total: u64, samples: u64) {
+    for i in 0..a.planes.len() {
+        let start = i * total * a.width
+        append(mut a.planes[i], values[start..start + samples * a.width])
+    }
+}
+
+priv fn append(mut to: Vec<f32>, values: [f32]) {
+    to.reserve(values.len())
+    for v in values { to.push(v) }
+}
+
+/// The next whole frame, or with `rest` whatever is left.
+priv fn next_frame(mut a: Accumulator, rest: bool) -> Option<Vec<f32>> needs { std.Log } {
+    let held = a.planes[0].len() / a.width - a.taken
+    if held == 0 || (held < a.frame_size && !rest) { return .None }
+    let count = std.num.min(held, a.frame_size)
+    let (from, to) = (a.taken * a.width, (a.taken + count) * a.width)
+    let out = Vec.with_capacity<f32>(count * a.width * a.planes.len())
+    for plane in a.planes { append(mut out, plane[from..to]) }
+    tame(mut out)
+    a.taken += count
+    // Moving the rest down costs as much as it saves until most of it is used up.
+    if a.taken >= a.frame_size * 2 && a.taken * a.width * 2 >= a.planes[0].len() {
+        for i in 0..a.planes.len() { a.planes[i].drop_front(a.taken * a.width) }
+        a.taken = 0
+    }
+    .Some(out)
+}
+
+/// Encoders take full scale at most, and one value that is not a number ruins the whole stream.
+priv fn tame(mut values: Vec<f32>) needs { std.Log } {
+    let peak: f32 = 0.0
+    let broken = false
+    for v in values {
+        let size = v.abs()
+        if size > peak { peak = size }
+        if !(size <= std.f32.MAX) { broken = true }
+    }
+    if peak <= 1.0 && !broken { return }
+    let clipped: u64 = 0
+    let lost: u64 = 0
+    let loudest: f32 = 0.0
+    for v in mut values {
+        if !(v.abs() <= std.f32.MAX) {
+            v = 0.0
+            lost += 1
+        } else if v.abs() > 1.0 {
+            clipped += 1
+            loudest = loudest.max(v.abs())
+            v = if v > 0.0 { 1.0 } else { -1.0 }
+        }
+    }
+    let note = "Samples changed before encoding: clipped=$clipped non_finite=$lost clipped_peak=$loudest frame_values=${values.len()}"
+    if lost > 0 || loudest > LOUD_PEAK { std.Log.warn(note) } else { std.Log.debug(note) }
+}
+
+fn mono(format: i32, frame_size: u64) -> Accumulator fails { abb.core.AppError } {
+    accumulator_for(Sound { format, rate: 44100, channels: 1, mask: 4 }, frame_size)?
+}
+
+test "samples stay within full scale and are always numbers" {
+    provide { std.Log.Null } {
+        let nan: f32 = 0.0 / 0.0
+        for format in [SAMPLES_FLOAT, SAMPLES_FLOAT_PLANAR] {
+            let a = mono(format, 5)?
+            accumulate(mut a, [1.5, -2.0, 0.5, nan, -1.0 / 0.0], 5, 5)
+            assert next_frame(mut a, false) == .Some([1.0, -1.0, 0.5, 0.0, 0.0])
+        }
+    }
+}
+
+test "only the wanted samples are kept, in either layout" {
+    provide { std.Log.Null } {
+        let stereo = Sound { format: SAMPLES_FLOAT_PLANAR, rate: 44100, channels: 2, mask: 3 }
+        let planar = accumulator_for(stereo, 2)?
+        accumulate(mut planar, [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0], 5, 3)
+        assert next_frame(mut planar, false) == .Some([0.1, 0.2, 0.6, 0.7])
+        assert next_frame(mut planar, false) == .None
+        assert next_frame(mut planar, true) == .Some([0.3, 0.8])
+        assert next_frame(mut planar, true) == .None
+
+        let packed = accumulator_for(Sound { format: SAMPLES_FLOAT, ..stereo }, 2)?
+        accumulate(mut packed, [0.1, 0.6, 0.2, 0.7, 0.3, 0.8], 3, 3)
+        assert next_frame(mut packed, false) == .Some([0.1, 0.6, 0.2, 0.7])
+        assert next_frame(mut packed, true) == .Some([0.3, 0.8])
+    }
+}
+
+test "a long run of frames comes out in order" {
+    provide { std.Log.Null } {
+        let a = mono(SAMPLES_FLOAT, 7)?
+        let next: f32 = 0.0
+        for push in 0u64..200 {
+            let values = [((push * 11 + i).to_f64() / 4096.0).to_f32() for i in 0u64..11]
+            accumulate(mut a, values, 11, 11)
+            while next_frame(mut a, false) is .Some(frame) {
+                assert frame.len() == 7
+                for v in frame {
+                    assert v == next
+                    next += 1.0 / 4096.0
+                }
+            }
+        }
+    }
+}
+
+test "an encoder without a frame size is refused" { assert (try mono(SAMPLES_FLOAT, 0)).is_err() }

@@ -1,0 +1,246 @@
+/// FFmpeg, FAAC and FAAD as C sees them: handles, flat records and calls. Only `input.blood`,
+/// `output.blood`, `packet.blood`, `codec.blood`, `faac.blood` and `faad.blood` use this file.
+namespace abb.media
+
+@derive(Copy) @repr(transparent)
+priv struct FileHandle { priv raw: u64 }
+@derive(Copy) @repr(transparent)
+priv struct PacketHandle { priv raw: u64 }
+@derive(Copy) @repr(transparent)
+priv struct FrameHandle { priv raw: u64 }
+@derive(Copy) @repr(transparent)
+priv struct CodecHandle { priv raw: u64 }
+@derive(Copy) @repr(transparent)
+priv struct ResamplerHandle { priv raw: u64 }
+@derive(Copy) @repr(transparent)
+priv struct FaacHandle { priv raw: u64 }
+@derive(Copy) @repr(transparent)
+priv struct FaadHandle { priv raw: u64 }
+
+/// Bytes C still owns; copied out at once.
+@derive(Copy) @repr(C)
+priv struct Blob { data: u64, size: u64 }
+
+@derive(Copy) @repr(C)
+priv struct Status { code: i32 = 0 }
+
+@derive(Copy) @repr(C)
+priv struct FileFacts {
+    duration: i64 = 0
+    bit_rate: i64 = 0
+    streams: u32 = 0
+    chapters: u32 = 0
+    best_audio: i32 = 0
+    length_estimated: i32 = 0
+    global_header: i32 = 0
+    reserved: i32 = 0
+}
+
+@repr(C)
+priv struct RawStream {
+    duration: i64 = 0
+    start_time: i64 = 0
+    bit_rate: i64 = 0
+    mask: u64 = 0
+    medium: i32 = 0
+    codec: i32 = 0
+    profile: i32 = 0
+    sample_rate: i32 = 0
+    channels: i32 = 0
+    frame_size: i32 = 0
+    initial_padding: i32 = 0
+    width: i32 = 0
+    height: i32 = 0
+    format: i32 = 0
+    disposition: i32 = 0
+    tb_num: i32 = 0
+    tb_den: i32 = 0
+    keep_codec_tag: i32 = 0
+}
+
+@derive(Copy) @repr(C)
+priv struct RawChapter {
+    id: i64 = 0
+    start: i64 = 0
+    end: i64 = 0
+    tb_num: i32 = 0
+    tb_den: i32 = 0
+}
+
+/// Where a container says one packet lies in the file.
+@derive(Copy) @repr(C)
+pub struct IndexEntry {
+    pub position: i64 = 0
+    pub timestamp: i64 = 0
+    pub size: i32 = 0
+    pub discarded: i32 = 0
+}
+
+@derive(Copy) @repr(C)
+priv struct RawPacket {
+    pts: i64 = 0
+    dts: i64 = 0
+    duration: i64 = 0
+    position: i64 = 0
+    stream: i32 = 0
+    size: i32 = 0
+    flags: i32 = 0
+    trim: i32 = 0
+    skip_start: u32 = 0
+    skip_end: u32 = 0
+    reasons: u32 = 0
+    side_data: u32 = 0
+}
+
+@derive(Copy) @repr(C)
+priv struct RawSound {
+    mask: u64 = 0
+    format: i32 = 0
+    rate: i32 = 0
+    channels: i32 = 0
+    samples: i32 = 0
+}
+
+@derive(Copy) @repr(C)
+priv struct RawCodec {
+    bit_rate: i64 = 0
+    mask: u64 = 0
+    format: i32 = 0
+    rate: i32 = 0
+    channels: i32 = 0
+    samples: i32 = 0
+    codec: i32 = 0
+    profile: i32 = 0
+    frame_size: i32 = 0
+    tb_num: i32 = 0
+    tb_den: i32 = 0
+    by_quality: i32 = 0
+}
+
+@repr(C)
+priv struct RawFaac {
+    rate: u32 = 0
+    channels: u32 = 0
+    object_type: u32 = 0
+    bit_rate: u32 = 0
+    quality: u32 = 0
+    vbr: u32 = 0
+    bandwidth: u32 = 0
+    frame_samples: u32 = 0
+    delay: u32 = 0
+    max_output: u32 = 0
+    asc_size: u32 = 0
+    asc: [u8; 64] = [0; 64]
+    reserved: [u8; 4] = [0; 4]
+}
+
+@derive(Copy, Eq, Show) @repr(C)
+priv struct RawFaad {
+    rate: u32 = 0
+    channels: u32 = 0
+    mask: u32 = 0
+    object_type: u32 = 0
+    delay: u32 = 0
+    frame_samples: u32 = 0
+    max_output: u32 = 0
+}
+
+@derive(Copy) @repr(C)
+priv struct FaadUnit { consumed: u32 = 0, written: u32 = 0, flags: u32 = 0 }
+
+/// The C libraries. A program or test provides it bare: `provide { abb.media.Av }`.
+pub shareable extern service Av {
+    fn blob_read(move from: Blob, mut to: [u8]) = "abbm_blob_read";
+
+    fn input_open(path: [u8], options: [u8], mut unused: [u8], mut code: Status) -> Option<FileHandle> = "abbm_input_open";
+    fn input_close(file: FileHandle) = "abbm_input_close";
+    fn find_streams(file: FileHandle) -> i32 = "abbm_find_streams";
+    fn file_facts(file: FileHandle, mut facts: FileFacts) = "abbm_file_facts";
+    fn format_name(file: FileHandle) -> std.ffi.CStr = "abbm_format_name";
+    fn stream_get(file: FileHandle, index: u32, mut stream: RawStream) = "abbm_stream_get";
+    fn stream_set(file: FileHandle, index: u32, stream: RawStream) = "abbm_stream_set";
+    fn extradata(file: FileHandle, index: u32) -> Blob = "abbm_extradata";
+    fn extradata_set(file: FileHandle, index: u32, data: [u8]) -> i32 = "abbm_extradata_set";
+    fn picture(file: FileHandle, index: u32) -> Blob = "abbm_picture";
+    fn tags_read(file: FileHandle, owner: u32, index: u32, mut out: [u8]) -> u64 = "abbm_tags_read";
+    fn tags_write(file: FileHandle, owner: u32, index: u32, replace: u32, tags: [u8]) -> i32 = "abbm_tags_write";
+    fn chapter_get(file: FileHandle, index: u32, mut chapter: RawChapter) = "abbm_chapter_get";
+    fn chapter_add(file: FileHandle, chapter: RawChapter, tags: [u8]) -> i32 = "abbm_chapter_add";
+    fn index_len(file: FileHandle, index: u32) -> u32 = "abbm_index_len";
+    fn index_read(file: FileHandle, index: u32, mut out: [IndexEntry]) = "abbm_index_read";
+    fn read_packet(file: FileHandle, packet: PacketHandle) -> i32 = "av_read_frame";
+
+    fn output_new(path: [u8], muxer: [u8], mut code: Status) -> Option<FileHandle> = "abbm_output_new";
+    fn output_open(file: FileHandle) -> i32 = "abbm_output_open";
+    fn output_close(file: FileHandle) -> i32 = "abbm_output_close";
+    fn output_free(file: FileHandle) = "avformat_free_context";
+    fn stream_new(file: FileHandle) -> i32 = "abbm_stream_new";
+    fn stream_copy(to: FileHandle, index: u32, from: FileHandle, source: u32) -> i32 = "abbm_stream_copy";
+    fn stream_describe(to: FileHandle, index: u32, encoder: CodecHandle) -> i32 = "abbm_stream_describe";
+    fn write_header(file: FileHandle, options: [u8], mut unused: [u8]) -> i32 = "abbm_write_header";
+    fn write_packet(file: FileHandle, packet: PacketHandle) -> i32 = "av_interleaved_write_frame";
+    fn write_trailer(file: FileHandle) -> i32 = "av_write_trailer";
+
+    fn packet_new() -> Option<PacketHandle> = "av_packet_alloc";
+    fn packet_free(packet: PacketHandle) = "abbm_packet_free";
+    fn packet_clear(packet: PacketHandle) = "av_packet_unref";
+    fn packet_fill(packet: PacketHandle, data: [u8]) -> i32 = "abbm_packet_fill";
+    fn packet_data(packet: PacketHandle) -> Blob = "abbm_packet_data";
+    fn packet_get(packet: PacketHandle, mut facts: RawPacket) = "abbm_packet_get";
+    fn packet_set(packet: PacketHandle, facts: RawPacket, with_trim: u32) -> i32 = "abbm_packet_set";
+
+    fn default_mask(channels: i32) -> u64 = "abbm_default_mask";
+    fn frame_new() -> Option<FrameHandle> = "av_frame_alloc";
+    fn frame_free(frame: FrameHandle) = "abbm_frame_free";
+    fn frame_get(frame: FrameHandle, mut sound: RawSound) = "abbm_frame_get";
+    fn frame_shape(frame: FrameHandle, sound: RawSound, pts: i64) -> i32 = "abbm_frame_shape";
+    fn frame_read(frame: FrameHandle, mut out: [f32]) -> i32 = "abbm_frame_read";
+    fn frame_write(frame: FrameHandle, samples: [f32]) -> i32 = "abbm_frame_write";
+
+    fn decoder_open(file: FileHandle, index: u32, name: [u8], mut code: Status) -> Option<CodecHandle> = "abbm_decoder_open";
+    fn decoder_default_layout(decoder: CodecHandle) = "abbm_decoder_default_layout";
+    fn encoder_open(name: [u8], want: RawCodec, compression: i32, global_header: u32, options: [u8], mut unused: [u8], mut code: Status) -> Option<CodecHandle> = "abbm_encoder_open";
+    fn codec_free(codec: CodecHandle) = "abbm_codec_free";
+    fn codec_get(codec: CodecHandle, mut facts: RawCodec) = "abbm_codec_get";
+    fn codec_name(codec: CodecHandle) -> std.ffi.CStr = "abbm_codec_name";
+    fn codec_option(codec: CodecHandle, name: [u8], mut value: i64) -> i32 = "abbm_codec_option";
+    fn encoder_takes(name: [u8], options: [u8]) -> i32 = "abbm_encoder_takes";
+    fn has_decoder(codec: i32, name: [u8]) -> i32 = "abbm_has_decoder";
+    fn name_of(codec: i32) -> std.ffi.CStr = "avcodec_get_name";
+    fn send_packet(decoder: CodecHandle, packet: Option<PacketHandle>) -> i32 = "avcodec_send_packet";
+    fn receive_frame(decoder: CodecHandle, frame: FrameHandle) -> i32 = "avcodec_receive_frame";
+    fn send_frame(encoder: CodecHandle, frame: Option<FrameHandle>) -> i32 = "avcodec_send_frame";
+    fn receive_packet(encoder: CodecHandle, packet: PacketHandle) -> i32 = "avcodec_receive_packet";
+
+    fn resampler_open(decoder: Option<CodecHandle>, from: RawSound, to: RawSound, mut code: Status) -> Option<ResamplerHandle> = "abbm_resampler_open";
+    fn resampler_free(resampler: ResamplerHandle) = "abbm_resampler_free";
+    fn resampler_delay(resampler: ResamplerHandle, base: i64) -> i64 = "swr_get_delay";
+    fn resample(resampler: ResamplerHandle, out: FrameHandle, rate: i32, input: Option<FrameHandle>) -> i32 = "abbm_resample";
+
+    fn faac_open(mut facts: RawFaac, mut code: Status) -> Option<FaacHandle> = "abbm_faac_open";
+    fn faac_close(encoder: FaacHandle) = "abbm_faac_close";
+    fn faac_encode(encoder: FaacHandle, samples: [f32], mut out: [u8]) -> i32 = "abbm_faac_encode";
+    fn faac_version() -> std.ffi.CStr = "abbm_faac_version";
+    fn faad_open(asc: [u8], mut code: Status) -> Option<FaadHandle> = "abbm_faad_open";
+    fn faad_close(decoder: FaadHandle) = "abbm_faad_close";
+    fn faad_facts(decoder: FaadHandle, mut facts: RawFaad) -> i32 = "abbm_faad_facts";
+    fn faad_decode(decoder: FaadHandle, packet: PacketHandle, mut out: [f32], mut unit: FaadUnit) -> i32 = "abbm_faad_decode";
+    fn faad_error(code: i32) -> std.ffi.CStr = "faad_strerror";
+    fn faad_version() -> std.ffi.CStr = "abbm_faad_version";
+
+    fn error_text(code: i32, mut out: [u8]) -> i32 = "av_strerror";
+    fn ffmpeg_version() -> std.ffi.CStr = "av_version_info";
+    fn avformat_version() -> u32 = "avformat_version";
+    fn avcodec_version() -> u32 = "avcodec_version";
+}
+
+priv const AV_NO_TIME: i64 = std.i64.MIN
+priv const AV_EOF: i32 = -541478725
+priv const AV_INVALID_DATA: i32 = -1094995529
+
+pub const CODEC_AAC: i32 = 86018
+pub const CODEC_MP3: i32 = 86017
+pub const CODEC_OPUS: i32 = 86076
+pub const CODEC_FLAC: i32 = 86028
+pub const CODEC_MJPEG: i32 = 7
+pub const CODEC_PNG: i32 = 61

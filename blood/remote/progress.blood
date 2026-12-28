@@ -1,0 +1,49 @@
+/// How far a job is, as the user sees it.
+namespace abb.remote
+
+@derive(Copy, Eq, Show)
+pub enum Stage { License, Download, Decryption, Validation, ImportHandoff }
+
+@derive(Eq, Show)
+pub struct Progress {
+    pub stage: Stage
+    /// Of the whole job, from 0 to 100.
+    pub percentage: f32
+    pub message: str
+    pub bytes_downloaded: Option<u64> = .None
+    pub bytes_total: Option<u64> = .None
+    pub title_id: Option<str> = .None
+    pub place: Option<TitlePlace> = .None
+}
+
+/// Which title of the job this is, from 1.
+@derive(Copy, Eq, Show)
+pub struct TitlePlace {
+    pub index: u32
+    pub total: u32
+}
+
+/// Where the engine shows a job's progress.
+pub shareable service Screen { fn show(progress: Progress); }
+
+/// Progress of a job with a single title, `fraction` of the way through `stage`.
+pub fn stage_progress(stage: Stage, fraction: f32) -> Progress {
+    let (start, end, message) = match stage {
+        .License => (0.0f32, 15.0f32, "Requesting download license.")
+        .Download => (15.0f32, 65.0f32, "Downloading audiobook.")
+        .Decryption => (65.0f32, 90.0f32, "Decrypting audiobook.")
+        .Validation => (90.0f32, 97.0f32, "Validating acquired audiobook.")
+        .ImportHandoff => (97.0f32, 100.0f32, "Importing acquired audiobook.")
+    }
+    let done = if fraction >= 0.0 && fraction <= 1.0 { fraction } else if fraction > 1.0 && fraction <= std.f32.MAX { 1.0 } else { 0.0 }
+    Progress { stage, percentage: start + (end - start) * done, message }
+}
+
+/// The same progress within a job of several titles.
+pub fn Progress.of_title(move p: Progress, title_id: str, place: TitlePlace) -> Progress {
+    let percentage = if place.total > 0 {
+        let before = std.num.min(std.num.max(place.index, 1), place.total) - 1
+        (before.to_f32() * 100.0 + p.percentage) / place.total.to_f32()
+    } else { p.percentage }
+    Progress { percentage, title_id: .Some(title_id.clone()), place: .Some(place), ..p }
+}

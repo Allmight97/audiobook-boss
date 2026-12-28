@@ -1,0 +1,96 @@
+/// Canonical decomposition (NFD) and full case folding, for comparing names as disks do.
+namespace abb.core
+
+/// `chars` with every accented character split into its parts, the parts in canonical order.
+priv fn decompose(chars: Vec<u32>) -> Vec<u32> {
+    let out = Vec.with_capacity<u32>(chars.len() + 8)
+    // Where the run of combining marks at the end of `out` starts.
+    let marks: u64 = 0
+    for c in chars {
+        let from = out.len()
+        push_decomposed(mut out, c)
+        for at in from..out.len() {
+            let class = combining_class(out[at])
+            if class == 0 {
+                marks = at + 1
+            } else {
+                let to = at
+                while to > marks && combining_class(out[to - 1]) > class {
+                    out.swap(to, to - 1)
+                    to -= 1
+                }
+            }
+        }
+    }
+    out
+}
+
+const HANGUL_FIRST: u32 = 0xac00
+const HANGUL_LAST: u32 = 0xd7a3
+
+priv fn push_decomposed(mut out: Vec<u32>, c: u32) {
+    if c >= HANGUL_FIRST && c <= HANGUL_LAST {
+        let index = c - HANGUL_FIRST
+        out.push(0x1100 + index / 588)
+        out.push(0x1161 + index % 588 / 28)
+        if index % 28 != 0 { out.push(0x11a7 + index % 28) }
+        return
+    }
+    let at = first_above(DECOMPOSED, c)
+    if at == 0 || DECOMPOSED[at - 1] != c {
+        out.push(c)
+        return
+    }
+    let start: u64 = if at == 1 { 0 } else { DECOMPOSITION_ENDS[at - 2].to_u64() }
+    for i in start..DECOMPOSITION_ENDS[at - 1].to_u64() { out.push(DECOMPOSITIONS[i]) }
+}
+
+priv fn combining_class(c: u32) -> u8 {
+    let at = first_above(COMBINING_FIRST, c)
+    if at > 0 && c <= COMBINING_LAST[at - 1] { COMBINING_CLASS[at - 1] } else { 0 }
+}
+
+/// The index of the first item of `sorted` greater than `c`.
+priv fn first_above(sorted: [u32], c: u32) -> u64 {
+    let low: u64 = 0
+    let high = sorted.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if sorted[mid] <= c { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+/// Appends the full case folding of `c`, which must already be decomposed: lower case by way of
+/// upper case, so that `ß` and `SS` match.
+priv fn push_case_fold(mut out: Vec<u32>, c: u32) {
+    let lower: u32 = std.text.lower_char(std.text.Char(c))
+    // Disks keep the dotless i apart from the ordinary one, though both have the capital I.
+    if lower == 0x131 {
+        out.push(lower)
+        return
+    }
+    let several = match lower {
+        0xdf | 0x1df95 => "ss"
+        0x149 => "\u{2bc}n"
+        0x587 => "\u{565}\u{582}"
+        0x1e9a => "a\u{2be}"
+        0xfb00 => "ff"
+        0xfb01 => "fi"
+        0xfb02 => "fl"
+        0xfb03 => "ffi"
+        0xfb04 => "ffl"
+        0xfb05 | 0xfb06 => "st"
+        0xfb13 => "\u{574}\u{576}"
+        0xfb14 => "\u{574}\u{565}"
+        0xfb15 => "\u{574}\u{56b}"
+        0xfb16 => "\u{57e}\u{576}"
+        0xfb17 => "\u{574}\u{56d}"
+        _ => ""
+    }
+    if several.is_empty() {
+        let folded: u32 = std.text.lower_char(std.text.upper_char(std.text.Char(lower)))
+        out.push(folded)
+    }
+    for folded in scalars(several) { out.push(folded) }
+}

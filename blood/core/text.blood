@@ -1,0 +1,59 @@
+/// Unicode text rules ABB relies on that `std.text` leaves out or does for ASCII only.
+namespace abb.core
+
+/// `s` without leading or trailing Unicode white space.
+pub fn trim(s: str) -> view str {
+    let at: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        if !std.text.is_whitespace(d.c) { break }
+        at += d.len
+    }
+    let end = s.len()
+    while end > at {
+        let start = std.text.char_start_before(s, end)
+        if !std.text.is_whitespace(std.text.decode_char(s, start).c) { break }
+        end = start
+    }
+    s[at..end]
+}
+
+/// Whether `value` is there and more than white space.
+pub fn has_text(value: Option<str>) -> bool {
+    if value is .Some(text) { !trim(text).is_empty() } else { false }
+}
+
+/// The words of `s`, split at runs of Unicode white space.
+pub fn split_words(s: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let start: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        if std.text.is_whitespace(d.c) {
+            if at > start { words.push(s[start..at].clone()) }
+            start = at + d.len
+        }
+        at += d.len
+    }
+    if at > start { words.push(s[start..at].clone()) }
+    words
+}
+
+/// `s` in decimal, with an optional leading `+`, when it fits.
+priv fn parse_u32(s: str) -> Option<u32> {
+    let n = std.num.parse_u64(s) ?? std.u64.MAX
+    if n > std.u32.MAX.to_u64() { .None } else { .Some(n.to_u32()) }
+}
+
+priv fn scalars(s: str) -> Vec<u32> {
+    let out = Vec.with_capacity<u32>(s.len())
+    for c in s.chars() {
+        let scalar: u32 = c
+        out.push(scalar)
+    }
+    out
+}
+
+/// A variant's own name, from the `Type.Variant` that a derived `Show` gives.
+priv fn bare_name(shown: str) -> str { shown[(shown.find(".") ?? 0) + 1..].clone() }

@@ -1,0 +1,260 @@
+/// Decodes a title's sources one after the other and encodes them as one stream.
+namespace abb.media
+
+/// A source with the decoder that its probe settled on.
+@derive(Eq, Show)
+pub struct SourceFile {
+    pub path: str
+    pub decoder: SourceDecoder
+    /// Seconds.
+    pub duration: f64
+}
+
+/// Everything about an encoded title that is decided before the first sample.
+pub struct EncodeJob {
+    pub sources: Vec<SourceFile>
+    /// The new file. Its extension picks the container, and it is removed on failure.
+    pub path: str
+    /// Settled settings: neither the encoder nor the channels may be `Auto`.
+    pub settings: EncoderSettings
+    pub sample_rate: u32
+    pub dressing: Dressing
+    /// Encodes only an excerpt of each source.
+    pub preview: bool
+}
+
+/// What was encoded, for the encoding log.
+pub struct EncodeReport {
+    pub rate: u32
+    pub channels: u32
+    pub samples: i64
+    pub packets: u64
+    pub bytes: u64
+    /// One line for each source.
+    pub inputs: Vec<str>
+    pub details: str
+}
+
+/// How far the title has come, and who hears of it.
+struct Pace {
+    total_seconds: f64
+    files: u64
+    file: u64 = 0
+    name: str = ""
+    shown_ns: u64
+    eta: Eta = Eta {}
+    /// Samples of each file that a preview takes; `.None` takes all.
+    excerpt: Option<u64>
+    left: u64 = 0
+}
+
+const PROGRESS_EVERY_NS: u64 = 1000000000
+
+/// Encodes the title. Long ones borrow spare cores.
+pub fn encode_title(job: EncodeJob) -> EncodeReport
+    needs { Av, Job, SpareCores, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError }
+{
+    if job.sources.is_empty() { fail abb.core.invalid_input("No files to process") }
+    let settings = job.settings
+    let .Some(channels) = settings.channels.forced() else { fail abb.core.invalid_input("Output channels must be resolved before encoding.") }
+    if settings.encoder is .Auto { fail abb.core.invalid_input("The encoder must be resolved before encoding.") }
+    check_encoder_settings(settings)?
+
+    let session = open_session(job.path, settings, job.sample_rate, channels, job.dressing)?
+    let written = try encode_sources(mut session, job)
+    let report = match written {
+        .Ok(inputs) => EncodeReport {
+            rate: session.encoder.sound.rate, channels, samples: session.submitted, packets: session.stats.packets
+            bytes: session.stats.bytes, inputs: inputs.clone(), details: session.describe(settings)
+        }
+        .Err(e) => {
+            let reason = e.clone()
+            session.close(false)
+            fail reason
+        }
+    }
+    session.close(true)
+    report
+}
+
+/// Runs the title through the encoder, alone or with a crew, and ends the file.
+fn encode_sources(mut session: Session, job: EncodeJob) -> Vec<str>
+    needs { Av, Job, SpareCores, std.tasks.Tasks, std.sys.Clock, std.Log } fails { abb.core.AppError }
+{
+    let lengths = [source.duration for source in job.sources]
+    let total = 0.0
+    for length in lengths { total += length }
+    let rate = session.encoder.sound.rate
+    let pace = Pace {
+        total_seconds: (if job.preview { preview_seconds(lengths) } else { total }).max(0.001)
+        files: job.sources.len()
+        shown_ns: std.sys.Clock.now()
+        excerpt: if job.preview { .Some(preview_samples(job.sources.len(), rate)) } else { .None }
+    }
+    let recipe = Recipe {
+        settings: job.settings, rate: job.sample_rate, channels: session.encoder.sound.channels
+        global_header: session.output.global_header, frame_samples: session.encoder.frame_size
+    }
+    let helpers = std.num.min(SpareCores.limit(), std.tasks.Tasks.width())
+    let inputs: Vec<str> = []
+    if job.preview || !worth_splitting(job.settings.encoder, total, helpers) {
+        decode_sources(mut session, job.sources, mut pace, mut inputs, .None, mut split_title(recipe))?
+        session.drain()?
+    } else {
+        let parts = split_title(recipe)
+        let queue: std.sync.Channel<Part> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move queue)
+        let finished: std.sync.Channel<Finished> = std.sync.Channel.unbounded()
+        let report = finished.sink()
+        defer std.sync.Sink.release(move report)
+        let stop = std.sync.Atomic.new(false)
+        let crew = Crew { queue: queue.sink(), finished }
+        defer end_crew(move crew)
+        scope {
+            let threads: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+            defer {
+                // Lets the helpers go, whether or not their parts are still wanted.
+                stop.store(true, .Relaxed)
+                queue.close()
+                for thread in move threads { thread.join_ok() }
+            }
+            for _ in 1..helpers { threads.push_linear(fork { help_encode(queue, report, stop, recipe) }) }
+            decode_sources(mut session, job.sources, mut pace, mut inputs, .Some(crew), mut parts)?
+            end_title(mut parts, crew)
+            while take_part(mut parts, crew, true)? is .Some(part) {
+                stop_if_cancelled()?
+                session.write_part(part)?
+            }
+        }
+        std.Log.info("encoder_pieces pieces=${parts.started} pieces_on_spare_cores=${parts.helped}")
+    }
+    stop_if_cancelled()?
+    session.finish()?
+    inputs
+}
+
+fn decode_sources(mut session: Session, sources: Vec<SourceFile>, mut pace: Pace, mut inputs: Vec<str>, crew: Option<view Crew>, mut parts: Parts)
+    needs { Av, Job, SpareCores, std.sys.Clock, std.Log } fails { abb.core.AppError }
+{
+    let held = accumulator_for(session.encoder.sound, session.encoder.frame_size)?
+    for i in 0..sources.len() {
+        stop_if_cancelled()?
+        pace.file = i
+        pace.name = abb.core.path_for_display(sources[i].path)
+        pace.left = pace.excerpt ?? std.u64.MAX
+        decode_source(mut session, sources[i], mut pace, mut inputs, mut held, crew, mut parts)?
+    }
+    while next_frame(mut held, true) is .Some(frame) { submit(mut session, move frame, crew, mut parts)? }
+}
+
+fn submit(mut session: Session, move frame: Vec<f32>, crew: Option<view Crew>, mut parts: Parts) needs { Av, SpareCores, std.Log } fails { abb.core.AppError } {
+    let .Some(helpers) = crew else {
+        session.submit(frame)?
+        return
+    }
+    session.submitted += (frame.len() / session.encoder.sound.channels.to_u64()).to_i64()
+    add_frame(mut parts, helpers, move frame)
+    while take_part(mut parts, helpers, false)? is .Some(part) { session.write_part(part)? }
+}
+
+fn decode_source(mut session: Session, source: SourceFile, mut pace: Pace, mut inputs: Vec<str>, mut held: Accumulator, crew: Option<view Crew>, mut parts: Parts)
+    needs { Av, Job, SpareCores, std.sys.Clock, std.Log } fails { abb.core.AppError }
+{
+    let input = open_source(source.path)?
+    let found = source_of(input, source.path) catch { e => { input.close(); fail e } }
+    let window = he_window(input, is_he(found.kind)) catch { e => { input.close(); fail e } }
+    if window.is_some() {
+        // The edit list hides the units that hold SBR's late sound.
+        input.close()
+        input = Input.open_with(source.path, Tags.from_pairs([("ignore_editlist", "1")])) catch { e => fail abb.core.failed("Cannot open HE-AAC access units: ${e.reason}") }
+    }
+    defer input.close()
+    let decoder = Decoder.open(input, source_of(input, source.path)?, source.decoder)?
+    defer decoder.close()
+    decoder.log_open(pace.name)
+    let to = session.encoder.sound
+    let resampler = decoder.resampler(to) catch { e => fail abb.core.failed("Failed to create resampler for '${pace.name}': ${e.reason}") }
+    defer resampler.close()
+    let codec = std.text.ascii_upper_str(c_text(Av.name_of(decoder.codec)))
+    inputs.push("file=${pace.name} codec=$codec decoder=${decoder.name} rate=${decoder.sound.rate} channels=${decoder.sound.channels}")
+
+    let packet = Packet.new()?
+    defer packet.free()
+    let frame = Frame.new()?
+    defer frame.free()
+    let out = Frame.new()?
+    defer out.free()
+    let more = true
+    while more && pace.left > 0 {
+        more = input.read(mut packet) catch { e => fail abb.core.failed("Input packet read failed: ${e.reason}") }
+        stop_if_cancelled()?
+        if more {
+            if packet.stream != found.stream.index { continue }
+            if window is .Some(kept) { trim_to_window(kept, mut packet, decoder.time_base)? }
+            decoder.send(mut packet) catch { e => fail abb.core.failed("Decoder send packet failed: ${e.reason}") }
+        } else {
+            decoder.send_end() catch { e => fail abb.core.failed("Decoder flush failed: ${e.reason}") }
+        }
+        while pace.left > 0 {
+            match decoder.receive(mut frame)? {
+                .NeedsInput | .Finished => break
+                .Broken(code) => fail abb.core.failed("Decoder receive failed: ${av_error("decode audio", code).reason}")
+                .Ready => {}
+            }
+            stop_if_cancelled()?
+            if frame.sound == to {
+                hear(mut session, frame, mut pace, mut held, crew, mut parts)?
+                continue
+            }
+            let room = output_room(resampler.held(resampler.from_rate), frame.samples, resampler.from_rate, to.rate)
+            shape_frame(mut out, to, room, 0)?
+            resampler.run(.Some(frame), mut out) catch { e => fail abb.core.failed("Resample failed: ${e.reason}") }
+            hear(mut session, out, mut pace, mut held, crew, mut parts)?
+        }
+    }
+    while pace.left > 0 {
+        shape_frame(mut out, to, FLUSH_SAMPLES, 0)?
+        resampler.run(.None, mut out) catch { e => fail abb.core.failed("Resampler flush failed: ${e.reason}") }
+        if out.samples == 0 { break }
+        hear(mut session, out, mut pace, mut held, crew, mut parts)?
+        if resampler.held(1) == 0 { break }
+    }
+    decoder.log_summary(pace.name)
+}
+
+const FLUSH_SAMPLES: u64 = 1024
+
+/// Room for everything the resampler can give for `samples` more. Less would pile up inside it
+/// until the end of the file.
+fn output_room(held: i64, samples: u64, from: u32, to: u32) -> u64 {
+    let total = std.num.max(held, 0).to_u64() + samples
+    std.num.clamp((total * to.to_u64() + from.to_u64() - 1) / from.to_u64(), 1, std.i32.MAX.to_u64())
+}
+
+/// Passes on converted samples, as many as the excerpt still wants.
+fn hear(mut session: Session, frame: Frame, mut pace: Pace, mut held: Accumulator, crew: Option<view Crew>, mut parts: Parts)
+    needs { Av, Job, SpareCores, std.sys.Clock, std.Log } fails { abb.core.AppError }
+{
+    if frame.samples == 0 { return }
+    let wanted = std.num.min(frame.samples, pace.left)
+    pace.left -= wanted
+    accumulate(mut held, frame.floats()?, frame.samples, wanted)
+    while next_frame(mut held, false) is .Some(full) { submit(mut session, move full, crew, mut parts)? }
+    let now = std.sys.Clock.now()
+    if now - pace.shown_ns <= PROGRESS_EVERY_NS { return }
+    pace.shown_ns = now
+    let done = session.submitted.to_f64() / session.encoder.sound.rate.to_f64()
+    Job.progress(Progress {
+        stage: .Converting
+        percentage: converting_percentage(done / pace.total_seconds)
+        message: "Converting and merging audio files..."
+        current_file: .Some("${pace.name} (${pace.file + 1}/${pace.files})")
+        eta_seconds: eta_update(mut pace.eta, now, done, pace.total_seconds)
+    })
+}
+
+test "the resampler never has to hold back more than its own delay" {
+    assert output_room(0, 4096, 22050, 44100) == 8192
+    assert output_room(16, 1000, 44100, 48000) == 1106
+    assert output_room(-5, 0, 48000, 44100) == 1
+}

@@ -1,0 +1,231 @@
+/// FAAD3, with libavcodec's rules for which decoded samples to keep.
+namespace abb.media
+
+/// What FAAD3 found in the stream. It is known only once a packet has decoded.
+@derive(Copy, Eq, Show, Default)
+priv struct FaadFormat {
+    rate: u32 = 0
+    channels: u32 = 0
+    mask: u32 = 0
+    object_type: u32 = 0
+    delay: u32 = 0
+    frame_samples: u32 = 0
+}
+
+@derive(Copy, Eq, Show, Default)
+priv struct FaadCounts {
+    delay_samples: u64 = 0
+    skipped_samples: u64 = 0
+    padding_samples: u64 = 0
+    discarded_packets: u64 = 0
+    concealed_frames: u64 = 0
+    degraded_frames: u64 = 0
+}
+
+/// One packet's worth of samples, and what the container says to drop of it.
+@derive(Copy, Default)
+struct PacketTrim { samples: u64 = 0, skip: u32 = 0, padding: u32 = 0, discard: bool = false }
+
+@derive(Copy, Default)
+struct Trimmer { skip: u64 = 0, counts: FaadCounts = FaadCounts {} }
+
+/// The first and last kept sample of the next packet, as libavcodec's `discard_samples` picks them.
+fn Trimmer.range(mut t: Trimmer, trim: PacketTrim) -> Option<(u64, u64)> {
+    if trim.skip != 0 { t.skip = trim.skip.to_u64() }
+    if trim.discard {
+        t.counts.discarded_packets += 1
+        t.skip = t.skip.saturating_sub(trim.samples)
+        return .None
+    }
+    let start: u64 = 0
+    if t.skip > 0 {
+        if trim.samples <= t.skip {
+            t.counts.skipped_samples += trim.samples
+            t.skip -= trim.samples
+            return .None
+        }
+        start = t.skip
+        t.counts.skipped_samples += start
+        t.skip = 0
+    }
+    let left = trim.samples - start
+    if trim.padding == 0 || trim.padding.to_u64() > trim.samples { return .Some((start, trim.samples)) }
+    let padding = std.num.min(trim.padding.to_u64(), left)
+    t.counts.padding_samples += padding
+    if padding < left { .Some((start, trim.samples - padding)) } else { .None }
+}
+
+/// The samples of a FAAD3 decoder on their way out. FAAD3 answers `delay` samples late, so a
+/// packet's samples are complete only when later packets have come.
+@derive(Default)
+struct FaadPcm {
+    format: FaadFormat = FaadFormat {}
+    output: Vec<f32> = []
+    delay_left: u64 = 0
+    shifted: Vec<f32> = []
+    pending: Vec<PacketTrim> = []
+    trimmer: Trimmer = Trimmer {}
+    ready: Vec<Vec<f32>> = []
+    ended: bool = false
+}
+
+fn FaadPcm.counts(pcm: FaadPcm) -> FaadCounts { pcm.trimmer.counts }
+
+const FAAD_FORMAT_CHANGED: u32 = 1
+const FAAD_CONCEALED: u32 = 8
+const FAAD_DEGRADED: u32 = 16
+const DISCOVERY_PACKETS: u64 = 128
+
+priv fn faad_open(config: Option<Vec<u8>>) -> FaadHandle needs { Av } fails { abb.core.AppError } {
+    let status = Status {}
+    let .Some(handle) = Av.faad_open(config ?? [], mut status) else {
+        if status.code == 0 { fail abb.core.failed("FAAD3 open returned a null handle.") }
+        fail abb.core.failed("FAAD3 could not open this stream: ${faad_text(status.code)}")
+    }
+    handle
+}
+
+fn faad_text(code: i32) -> str needs { Av } { c_text(Av.faad_error(code)) }
+
+fn faad_facts(handle: FaadHandle) -> RawFaad needs { Av } fails { abb.core.AppError } {
+    let raw = RawFaad {}
+    let code = Av.faad_facts(handle, mut raw)
+    if code != 0 { fail abb.core.failed("FAAD3 stream info failed: ${faad_text(code)}") }
+    raw
+}
+
+fn format_of(raw: RawFaad) -> FaadFormat {
+    FaadFormat {
+        rate: raw.rate, channels: raw.channels, mask: raw.mask
+        object_type: raw.object_type, delay: raw.delay, frame_samples: raw.frame_samples
+    }
+}
+
+fn faad_unit(handle: FaadHandle, packet: Packet, mut out: Vec<f32>) -> FaadUnit needs { Av } fails { abb.core.AppError } {
+    let unit = FaadUnit {}
+    let code = Av.faad_decode(handle, packet.handle, mut out, mut unit)
+    if code != 0 { fail abb.core.failed("FAAD3 decode failed: ${faad_text(code)}") }
+    if unit.consumed.to_u64() != packet.size {
+        fail abb.core.failed("FAAD3 decoded ${unit.consumed} of ${packet.size} packet bytes; ABB passes one access unit per packet")
+    }
+    unit
+}
+
+/// Decodes the start of the file to learn the format, before the real decode starts over.
+fn discover_format(path: str, stream: u32, config: Option<Vec<u8>>) -> FaadFormat needs { Av } fails { abb.core.AppError } {
+    let handle = faad_open(config)?
+    defer Av.faad_close(handle)
+    let out: Vec<f32> = Vec.filled(faad_facts(handle)?.max_output.to_u64() / 4, 0.0)
+    let input = Input.open(path) catch { e => fail abb.core.failed("FAAD3 cannot reopen input: ${e.reason}") }
+    defer input.close()
+    let packet = Packet.new()?
+    defer packet.free()
+    let tried: u64 = 0
+    while tried < DISCOVERY_PACKETS && input.read_past_damage(mut packet) {
+        if packet.stream != stream { continue }
+        tried += 1
+        if packet.size > 0 && faad_unit(handle, packet, mut out)?.written > 0 { return format_of(faad_facts(handle)?) }
+    }
+    fail abb.core.failed("FAAD3 emitted no audio within $DISCOVERY_PACKETS audio packets of '${abb.core.path_for_display(path)}'")
+}
+
+/// Channels without named speakers could come out in the wrong places.
+fn check_speakers(format: FaadFormat) fails { abb.core.AppError } {
+    if format.mask != 0 && format.mask.popcount() == format.channels { return }
+    fail abb.core.failed("FAAD3 reports no speaker layout for this ${format.channels}-channel stream (mask 0x${std.text.fmt_hex_u64(format.mask.to_u64(), 1)}). Choose Auto decoding for this file.")
+}
+
+/// Opens FAAD3 for one stream of the file at `path`, with its format already known.
+priv fn faad_prepare(path: str, stream: u32, config: Option<Vec<u8>>) -> (FaadHandle, FaadPcm) needs { Av } fails { abb.core.AppError } {
+    let format = discover_format(path, stream, config)?
+    check_speakers(format)?
+    let handle = faad_open(config)?
+    errdefer Av.faad_close(handle)
+    let room = faad_facts(handle)?.max_output.to_u64() / 4
+    (handle, FaadPcm { format, output: Vec.filled(room, 0.0), delay_left: format.delay.to_u64() })
+}
+
+priv fn faad_send(handle: FaadHandle, mut pcm: FaadPcm, packet: Packet) needs { Av } fails { abb.core.AppError } {
+    if packet.size == 0 { return }
+    let unit = faad_unit(handle, packet, mut pcm.output)?
+    if unit.flags & FAAD_FORMAT_CHANGED != 0 {
+        let now = format_of(faad_facts(handle)?)
+        if now != pcm.format {
+            fail abb.core.failed("FAAD3 output changed mid-stream from ${pcm.format} to $now; ABB decodes one format per input")
+        }
+    }
+    if unit.flags & FAAD_CONCEALED != 0 { pcm.trimmer.counts.concealed_frames += 1 }
+    if unit.flags & FAAD_DEGRADED != 0 { pcm.trimmer.counts.degraded_frames += 1 }
+    let channels = pcm.format.channels.to_u64()
+    let values = unit.written.to_u64() / 4
+    let samples = values / channels
+    let trim = packet.trim ?? Trim {}
+    pcm.pending.push(PacketTrim { samples, skip: trim.start, padding: trim.end, discard: packet.discard })
+    let delayed = std.num.min(pcm.delay_left, samples)
+    pcm.delay_left -= delayed
+    pcm.trimmer.counts.delay_samples += delayed
+    for value in pcm.output[delayed * channels..samples * channels] { pcm.shifted.push(value) }
+    pcm.release()
+}
+
+priv fn faad_end(mut pcm: FaadPcm) {
+    pcm.ended = true
+    pcm.release()
+}
+
+/// The next interleaved samples, or `.None` when more input is needed.
+priv fn faad_take(mut pcm: FaadPcm) -> Option<Vec<f32>> { if pcm.ready.is_empty() { .None } else { pcm.ready.try_remove(0) } }
+
+/// Moves on every packet whose samples are complete.
+fn FaadPcm.release(mut pcm: FaadPcm) {
+    let channels = std.num.max(pcm.format.channels.to_u64(), 1)
+    while !pcm.pending.is_empty() {
+        let held = pcm.shifted.len() / channels
+        let trim = pcm.pending[0]
+        if !pcm.ended && held < trim.samples { return }
+        let taken = std.num.min(held, trim.samples)
+        if pcm.trimmer.range(trim) is .Some((start, end)) && start < std.num.min(end, taken) {
+            pcm.ready.push(pcm.shifted.slice(start * channels, std.num.min(end, taken) * channels))
+        }
+        pcm.pending.drop_front(1)
+        pcm.shifted.drop_front(taken * channels)
+    }
+}
+
+test "a leading skip spans packets as in libavcodec" {
+    let t = Trimmer {}
+    assert t.range(PacketTrim { samples: 2048, skip: 3000 }) == .None
+    assert t.range(PacketTrim { samples: 2048 }) == .Some((952, 2048))
+    assert t.range(PacketTrim { samples: 2048 }) == .Some((0, 2048))
+    assert t.counts.skipped_samples == 3000
+}
+
+test "a discarded packet uses up the leading skip" {
+    let t = Trimmer {}
+    assert t.range(PacketTrim { samples: 1024, skip: 1500, discard: true }) == .None
+    assert t.range(PacketTrim { samples: 1024 }) == .Some((476, 1024))
+    assert t.counts.discarded_packets == 1
+}
+
+test "skip and padding keep what libavcodec's own tests keep" {
+    let cases: Vec<(u32, u32, u64)> = [(0, 0, 1000), (300, 0, 700), (0, 400, 600), (300, 400, 300), (300, 700, 0), (300, 800, 0), (300, 1100, 700)]
+    for (skip, padding, kept) in cases {
+        let t = Trimmer {}
+        let got = if t.range(PacketTrim { samples: 1000, skip, padding }) is .Some((start, end)) { end - start } else { 0 }
+        assert got == kept
+    }
+}
+
+test "padding counts only the samples it removes" {
+    let t = Trimmer {}
+    let _ = t.range(PacketTrim { samples: 1000, padding: 400 })
+    let _ = t.range(PacketTrim { samples: 1000, skip: 300, padding: 800 })
+    let _ = t.range(PacketTrim { samples: 1000, padding: 1100 })
+    assert t.counts.padding_samples == 400 + 700
+}
+
+test "a stream without matching speakers is refused" {
+    assert (try check_speakers(FaadFormat { channels: 3, mask: 7 })).is_ok()
+    assert (try check_speakers(FaadFormat { channels: 4, mask: 0 })).is_err()
+    assert (try check_speakers(FaadFormat { channels: 2, mask: 7 })).is_err()
+}

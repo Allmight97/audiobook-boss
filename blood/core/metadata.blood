@@ -1,0 +1,195 @@
+/// A book's metadata, and the edits that can be made to it.
+namespace abb.core
+
+/// A track or disc number and how many there are.
+@derive(Copy, Eq, Show)
+pub struct Position {
+    pub number: u32
+    pub total: Option<u32> = .None
+}
+
+@derive(Eq, Default)
+pub struct Metadata {
+    pub title: Option<str> = .None
+    /// The author.
+    pub artist: Option<str> = .None
+    pub album: Option<str> = .None
+    /// The narrator.
+    pub composer: Option<str> = .None
+    pub genre: Option<str> = .None
+    pub date: Option<str> = .None
+    pub comment: Option<str> = .None
+    pub description: Option<str> = .None
+    pub series: Option<str> = .None
+    pub series_part: Option<str> = .None
+    pub subseries: Option<str> = .None
+    pub subseries_part: Option<str> = .None
+    pub album_sort: Option<str> = .None
+    pub track: Option<Position> = .None
+    pub disk: Option<Position> = .None
+    pub cover_art: Option<Vec<u8>> = .None
+}
+
+@derive(Copy, Eq)
+pub enum PatchOp<T> { Set(T), Clear }
+
+/// The fields an edit names; `.None` leaves a field alone.
+@derive(Eq, Default)
+pub struct Patch {
+    pub title: Option<PatchOp<str>> = .None
+    pub artist: Option<PatchOp<str>> = .None
+    pub album: Option<PatchOp<str>> = .None
+    pub composer: Option<PatchOp<str>> = .None
+    pub genre: Option<PatchOp<str>> = .None
+    pub date: Option<PatchOp<str>> = .None
+    pub comment: Option<PatchOp<str>> = .None
+    pub description: Option<PatchOp<str>> = .None
+    pub series: Option<PatchOp<str>> = .None
+    pub series_part: Option<PatchOp<str>> = .None
+    pub subseries: Option<PatchOp<str>> = .None
+    pub subseries_part: Option<PatchOp<str>> = .None
+    pub album_sort: Option<PatchOp<str>> = .None
+    pub track: Option<PatchOp<Position>> = .None
+    pub disk: Option<PatchOp<Position>> = .None
+    pub cover_art: Option<PatchOp<Vec<u8>>> = .None
+}
+
+priv fn fill<T: Clone>(mut slot: Option<T>, read: Option<T>) {
+    if read is .Some(value) { slot = .Some(value.clone()) }
+}
+
+/// Replaces the fields `read` carries and keeps the rest.
+pub fn Metadata.fill_from(mut m: Metadata, read: Metadata) {
+    fill(mut m.title, read.title)
+    fill(mut m.artist, read.artist)
+    fill(mut m.album, read.album)
+    fill(mut m.composer, read.composer)
+    fill(mut m.genre, read.genre)
+    fill(mut m.date, read.date)
+    fill(mut m.comment, read.comment)
+    fill(mut m.description, read.description)
+    fill(mut m.series, read.series)
+    fill(mut m.series_part, read.series_part)
+    fill(mut m.subseries, read.subseries)
+    fill(mut m.subseries_part, read.subseries_part)
+    fill(mut m.album_sort, read.album_sort)
+    fill(mut m.track, read.track)
+    fill(mut m.disk, read.disk)
+    fill(mut m.cover_art, read.cover_art)
+}
+
+/// Adds a later edit; where both name a field, the later one wins.
+pub fn Patch.merge(mut p: Patch, next: Patch) {
+    fill(mut p.title, next.title)
+    fill(mut p.artist, next.artist)
+    fill(mut p.album, next.album)
+    fill(mut p.composer, next.composer)
+    fill(mut p.genre, next.genre)
+    fill(mut p.date, next.date)
+    fill(mut p.comment, next.comment)
+    fill(mut p.description, next.description)
+    fill(mut p.series, next.series)
+    fill(mut p.series_part, next.series_part)
+    fill(mut p.subseries, next.subseries)
+    fill(mut p.subseries_part, next.subseries_part)
+    fill(mut p.album_sort, next.album_sort)
+    fill(mut p.track, next.track)
+    fill(mut p.disk, next.disk)
+    fill(mut p.cover_art, next.cover_art)
+}
+
+priv fn change<T: Clone + Eq>(from: Option<T>, to: Option<T>) -> Option<PatchOp<T>> {
+    if from == to { return .None }
+    match to {
+        .Some(value) => .Some(.Set(value.clone()))
+        .None => .Some(.Clear)
+    }
+}
+
+/// The edit that turns `from` into `to`.
+pub fn Patch.between(from: Metadata, to: Metadata) -> Patch {
+    Patch {
+        title: change(from.title, to.title)
+        artist: change(from.artist, to.artist)
+        album: change(from.album, to.album)
+        composer: change(from.composer, to.composer)
+        genre: change(from.genre, to.genre)
+        date: change(from.date, to.date)
+        comment: change(from.comment, to.comment)
+        description: change(from.description, to.description)
+        series: change(from.series, to.series)
+        series_part: change(from.series_part, to.series_part)
+        subseries: change(from.subseries, to.subseries)
+        subseries_part: change(from.subseries_part, to.subseries_part)
+        album_sort: change(from.album_sort, to.album_sort)
+        track: change(from.track, to.track)
+        disk: change(from.disk, to.disk)
+        cover_art: change(from.cover_art, to.cover_art)
+    }
+}
+
+priv fn apply_op<T: Clone>(mut slot: Option<T>, op: Option<PatchOp<T>>) {
+    match op {
+        .Some(.Set(value)) => { slot = .Some(value.clone()) }
+        .Some(.Clear) => { slot = .None }
+        .None => {}
+    }
+}
+
+/// Applies the edit as given, with no checks, for showing it before it is saved.
+pub fn Patch.overlay(p: Patch, move base: Metadata) -> Metadata {
+    apply_op(mut base.title, p.title)
+    apply_op(mut base.artist, p.artist)
+    apply_op(mut base.album, p.album)
+    apply_op(mut base.composer, p.composer)
+    apply_op(mut base.genre, p.genre)
+    apply_op(mut base.date, p.date)
+    apply_op(mut base.comment, p.comment)
+    apply_op(mut base.description, p.description)
+    apply_op(mut base.series, p.series)
+    apply_op(mut base.series_part, p.series_part)
+    apply_op(mut base.subseries, p.subseries)
+    apply_op(mut base.subseries_part, p.subseries_part)
+    apply_op(mut base.album_sort, p.album_sort)
+    apply_op(mut base.track, p.track)
+    apply_op(mut base.disk, p.disk)
+    apply_op(mut base.cover_art, p.cover_art)
+    base
+}
+
+/// Whether the edit names any field.
+pub fn Patch.is_actionable(p: Patch) -> bool { p != Patch {} }
+
+pub fn Patch.touches_series(p: Patch) -> bool {
+    p.series.is_some() || p.series_part.is_some() || p.subseries.is_some() || p.subseries_part.is_some()
+}
+
+/// Each named field with `set` or `clear`, for the log, which must never hold the values.
+pub fn Patch.requested_ops(p: Patch) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    note(mut out, "album", p.album)
+    note(mut out, "album_sort", p.album_sort)
+    note(mut out, "artist", p.artist)
+    note(mut out, "comment", p.comment)
+    note(mut out, "composer", p.composer)
+    note(mut out, "cover_art", p.cover_art)
+    note(mut out, "date", p.date)
+    note(mut out, "description", p.description)
+    note(mut out, "disk", p.disk)
+    note(mut out, "genre", p.genre)
+    note(mut out, "series", p.series)
+    note(mut out, "series_part", p.series_part)
+    note(mut out, "subseries", p.subseries)
+    note(mut out, "subseries_part", p.subseries_part)
+    note(mut out, "title", p.title)
+    note(mut out, "track", p.track)
+    out
+}
+
+priv fn note<T>(mut out: Vec<(str, str)>, name: str, op: Option<PatchOp<T>>) {
+    match op {
+        .Some(.Set(_)) => out.push((name.clone(), "set"))
+        .Some(.Clear) => out.push((name.clone(), "clear"))
+        .None => {}
+    }
+}

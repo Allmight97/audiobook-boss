@@ -1,0 +1,123 @@
+namespace abb.files
+
+priv bundle Library = { std.sys.SystemEnv, std.sys.SystemFs, std.Log.Null, OutputFolders.Live }
+
+priv fn outputs(paths: Vec<str>) -> Vec<Option<str>> { [if p == "" { .None } else { .Some(p.clone()) } for p in paths] }
+
+priv fn records_left(cache: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.path.join(cache, RECORDS)
+    if target_exists(dir) { std.sys.Fs.list(dir)?.len() } else { 0 }
+}
+
+test "folders are made for written outputs only, and only the empty new ones go again" {
+    provide { Library } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (cache, root) = (dir.join("cache")?, dir.join("library")?)
+        std.sys.Fs.make_dir_all("$root/old")?
+        let run = OutputFolders.prepare(cache, root, outputs(["$root/author/kept/book.m4b", "$root/author/gone/book.m4b", "$root/old/book.m4b", "", "$root/old/new/book.m4b"]))?
+        defer OutputFolders.close(move run)
+        assert is_dir("$root/author/kept") && is_dir("$root/author/gone") && is_dir("$root/old/new")
+        assert records_left(cache)? == 4
+        put("$root/author/kept/marker.txt", "keep")?
+        OutputFolders.clean_up(mut run)?
+        assert names_in(root)? == ["author", "old"] && names_in("$root/author")? == ["kept"] && names_in("$root/old")? == []
+        assert records_left(cache)? == 0
+    }
+}
+
+test "a title that ends unpublished takes only the folders made for it alone" {
+    provide { Library } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (cache, root) = (dir.join("cache")?, dir.join("library")?)
+        std.sys.Fs.make_dir_all("$root/existing")?
+        let run = OutputFolders.prepare(cache, root, outputs(["$root/author/alpha/a.m4b", "$root/author/beta/b.m4b", "$root/existing/gamma/c.m4b", "$root/existing/d.m4b"]))?
+        defer OutputFolders.close(move run)
+        OutputFolders.end_title(mut run, 0, false)?
+        assert names_in("$root/author")? == ["beta"]
+        OutputFolders.end_title(mut run, 2, false)?
+        assert names_in(root)? == ["author", "existing"] && names_in("$root/existing")? == []
+        put("$root/author/beta/b.m4b", "")?
+        OutputFolders.end_title(mut run, 1, true)?
+        OutputFolders.end_title(mut run, 1, false)?
+        OutputFolders.keep(mut run)
+        assert holds("$root/author/beta/b.m4b", "") && records_left(cache)? == 0
+    }
+}
+
+test "a folder another run will write into stays until the last run is done with it" {
+    provide { Library } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (cache, root) = (dir.join("cache")?, dir.path().clone())
+        let first = OutputFolders.prepare(cache, root, outputs(["$root/author/title/first.m4b"]))?
+        defer OutputFolders.close(move first)
+        let second = OutputFolders.prepare(cache, root, outputs(["$root/author/title/second.m4b"]))?
+        defer OutputFolders.close(move second)
+        OutputFolders.end_title(mut first, 0, false)?
+        OutputFolders.clean_up(mut first)?
+        assert is_dir("$root/author/title")
+        OutputFolders.end_title(mut second, 0, false)?
+        assert !target_exists("$root/author")
+    }
+}
+
+test "a failure part way takes back every folder, the output root included" {
+    provide { Library } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (cache, top) = (dir.join("cache")?, dir.path().clone())
+        for escaping in ["$top/elsewhere/b.m4b", "$top/library/../outside/b.m4b", "$top/library/new/../../outside/b.m4b"] {
+            let out = try OutputFolders.prepare(cache, "$top/library", outputs(["$top/library/author/a.m4b", escaping.clone()]))
+            match move out {
+                .Err(e) => { assert e.reason.contains("escapes the configured output root") }
+                .Ok(run) => {
+                    OutputFolders.close(move run)
+                    assert false
+                }
+            }
+            assert names_in(top)? == ["cache"] && records_left(cache)? == 0
+        }
+        let run = OutputFolders.prepare(cache, "$top/library", outputs(["$top/library/author/a.m4b"]))?
+        defer OutputFolders.close(move run)
+        OutputFolders.clean_up(mut run)?
+        assert names_in(top)? == ["cache"]
+    }
+}
+
+test "a folder swapped for a link is left alone and reported" {
+    provide { Library } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (cache, top) = (dir.join("cache")?, dir.path().clone())
+        std.sys.Fs.make_dir_all("$top/outside")?
+        let run = OutputFolders.prepare(cache, top, outputs(["$top/author/title/a.m4b"]))?
+        defer OutputFolders.close(move run)
+        std.sys.Fs.remove("$top/author/title")?
+        std.sys.Fs.symlink("$top/outside", "$top/author/title")?
+        let out = try OutputFolders.clean_up(mut run)
+        assert out is .Err(e) && e.reason == "Refusing to cleanup symlinked output directory"
+        assert is_dir("$top/outside")
+    }
+}
+
+test "folders of a run that crashed go at the next start, unless they are in use or unplugged" {
+    provide { Library } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (cache, top) = (dir.join("cache")?, dir.path().clone())
+        std.sys.Fs.make_dir_all("$top/drive")?
+        let run = OutputFolders.prepare(cache, "$top/drive", outputs(["$top/drive/a/b/x.m4b", "$top/drive/c/y.m4b"]))?
+        defer OutputFolders.close(move run)
+        put("$top/drive/c/y.m4b", "book")?
+        put("$cache/$RECORDS/junk", "no separator")?
+        std.sys.Fs.rename("$top/drive", "$top/unplugged")?
+        remove_abandoned_folders(cache)?
+        assert records_left(cache)? == 3
+        std.sys.Fs.rename("$top/unplugged", "$top/drive")?
+        remove_abandoned_folders(cache)?
+        assert names_in("$top/drive")? == ["c"] && holds("$top/drive/c/y.m4b", "book") && records_left(cache)? == 0
+        remove_abandoned_folders("$top/no cache")?
+    }
+}

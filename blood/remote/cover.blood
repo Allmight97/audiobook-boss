@@ -1,0 +1,73 @@
+/// Fetching a cover from an address someone pasted or a service gave. The bridge never connects
+/// to a private address, whatever a name resolves to or a server redirects to.
+namespace abb.remote
+
+const MAX_COVER_BYTES: u64 = 10485760
+const MAX_COVER_FILE_BYTES: u64 = 33554432
+const COVER_TYPES: [str; 4] = ["image/jpeg", "image/jpg", "image/png", "image/webp"]
+const COVER_EXTENSIONS: [str; 4] = ["jpg", "jpeg", "png", "webp"]
+const TOO_LARGE: str = "Image exceeds 10 MB limit"
+
+/// The first picture among dropped files, or the first file, whose refusal then says why.
+pub fn dropped_cover_path(paths: Vec<str>) -> Option<str> {
+    for path in paths {
+        let extension = std.text.ascii_lower_str(std.path.extension(path) ?? "")
+        for known in COVER_EXTENSIONS { if known == extension { return .Some(path.clone()) } }
+    }
+    if paths.is_empty() { .None } else { .Some(paths[0].clone()) }
+}
+
+pub fn read_cover_file(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { abb.core.AppError } {
+    let bytes = std.bytes.Bytes.new()
+    try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        while bytes.len() <= MAX_COVER_FILE_BYTES && std.sys.Fs.read_some(fd, mut bytes)? > 0 {}
+    } catch { e => fail abb.core.AppError.from_io(e) }
+    if bytes.len() > MAX_COVER_FILE_BYTES { fail abb.core.invalid_input("Image file exceeds 32 MB limit") }
+    if bytes.is_empty() { fail abb.core.invalid_input("Image file appears to be empty") }
+    bytes
+}
+
+pub fn download_cover(url: str) -> std.bytes.Bytes needs { Bridge, Cancel, std.Log } fails { abb.core.AppError } {
+    let .Some(link) = parse_link(url) else { fail abb.core.invalid_input("Invalid URL") }
+    fetch_cover(.Cover, link)?
+}
+
+priv fn fetch_cover(client: Client, link: Link) -> std.bytes.Bytes needs { Bridge, Cancel, std.Log } fails { abb.core.AppError } {
+    let x = open_request(client, "GET", link.text) catch { f => fail match f.fault {
+        .NotHttps => abb.core.invalid_input("Only HTTPS URLs are supported")
+        .NoHost => abb.core.invalid_input("URL must include a host")
+        .NotPublic => abb.core.invalid_input("URL resolves to a private or reserved IP address")
+        _ => abb.core.failed("Failed to configure HTTP client")
+    } }
+    defer close_request(move x)
+    let status = send_request(x) catch { f => fail cover_failure(link, f, "fetch cover image", "Failed to fetch image URL") }
+    std.Log.debug("cover_download origin=${link.origin()} status=$status")
+    check_cover_reply(status, content_length(x), reply_header(x, "content-type"))?
+    let cover = std.bytes.Bytes.new()
+    let chunk = std.bytes.Bytes.new()
+    while read_chunk(x, mut chunk) catch { f => fail cover_failure(link, f, "read cover image", "Failed to read image data") } {
+        if cover.len() + chunk.len() > MAX_COVER_BYTES { fail abb.core.invalid_input(TOO_LARGE.clone()) }
+        cover.push_bytes(chunk)
+    }
+    if cover.is_empty() { fail abb.core.invalid_input("Image response was empty") }
+    cover
+}
+
+priv fn check_cover_reply(status: u32, length: Option<u64>, content_type: Option<str>) needs { Bridge } fails { abb.core.AppError } {
+    if status == 401 || status == 403 { fail abb.core.invalid_input("That URL blocked the image request (HTTP $status). Download the image and load it from a file.") }
+    if !is_success(status) { fail abb.core.invalid_input("Image request failed with status ${status_text(status)}") }
+    if (length ?? 0) > MAX_COVER_BYTES { fail abb.core.invalid_input(TOO_LARGE.clone()) }
+    let .Some(given) = content_type else { return }
+    let end = std.bytes.find_byte_opt(std.bytes.of_str(given), ';') ?? given.len()
+    let kind = std.text.ascii_lower_str(trimmed(given[..end]) ?? "")
+    for known in COVER_TYPES { if known == kind { return } }
+    fail abb.core.invalid_input("Unsupported image format. Use JPEG, PNG, or WebP.")
+}
+
+priv fn cover_failure(link: Link, f: HttpFailure, action: str, message: str) -> abb.core.AppError needs { std.Log } {
+    if f.fault is .Cancelled { return abb.core.cancelled() }
+    std.Log.error("Failed to $action from ${link.origin()}: ${f.reason}")
+    abb.core.failed(message.clone())
+}

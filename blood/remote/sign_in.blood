@@ -1,0 +1,201 @@
+/// Signing in to Audible: the page the person opens, and registering ABB as one of their devices.
+namespace abb.remote
+
+const COUNTRY_CODE: str = "us"
+const DOMAIN: str = "com"
+const MARKETPLACE_ID: str = "ATVPDKIKX0DER"
+const IOS_DEVICE_TYPE: str = "A2CZJZGLK2JJVM"
+const IDENTIFIER_SELECT: str = "http://specs.openid.net/auth/2.0/identifier_select"
+const SERIAL_ALPHABET: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+const SERIAL_LENGTH: u64 = 40
+const VERIFIER_BYTES: u64 = 32
+
+/// Kept until the person comes back from Amazon's page. Holds a secret, so it has no `Show`.
+pub struct PendingSignIn {
+    priv code_verifier: str
+    priv device_serial: str
+}
+
+/// The address to open, and what finishing the sign-in will need.
+pub fn start_sign_in() -> (str, PendingSignIn) needs { Bridge } fails { abb.core.AppError } {
+    let random = std.bytes.Bytes.zeroed(VERIFIER_BYTES)
+    if !fill_random(mut random) { fail withheld_failure("sign-in start") }
+    let pending = PendingSignIn { code_verifier: std.enc.base64_str(random, .UrlNoPad), device_serial: new_device_serial()? }
+    (sign_in_url(pending.code_verifier, pending.device_serial), pending)
+}
+
+/// Refuses an address that is not the one Amazon ends on.
+pub fn check_response_url(response_url: str) needs { Bridge } fails { abb.core.AppError } { let _ = authorization_code(response_url)? }
+
+/// Trades Amazon's answer for a device registration.
+pub fn finish_sign_in(pending: PendingSignIn, response_url: str) -> Auth needs { Bridge, Cancel, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    register_at("https://api.amazon.$DOMAIN/auth/register", pending, authorization_code(response_url)?)?
+}
+
+priv fn register_at(url: str, pending: PendingSignIn, code: str) -> Auth needs { Bridge, Cancel, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    let request = registration_request(code, pending.code_verifier, pending.device_serial)
+    let reply = try { post_registration(url, request.encode())? } catch {
+        HttpFailure { fault: .Cancelled, .. } => fail acquisition_cancelled()
+        HttpFailure { .. } => fail withheld_failure("device registration")
+        _ => ?
+    }
+    let parsed = parse_json(reply) catch {
+        std.json.Bad { .. } => fail withheld_failure("device registration response parse")
+    }
+    let now = std.sys.Clock.wall().ns.div_floor(1000000000)
+    let .Some(registration) = registration_of(parsed, pending.device_serial, now) else { fail withheld_failure("device registration response") }
+    Auth { registration, domain: DOMAIN, country_code: COUNTRY_CODE, marketplace_id: SAVED_MARKETPLACE_ID, authorization_code: code.clone(), code_verifier: pending.code_verifier.clone(), rejected: false }
+}
+
+priv fn post_registration(url: str, body: str) -> std.bytes.Bytes needs { Bridge, Cancel, std.Log } fails { HttpFailure, abb.core.AppError } {
+    let x = open_request(.Registration, "POST", url)?
+    defer close_request(move x)
+    set_header(x, "content-type", std.bytes.of_str("application/json"))?
+    let status = send_request(x, .Some(std.bytes.of_str(body)))?
+    if !is_success(status) {
+        std.Log.warn("remote_source audible stage=device_registration http_status=$status")
+        fail withheld_failure("device registration")
+    }
+    read_body(x) catch {
+        HttpFailure { fault: .Cancelled, reason } => fail HttpFailure { fault: .Cancelled, reason }
+        HttpFailure { .. } => fail withheld_failure("device registration response parse")
+    }
+}
+
+priv fn authorization_code(response_url: str) -> str needs { Bridge } fails { abb.core.AppError } {
+    let code = if parse_link(response_url) is .Some(link) { last_form_value(link.query(), "openid.oa2.authorization_code") } else { Option<str>.None }
+    code ?? fail abb.core.invalid_input("Audible auth response URL was not accepted. Provide the final Amazon redirect URL saved by the auth handoff.")
+}
+
+priv fn last_form_value(query: str, name: str) -> Option<str> {
+    let last: Option<str> = .None
+    for pair in query.split("&") {
+        let eq = std.bytes.find_byte_opt(std.bytes.of_str(pair), '=') ?? pair.len()
+        let key: str = ""
+        std.enc.push_percent_decode_form_lossy(mut key, pair[..eq])
+        if key != name { continue }
+        let value: str = ""
+        if eq < pair.len() { std.enc.push_percent_decode_form_lossy(mut value, pair[eq + 1..]) }
+        last = .Some(value)
+    }
+    last
+}
+
+/// Audible knows a device by its serial number and type, written as hex.
+priv fn client_id(device_serial: str) -> str { std.enc.hex_str(std.bytes.of_str("$device_serial#$IOS_DEVICE_TYPE")) }
+
+priv fn new_device_serial() -> str needs { Bridge } fails { abb.core.AppError } {
+    let serial: str = ""
+    let letters = SERIAL_ALPHABET.len()
+    let random = std.bytes.Bytes.zeroed(SERIAL_LENGTH)
+    while serial.len() < SERIAL_LENGTH {
+        if !fill_random(mut random) { fail withheld_failure("sign-in start") }
+        for b in random.view_of() {
+            // Values past the last whole round of the alphabet would favour its first letters.
+            if b.to_u64() < 256 / letters * letters && serial.len() < SERIAL_LENGTH {
+                serial.push_byte(std.bytes.of_str(SERIAL_ALPHABET)[b.to_u64() % letters] & 127)
+            }
+        }
+    }
+    serial
+}
+
+priv fn sign_in_url(code_verifier: str, device_serial: str) -> str {
+    let challenge = std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(code_verifier)), .UrlNoPad)
+    with_query("https://www.amazon.$DOMAIN/ap/signin", [
+        ("openid.oa2.response_type", "code")
+        ("openid.oa2.code_challenge_method", "S256")
+        ("openid.oa2.code_challenge", challenge)
+        ("openid.return_to", "https://www.amazon.$DOMAIN/ap/maplanding")
+        ("openid.assoc_handle", "amzn_audible_ios_$COUNTRY_CODE")
+        ("openid.identity", IDENTIFIER_SELECT)
+        ("pageId", "amzn_audible_ios")
+        ("accountStatusPolicy", "P1")
+        ("openid.claimed_id", IDENTIFIER_SELECT)
+        ("openid.mode", "checkid_setup")
+        ("openid.ns.oa2", "http://www.amazon.com/ap/ext/oauth/2")
+        ("openid.oa2.client_id", "device:${client_id(device_serial)}")
+        ("openid.ns.pape", "http://specs.openid.net/extensions/pape/1.0")
+        ("marketPlaceId", MARKETPLACE_ID)
+        ("openid.oa2.scope", "device_auth_access")
+        ("forceMobileLayout", "true")
+        ("openid.ns", "http://specs.openid.net/auth/2.0")
+        ("openid.pape.max_auth_age", "0")
+    ])
+}
+
+priv fn registration_request(code: str, code_verifier: str, device_serial: str) -> std.json.Value {
+    json_object([
+        ("requested_token_type", json_texts(["bearer", "mac_dms", "website_cookies", "store_authentication_cookie"]))
+        ("cookies", json_object([
+            ("website_cookies", json_texts([]))
+            ("domain", json_text(".amazon.$DOMAIN"))
+        ]))
+        ("registration_data", json_object([
+            ("domain", json_text("Device"))
+            ("app_version", json_text("4.60"))
+            ("device_serial", json_text(device_serial))
+            ("device_type", json_text(IOS_DEVICE_TYPE))
+            ("device_name", json_text("%FIRST_NAME%%FIRST_NAME_POSSESSIVE_STRING%%DUPE_STRATEGY_1ST%Audible for iPhone"))
+            ("os_version", json_text("26.2"))
+            ("software_version", json_text("46000856"))
+            ("device_model", json_text("iPhone"))
+            ("app_name", json_text("Audible"))
+        ]))
+        ("auth_data", json_object([
+            ("client_id", json_text(client_id(device_serial)))
+            ("authorization_code", json_text(code))
+            ("code_verifier", json_text(code_verifier))
+            ("code_algorithm", json_text("SHA-256"))
+            ("client_domain", json_text("DeviceLegacy"))
+        ]))
+        ("requested_extensions", json_texts(["device_info", "customer_info"]))
+    ])
+}
+
+priv fn registration_of(reply: std.json.Value, device_serial: str, now: i64) -> Option<Registration> {
+    let success = under(reply, ["response", "success"])?
+    let cookies: Vec<Cookie> = []
+    if under(success, ["tokens"]) is .Some(tokens) && list_in(tokens, "website_cookies") is .Some(found) {
+        for cookie in found {
+            if owned_text_in(cookie, "Name") is .Some(name) && owned_text_in(cookie, "Value") is .Some(value) {
+                put_cookie(mut cookies, name, value.replace("\"", ""))
+            }
+        }
+    }
+    let expires = under(success, ["tokens", "bearer", "expires_in"])?
+    let seconds = if expires.as_str_view() is .Some(text) { rust_i64(text) } else { expires.as_i64() }
+    .Some(Registration {
+        device_serial: device_serial.clone()
+        client_id: client_id(device_serial)
+        adp_token: text_under(success, ["tokens", "mac_dms", "adp_token"])?
+        device_private_key: text_under(success, ["tokens", "mac_dms", "device_private_key"])?
+        access_token: text_under(success, ["tokens", "bearer", "access_token"])?
+        refresh_token: text_under(success, ["tokens", "bearer", "refresh_token"])?
+        expires: now.saturating_add(seconds?)
+        website_cookies: cookies
+        store_authentication_cookie: text_under(success, ["tokens", "store_authentication_cookie", "cookie"])?
+        device_info: owned_value(under(success, ["extensions", "device_info"]))
+        customer_info: owned_value(under(success, ["extensions", "customer_info"]))
+    })
+}
+
+priv fn owned_value(v: Option<view std.json.Value>) -> std.json.Value { if v is .Some(found) { found.to_owned() } else { .Null } }
+
+/// A later cookie replaces an earlier one of the same name.
+priv fn put_cookie(mut cookies: Vec<Cookie>, name: str, value: str) {
+    for cookie in mut cookies {
+        if cookie.name == name {
+            cookie.value = value.clone()
+            return
+        }
+    }
+    cookies.push(Cookie { name: name.clone(), value: value.clone() })
+}
+
+/// A whole number, with a sign or not.
+priv fn rust_i64(text: str) -> Option<i64> {
+    let digits: view str = text.strip_prefix("+") ?? text
+    if digits.starts_with("-") && digits.len() != text.len() { return .None }
+    (try digits.to_owned().parse_i64()).ok()
+}

@@ -1,0 +1,46 @@
+/// Whether a server's answer continues the download ABB asked for.
+namespace abb.remote
+
+@derive(Copy, Eq, Show)
+pub struct ContentRange {
+    pub start: u64
+    pub end: u64
+    pub total: Option<u64>
+}
+
+@derive(Copy, Eq, Show)
+pub enum BadDownloadReply { NotHttps, ContentRange, Status(u32) }
+
+pub fn parse_content_range(header: str) -> Option<ContentRange> {
+    let range = (try std.text.strip_prefix(abb.core.trim(header), "bytes ")).ok()?
+    let whole = (try range.split_once("/")).ok()?
+    let bounds = (try whole.before.split_once("-")).ok()?
+    let start = whole_number(bounds.before)?
+    let end = whole_number(bounds.after)?
+    let total: Option<u64> = if whole.after == "*" { .None } else { .Some(whole_number(whole.after)?) }
+    .Some(ContentRange { start, end, total })
+}
+
+/// Digits with an optional `+`, as Rust reads them.
+priv fn whole_number(text: str) -> Option<u64> {
+    let digits: view str = if text.len() > 1 && text.starts_with("+") { text[1..] } else { text }
+    if digits.is_empty() || digits.find_byte_from(0, { b => !std.text.is_ascii_digit(b) }).is_some() { return .None }
+    (try std.text.parse_u64(digits)).ok()
+}
+
+/// The whole file's size when the answer continues at `offset`. The size can be unknown.
+pub fn check_download_reply(status: u32, https: bool, offset: u64, length: Option<u64>, content_range: Option<str>) -> Option<u64> fails { BadDownloadReply } {
+    if !https { fail .NotHttps }
+    let whole: Option<u64> = if length is .Some(n) { .Some(offset + n) } else { .None }
+    if status == 206 {
+        if content_range is .Some(header) && parse_content_range(header) is .Some(range) {
+            if range.start != offset || range.end < range.start { fail .ContentRange }
+            return if range.total.is_some() { range.total } else { whole }
+        }
+        // Without a range nothing proves where these bytes belong.
+        if offset > 0 { fail .ContentRange }
+        return whole
+    }
+    if status == 200 && offset == 0 && length.is_some() { return length }
+    fail .Status(status)
+}

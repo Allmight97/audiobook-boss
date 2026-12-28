@@ -1,0 +1,200 @@
+/// The record that lets a half-finished in-place save be undone. It holds what every changed
+/// byte was and will be, plus hashes of a few untouched windows that tell the file it belongs
+/// to from another one under the same name. The Rust app reads and writes the same format.
+namespace abb.files
+
+const MAGIC: str = "ABBJRN01"
+const ANCHOR_WINDOW: u64 = 4096
+const DIGEST_LEN: u64 = 32
+
+/// The hash of a stretch the save leaves alone.
+@derive(Copy)
+priv struct Anchor { offset: u64, len: u32, sha256: [u8; 32] }
+
+/// One stretch the save changes. The two sides differ in length where the file grows or shrinks.
+priv struct Extent { offset: u64, before: Vec<u8>, after: Vec<u8> }
+
+struct Journal { original_len: u64, target_len: u64, anchors: Vec<Anchor>, extents: Vec<Extent> }
+
+/// What a file is, judged against a journal beside it.
+@derive(Copy, Eq, Show)
+priv enum Standing { Original, Interrupted, Foreign }
+
+priv fn journal_path(target: str) -> str fails { std.sys.IoError } {
+    std.path.join(parent_of(target)?, ".abb_journal_${name_hash(target)?}.jrn")
+}
+
+priv fn read_exact(fd: std.os.Fd, at: u64, len: u64) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.with_capacity(len)
+    while out.len() < len {
+        if std.sys.Fs.read_at(fd, at + out.len(), len - out.len(), mut out)? == 0 { fail std.sys.io(.UnexpectedEof, "") }
+    }
+    out.into_vec()
+}
+
+priv fn write_exact(fd: std.os.Fd, at: u64, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let done: u64 = 0
+    while done < bytes.len() {
+        let wrote = std.sys.Fs.write_at(fd, at + done, bytes[done..])?
+        if wrote == 0 { fail std.sys.io(.Other { code: std.os.EIO }, "") }
+        done += wrote
+    }
+}
+
+/// Records what `patch` is about to change in the open file.
+priv fn capture(fd: std.os.Fd, original_len: u64, patch: mp4tag.Patch) -> Journal needs { std.sys.Fs } fails { std.sys.IoError } {
+    let extents: Vec<Extent> = []
+    for edit in patch.edits {
+        let held = std.num.min(std.u64.saturating_sub(original_len, edit.offset), edit.data.len())
+        extents.push(Extent { offset: edit.offset, before: read_exact(fd, edit.offset, held)?, after: edit.data.clone() })
+    }
+    if patch.final_len < original_len {
+        let before = read_exact(fd, patch.final_len, original_len - patch.final_len)?
+        extents.push(Extent { offset: patch.final_len, before, after: [] })
+    }
+    let anchors: Vec<Anchor> = []
+    for (offset, len) in anchor_windows(untouched(original_len, patch)) {
+        anchors.push(Anchor { offset, len: len.to_u32(), sha256: std.crypto.sha256(read_exact(fd, offset, len)?) })
+    }
+    Journal { original_len, target_len: patch.final_len, anchors, extents }
+}
+
+/// The stretches of the original file that no edit reaches.
+priv fn untouched(original_len: u64, patch: mp4tag.Patch) -> Vec<(u64, u64)> {
+    let covered: Vec<(u64, u64)> = []
+    for edit in patch.edits {
+        let start = std.num.min(edit.offset, original_len)
+        let end = std.num.min(edit.offset + edit.data.len(), original_len)
+        if start < end { covered.push((start, end)) }
+    }
+    if patch.final_len < original_len { covered.push((patch.final_len, original_len)) }
+    covered.sort()
+    let out: Vec<(u64, u64)> = []
+    let cursor: u64 = 0
+    for (start, end) in covered {
+        if cursor < start { out.push((cursor, start)) }
+        cursor = std.num.max(cursor, end)
+    }
+    if cursor < original_len { out.push((cursor, original_len)) }
+    out
+}
+
+/// The start of the first stretch, the middle of the largest and the end of the last.
+priv fn anchor_windows(stretches: [(u64, u64)]) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    if stretches.is_empty() { return out }
+    let (first, last) = (stretches[0], stretches[stretches.len() - 1])
+    let largest = first
+    for s in stretches { if s.1 - s.0 >= largest.1 - largest.0 { largest = s } }
+    let middle = std.num.min(largest.1 - largest.0, ANCHOR_WINDOW)
+    let end = std.num.min(last.1 - last.0, ANCHOR_WINDOW)
+    let wanted = [
+        (first.0, std.num.min(first.1 - first.0, ANCHOR_WINDOW)),
+        (largest.0 + (largest.1 - largest.0 - middle) / 2, middle),
+        (last.1 - end, end),
+    ]
+    for w in wanted { if !out.contains(w) { out.push(w) } }
+    out
+}
+
+fn Journal.to_bytes(j: Journal) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str(MAGIC)
+    out.push_u64_be(j.original_len)
+    out.push_u64_be(j.target_len)
+    out.push_u32_be(j.anchors.len().to_u32())
+    for a in j.anchors {
+        out.push_u64_be(a.offset)
+        out.push_u32_be(a.len)
+        out.push_bytes(a.sha256)
+    }
+    out.push_u32_be(j.extents.len().to_u32())
+    for e in j.extents {
+        out.push_u64_be(e.offset)
+        out.push_u32_be(e.before.len().to_u32())
+        out.push_bytes(e.before)
+        out.push_u32_be(e.after.len().to_u32())
+        out.push_bytes(e.after)
+    }
+    let digest = std.crypto.sha256(out)
+    out.push_bytes(digest)
+    out
+}
+
+/// `.None` for anything but a whole journal: one that is cut short was never acted on, because a
+/// save touches the file only once its journal is safely on disk.
+fn Journal.from_bytes(bytes: [u8]) -> Option<Journal> {
+    if bytes.len() < 32 + DIGEST_LEN || !bytes[..8].eq(std.bytes.of_str(MAGIC)) { return .None }
+    let body = bytes[..bytes.len() - DIGEST_LEN]
+    if !std.crypto.sha256(body)[..].eq(bytes[body.len()..]) { return .None }
+    let at: u64 = 8
+    try { .Some(read_fields(body, mut at)?) } catch { std.Malformed { .. } => .None }
+}
+
+priv fn read_fields(body: [u8], mut at: u64) -> Journal fails { std.Malformed } {
+    let original_len = next_u64(body, mut at)?
+    let target_len = next_u64(body, mut at)?
+    let anchors: Vec<Anchor> = []
+    for _ in 0..next_u32(body, mut at)? {
+        let offset = next_u64(body, mut at)?
+        let len = next_u32(body, mut at)?
+        let sha256: [u8; 32] = [0u8; 32]
+        let digest = next(body, mut at, DIGEST_LEN)?
+        for i in 0..DIGEST_LEN { sha256[i] = digest[i] }
+        anchors.push(Anchor { offset, len, sha256 })
+    }
+    let extents: Vec<Extent> = []
+    for _ in 0..next_u32(body, mut at)? {
+        let offset = next_u64(body, mut at)?
+        let before_len = next_u32(body, mut at)?
+        let before = next(body, mut at, before_len.to_u64())?.to_vec()
+        let after_len = next_u32(body, mut at)?
+        extents.push(Extent { offset, before, after: next(body, mut at, after_len.to_u64())?.to_vec() })
+    }
+    if at != body.len() { fail std.Malformed { at } }
+    Journal { original_len, target_len, anchors, extents }
+}
+
+priv fn next(body: [u8], mut at: u64, n: u64) -> [u8] from { body } fails { std.Malformed } {
+    if n > body.len() - at { fail std.Malformed { at } }
+    let from = at
+    at += n
+    body[from..from + n]
+}
+
+priv fn next_u32(body: [u8], mut at: u64) -> u32 fails { std.Malformed } { std.bytes.load_u32_be(next(body, mut at, 4)?, 0) }
+priv fn next_u64(body: [u8], mut at: u64) -> u64 fails { std.Malformed } { std.bytes.load_u64_be(next(body, mut at, 8)?, 0) }
+
+/// Whether the open file is the journal's own, and whether any of the save reached it.
+fn Journal.standing(j: Journal, fd: std.os.Fd) -> Standing needs { std.sys.Fs } fails { std.sys.IoError } {
+    let len = std.sys.Fs.size(fd)?
+    let shorter = std.num.min(j.original_len, j.target_len)
+    if len < shorter || len > std.num.max(j.original_len, j.target_len) { return .Foreign }
+    for a in j.anchors {
+        if a.offset > len || a.len.to_u64() > len - a.offset { return .Foreign }
+        if std.crypto.sha256(read_exact(fd, a.offset, a.len.to_u64())?) != a.sha256 { return .Foreign }
+    }
+    let original = len == j.original_len
+    for e in j.extents {
+        let span = std.num.min(std.u64.saturating_sub(len, e.offset), std.num.max(e.before.len(), e.after.len()))
+        let now = read_exact(fd, e.offset, span)?
+        for i in 0..span {
+            let known = (i < e.before.len() && now[i] == e.before[i]) || (i < e.after.len() && now[i] == e.after[i])
+            // Past the shorter length the file grew, in the save or in an undo that was itself
+            // cut off, and a grown stretch reads as zeros until its bytes reach the disk.
+            if !known && !(now[i] == 0 && e.offset + i >= shorter) { return .Foreign }
+        }
+        original = original && now == e.before
+    }
+    if original { .Original } else { .Interrupted }
+}
+
+/// Puts every recorded byte back and waits for the disk.
+fn Journal.undo(j: Journal, fd: std.os.Fd) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for i in 0..j.extents.len() {
+        let e = j.extents[j.extents.len() - 1 - i]
+        write_exact(fd, e.offset, e.before)?
+    }
+    if std.sys.Fs.size(fd)? != j.original_len { std.sys.Fs.truncate(fd, j.original_len)? }
+    std.sys.Fs.sync(fd, .Stable)?
+}

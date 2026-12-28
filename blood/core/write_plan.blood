@@ -1,0 +1,224 @@
+/// What a save does to each tag, decided once so that every file format writes the same values.
+namespace abb.core
+
+@derive(Copy, Eq, Hash, Show)
+pub enum TextField { Title, Artist, Album, Composer, Genre, Date, Comment, Description, Series, SeriesPart }
+
+@derive(Copy, Eq, Hash, Show)
+pub enum PositionField { Track, Disk }
+
+@derive(Copy, Eq, Hash)
+pub enum TagField { Text(TextField), Position(PositionField) }
+
+impl Show for TagField {
+    fn show(field: TagField, mut out: str) {
+        match field {
+            .Text(f) => out.push(bare_name("$f"))
+            .Position(f) => out.push(bare_name("$f"))
+        }
+    }
+}
+
+/// Every field a plan can hold, in the order it is written.
+pub const TAG_FIELDS: [TagField; 12] = [
+    .Text(.Title), .Text(.Artist), .Text(.Album), .Text(.Composer), .Text(.Genre), .Text(.Date),
+    .Text(.Comment), .Text(.Description), .Text(.Series), .Text(.SeriesPart),
+    .Position(.Track), .Position(.Disk),
+]
+
+const PLAIN_TEXT: [TextField; 8] = [.Title, .Artist, .Album, .Composer, .Genre, .Date, .Comment, .Description]
+const POSITIONS: [PositionField; 2] = [.Track, .Disk]
+
+@derive(Eq)
+pub enum FieldOp {
+    Text { field: TextField, op: PatchOp<str> }
+    Position { field: PositionField, op: PatchOp<Position> }
+}
+
+pub fn FieldOp.field(op: FieldOp) -> TagField {
+    match op {
+        .Text { field, .. } => .Text(field)
+        .Position { field, .. } => .Position(field)
+    }
+}
+
+pub fn FieldOp.clears(op: FieldOp) -> bool {
+    match op {
+        .Text { op: change, .. } => change is .Clear
+        .Position { op: change, .. } => change is .Clear
+    }
+}
+
+/// Series and subseries share one tag, as do their numbers, so an op on `Series` or `SeriesPart`
+/// already holds the joined list.
+@derive(Eq)
+pub struct WritePlan {
+    pub ops: Vec<FieldOp>
+    pub album_sort: Option<PatchOp<str>>
+    pub cover: Option<PatchOp<Vec<u8>>>
+    pub series_touched: bool
+}
+
+pub fn Metadata.text(m: Metadata, field: TextField) -> Option<view str> {
+    match field {
+        .Title => lend(m.title)
+        .Artist => lend(m.artist)
+        .Album => lend(m.album)
+        .Composer => lend(m.composer)
+        .Genre => lend(m.genre)
+        .Date => lend(m.date)
+        .Comment => lend(m.comment)
+        .Description => lend(m.description)
+        .Series => lend(m.series)
+        .SeriesPart => lend(m.series_part)
+    }
+}
+
+pub fn Metadata.set_text(mut m: Metadata, field: TextField, move value: Option<str>) {
+    match field {
+        .Title => { m.title = value }
+        .Artist => { m.artist = value }
+        .Album => { m.album = value }
+        .Composer => { m.composer = value }
+        .Genre => { m.genre = value }
+        .Date => { m.date = value }
+        .Comment => { m.comment = value }
+        .Description => { m.description = value }
+        .Series => { m.series = value }
+        .SeriesPart => { m.series_part = value }
+    }
+}
+
+pub fn Patch.text(p: Patch, field: TextField) -> Option<view PatchOp<str>> {
+    match field {
+        .Title => lend(p.title)
+        .Artist => lend(p.artist)
+        .Album => lend(p.album)
+        .Composer => lend(p.composer)
+        .Genre => lend(p.genre)
+        .Date => lend(p.date)
+        .Comment => lend(p.comment)
+        .Description => lend(p.description)
+        .Series => lend(p.series)
+        .SeriesPart => lend(p.series_part)
+    }
+}
+
+pub fn Patch.position(p: Patch, field: PositionField) -> Option<PatchOp<Position>> {
+    match field { .Track => p.track, .Disk => p.disk }
+}
+
+pub fn Metadata.position(m: Metadata, field: PositionField) -> Option<Position> {
+    match field { .Track => m.track, .Disk => m.disk }
+}
+
+pub fn Metadata.set_position(mut m: Metadata, field: PositionField, value: Option<Position>) {
+    match field {
+        .Track => { m.track = value }
+        .Disk => { m.disk = value }
+    }
+}
+
+priv fn lend<T>(value: Option<T>) -> Option<view T> {
+    match value { .Some(v) => .Some(v), .None => .None }
+}
+
+/// Plans an edit. `source` is the file's present metadata; it is read only when the edit
+/// touches the series fields, because they are written joined.
+pub fn WritePlan.from_patch(patch: Patch, move source: Metadata) -> WritePlan fails { AppError } {
+    let wanted = patch.normalized()?
+    let series_touched = wanted.touches_series()
+    let ops: Vec<FieldOp> = []
+    for field in PLAIN_TEXT {
+        match wanted.text(field) {
+            .Some(.Set(value)) => ops.push(text_op(field, value.clone()))
+            .Some(.Clear) => ops.push(.Text { field, op: .Clear })
+            .None => {}
+        }
+    }
+    if series_touched {
+        let effective = wanted.overlay(move source)
+        check_series(effective)?
+        push_series_ops(
+            mut ops, effective,
+            wanted.series.is_some() || wanted.subseries.is_some(),
+            wanted.series_part.is_some() || wanted.subseries_part.is_some(),
+        )
+    }
+    for field in POSITIONS {
+        match wanted.position(field) {
+            .Some(.Set(position)) => ops.push(position_op(field, position))
+            .Some(.Clear) => ops.push(.Position { field, op: .Clear })
+            .None => {}
+        }
+    }
+    WritePlan {
+        ops
+        album_sort: match wanted.album_sort {
+            .Some(.Set(value)) => .Some(sort_op(value))
+            .Some(.Clear) => .Some(.Clear)
+            .None => .None
+        }
+        cover: match wanted.cover_art {
+            .Some(.Set(bytes)) => .Some(cover_op(bytes))
+            .Some(.Clear) => .Some(.Clear)
+            .None => .None
+        }
+        series_touched
+    }
+}
+
+/// Plans writing every field `m` holds, as when copying tags to a new file.
+pub fn WritePlan.from_metadata(m: Metadata) -> WritePlan {
+    let ops: Vec<FieldOp> = []
+    for field in PLAIN_TEXT {
+        if m.text(field) is .Some(value) {
+            ops.push(text_op(field, value.to_owned()))
+        }
+    }
+    let names = m.series.is_some() || m.subseries.is_some()
+    let parts = m.series_part.is_some() || m.subseries_part.is_some()
+    push_series_ops(mut ops, m, names, parts)
+    for field in POSITIONS {
+        if m.position(field) is .Some(position) { ops.push(position_op(field, position)) }
+    }
+    WritePlan {
+        ops
+        album_sort: match m.album_sort { .Some(value) => .Some(sort_op(value)), .None => .None }
+        cover: match m.cover_art { .Some(bytes) => .Some(cover_op(bytes)), .None => .None }
+        series_touched: names || parts
+    }
+}
+
+priv fn text_op(field: TextField, move value: str) -> FieldOp {
+    let trimmed = trim(value)
+    let op: PatchOp<str> = if trimmed.is_empty() {
+        .Clear
+    } else if field is .Date {
+        .Set(trimmed.to_owned())
+    } else {
+        .Set(value)
+    }
+    .Text { field, op }
+}
+
+priv fn position_op(field: PositionField, position: Position) -> FieldOp {
+    .Position { field, op: if position.number == 0 { .Clear } else { .Set(position) } }
+}
+
+priv fn sort_op(value: str) -> PatchOp<str> {
+    if trim(value).is_empty() { .Clear } else { .Set(value.clone()) }
+}
+
+priv fn cover_op(bytes: Vec<u8>) -> PatchOp<Vec<u8>> {
+    if bytes.is_empty() { .Clear } else { .Set(bytes.clone()) }
+}
+
+priv fn push_series_ops(mut ops: Vec<FieldOp>, m: Metadata, names: bool, parts: bool) {
+    if names { ops.push(.Text { field: .Series, op: joined_op(m.series, m.subseries) }) }
+    if parts { ops.push(.Text { field: .SeriesPart, op: joined_op(m.series_part, m.subseries_part) }) }
+}
+
+priv fn joined_op(first: Option<str>, second: Option<str>) -> PatchOp<str> {
+    if join_series_pair(first, second) is .Some(text) { .Set(text.clone()) } else { .Clear }
+}

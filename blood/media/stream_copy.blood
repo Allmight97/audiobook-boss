@@ -1,0 +1,72 @@
+/// Moves a downloaded book into an MP4 file without touching its audio. The reader's options may
+/// carry the account's key, so they are wiped and never shown.
+namespace abb.media
+
+fn at_step(step: str, e: abb.core.AppError) -> abb.core.AppError { abb.core.failed("$step: ${e.message()}") }
+
+/// Copies the audio, covers, tags and chapters of `from` to the new MP4 file `to`, and checks the
+/// chapters. `options` go to FFmpeg's reader.
+pub fn stream_copy_to_mp4(from: str, to: str, move options: Tags) needs { Av, Job, std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    let input = Input.open_with(from, move options) catch { e => fail at_step("opening the download", e) }
+    defer input.close()
+    let output = Output.create(to, "mp4") catch { e => fail at_step("creating the output", e) }
+    let written = try copy_download(input, output)
+    if written is .Err(e) {
+        let reason = e.clone()
+        output.abandon()
+        fail reason
+    }
+    output.finish() catch { e => fail at_step("finishing the output", e) }
+    verify_chapters(to, input.chapters()) catch { e => fail at_step("checking the chapters", e) }
+}
+
+fn copy_download(input: Input, output: Output) needs { Av, Job } fails { abb.core.AppError } {
+    let places: Vec<Option<u32>> = []
+    for stream in input.streams {
+        if !(stream.medium is .Audio) && !(stream.medium is .Video && stream.is_picture()) {
+            places.push(.None)
+            continue
+        }
+        let index = try {
+            let added = output.copy_stream(input, stream.index)?
+            output.match_stream(added, stream)?
+            added
+        } catch { e => fail at_step("creating an output stream", e) }
+        places.push(.Some(index))
+    }
+    for mark in input.raw_chapters() {
+        output.add_mark(titled(mark)) catch { e => fail at_step("copying chapter ${mark.id}", e) }
+    }
+    output.set_tags(input.tags) catch { e => fail at_step("copying the tags", e) }
+    output.start(Tags {}) catch { e => fail at_step("writing the output header", e) }
+    let seconds = (input.duration_micros ?? 0).to_f64() / 1000000.0
+    let packet = Packet.new() catch { e => fail at_step("reading audio", e) }
+    defer packet.free()
+    while true {
+        stop_if_cancelled()?
+        if !(input.read(mut packet) catch { e => fail at_step("reading audio", e) }) { return }
+        let i = packet.stream.to_u64()
+        if i >= places.len() { continue }
+        let .Some(to) = places[i] else { continue }
+        let clock = input.streams[i].time_base
+        if how_far(packet.pts, clock, seconds) is .Some(fraction) {
+            Job.progress(Progress { stage: .Writing, percentage: fraction * 100.0, message: "" })
+        }
+        packet.stream = to
+        packet.rescale(clock, output.time_base(to))
+        output.write(mut packet) catch { e => fail at_step("writing audio", e) }
+    }
+}
+
+priv fn how_far(pts: Option<i64>, clock: Rational, seconds: f64) -> Option<f64> {
+    if seconds <= 0.0 || clock.den == 0 { return .None }
+    let .Some(ticks) = pts else { return .None }
+    .Some((ticks.to_f64() * clock.num.to_f64() / clock.den.to_f64() / seconds).max(0.0).min(1.0))
+}
+
+test "a packet reports how far through the book it is" {
+    let cases: Vec<(Option<i64>, f64, Option<f64>)> = [(.Some(3000), 12.0, .Some(0.25)), (.Some(60000), 12.0, .Some(1.0)), (.None, 12.0, .None), (.Some(3000), 0.0, .None)]
+    for (time, seconds, fraction) in cases {
+        assert how_far(time, MILLISECONDS, seconds) == fraction
+    }
+}

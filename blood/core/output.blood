@@ -1,0 +1,186 @@
+/// What can be in the way of an output file, and what each answer to that does.
+namespace abb.core
+
+@derive(Copy, Eq, Show)
+pub enum OutputKind { Final, Preview }
+
+@derive(Copy, Eq, Show)
+pub enum CollisionPolicy { Fail, ReplaceExisting, RenameNew, SkipExisting }
+
+@derive(Copy, Eq, Show)
+pub enum OutputAction { Write, ReplaceExisting, RenameNew, SkipExisting, ReviewRequired }
+
+@derive(Copy, Eq, Show)
+pub enum CollisionKind {
+    ExistingFile
+    /// Another output of the same run has the path.
+    BatchDuplicate
+    SourceDestinationOverlap
+    /// The path leads to a source file by way of a link or another spelling.
+    CanonicalPathOverlap
+    CaseInsensitiveMatch
+}
+
+@derive(Eq, Show)
+pub struct Collision {
+    pub kind: CollisionKind
+    pub path: str
+    /// Why, in words the user reads.
+    pub detail: str
+}
+
+@derive(Eq, Show)
+pub enum RenameOption { Unneeded, Free(str), TooLong, Exhausted }
+
+@derive(Copy, Eq, Show)
+pub enum RenameRefusal { TooLong, Exhausted }
+
+/// Why an answer to a collision cannot be offered; `.None` means that it can.
+@derive(Copy, Eq, Show, Default)
+pub struct CollisionChoices {
+    pub replace: Option<RenameRefusal> = .None
+    pub rename: Option<RenameRefusal> = .None
+}
+
+@derive(Eq, Show)
+pub struct OutputPlan {
+    pub kind: OutputKind
+    pub requested_path: str
+    pub resolved_path: str
+    pub rename: RenameOption
+    pub choices: CollisionChoices
+    pub collision: Option<Collision>
+    pub action: OutputAction
+}
+
+@derive(Copy, Eq, Show)
+pub enum Verdict { Proceed, Review, Blocked }
+
+/// Whether writing would destroy a source book. No answer from the user can allow that.
+pub fn CollisionKind.is_hard_block(kind: CollisionKind) -> bool {
+    kind is .SourceDestinationOverlap | .CanonicalPathOverlap
+}
+
+pub fn OutputAction.writes(action: OutputAction) -> bool {
+    action is .Write | .ReplaceExisting | .RenameNew
+}
+
+/// `claimed` says that another output of the run holds the conflicting path; replacing would
+/// then discard a book from this very run, so that becomes a rename.
+pub fn resolve_action(kind: Option<CollisionKind>, claimed: bool, policy: CollisionPolicy) -> OutputAction {
+    let .Some(k) = kind else { return .Write }
+    if k.is_hard_block() { return .ReviewRequired }
+    match policy {
+        .Fail => .ReviewRequired
+        .ReplaceExisting => if claimed || k is .BatchDuplicate { .RenameNew } else { .ReplaceExisting }
+        .RenameNew => .RenameNew
+        .SkipExisting => .SkipExisting
+    }
+}
+
+pub fn output_choices(kind: Option<CollisionKind>, claimed: bool, rename: RenameOption) -> CollisionChoices {
+    let refusal: Option<RenameRefusal> = match rename {
+        .TooLong => .Some(.TooLong)
+        .Exhausted => .Some(.Exhausted)
+        .Unneeded | .Free(_) => .None
+    }
+    let none: Option<RenameRefusal> = .None
+    CollisionChoices {
+        replace: if resolve_action(kind, claimed, .ReplaceExisting) is .RenameNew { refusal } else { none }
+        rename: if resolve_action(kind, claimed, .RenameNew) is .RenameNew { refusal } else { none }
+    }
+}
+
+/// The answers that work for every title of a run; the first refusal is the one shown.
+pub fn CollisionChoices.merge(a: CollisionChoices, b: CollisionChoices) -> CollisionChoices {
+    CollisionChoices {
+        replace: if a.replace.is_some() { a.replace } else { b.replace }
+        rename: if a.rename.is_some() { a.rename } else { b.rename }
+    }
+}
+
+pub fn OutputPlan.verdict(plan: OutputPlan) -> Verdict {
+    if !(plan.action is .ReviewRequired) { return .Proceed }
+    if plan.collision is .Some(c) && c.kind.is_hard_block() { .Blocked } else { .Review }
+}
+
+/// What to tell the user when the plan needs a decision, `.None` when it does not.
+pub fn OutputPlan.review_message(plan: OutputPlan) -> Option<str> {
+    let name = path_for_display(plan.requested_path)
+    match plan.verdict() {
+        .Proceed => .None
+        .Blocked => .Some("Output path '$name' targets an input source file. Choose a different destination.")
+        .Review => .Some("Output collision review is required for '$name'. Re-run preflight and choose how to handle the collision.")
+    }
+}
+
+/// Lets a run start only if its plans are the ones the user reviewed. `expected` is the
+/// signature the review was made against, `.None` when there was no review.
+pub fn check_output_review(
+    expected: Option<str>, current: str, policy: CollisionPolicy, plans: Vec<OutputPlan>,
+) fails { AppError } {
+    let reviewed = expected.is_some()
+    if expected is .Some(signature) && signature != current {
+        fail invalid_file("Output collision state changed after review. Review the collision dialog and try again.")
+    }
+    if !(policy is .Fail) && !reviewed {
+        fail invalid_input("Collision policy selections require a reviewed preflight plan.")
+    }
+    for plan in plans {
+        if plan.verdict() is .Blocked { fail invalid_file(plan.review_message() ?? "") }
+    }
+    for plan in plans {
+        if !reviewed && plan.verdict() is .Review { fail invalid_file(plan.review_message() ?? "") }
+    }
+}
+
+/// The path to write for a book, or for a preview of it.
+pub fn output_path(final_path: str, kind: OutputKind) -> str fails { AppError } {
+    if kind is .Final { return final_path.clone() }
+    let extension = std.path.extension(final_path) catch {
+        NotFound {} => fail invalid_input("The output path has no extension")
+    }
+    let stem = file_stem(final_path) ?? "output"
+    std.path.join(std.path.parent(final_path) ?? ".", "$stem.preview.$extension")
+}
+
+pub fn supplemental_pdf_path(audio_path: str) -> str {
+    let stem = file_stem(audio_path) ?? "Book"
+    std.path.join(std.path.parent(audio_path) ?? ".", "$stem - Supplemental PDF.pdf")
+}
+
+const MAX_NAME_UNITS: u64 = 255
+
+/// A name's length as the output disk counts it: bytes on Linux, UTF-16 units on macOS.
+priv fn name_length(name: str) -> u64 {
+    if std.os.linux() { name.len() } else { utf16_len(name) }
+}
+
+priv fn utf16_len(text: str) -> u64 {
+    let units: u64 = 0
+    for c in scalars(text) { units += if c > 0xffff { 2 } else { 1 } }
+    units
+}
+
+pub fn name_fits(name: str) -> bool { name_length(name) <= MAX_NAME_UNITS }
+
+/// Refuses a path with any folder or file name too long to create.
+pub fn check_output_name_lengths(path: str) fails { AppError } {
+    for name in path.split("/") { check_name_fits(name, "The output name")? }
+}
+
+pub fn check_supplemental_pdf_name(audio_path: str) fails { AppError } {
+    check_name_fits(path_for_display(supplemental_pdf_path(audio_path)), "The Supplemental PDF name")?
+}
+
+priv fn check_name_fits(name: str, what: str) fails { AppError } {
+    if name_fits(name) { return }
+    let shown = ""
+    let count: u64 = 0
+    for c in name.chars() {
+        if count < 60 { shown.push_char(c) }
+        count += 1
+    }
+    let unit = if std.os.linux() { "bytes" } else { "characters" }
+    fail invalid_input("$what \"$shown…\" would be ${name_length(name)} $unit; a name can be at most $MAX_NAME_UNITS. Shorten the title or the naming template.")
+}

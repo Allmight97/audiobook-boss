@@ -1,0 +1,166 @@
+namespace abb.files
+
+priv const BOOK: str = "/book.m4b"
+priv bundle Desk = { std.sys.MemFs, std.sys.Clock.Live, std.Log.Null, Media.Fake, Volume.Plain }
+
+/// Clones by copying, as a volume with shared blocks would appear to.
+pub layer Volume.Cloning: Volume needs { std.sys.Fs } {
+    fn clone_file(from: str, to: str) -> bool fails { std.sys.IoError } {
+        let _ = copy_new(from, to)?
+        true
+    }
+    fn kind_of(_path: str) -> str { "apfs" }
+    fn copy_attributes(_from: str, _to: str) {}
+}
+
+priv fn retitle(title: str) -> abb.core.Patch { abb.core.Patch { title: .Some(.Set(title.clone())) } }
+
+priv fn reason_of(path: str, patch: abb.core.Patch) -> str needs { std.sys.Fs, std.sys.Clock, std.Log, Media, Volume } {
+    try {
+        save_edit(path, patch)?
+        ""
+    } catch { abb.core.AppError { reason, .. } => reason }
+}
+
+test "a save by clone, in place or by copy writes the same tags and leaves nothing behind" {
+    provide { Desk } {
+        let edit = abb.core.Patch { title: .Some(.Set("Verified")), artist: .Some(.Set("Author")), genre: .Some(.Set("Crime")) }
+        for shape in [Shape.MoovEnd, Shape.Roomy, Shape.Tight] {
+            let results: Vec<Vec<u8>> = []
+            for way in 0..3u64 {
+                std.sys.Fs.write(BOOK, mp4("Old", shape))?
+                if way == 0 { provide { Volume.Cloning } { save_edit(BOOK, edit)? } }
+                if way == 1 { save_edit(BOOK, edit)? }
+                if way == 2 { provide { std.sys.Fs.LockFails(std.os.ENOTSUP) } { save_edit(BOOK, edit)? } }
+                let m = read_metadata(BOOK)?
+                assert m.title == .Some("Verified") && m.artist == .Some("Author") && m.genre == .Some("Crime")
+                assert names_in("/")? == ["book.m4b"]
+                results.push(std.sys.Fs.read(BOOK)?)
+            }
+            assert results[0] == results[1] && results[1] == results[2]
+        }
+    }
+}
+
+test "a save of a file with a second name leaves the other name's bytes alone" {
+    provide { Machine, std.sys.Clock.Live, Media.Fake, Volume.Plain } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (one, two) = (dir.join("one.m4b")?, dir.join("two.m4b")?)
+        let before = mp4("Old", .MoovEnd)
+        std.sys.Fs.write(one, before)?
+        std.sys.Fs.link_os(std.path.OsPath.from_str(one), std.path.OsPath.from_str(two))?
+        save_edit(one, retitle("Hardlink Safe"))?
+        assert title_of(one)? == "Hardlink Safe"
+        assert std.sys.Fs.read(two)? == before
+    }
+}
+
+test "a save undoes an interrupted one first, and so does a read" {
+    provide { Desk } {
+        std.sys.Fs.write(BOOK, mp4("First", .MoovEnd))?
+        stop_save(BOOK, "Interrupted", 9)?
+        assert read_metadata(BOOK)?.title == .Some("First")
+        stop_save(BOOK, "Interrupted", 9)?
+        save_edit(BOOK, abb.core.Patch { artist: .Some(.Set("After")) })?
+        let m = read_metadata(BOOK)?
+        assert m.title == .Some("First") && m.artist == .Some("After")
+        assert names_in("/")? == ["book.m4b"]
+    }
+}
+
+test "damaged and fragmented files are refused byte for byte unchanged" {
+    provide { Desk } {
+        let cut = mp4("Old", .Tight)
+        cut.truncate(cut.len() - 8)
+        let bad_list = mp4("Old", .MoovEnd)
+        // The title item claims more bytes than the list holds.
+        let at = std.bytes.find(bad_list, 0, bad_list.len(), b"\xa9nam") - 4
+        bad_list[at + 3] = bad_list[at + 3] + 9
+        let fragmented = mp4("Old", .MoovEnd)
+        fragmented.push_bytes(boxed(mp4tag.MOOF, [Vec.filled(16, 0u8)]))
+        for (file, why) in [(cut, "extends past end of file"), (bad_list, "Malformed MP4 container"), (fragmented, "fragmented MP4")] {
+            std.sys.Fs.write(BOOK, file)?
+            let said = reason_of(BOOK, retitle("A new title that needs more room than there is"))
+            assert said.contains(why)
+            assert std.sys.Fs.read(BOOK)? == file && names_in("/")? == ["book.m4b"]
+        }
+    }
+}
+
+/// Saves `path` while another program appends to it, and checks that its version stays.
+priv fn save_meddled(path: str, before: Vec<u8>, clones: bool) needs { std.sys.Fs, std.sys.Clock, std.Log, Media, Volume } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, before)?
+    provide { std.sys.Fs.MeddlesOnSync(".abb_", path.clone()) } {
+        let said = if clones { provide { Volume.Cloning } { reason_of(path, retitle("New")) } } else { reason_of(path, retitle("New")) }
+        assert said.contains("changed while ABB was using it")
+    }
+    let kept = std.sys.Fs.read(path)?
+    assert kept.len() > before.len() && kept[..before.len()].eq(before)
+    assert names_in("/")?.len() == 1
+    std.sys.Fs.remove(path)?
+}
+
+test "a file changed during a save is kept as the other program left it" {
+    provide { Desk } {
+        for clones in [true, false] {
+            save_meddled("/book.m4b", mp4("Old", .MoovEnd), clones)?
+            save_meddled("/book.mp3", std.bytes.of_str("mp3\ntitle=Old\n\naudio"), clones)?
+        }
+    }
+}
+
+test "a remuxed copy that lost audio never replaces the original" {
+    provide { Desk } {
+        let before = std.bytes.of_str("mp3\ntitle=Old\n\naudio")
+        std.sys.Fs.write("/book.mp3", before)?
+        provide { Media.Losing } {
+            let said = reason_of("/book.mp3", retitle("New"))
+            assert said == "The original 'book.mp3' was kept unchanged: the saved copy's audio did not match it (length 0.0 s vs 0.0 s, audio streams 1 vs 1, packets 1 vs 1, payload bytes 4 vs 5)."
+        }
+        assert std.sys.Fs.read("/book.mp3")? == before && names_in("/")? == ["book.mp3"]
+        save_edit("/book.mp3", retitle("New"))?
+        assert std.sys.Fs.read_text("/book.mp3")? == "mp3\ntitle=New\nmedia_type=2\n\naudio"
+    }
+}
+
+test "names of 255 bytes save every way" {
+    provide { Machine, std.sys.Clock.Live, Media.Fake } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stem = "Б".repeat(125)
+        for (name, bytes) in [("$stem.m4b", mp4("Old", .MoovEnd)), ("$stem.mp3", std.bytes.of_str("mp3\n\naudio"))] {
+            let path = std.path.join(dir.path(), name)
+            std.sys.Fs.write(path, bytes)?
+            provide { Volume.Plain } { save_edit(path, retitle("In place"))? }
+            provide { Volume.Cloning } { save_edit(path, retitle("Long"))? }
+            assert read_metadata(path)?.title == .Some("Long")
+        }
+        assert names_in(dir.path())?.len() == 2
+    }
+}
+
+/// A whole save of a book, by clone or remux, with the power failing at every step.
+priv layer std.sim.CutSweepTarget.Whole(move path: str, move before: Vec<u8>): std.sim.CutSweepTarget needs { std.sys.Fs, std.sys.Clock, std.Log, Media, Volume } {
+    fn setup() fails { std.sys.IoError } { std.sys.Fs.write(path, before)? }
+    fn run() fails { std.sys.IoError } { save_edit(path, retitle("New")) catch { _ => fail std.sys.io(.Invalid, "") } }
+    fn verify() -> bool fails { std.sys.IoError } {
+        let m = read_metadata(path) catch { _ => fail std.sys.io(.Invalid, "") }
+        let now = std.sys.Fs.read(path)?
+        now == before || (m.title == .Some("New") && (now[now.len() - 7..].eq(b"\n\naudio") || has_audio(now)))
+    }
+}
+
+test "a power loss at any step of a whole save leaves the old file or the new one" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Live, std.Log.Null, Media.Fake } {
+        for (path, before) in [("/book.m4b", mp4("Old", .MoovEnd)), ("/book.mp3", std.bytes.of_str("mp3\ntitle=Old\n\naudio"))] {
+            provide { Volume.Cloning } {
+                provide { std.sim.CutSweepTarget.Whole(path.clone(), before.clone()) } {
+                    let sweep = std.sim.sim_fs_cut_sweep()?
+                    assert sweep.baseline() && sweep.edges() >= 4
+                    assert sweep.first_bad() == (0, false)
+                }
+            }
+        }
+    }
+}

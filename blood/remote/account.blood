@@ -1,0 +1,156 @@
+/// The signed-in Audible account, as it is kept in the vault.
+namespace abb.remote
+
+/// Versions of ABB written in Rust keep their sign-in here too, in the same form.
+const AUTH_KEY: str = "audible.us.auth"
+const SAVED_MARKETPLACE_ID: str = "AF2M0KC94RCEA"
+
+/// A person's sign-in. It has no `Show`, so it cannot reach a log by accident.
+pub struct Auth {
+    priv registration: Registration
+    priv domain: str
+    priv country_code: str
+    priv marketplace_id: str
+    priv authorization_code: str
+    priv code_verifier: str
+    /// Set once Audible refuses it, so the account asks for a new sign-in after a restart too.
+    priv rejected: bool
+}
+
+priv struct Registration {
+    device_serial: str
+    client_id: str
+    adp_token: str
+    device_private_key: str
+    access_token: str
+    refresh_token: str
+    expires: i64
+    website_cookies: Vec<Cookie>
+    store_authentication_cookie: str
+    device_info: std.json.Value
+    customer_info: std.json.Value
+}
+
+priv struct Cookie {
+    name: str
+    value: str
+}
+
+@derive(Eq, Show)
+pub struct AccountState {
+    pub connected: bool
+    pub message: Option<str>
+}
+
+pub fn save_auth(auth: Auth) -> AccountState needs { Vault } fails { abb.core.AppError } {
+    store_auth(Auth { rejected: false, ..auth.clone() })?
+    account_state()?
+}
+
+pub fn mark_sign_in_rejected() needs { Vault } fails { abb.core.AppError } {
+    if load_auth()? is .Some(auth) && !auth.rejected { store_auth(Auth { rejected: true, ..auth })? }
+}
+
+pub fn account_state() -> AccountState needs { Vault } fails { abb.core.AppError } {
+    let survives = Vault.survives_restart()
+    let .Some(auth) = load_auth()? else {
+        return AccountState { connected: false, message: account_message(.Some("Connect Audible to load your library."), survives) }
+    }
+    if auth.rejected { return AccountState { connected: false, message: account_message(.Some(SIGN_IN_REJECTED), survives) } }
+    AccountState { connected: true, message: account_message(.None, survives) }
+}
+
+pub fn sign_out() needs { Vault } fails { abb.core.AppError } { Vault.delete(AUTH_KEY)? }
+
+pub fn stored_auth() -> Auth needs { Vault } fails { abb.core.AppError } {
+    load_auth()? ?? fail abb.core.invalid_input("Audible account is not connected.")
+}
+
+priv fn store_auth(auth: Auth) needs { Vault } fails { abb.core.AppError } {
+    let text = auth_json(auth).encode()
+    defer text.zeroize()
+    Vault.set(AUTH_KEY, std.bytes.of_str(text))?
+}
+
+priv fn load_auth() -> Option<Auth> needs { Vault } fails { abb.core.AppError } {
+    let .Some(secret) = Vault.get(AUTH_KEY)? else { return .None }
+    let auth = secret.with_bytes({ bytes => auth_from_json(bytes) })
+    secret.wipe()
+    // What was found is a secret, so the message does not repeat any of it.
+    if auth is .Some(auth) { .Some(auth) } else { fail secure_storage_failed("Stored Audible auth is invalid: a field is missing or has the wrong form") }
+}
+
+priv fn auth_json(auth: Auth) -> std.json.Value {
+    let r = auth.registration
+    let cookies = std.json.object()
+    for cookie in r.website_cookies { cookies.push(cookie.name, json_text(cookie.value)) }
+    let fields: Vec<(str, std.json.Value)> = [
+        ("locale", json_object([
+            ("country_code", json_text(auth.country_code))
+            ("domain", json_text(auth.domain))
+            ("market_place_id", json_text(auth.marketplace_id))
+        ]))
+        ("device_registration", json_object([
+            ("device_serial", json_text(r.device_serial))
+            ("client_id", json_text(r.client_id))
+            ("adp_token", json_text(r.adp_token))
+            ("device_private_key", json_text(r.device_private_key))
+            ("access_token", json_text(r.access_token))
+            ("refresh_token", json_text(r.refresh_token))
+            ("expires", json_whole(r.expires))
+            ("website_cookies", cookies.finish())
+            ("store_authentication_cookie", json_text(r.store_authentication_cookie))
+            ("device_info", r.device_info.clone())
+            ("customer_info", r.customer_info.clone())
+        ]))
+        ("authorization_code", json_text(auth.authorization_code))
+        ("code_verifier", json_text(auth.code_verifier))
+    ]
+    if auth.rejected { fields.push(("sign_in_rejected", json_flag(true))) }
+    json_object(fields)
+}
+
+priv fn auth_from_json(bytes: [u8]) -> Option<Auth> {
+    let v = (try parse_json(bytes)).ok()?
+    let r = under(v, ["device_registration"])?
+    let .Object { keys, values } = under(r, ["website_cookies"])? else { return .None }
+    let cookies: Vec<Cookie> = []
+    for i in 0..keys.len() { cookies.push(Cookie { name: keys[i].clone(), value: values[i].as_str()? }) }
+    let rejected = if under(v, ["sign_in_rejected"]) is .Some(flag) { flag.as_bool()? } else { false }
+    .Some(Auth {
+        registration: Registration {
+            device_serial: owned_text_in(r, "device_serial")?
+            client_id: owned_text_in(r, "client_id")?
+            adp_token: owned_text_in(r, "adp_token")?
+            device_private_key: owned_text_in(r, "device_private_key")?
+            access_token: owned_text_in(r, "access_token")?
+            refresh_token: owned_text_in(r, "refresh_token")?
+            expires: under(r, ["expires"])?.as_i64()?
+            website_cookies: cookies
+            store_authentication_cookie: owned_text_in(r, "store_authentication_cookie")?
+            device_info: owned_value(under(r, ["device_info"]))
+            customer_info: owned_value(under(r, ["customer_info"]))
+        }
+        domain: text_under(v, ["locale", "domain"])?
+        country_code: text_under(v, ["locale", "country_code"])?
+        marketplace_id: text_under(v, ["locale", "market_place_id"])?
+        authorization_code: owned_text_in(v, "authorization_code")?
+        code_verifier: owned_text_in(v, "code_verifier")?
+        rejected
+    })
+}
+
+/// What Audible locked this account's license replies with, if the sign-in tells.
+priv fn voucher_lock(auth: Auth) -> Option<VoucherLock> {
+    let r = auth.registration
+    .Some(VoucherLock {
+        device_type: filled(first_text(r.device_info, "device_type")) ?? IOS_DEVICE_TYPE
+        device_serial: filled(first_text(r.device_info, "device_serial_number")) ?? r.device_serial.clone()
+        amazon_account_id: filled(first_text(r.customer_info, "user_id"))?
+    })
+}
+
+priv fn filled(text: Option<str>) -> Option<str> { if text is .Some(found) && !found.is_empty() { .Some(found.clone()) } else { .None } }
+
+/// Raised wherever a stop was asked for.
+priv fn acquisition_cancelled() -> abb.core.AppError { abb.core.AppError.new(.ProcessingCancelled, "Remote source acquisition was cancelled.") }

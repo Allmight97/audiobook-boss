@@ -1,0 +1,266 @@
+/// Fetching the titles a person chose. One title downloads while the one before it is unlocked.
+namespace abb.remote
+
+@derive(Eq, Show)
+pub struct Selection {
+    pub title_id: str
+    pub include_pdf: bool
+}
+
+@derive(Eq, Show)
+pub struct AcquiredFile {
+    pub input_id: str
+    pub title_id: str
+    pub path: str
+    pub size_bytes: u64
+}
+
+/// A PDF that goes with an acquired file.
+@derive(Eq, Show)
+pub struct AcquiredPdf {
+    pub asset_id: str
+    pub input_id: str
+    pub title_id: str
+    pub path: str
+    /// What to call it when it is saved.
+    pub file_name: str
+    pub size_bytes: u64
+    pub sha256: str
+}
+
+/// What a job brought, in the order the titles were chosen.
+@derive(Eq, Show)
+pub struct Acquired {
+    pub files: Vec<AcquiredFile> = []
+    pub pdfs: Vec<AcquiredPdf> = []
+    pub diagnostics: Vec<Diagnostic> = []
+}
+
+@derive(Eq, Show)
+pub enum PdfOutcome { Saved { pdf: StagedPdf, names: TitleNames }, Refused(Diagnostic) }
+
+/// A title whose files have arrived. It has to be unlocked or discarded.
+priv linear struct StagedTitle {
+    item_dir: str
+    name: Option<str>
+    audio: str
+    key: Option<DecryptKey>
+    pdf: Option<StagedPdf>
+    note: Option<Diagnostic>
+}
+
+priv linear struct Arrival {
+    t: TitleJob
+    title: Result<StagedTitle, Refusal>
+}
+
+const NO_PDF_OFFERED: str = "Audible offers no Supplemental PDF for this title; the audiobook was imported without one."
+const NO_NAME: str = "Audible did not report this title's name, so ABB cannot name its folder. The Supplemental PDF was not saved."
+const ROOM_POLL_MS: i64 = 50
+
+/// Fetches titles into `job_dir`. A title that cannot be had becomes a diagnostic and the rest
+/// go on. A stop fails with `ProcessingCancelled` and leaves no file behind.
+pub fn acquire_titles(auth: Auth, selections: Vec<Selection>, job_id: str, job_dir: str) -> Acquired needs { Bridge, Cancel, MediaTools, Screen, std.sys.Fs, std.sys.Clock, std.Log, std.tasks.Tasks } fails { abb.core.AppError } {
+    check_running()?
+    let api = open_api(auth)?
+    defer close_api(move api)
+    acquire_with(api, auth, selections, job_id, job_dir)?
+}
+
+priv fn acquire_with(api: AudibleApi, auth: Auth, selections: Vec<Selection>, job_id: str, job_dir: str) -> Acquired needs { Bridge, Cancel, MediaTools, Screen, std.sys.Fs, std.sys.Clock, std.Log, std.tasks.Tasks } fails { abb.core.AppError } {
+    let arrivals = std.sync.Channel.new<Arrival>(1)
+    defer std.sync.Channel.close_drain(move arrivals, { move arrival => drop_arrival(move arrival) })
+    // Room for one title that waits, so a long list does not pile up on the disk.
+    let room = std.sync.Semaphore.new(1)
+    let downloading = std.sync.Shared.new_atomic(true)
+    defer std.sync.Shared.release_atomic(move downloading)
+    scope {
+        let unlocks = fork { unlock_while_idle(arrivals, room, downloading, selections.len())? }
+        download_in_turn(api, auth, selections, job_id, job_dir, arrivals, room, downloading)
+        match unlocks.join() {
+            .Ok(acquired) => acquired
+            .Err(e) => fail e
+        }
+    }
+}
+
+priv fn unlock_while_idle(arrivals: std.sync.Channel<Arrival>, room: std.sync.Semaphore, downloading: std.sync.Shared<std.sync.Atomic<bool>>, titles: u64) -> Acquired needs { Bridge, Cancel, MediaTools, Screen, std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    provide { Screen.WhenIdle(downloading.share()) } { unlock_as_they_arrive(arrivals, room, titles)? }
+}
+
+/// Sends every title's arrival, unless a stop comes first, then closes `arrivals`.
+priv fn download_in_turn(api: AudibleApi, auth: Auth, selections: Vec<Selection>, job_id: str, job_dir: str, arrivals: std.sync.Channel<Arrival>, room: std.sync.Semaphore, downloading: std.sync.Shared<std.sync.Atomic<bool>>) needs { Bridge, Cancel, Screen, std.sys.Fs, std.sys.Clock, std.Log } {
+    defer std.sync.Channel.close(arrivals)
+    let lock = voucher_lock(auth)
+    let total = selections.len().to_u32()
+    for i in 0..selections.len() {
+        set_downloading(downloading, false)
+        while !room.acquire_timeout(1, std.time.millis(ROOM_POLL_MS)) { if Cancel.requested() { return } }
+        if Cancel.requested() { return }
+        set_downloading(downloading, true)
+        let t = TitleJob { job_id: job_id.clone(), title_id: selections[i].title_id.clone(), place: TitlePlace { index: i.to_u32() + 1, total } }
+        let title: Result<StagedTitle, Refusal> = try { .Ok(download_title(api, auth, t, selections[i].include_pdf, job_dir, lock)?) } catch { e => .Err(e) }
+        match arrivals.send(move Arrival { t, title }) {
+            .Ok(()) => {}
+            .Err(.Full { item }) => drop_arrival(move item)
+            .Err(.Closed { item }) => drop_arrival(move item)
+        }
+    }
+    set_downloading(downloading, false)
+}
+
+priv fn set_downloading(flag: std.sync.Shared<std.sync.Atomic<bool>>, now: bool) { flag.with({ flag => flag.store(now, .Relaxed) }) }
+
+priv fn unlock_as_they_arrive(arrivals: std.sync.Channel<Arrival>, room: std.sync.Semaphore, titles: u64) -> Acquired needs { Bridge, Cancel, MediaTools, Screen, std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    let acquired = Acquired {}
+    for _ in 0..titles {
+        // A stop ends the arrivals early.
+        let arrival = arrivals.recv() catch { _ => fail acquisition_cancelled() }
+        room.release(1)
+        let Arrival { t, title } = move arrival
+        try {
+            match move title {
+                .Ok(staged) => finish_title(t, move staged, mut acquired)?
+                .Err(refusal) => fail refusal
+            }
+        } catch { refusal => {
+            if refusal.kind is .Cancelled { fail acquisition_cancelled() }
+            std.Log.warn("remote_source audible stage=title_acquisition ${log_fields_of(t)} kind=${refusal.kind} action=failed")
+            acquired.diagnostics.push(diagnostic_of(refusal, t.title_id))
+        } }
+    }
+    acquired
+}
+
+priv fn drop_arrival(move arrival: Arrival) needs { std.sys.Fs, std.Log } {
+    let Arrival { title, .. } = move arrival
+    match move title {
+        .Ok(staged) => drop_title(move staged)
+        .Err(_) => {}
+    }
+}
+
+priv fn drop_title(move staged: StagedTitle) needs { std.sys.Fs, std.Log } {
+    let StagedTitle { audio, key, pdf, .. } = move staged
+    wipe_key(move key)
+    discard_file(audio)
+    if pdf is .Some(pdf) { discard_file(pdf.path) }
+}
+
+priv fn download_title(api: AudibleApi, auth: Auth, t: TitleJob, include_pdf: bool, job_dir: str, lock: Option<VoucherLock>) -> StagedTitle needs { Bridge, Cancel, Screen, std.sys.Fs, std.sys.Clock, std.Log } fails { Refusal } {
+    check_title_running()?
+    let item_dir = new_item_dir(job_dir) catch { e => fail refused(.MaterializationFailed, e) }
+    std.Log.info("remote_source audible stage=title_start ${log_fields_of(t)} include_pdf=$include_pdf")
+    show_title(t, .License, 0.05)
+    let details = look_up_title(api, t, "product_desc,product_attrs,contributors,media,pdf_url,product_details")?
+    let name = first_text(details, "title")
+    if name is .Some(found) && trimmed(found).is_none() { name = .None }
+    show_title(t, .License, 0.45)
+    let License { url, key, offers_pdf } = request_license(api, t, lock)?
+    errdefer wipe_key(move key)
+    let audio = std.path.join(item_dir, if key is .Some(key) { "source.${std.text.ascii_lower_str(key.kind.label())}" } else { book_file_name(name, t.title_id) })
+    download_audio(t, url, audio) catch { e => fail refused(.DownloadFailed, e) }
+    errdefer discard_file(audio)
+    let (pdf, note) = companion_pdf(auth, t, include_pdf, offers_pdf || nearest_text(details, PDF_URL_KEYS).is_some(), item_dir)?
+    StagedTitle { item_dir, name, audio, key: move key, pdf, note }
+}
+
+/// The PDF, or a note that there is none to have.
+priv fn companion_pdf(auth: Auth, t: TitleJob, wanted: bool, offered: bool, item_dir: str) -> (Option<StagedPdf>, Option<Diagnostic>) needs { Bridge, Cancel, std.sys.Fs, std.Log } fails { Refusal } {
+    check_title_running()?
+    if !wanted { return (.None, .None) }
+    if !offered { return (.None, .Some(Diagnostic { kind: .SupplementalPdfUnavailable, title_id: .Some(t.title_id.clone()), message: NO_PDF_OFFERED })) }
+    (.Some(required_pdf(auth, t, item_dir)?), .None)
+}
+
+priv fn book_file_name(name: Option<str>, title_id: str) -> str { "${title_file_stem(name, title_id)}.m4b" }
+
+/// Audible said the PDF is there, so the book does not come without it.
+priv fn required_pdf(auth: Auth, t: TitleJob, item_dir: str) -> StagedPdf needs { Bridge, Cancel, std.sys.Fs, std.Log } fails { Refusal } {
+    download_pdf(t, auth, true, item_dir, { _, _ => }) catch { f => {
+        if f.fault is .Cancelled { fail refused(.Cancelled, acquisition_cancelled()) }
+        log_pdf_failure(t, f)
+        fail refused(.SupplementalPdfFailed, abb.core.failed("${pdf_failure_message(f)} The audiobook was not imported because the requested Supplemental PDF is required for this Audible title."))
+    } }
+}
+
+/// Unlocks a title if it needs it, checks the result and adds it to `acquired`.
+priv fn finish_title(t: TitleJob, move staged: StagedTitle, mut acquired: Acquired) needs { Bridge, Cancel, MediaTools, Screen, std.sys.Fs, std.sys.Clock, std.Log } fails { Refusal } {
+    let StagedTitle { item_dir, name, audio, key, pdf, note } = move staged
+    defer wipe_key(move key)
+    let book = std.path.join(item_dir, book_file_name(name, t.title_id))
+    errdefer discard_title(book, audio, pdf)
+    check_title_running()?
+    show_title(t, .Validation, 0.1)
+    let left_behind: Option<Diagnostic> = if key is .Some(key) { unlock_download(t, audio, book, key) catch { e => fail refused(.MaterializationFailed, e) } } else { Option.None }
+    let file = accepted(t, book) catch { e => fail refused(.ValidationFailed, e) }
+    show_title(t, .Validation, 1.0)
+    check_title_running()?
+    if pdf is .Some(pdf) {
+        let asset_id = new_uuid() catch { e => fail refused(.SupplementalPdfFailed, e) }
+        acquired.pdfs.push(AcquiredPdf {
+            asset_id: asset_id.text()
+            input_id: file.input_id.clone()
+            title_id: t.title_id.clone()
+            path: pdf.path.clone()
+            file_name: title_pdf_name(name, t.title_id)
+            size_bytes: pdf.size_bytes
+            sha256: pdf.sha256.clone()
+        })
+    }
+    acquired.files.push(file)
+    if note is .Some(note) { acquired.diagnostics.push(note.clone()) }
+    if left_behind is .Some(left) { acquired.diagnostics.push(left.clone()) }
+}
+
+priv fn discard_title(book: str, audio: str, pdf: Option<StagedPdf>) needs { std.sys.Fs, std.Log } {
+    discard_file(book)
+    discard_file(audio)
+    if pdf is .Some(staged) { discard_file(staged.path) }
+}
+
+priv fn accepted(t: TitleJob, path: str) -> AcquiredFile needs { MediaTools, std.sys.Fs } fails { abb.core.AppError } {
+    let size_bytes = (std.sys.Fs.stat(path) catch { e => fail abb.core.AppError.from_io(e) }).len
+    let .Some(file) = MediaTools.accept(path)? else { fail abb.core.invalid_file("Materialized Audible file was not accepted as audio: ${abb.core.path_for_display(path)}") }
+    AcquiredFile { input_id: file.input_id.clone(), title_id: t.title_id.clone(), path: file.path.clone(), size_bytes }
+}
+
+priv fn show_title(t: TitleJob, stage: Stage, fraction: f32) needs { Screen } { Screen.show(stage_progress(stage, fraction).of_title(t.title_id, t.place)) }
+
+/// Keeps quiet while something downloads, since that is what the person waits for.
+pub layer Screen.WhenIdle(move downloading: std.sync.Shared<std.sync.Atomic<bool>>): Screen needs { Screen } {
+    fn show(progress: Progress) { if !downloading.with({ flag => flag.load(.Relaxed) }) { Screen.show(progress) } }
+}
+
+/// Fetches only a title's PDF.
+pub fn acquire_pdf(auth: Auth, title_id: str, job_id: str, job_dir: str) -> PdfOutcome needs { Bridge, Cancel, Screen, std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    check_running()?
+    let t = TitleJob { job_id: job_id.clone(), title_id: title_id.clone(), place: TitlePlace { index: 1, total: 1 } }
+    std.Log.info("remote_source audible stage=pdf_save_start ${log_fields_of(t)}")
+    let api = open_api(auth)?
+    defer close_api(move api)
+    fetch_pdf_alone(api, auth, t, job_dir) catch { r => {
+        if r.kind is .Cancelled { fail acquisition_cancelled() }
+        .Refused(diagnostic_of(r, title_id))
+    } }
+}
+
+priv fn fetch_pdf_alone(api: AudibleApi, auth: Auth, t: TitleJob, job_dir: str) -> PdfOutcome needs { Bridge, Cancel, Screen, std.sys.Fs, std.sys.Clock, std.Log } fails { Refusal } {
+    let names = title_names(look_up_title(api, t, "product_desc,product_attrs,contributors,series")?)
+    if names.title.is_none() { fail Refusal { kind: .SupplementalPdfFailed, message: NO_NAME } }
+    show_pdf(t, 0, .None)
+    let dir = new_item_dir(job_dir) catch { e => fail refused(.SupplementalPdfFailed, e) }
+    let pdf = download_pdf(t, auth, true, dir, { done, total => show_pdf(t, done, total) }) catch { f => {
+        if f.fault is .Cancelled { fail refused(.Cancelled, acquisition_cancelled()) }
+        log_pdf_failure(t, f)
+        fail Refusal { kind: .SupplementalPdfFailed, message: "${pdf_failure_message(f)} The Supplemental PDF was not saved." }
+    } }
+    .Saved { pdf, names }
+}
+
+/// The last few percent are left for saving the file.
+priv fn show_pdf(t: TitleJob, done: u64, total: Option<u64>) needs { Screen } {
+    let share = std.f32.min(share_of(done, total) ?? 0.0, 1.0)
+    let shown = stage_progress(.Download, 0.0).of_title(t.title_id, t.place)
+    Screen.show(Progress { percentage: 95.0 * share, message: "Downloading the Supplemental PDF.", bytes_downloaded: .Some(done), bytes_total: total, ..shown })
+}

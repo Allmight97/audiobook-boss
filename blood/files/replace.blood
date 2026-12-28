@@ -1,0 +1,148 @@
+/// Putting a finished file in place of another, so that a stop at any point leaves one of them.
+namespace abb.files
+
+/// A name for a scratch file beside `path`, on the same volume. Nothing stands there yet.
+pub fn sibling(path: str, tag: str, ext: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = parent_of(path)?
+    let (pid, nonce) = std.sys.Fs.temp_seed(name_of(path)?)
+    loop (n: u64 = nonce) {
+        let name = std.path.join(dir, ".abb_${tag}_${pid}_$n$ext")
+        if !std.sys.Fs.exists(name)? { break name }
+        continue(n.wrapping_add(1))
+    }
+}
+
+/// The folder `path` is in, `"."` for a bare name.
+pub fn parent_of(path: str) -> str fails { std.sys.IoError } {
+    let dir = std.path.parent(path) catch { NotFound { .. } => fail std.sys.io(.Invalid, path) }
+    if dir.is_empty() { "." } else { dir }
+}
+
+pub fn name_of(path: str) -> str fails { std.sys.IoError } {
+    std.path.file_name(path) catch { NotFound { .. } => fail std.sys.io(.Invalid, path) }
+}
+
+/// Metadata of what `path` leads to, links followed.
+pub fn stat_target(path: str) -> std.sys.Stat needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+}
+
+/// Whether `path` leads to something, treating a dangling link as nothing.
+pub fn target_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { let _ = stat_target(path)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// Removes a scratch file if it is still there.
+pub fn remove_quiet(path: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.remove(path)
+}
+
+/// Makes the names in `path`'s folder survive a power loss. A volume that has no such call, or
+/// a folder that may not be read, is not a failure.
+pub fn sync_names(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let synced = try std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent_of(path)?))
+    if synced is .Err(e) && !is_unsyncable(e) { fail e }
+}
+
+priv fn is_unsyncable(e: std.sys.IoError) -> bool {
+    match e.kind {
+        .Invalid | .Denied | .NotPermitted => true
+        .Other { code } => code == std.os.ENOTSUP || code == std.os.EBADF || code == std.os.EROFS
+        _ => false
+    }
+}
+
+/// Waits until the disk has the bytes of the closed file `path`.
+pub fn sync_file(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .WriteOnly)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+/// Installs the scratch file `temp` as `path`: takes over the permissions of the file it
+/// replaces, reaches the disk, then moves in one step. `temp` is left for the caller on failure.
+pub fn install(temp: str, path: str) needs { std.sys.Fs, std.Log } fails { std.sys.IoError } {
+    settle(temp, path)?
+    replace_file(temp, path)?
+}
+
+/// Everything `install` does before the move.
+pub fn settle(temp: str, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(temp, .WriteOnly)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let old: Option<std.sys.Stat> = try { .Some(stat_target(path)?) } catch {
+        std.sys.IoError { kind: .NotFound, .. } => .None
+        _ => ?
+    }
+    if old is .Some(old) && permissions(old) != permissions(std.sys.Fs.stat_fd(fd)?) {
+        std.sys.set_file_mode(fd, permissions(old))?
+    }
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+priv fn permissions(st: std.sys.Stat) -> u32 { st.mode.to_u32() & 0o7777 }
+
+/// Replaces `path` with `bytes`.
+pub fn write_atomically(path: str, bytes: [u8]) needs { std.sys.Fs, std.Log } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(parent_of(path)?)?
+    let temp = sibling(path, "write", ".tmp")?
+    defer remove_quiet(temp)
+    {
+        let fd = std.sys.Fs.open(temp, .CreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    install(temp, path)?
+}
+
+/// Moves `source` over `path`. Some network volumes refuse to rename over a file; there the old
+/// file steps aside first, under a name `restore_displaced` knows, and comes back if the move fails.
+pub fn replace_file(source: str, path: str) needs { std.sys.Fs, std.Log } fails { std.sys.IoError } {
+    let moved = try std.sys.Fs.rename(source, path)
+    if moved is .Err(e) {
+        if is_cross_device(e) || !target_exists(path) || !(std.sys.Fs.stat(path)?.kind is .File) { fail e }
+        replace_by_displacing(source, path)?
+    }
+    try { sync_names(path)? } catch { e => std.Log.warn("replaced file, but its folder did not sync: ${e.kind}") }
+}
+
+pub fn is_cross_device(e: std.sys.IoError) -> bool { e.kind is .Other { code } && code == std.os.EXDEV }
+
+priv fn replace_by_displacing(source: str, path: str) needs { std.sys.Fs, std.Log } fails { std.sys.IoError } {
+    let aside = displaced_name(path)?
+    // `path` is present, so anything already set aside is a leftover of a finished replacement.
+    remove_quiet(aside)
+    std.sys.Fs.rename(path, aside)?
+    try { std.sys.Fs.rename(source, path)? } catch {
+        e => {
+            try { std.sys.Fs.rename(aside, path)? } catch {
+                back => std.Log.error("replacement failed and the original stays set aside: ${back.kind}")
+            }
+            fail e
+        }
+    }
+    try { std.sys.Fs.remove(aside)? } catch {
+        e => std.Log.warn("replaced file, but the old one could not be removed: ${e.kind}")
+    }
+}
+
+/// Where a file waits while another takes its name.
+pub fn displaced_name(path: str) -> str fails { std.sys.IoError } {
+    std.path.join(parent_of(path)?, ".abb_replace_${name_hash(path)?}")
+}
+
+/// Half a SHA-256 of the file's own name, for scratch names that stay short.
+pub fn name_hash(path: str) -> str fails { std.sys.IoError } {
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(name_of(path)?))[..16])
+}
+
+/// Brings back the file a stopped `replace_file` left aside, when nothing took its name.
+pub fn restore_displaced(path: str) -> bool needs { std.sys.Fs, std.Log } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? { return false }
+    let aside = displaced_name(path)?
+    if !std.sys.Fs.exists(aside)? { return false }
+    std.sys.Fs.rename(aside, path)?
+    sync_names(path)?
+    std.Log.warn("restored a file that an interrupted replacement had set aside")
+    true
+}

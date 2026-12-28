@@ -1,0 +1,151 @@
+Native code linked by abb.media. build.sh fetches the pinned commits, checks them, and builds
+static archives into blood/media/build, which Git ignores. Nothing here is GPL or nonfree;
+build.sh stops unless FFmpeg reports "LGPL version 2.1 or later".
+
+FFmpeg    https://github.com/FFmpeg/FFmpeg
+          master, af0e760de077e781286603f4da79b59923933ac2 (28 December 2026)
+          LGPL 2.1 or later. One patch: patches/mov-chapter-start.patch.
+FAAC      https://github.com/FreewareAdvancedAudio/faac
+FAAD3     tag faac-3.1.2, fdfc7da3486674b26309b20e7726d945bff96468 (both come from one tree)
+          LGPL 2.1 or later. Unpatched. FAAC's encoder has HE-AAC and DRC but no parametric
+          stereo; FAAD3 reads up to eight channels.
+libopus   https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz
+          SHA-256 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
+          BSD 3-clause. build.sh uses the copy scripts/setup.sh built when there is one.
+shim      container.c, codec.c, shim.h: ABB's own.
+
+Tested on Linux x86_64. The macOS arm64 branch (AudioToolbox, aac_at) has not been run.
+
+What abb.media relies on. Check these before moving a pin:
+- FFmpeg's AAC encoder: NMR coder, constant bit rate, speeds 0 to 4, and the numbers of those
+  options. encoder.blood reads them back and refuses an encoder that opened otherwise.
+- No seeks: every input decodes from its first packet, so priming comes as skip-samples data.
+- FFmpeg's HE-AAC decoder makes up for its own SBR delay, as FAAD3 does. The HE window in
+  he_window.blood therefore trims the encoder's priming alone.
+- discard_samples() in libavcodec/decode.c, which Trimmer in faad.blood mirrors. The table of
+  upstream's api-skip-samples test is in faad.blood's tests.
+- The chapter patch. movenc.c still needs it at this pin: without it the test "an MP4 with a
+  cover keeps chapters of any length" fails for a first chapter that starts after zero.
+
+Compared with the Rust app, which links FFmpeg 66415b5ac95a and FAAC 3.1: FAAC and libopus
+packets are the same bytes, and native AAC packets differ only in the version text that every
+256th holds. Opus in MP4 whose track clock is not 48 kHz now ends at its stated length; the older
+FFmpeg played up to 156 samples (3 ms) too many.
+
+Upstream FFmpeg commits after 66415b5ac95a, up to this pin, in files that ABB compiles
+(vendor/ffmpeg-sys-next/ffmpeg-used-files.txt):
+
+4d05880f51 2026-12-28 avformat/hlsenc: add hls_enc_key_uri option
+77904f3679 2026-12-28 avcodec/cbs: avoid empty type table
+32cac593ef 2026-12-27 avformat/isom: take the ALAC and FLAC packet size from the extradata
+bce9601cf5 2026-12-27 avcodec: print the components of an invalid SAR as signed integers
+a541a97ee2 2026-12-27 avformat/movenc: pack E-AC-3 samples with eac3_frame_merge
+a94a9fdba0 2026-12-27 avcodec/bsf: add eac3_frame_merge
+17390c2aaf 2026-12-26 avformat/movenc: don't end a fragment's track before its written samples
+4b609a0c60 2026-12-26 avcodec/cbs_av1: widen the tile position and height fields
+ae5356eced 2026-12-26 swresample/aarch64: simplify and speed up float to s16
+9e20ee5d6f 2026-12-26 swresample/aarch64: round float to s16 like C
+df9fa37cc4 2026-12-26 swresample/x86: extend audio conversion lengths to 64 bits
+d1f5820bf5 2026-12-26 avformat/movenc: write the iTunes sort tags and purchase date
+13f6e2e157 2026-12-26 avformat/mov: preserve QuickTime metadata on remux
+95f587c364 2026-12-26 avformat/mov: preserve author credit on remux
+d1fe912794 2026-12-26 avformat/demux: do not require frame_size without a decoder
+2c5463ff54 2026-12-26 lavc: bump minor after VVC multilayer support
+5fda96aae7 2026-12-26 avcodec/vvc/dec: support multilayer decoding
+552419b7e4 2026-12-26 avcodec/vvc_parser: handle pictures with mixed NAL unit types
+904067b5e2 2026-12-26 avcodec/cbs_h266: derive POC and AU boundaries per layer
+69688da886 2026-12-26 avcodec/cbs_h266: retain the VPS referenced by each slice
+186900f4e4 2026-12-26 avcodec/cbs_h266: store derived VPS output layer sets
+6969adad64 2026-12-26 avcodec/cbs_h266: fix parsing and storage of VPS OLS timing HRD parameters
+8d18d88567 2026-12-26 avformat/riff: map WAVE format 0x7361 to AMR-NB
+ea09fb8dab 2026-12-26 avformat/dashenc,hlsenc: fail when a codec has no codec string
+782fe4b75f 2026-12-26 avformat/codecstring: write hvc1 for HEVC without an hvc1 or hev1 tag
+2416f2537d 2026-12-26 avformat: signal the MPEG-2 video profile in codec strings and MP4
+964f8daaca 2026-12-26 avformat: signal output audio codec strings in DASH and HLS
+ed20d8e931 2026-12-26 avcodec/aacdec: report HE-AACv2 when PS is explicitly signaled
+57a2204e10 2026-12-26 avcodec/mediacodec: do not log to the codec context from buffers that can outlive it
+5545e6cd20 2026-12-26 avformat/mov: keep the stsc of a track without chunks when it holds fragment runs
+34a4c2873c 2026-12-26 avformat/mov: reject a second infe for an item that already has a stream
+73ed3b21af 2026-12-26 avformat/mov: drop an ICC profile that could not be read completely
+6c86fd46b5 2026-12-26 avformat/mov: only take a position of 0 as a reset without a seek callback
+c3fb0a1192 2026-12-26 avformat/mov: read the iacb descriptors with ff_get_extradata()
+69b719c999 2026-12-26 avformat/mov: remove the hvcE side data when it could not be read completely
+3d2d0fa82c 2026-12-26 avformat/mov: free a metadata key that could not be read completely
+f080525366 2026-12-26 avformat/mov: check that the gain map MakerNote tags have a value
+51a3e3c880 2026-12-26 avformat/mov: do not fit the sample table when a trun filled the index
+d4f1093406 2026-12-26 avformat/mov: skip the open GOP key points when a trun filled the index
+2dc028a09d 2026-12-26 avformat/cafdec: account for priming and end trim in the CAF clock
+1b7bbdb156 2026-12-26 avformat/cafdec: parse AAC and ADPCM cookies with shared readers
+e5a274dbf7 2026-12-25 avformat/iamf: skip presentations and frames of ignored elements
+5f22b7dc4d 2026-12-25 avformat/mov: apply an IAMF stream ID offset of one
+e3398b8d20 2026-12-25 avformat/iamf: read complete final OBUs shorter than the header lookahead
+1026a2e7bf 2026-12-25 avcodec/bsf/aac_adtstoasc: reject a PCE that extends beyond the packet
+efe92f0475 2026-12-25 avformat/caf: write FLAC extradata and account for short lossless blocks
+d9f1b9d297 2026-12-25 avformat/movenc: mux FLAC in QuickTime and select FLAC and Opus tags
+d4d187e1c7 2026-12-25 avformat/isom: share FLAC configuration handling for MOV and CAF
+3a7a0e822c 2026-12-25 avformat/hlsenc: add SAMPLE-AES encryption for fmp4 segments
+3972edb940 2026-12-25 avformat/mux, fftools/ffmpeg_mux_init: propagate option dictionary copy errors
+6d922170d2 2026-12-24 avformat/movenc: support WMA Standard in ISMV
+f6961e60f6 2026-12-24 avformat/movenc: use version 1 for mono and stereo E-AC-3
+7f8a1d9bee 2026-12-24 avformat/movenc: mux fixed-block audio
+5365e8e81a 2026-12-24 avformat/mov: count constant sample sizes in the bit rate
+b45b6fa8c4 2026-12-24 avformat/riffdec: keep valid G.726 code sizes
+62cea0f829 2026-12-24 avcodec: share QDesign configuration and count coded audio blocks
+25d99ab9e3 2026-12-24 avcodec: derive AAC frame duration from AudioSpecificConfig
+be264a6fae 2026-12-24 avcodec/aac: align data stream elements to the raw data block
+b9c902e5d4 2026-12-24 avcodec/aacsbr: correct inverse filtering and parametric stereo synthesis
+fb83b7e732 2026-12-24 avcodec/aacdec: preserve spectral precision through prediction and synthesis
+be910123df 2026-12-24 avcodec/aacsbr: preserve noise, harmonic and PS side information
+7f50d48a7c 2026-12-24 avcodec/aac: respect unequal window slopes at block boundaries
+e20af2773d 2026-12-24 avcodec/aac: track configured elements in ADTS
+fb905e3263 2026-12-24 avcodec/aac: apply MPEG-4 dynamic range control
+5a46e19bc1 2026-12-24 avcodec/aac: keep dual-mono output planes independent
+f1bf76d458 2026-12-24 avcodec/aac: preserve fixed-point precision through synthesis
+68c0973aae 2026-12-24 avcodec/aac: fix 480-sample LD windowing
+3195dd8a60 2026-12-24 avutil/tx: fix fixed-point radix-3 FFT signs
+bc3004a256 2026-12-24 avcodec/pthread_frame: do not submit the empty packet to codecs without delay
+58a6d55e81 2026-12-23 avcodec/h2645_parse: fully skip the NAL header in the lcevc GetBitContext
+60d0ee1d1e 2026-12-23 avformat/mov: ignore the audio pre-roll on a seek without the pre-roll flag
+1b1e38fb41 2026-12-23 avformat/movenc: fix signed int overflow because of NOPTS
+dfcf3ed575 2026-12-23 avformat/demux: probe each stream with its own decoder options
+cd228d5f72 2026-12-22 avformat/movenc: split off track initialization to its own function
+88fde4b874 2026-12-22 avcodec/aacdec_usac: zero dmix_im before complex-stereo interpolation
+997a2614bf 2026-12-22 avcodec/bsf: fix EOF return value in some functions
+098c7804b5 2026-12-21 avformat/matroskadec: implement read_seek2
+d343978062 2026-12-21 avformat/matroskadec: factor out the level 1 IDs and the block time
+095f97f8e0 2026-12-21 avcodec/alac: add an option to decode streams from the old encoder
+432938fef0 2026-12-21 avcodec/alac: clamp Rice history using the coded residual
+4052223151 2026-12-21 avcodec/decode: trim frame-threaded audio in output order
+532d57dbfc 2026-12-21 avformat/mov: propagate index allocation failures
+c6b9186a67 2026-12-21 doc: clarify which decoders act on the DSS packet flags and layout
+0addce641b 2026-12-21 avcodec/dss_mixed: decode DSS and DS2 files whose format changes
+5632b59941 2026-12-21 avcodec/dss_sp, avformat/dss: decode DSS SP at its native rate
+d15369a56f 2026-12-21 avcodec/dss_sp, g723_1dec, ds2: reset on AV_PKT_FLAG_DECODER_RESET
+2ba9ac7c6f 2026-12-21 avcodec/packet: add AV_PKT_FLAG_DECODER_RESET
+1670080bdf 2026-12-21 avformat: add Olympus DS2 demuxer
+342b8a7c0a 2026-12-21 avcodec: add Olympus DS2 decoder
+e1a519e459 2026-12-21 avformat/demux: detect DRA when probing streams
+2f4feaf267 2026-12-21 avformat: add a raw DRA demuxer
+137a48ffed 2026-12-21 avcodec: add a DRA audio parser
+dccf27bedd 2026-12-21 avcodec/aacsbr: separate SBR parser initialization
+5320f1a540 2026-12-20 avformat/mov: share CBCS range decryption and batch no-skip blocks
+4bbca4f591 2026-12-20 avformat/mov: fix cbcs decryption for whole and subsampled samples
+4a2565a431 2026-12-20 avformat/mov: fix tenc parsing for ISO/IEC 23001-7 layout
+357afd3340 2026-12-20 avformat/mov: use a local variable for the default tenc encryption info
+11923dfa58 2026-12-20 avformat/mov: bound the backward fragment key search
+5a793d84ee 2026-12-20 avformat/mov: seek other streams to the primary sample's PTS
+a3514ae77c 2026-12-20 avformat/mov: read fragments missing from a sparse mfra
+942a84b498 2026-12-20 avformat/movenc: handle explicit subtitle fragment flushes
+88048e5139 2026-12-20 avformat/movenc: preserve subtitle timestamps in fragments
+9806b62561 2026-12-20 avformat/movenc: fix final mov_text sample timestamp
+50e2d904ca 2026-12-20 avformat/movenc: preserve long gaps between timed-text subtitles
+cc9c63d692 2026-12-19 avformat/movenc: require enough DNxHD header bytes for the Avid tags
+8f24d53f21 2026-12-19 avformat/mov: initialize and bound-check cenc.sample_frags
+27f3844ea1 2026-12-19 avformat/mov: scope metadata keys to each meta box
+0fdbea2f63 2026-12-19 avformat/movenc: skip metadata strings too long for QuickTime string atoms
+aa99866d3a 2026-12-19 avformat/matroskadec: convert AAC trim at the probed SBR rate
+c9cb9dcd54 2026-12-19 avformat/mov: map edits over the coded sample index
+5cf635787c 2026-12-19 avformat/mov: read legacy audio configuration
+75b8ebcb33 2026-12-19 avformat: count audio frames and trims at the output rate
+e5a177a4fb 2026-12-19 avcodec/aac_ac3_parser: parse the last buffered frame on flush
+a548f475ad 2026-12-19 avcodec: count fixed audio blocks in packet durations

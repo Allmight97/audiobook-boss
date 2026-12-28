@@ -1,0 +1,202 @@
+/// Checks that a file's audio really decodes, and measures its length when the container's
+/// figure is only a guess.
+namespace abb.media
+
+const PROBE_PACKETS: u64 = 128
+const PROBE_FRAMES: u64 = 8
+
+priv struct AudioReading {
+    rate: u32
+    channels: u32
+    bit_rate: Option<u32>
+    decoder: SourceDecoder
+    codec_label: Option<str>
+    codec: i32
+    /// The length, when it had to be measured.
+    seconds: Option<f64>
+    /// No decoder has to drop samples at the start, so a copy may be joined to another.
+    starts_untrimmed: bool
+}
+
+/// The packets seen so far, and the audio that came out of them.
+@derive(Copy, Default)
+struct Tally {
+    packets: u64 = 0
+    frames: u64 = 0
+    samples: u64 = 0
+    ticks: i64 = 0
+    trimmed: u64 = 0
+    trims: bool = false
+    /// Some packet does not say how long it is.
+    untimed: bool = false
+    ended: bool = false
+}
+
+fn Tally.count(mut t: Tally, packet: Packet) {
+    let trim = packet.trim ?? Trim {}
+    t.packets += 1
+    if packet.duration <= 0 { t.untimed = true }
+    if packet.discard || trim.start > 0 || trim.end > 0 { t.trims = true }
+    if !packet.discard {
+        t.ticks += packet.duration
+        t.trimmed += trim.start.to_u64() + trim.end.to_u64()
+    }
+}
+
+/// Counts every frame that is ready. Answers FFmpeg's code when the decoder breaks.
+fn drain(mut decoder: Decoder, mut frame: Frame, mut t: Tally) -> Option<i32> needs { Av, std.sys.Clock } fails { abb.core.AppError } {
+    while true {
+        match decoder.receive(mut frame)? {
+            .Ready => {
+                if frame.samples > 0 { t.frames += 1 }
+                t.samples += frame.samples
+            }
+            .NeedsInput | .Finished => return .None
+            .Broken(code) => return .Some(code)
+        }
+    }
+    .None
+}
+
+fn cannot_measure(e: abb.core.AppError) -> abb.core.AppError {
+    abb.core.invalid_input("Cannot read the audio to measure its length: ${e.reason}")
+}
+
+/// Reads on to the next packet of the stream. `strict` refuses damage, which would shorten the
+/// length without a word.
+fn next_audio(input: Input, stream: u32, mut packet: Packet, strict: bool) -> bool needs { Av } fails { abb.core.AppError } {
+    while true {
+        let more = if strict { input.read(mut packet) catch { e => fail cannot_measure(e) } } else { input.read_past_damage(mut packet) }
+        if !more { return false }
+        if packet.stream == stream { return true }
+    }
+    false
+}
+
+/// Decodes the start of the stream. A decoder that reads a file's header may still not read its
+/// audio.
+fn try_decoding(input: Input, mut decoder: Decoder, source: Source, strict: bool, mut packet: Packet, mut frame: Frame) -> Tally needs { Av, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    let t = Tally {}
+    let shown = abb.core.path_for_display(source.path)
+    let who = "Decoder '${decoder.choice.id()}'"
+    while t.packets < PROBE_PACKETS || (strict && t.frames < PROBE_FRAMES) {
+        if !next_audio(input, source.stream.index, mut packet, strict)? {
+            t.ended = true
+            break
+        }
+        t.count(packet)
+        decoder.send(mut packet) catch { e => fail abb.core.failed("$who rejected a packet for '$shown': ${e.reason}") }
+        check_drained(drain(mut decoder, mut frame, mut t)?, who, shown)?
+    }
+    if t.ended || t.frames < PROBE_FRAMES {
+        decoder.send_end() catch { e => std.Log.debug("decoder_probe step=send_eof err=${e.reason}") }
+        check_drained(drain(mut decoder, mut frame, mut t)?, who, shown)?
+    }
+    if t.frames >= PROBE_FRAMES || (t.ended && t.frames > 0) { return t }
+    fail abb.core.failed("$who decoded too little audio for '$shown': ${t.frames} frames in ${t.packets} packets")
+}
+
+/// The system's own error codes come from decoders that merely want more; FFmpeg's mean damage.
+fn check_drained(code: Option<i32>, who: str, shown: str) needs { Av } fails { abb.core.AppError } {
+    if code is .Some(broken) && !is_os_error(broken) {
+        fail abb.core.failed("$who failed receiving frames for '$shown': ${av_error("decode audio", broken).reason}")
+    }
+}
+
+/// Reads the rest of the stream for its length. Packet times are enough when they count samples.
+fn measure(input: Input, mut decoder: Decoder, stream: Stream, move seen: Tally, mut packet: Packet, mut frame: Frame) -> Option<f64> needs { Av, std.sys.Clock } fails { abb.core.AppError } {
+    let rate = decoder.sound.rate
+    if rate == 0 { return .None }
+    let t = seen
+    let by_packets = decoder.is_ffmpeg() && stream.time_base.den.to_i64() % rate.to_i64() == 0
+    while !t.ended && !(by_packets && t.untimed) {
+        if next_audio(input, stream.index, mut packet, true)? {
+            t.count(packet)
+            if by_packets { continue }
+            decoder.send(mut packet)?
+        } else {
+            t.ended = true
+            if by_packets { break }
+            decoder.send_end()?
+        }
+        if drain(mut decoder, mut frame, mut t)? is .Some(code) { fail cannot_measure(av_error("decode audio", code)) }
+    }
+    if by_packets && t.untimed { return .None }
+    let seconds = if by_packets {
+        t.ticks.to_f64() * (stream.time_base.num.to_f64() / stream.time_base.den.to_f64()) - t.trimmed.to_f64() / rate.to_f64()
+    } else { t.samples.to_f64() / rate.to_f64() }
+    if seconds > 0.0 { .Some(seconds) } else { .None }
+}
+
+/// Reads with one decoder. A failure to measure is an answer of its own: no other decoder is
+/// tried after it.
+fn read_with(input: Input, source: Source, choice: SourceDecoder, measuring: bool) -> Result<AudioReading, abb.core.AppError> needs { Av, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    let decoder = Decoder.open(input, source, choice)?
+    defer decoder.close()
+    let packet = Packet.new()?
+    defer packet.free()
+    let frame = Frame.new()?
+    defer frame.free()
+    let reading = AudioReading {
+        rate: decoder.sound.rate
+        channels: decoder.sound.channels
+        bit_rate: if decoder.bit_rate > 0 { .Some(decoder.bit_rate.to_u32()) } else { .None }
+        decoder: choice
+        codec_label: codec_label(source.stream.codec, source.kind, decoder.profile)
+        codec: source.stream.codec
+        seconds: .None
+        starts_untrimmed: true
+    }
+    let t = try_decoding(input, mut decoder, source, measuring, mut packet, mut frame)?
+    reading.starts_untrimmed = !t.trims
+    if measuring {
+        match try measure(input, mut decoder, source.stream, move t, mut packet, mut frame) {
+            .Ok(seconds) => reading.seconds = seconds
+            .Err(e) => return .Err(e.clone())
+        }
+    }
+    .Ok(reading)
+}
+
+/// Finds a decoder that reads the best audio stream of `input`, which was opened from `path`.
+priv fn read_audio(move input: Input, path: str, aac: AacDecoder, measuring: bool) -> AudioReading needs { Av, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    let source = source_of(input, path) catch { e => { input.close(); fail e } }
+    let window = he_window(input, is_he(source.kind)) catch { e => { input.close(); fail e } }
+    let choices = decoder_choices(source.stream.codec, source.kind, aac, window.is_some(), has_apple_decoder())
+    let first = ""
+    for choice in choices {
+        if !first.is_empty() { input = reopen(move input, path)? }
+        match try read_with(input, source, choice, measuring) {
+            .Ok(.Ok(reading)) => {
+                input.close()
+                return reading.clone()
+            }
+            .Ok(.Err(e)) => {
+                input.close()
+                fail e.clone()
+            }
+            .Err(e) => {
+                std.Log.warn("decoder_probe path=${abb.core.path_for_display(path)} decoder=${choice.id()} status=failed err=${e.reason}")
+                if first.is_empty() { first = e.message() }
+            }
+        }
+    }
+    input.close()
+    let format = codec_label(source.stream.codec, source.kind, UNKNOWN_PROFILE) ?? "audio"
+    let attempted = std.text.join([choice.id() for choice in choices], ", ")
+    fail abb.core.failed("No available decoder could read this $format file: '${abb.core.path_for_display(path)}'. Attempted decoders: $attempted. First failure: $first")
+}
+
+fn reopen(move input: Input, path: str) -> Input needs { Av } fails { abb.core.AppError } {
+    input.close()
+    open_source(path)?
+}
+
+priv fn has_apple_decoder() -> bool needs { Av } { std.os.target() is .MacOs && has_decoder_named("aac_at") }
+
+/// Whether FFmpeg's default decoder reads the file, for a check that ABB's own output plays.
+pub fn check_plays(path: str) needs { Av, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    let input = open_source(path)?
+    defer input.close()
+    let _ = read_with(input, source_of(input, path)?, .Default, false)?
+}

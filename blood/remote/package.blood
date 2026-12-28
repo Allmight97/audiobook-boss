@@ -1,0 +1,13 @@
+Package {
+    name: "abb.remote"
+    deps: [
+        Dep { name: "abb.core", caps: [] }
+    ]
+    caps: [.Fs, .Clock, .Scheduler]
+    test_caps: [.Fs, .Env, .Clock, .Scheduler, .Net]
+    ffi: Ffi {
+        symbols: ["abb_*"]
+        linux: Link { libs: ["abb_remote_bridge", "m"], lib_dirs: ["vendor"] }
+        macos: Link { libs: ["abb_remote_bridge"], lib_dirs: ["vendor"], frameworks: ["Security", "CoreFoundation", "SystemConfiguration"] }
+    }
+}

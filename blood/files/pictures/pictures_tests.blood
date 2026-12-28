@@ -1,0 +1,49 @@
+/// Covers through the real picture library.
+namespace abb.pictures
+
+/// A picture whose left half is `left` and right half `right`, as 0xRRGGBBAA.
+priv fn halves(w: u32, h: u32, left: u32, right: u32) -> image.Image {
+    let pixels: Vec<u8> = []
+    for _ in 0..h {
+        for x in 0..w {
+            let color = if x < w / 2 { left } else { right }
+            for shift in [24u32, 16, 8, 0] { pixels.push(((color >> shift) & 255).to_u8()) }
+        }
+    }
+    image.Image { w, h, pixels }
+}
+
+priv fn near(a: u8, b: u8) -> bool { a.to_i64() - b.to_i64() <= 4 && b.to_i64() - a.to_i64() <= 4 }
+
+test "a cover becomes an opaque JPEG inside the square, white where it was clear" {
+    provide { abb.files.Pictures.Live } {
+        for (w, h, fit, want) in [(300u32, 200u32, 128u32, (128u32, 85u32)), (1000, 1400, 800, (571, 800)), (90, 70, 128, (90, 70)), (4096, 1, 128, (128, 1))] {
+            let png = image.png_encode(halves(w, h, 0xff0000ff, 0x00000000))?
+            let small = image.decode(abb.files.Pictures.to_jpeg(png, fit, 4096)?, image.Caps {})?
+            assert (small.w, small.h) == want
+            let last = small.pixels.len() - 4
+            assert near(small.pixels[0], 254) && near(small.pixels[1], 0) && near(small.pixels[2], 0)
+            assert near(small.pixels[last], 255) && near(small.pixels[last + 1], 255) && near(small.pixels[last + 2], 255)
+        }
+    }
+}
+
+test "a picture that is too large, damaged or no picture is refused" {
+    provide { abb.files.Pictures.Live } {
+        let wide = image.png_encode(halves(4097, 1, 0xffffffff, 0xff))?
+        let cut = image.jpeg_encode(halves(200, 200, 0x336699ff, 0xffffffff), 85)?
+        cut.truncate(60)
+        for (bytes, why) in [(wide, "wider or taller than 4096"), (cut, "Failed to decode image"), (b"GIF89a\x05\x00\x03\x00\x00\x00\x00".to_vec(), "Failed to decode image"), (b"nope".to_vec(), "not a picture"), ([], "not a picture")] {
+            let got = try abb.files.Pictures.to_jpeg(bytes, 800, 4096)
+            assert got is .Err(e) && e.reason.contains(why)
+        }
+    }
+}
+
+test "a cover ABB made is embedded again as it is" {
+    provide { abb.files.Pictures.Live, std.Log.Null } {
+        let first = abb.files.cover_for_write(image.png_encode(halves(900, 900, 0x112233ff, 0x445566ff))?)?
+        assert abb.files.cover_format(first) == .Some(.Jpeg) && abb.files.cover_size(first, .Jpeg) == .Some((800, 800))
+        assert abb.files.cover_for_write(first)? == first
+    }
+}

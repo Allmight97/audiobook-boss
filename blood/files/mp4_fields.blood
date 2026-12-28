@@ -1,0 +1,172 @@
+/// Metadata in MP4 files, whose tag list ABB reads and writes itself.
+namespace abb.files
+
+priv const COMPOSER: u32 = 0xa9777274
+priv const GENRE: u32 = 0xa967656e
+priv const YEAR: u32 = 0xa9646179
+priv const COMMENT: u32 = 0xa9636d74
+priv const DESCRIPTION: u32 = 0x64657363
+priv const ALBUM_SORT: u32 = 0x736f616c
+priv const TV_SHOW: u32 = 0x74767368
+priv const TV_SHOW_SORT: u32 = 0x736f736e
+priv const TV_EPISODE: u32 = 0x74766573
+priv const TV_EPISODE_NAME: u32 = 0x7476656e
+/// Apple's movement tags. ABB removes them from books whose series it edits and never writes them.
+priv const MOVEMENTS: [u32; 3] = [0xa96d766e, 0xa96d7669, 0x7368776d]
+const ITUNES: str = "com.apple.iTunes"
+const JPEG_TYPE: u32 = 13
+const PNG_TYPE: u32 = 14
+const SIGNED_TYPE: u32 = 21
+const UTF8_TYPE: u32 = 1
+
+/// The one atom a field that is neither the author nor a series lives in.
+priv fn plain_atom(field: abb.core.TextField) -> Option<u32> {
+    match field {
+        .Title => .Some(mp4tag.TITLE)
+        .Album => .Some(mp4tag.ALBUM)
+        .Composer => .Some(COMPOSER)
+        .Genre => .Some(GENRE)
+        .Date => .Some(YEAR)
+        .Comment => .Some(COMMENT)
+        .Description => .Some(DESCRIPTION)
+        .Artist | .Series | .SeriesPart => .None
+    }
+}
+
+/// The freeform names a series field is kept under: ABB's own and the one iTunes shows.
+priv fn freeform_names(field: abb.core.TextField) -> [mp4tag.Ident; 2] {
+    let name = if field is .Series { "series" } else { "series-part" }
+    [freeform(name), freeform(std.text.ascii_upper_str(name))]
+}
+
+priv fn freeform(name: str) -> mp4tag.Ident { .Freeform { mean: ITUNES.clone(), name: name.clone() } }
+
+priv fn first_text(tag: mp4tag.Tag, ident: mp4tag.Ident) -> Option<str> { tag.texts(ident).get_cloned(0) }
+
+/// Every contributor, joined as ABB's author and narrator fields show them.
+priv fn contributors(tag: mp4tag.Tag, code: u32) -> Option<str> {
+    let names = tag.texts(.Code(code))
+    if names.is_empty() { .None } else { .Some(std.text.join(names, ";")) }
+}
+
+/// The metadata an MP4 tag list holds.
+pub fn metadata_of_tag(tag: mp4tag.Tag) -> abb.core.Metadata {
+    let m = abb.core.Metadata {}
+    for field in TEXT_FIELDS { if plain_atom(field) is .Some(code) { m.set_text(field, first_text(tag, .Code(code))) } }
+    m.artist = contributors(tag, mp4tag.ARTIST)
+    if m.artist is .None { m.artist = contributors(tag, mp4tag.ALBUM_ARTIST) }
+    m.composer = contributors(tag, COMPOSER)
+    m.date = if m.date is .Some(date) { abb.core.normalize_publication_date(date) } else { .None }
+    m.album_sort = first_text(tag, .Code(ALBUM_SORT))
+    m.track = position_of(tag, mp4tag.TRACK)
+    m.disk = position_of(tag, mp4tag.DISC)
+
+    let series = series_text(tag, .Series)
+    if series is .None { series = first_text(tag, .Code(TV_SHOW)) }
+    let part = series_text(tag, .SeriesPart)
+    if part is .None { part = episode_number(tag) }
+    let (name, subname) = abb.core.split_series_list(series)
+    let (number, subnumber) = abb.core.split_series_list(part)
+    m.series = name
+    m.subseries = subname
+    m.series_part = number
+    m.subseries_part = subnumber
+    m.cover_art = tag.artwork()
+    m
+}
+
+priv fn series_text(tag: mp4tag.Tag, field: abb.core.TextField) -> Option<str> {
+    for ident in freeform_names(field) {
+        let found = first_text(tag, ident)
+        if found.is_some() { return found }
+    }
+    .None
+}
+
+priv fn episode_number(tag: mp4tag.Tag) -> Option<str> {
+    for entry in tag.entries {
+        if entry is .Item { ident: .Code(k), atoms } && k == TV_EPISODE {
+            for atom in atoms {
+                if atom is .Data { code, payload } && code == SIGNED_TYPE && !payload.is_empty() && payload.len() <= 8 {
+                    let n: i64 = if payload[0] >= 0x80 { -1 } else { 0 }
+                    for b in payload { n = (n << 8) | b.to_i64() }
+                    return .Some("$n")
+                }
+            }
+        }
+    }
+    .None
+}
+
+/// Whether the tag list is iTunes' kind and not QuickTime's, which numbers its keys.
+priv fn is_itunes_list(tag: mp4tag.Tag) -> bool {
+    for entry in tag.entries { if entry is .Item { ident: .Code(k), .. } && k < 0x1000000 { return false } }
+    !tag.entries.is_empty()
+}
+
+priv fn position_of(tag: mp4tag.Tag, code: u32) -> Option<abb.core.Position> {
+    let (number, total) = tag.position(code)
+    let .Some(number) = number else { return .None }
+    .Some(abb.core.Position { number: number.to_u32(), total: if total is .Some(t) { .Some(t.to_u32()) } else { .None } })
+}
+
+/// Applies `plan` to a tag list and marks the file as an audiobook.
+pub fn apply_plan(mut tag: mp4tag.Tag, plan: abb.core.WritePlan) needs { std.Log } fails { abb.core.AppError } {
+    for op in plan.ops {
+        match op {
+            .Text { field, op: .Set(value) } => set_field(mut tag, field, value)
+            .Text { field, op: .Clear } => clear_field(mut tag, field)
+            .Position { field, op: .Set(p) } => {
+                if p.number > 65535 { fail abb.core.invalid_input("MP4 position value ${p.number} exceeds 65535") }
+                let total = p.total ?? 0
+                if total > 65535 { fail abb.core.invalid_input("MP4 position total $total exceeds 65535") }
+                tag.set_position(position_atom(field), p.number.to_u16(), total.to_u16())
+            }
+            .Position { field, op: .Clear } => tag.remove(.Code(position_atom(field)))
+        }
+    }
+    tag.set_audiobook()
+    if plan.series_touched { for code in MOVEMENTS { tag.remove(.Code(code)) } }
+    match plan.album_sort {
+        .Some(.Set(value)) => tag.set_text(ALBUM_SORT, value)
+        .Some(.Clear) => tag.remove(.Code(ALBUM_SORT))
+        .None => {}
+    }
+    match plan.cover {
+        .Some(.Set(bytes)) => {
+            if cover_format(bytes) is .Some(format) {
+                let code = if format is .Jpeg { JPEG_TYPE } else { PNG_TYPE }
+                tag.set(.Code(mp4tag.COVER), .Data { code, payload: bytes.clone() })
+            } else {
+                std.Log.warn("an MP4 cover must be JPEG or PNG; the old one stays")
+            }
+        }
+        .Some(.Clear) => tag.remove(.Code(mp4tag.COVER))
+        .None => {}
+    }
+}
+
+priv fn position_atom(field: abb.core.PositionField) -> u32 { if field is .Track { mp4tag.TRACK } else { mp4tag.DISC } }
+
+priv fn set_field(mut tag: mp4tag.Tag, field: abb.core.TextField, value: str) {
+    if plain_atom(field) is .Some(code) {
+        tag.set_text(code, value)
+    } else if field is .Artist {
+        tag.set_text(mp4tag.ARTIST, value)
+        tag.set_text(mp4tag.ALBUM_ARTIST, value)
+    } else {
+        clear_field(mut tag, field)
+        for ident in freeform_names(field) { tag.set(ident.clone(), .Data { code: UTF8_TYPE, payload: std.bytes.of_str(value) }) }
+    }
+}
+
+priv fn clear_field(mut tag: mp4tag.Tag, field: abb.core.TextField) {
+    let codes: Vec<u32> = match field {
+        .Artist => [mp4tag.ARTIST, mp4tag.ALBUM_ARTIST]
+        .Series => [TV_SHOW, TV_SHOW_SORT]
+        .SeriesPart => [TV_EPISODE, TV_EPISODE_NAME]
+        _ => if plain_atom(field) is .Some(code) { [code] } else { [] }
+    }
+    for code in codes { tag.remove(.Code(code)) }
+    if field is .Series | .SeriesPart { for ident in freeform_names(field) { tag.remove(ident) } }
+}

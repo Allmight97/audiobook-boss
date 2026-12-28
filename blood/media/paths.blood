@@ -1,0 +1,83 @@
+/// What a path must be before ABB opens it. Links are refused: a save would replace the link and
+/// leave the file it leads to.
+namespace abb.media
+
+/// The real path of an audio file ABB can import.
+pub fn check_audio_path(path: str) -> str needs { std.sys.Fs } fails { abb.core.AppError } {
+    check_file(path, "audio")?
+    let _ = import_format(path)?
+    real_path(path)?
+}
+
+pub fn check_image_path(path: str) -> str needs { std.sys.Fs } fails { abb.core.AppError } {
+    check_file(path, "image")?
+    let extension = std.path.extension(path) catch { NotFound {} => fail abb.core.invalid_input("File has no extension") }
+    let lower = std.text.ascii_lower_str(extension)
+    for known in IMAGE_EXTENSIONS { if known == lower { return real_path(path)? } }
+    fail abb.core.invalid_input("Unsupported image format: $lower. Supported formats: jpg, jpeg, png, webp")
+}
+
+pub fn check_pdf_path(path: str) -> str needs { std.sys.Fs } fails { abb.core.AppError } {
+    check_file(path, "PDF")?
+    if !is_pdf(path) { fail abb.core.invalid_input("Supplemental asset must have a .pdf extension.") }
+    real_path(path)?
+}
+
+pub fn check_folder_path(path: str) -> str needs { std.sys.Fs } fails { abb.core.AppError } {
+    let stat = check_original(path, "directory")?
+    if !(stat.kind is .Dir) { fail abb.core.invalid_file("Path is not a directory: ${abb.core.path_for_display(path)}") }
+    real_path(path)?
+}
+
+priv fn is_pdf(path: str) -> bool { std.text.ascii_lower_str(std.path.extension(path) ?? "") == "pdf" }
+
+fn check_file(path: str, kind: str) needs { std.sys.Fs } fails { abb.core.AppError } {
+    let stat = check_original(path, kind)?
+    if !(stat.kind is .File) { fail abb.core.invalid_file("Path is not a regular file: ${abb.core.path_for_display(path)}") }
+}
+
+fn check_original(path: str, kind: str) -> std.sys.Stat needs { std.sys.Fs } fails { abb.core.AppError } {
+    check_characters(path)?
+    let stat = std.sys.Fs.lstat(path) catch { e => fail unreadable(path, e) }
+    if stat.kind is .Symlink { fail abb.core.invalid_input("Symlinks are not supported for $kind files. Please use the original file path.") }
+    stat
+}
+
+fn check_characters(path: str) fails { abb.core.AppError } {
+    for c in std.bytes.of_str(path) {
+        if c == '\n' || c == '\r' || c == 0 { fail abb.core.invalid_file("Path contains invalid characters (CR/LF/NUL)") }
+    }
+}
+
+fn real_path(path: str) -> str needs { std.sys.Fs } fails { abb.core.AppError } {
+    let real = std.sys.Fs.resolve(path) catch { e => fail unreadable(path, e) }
+    check_characters(real)?
+    real
+}
+
+fn unreadable(path: str, e: std.sys.IoError) -> abb.core.AppError {
+    abb.core.invalid_file("Cannot read file metadata for '${abb.core.path_for_display(path)}': ${e.kind.message()}")
+}
+
+/// Checks that an export can write to `path` before any work is done for it.
+pub fn check_output_target(path: str, format: AudiobookFormat) needs { std.sys.Fs, std.sys.Clock, std.Log } fails { abb.core.AppError } {
+    let folder = std.path.parent(path) ?? "."
+    check_output_folder(folder, false)?
+    let probe = std.path.join(folder, ".audiobook_boss_write_test_${std.text.fmt_hex_u64(std.sys.Clock.wall().ns.to_u64(), 16)}")
+    let fd = std.sys.Fs.open(probe, .CreateNew) catch { e => fail abb.core.invalid_file("Output directory not writable: ${e.kind.message()}") }
+    std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.remove(probe) catch { e => std.Log.warn("Could not remove the output directory write probe: ${e.kind.message()}") }
+    let wanted = format.extension()
+    let extension = std.path.extension(path) catch { NotFound {} => fail abb.core.invalid_input("Output must have the .$wanted extension") }
+    if std.text.ascii_lower_str(extension) != wanted { fail abb.core.invalid_input("Output must be .$wanted, got: .$extension") }
+}
+
+/// `allow_missing` is for a folder that the export itself will create.
+pub fn check_output_folder(folder: str, allow_missing: bool) needs { std.sys.Fs } fails { abb.core.AppError } {
+    let shown = abb.core.path_for_display(folder)
+    let .Ok(stat) = try std.sys.Fs.stat(folder) else {
+        if allow_missing { return }
+        fail abb.core.invalid_file("Output directory does not exist: $shown")
+    }
+    if !(stat.kind is .Dir) { fail abb.core.invalid_file("Output path is not a directory: $shown") }
+}

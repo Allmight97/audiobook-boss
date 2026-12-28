@@ -1,0 +1,118 @@
+namespace abb.remote
+
+priv struct PdfFetched {
+    pdf: Result<StagedPdf, PdfFailure>
+    requests: Vec<Request>
+    files: u64
+    heard: Vec<(u64, Option<u64>)>
+}
+
+/// Asks a server for a PDF with a cookie for 127.0.0.1 alone.
+priv fn fetch_from(replies: Vec<Reply>) -> PdfFetched needs { Bridge, Cancel, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let heard: Vec<(u64, Option<u64>)> = []
+    let (pdf, requests) = serving(port()?, replies) { base =>
+        provide { std.Log.Null } {
+            try {
+                let .Some(start) = parse_link("$base/companion-file/B000000001") else { fail PdfFailure { fault: .InvalidLocation } }
+                let request = PdfRequest { start, cookie: "at-main=cookie-a; sess-at-main=cookie-b", website: "127.0.0.1" }
+                download_pdf_from(job(), request, true, dir.path(), { done, total => heard.push((done, total)) })?
+            }
+        }
+    }
+    if pdf is .Ok(staged) { assert std.sys.Fs.read(staged.path)?.view_of().eq(b"%PDF-1.7\nbody") }
+    PdfFetched { pdf, requests, files: files_under(dir.path())?.len(), heard }
+}
+
+priv fn pdf_reply() -> Reply { raw("HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: 13\r\nConnection: close\r\n\r\n%PDF-1.7\nbody") }
+
+priv fn moved_to(place: str) -> Reply { raw("HTTP/1.1 302 Found\r\nLocation: $place\r\nContent-Length: 0\r\nConnection: close\r\n\r\n") }
+
+priv fn fault_of_pdf(got: PdfFetched) -> Option<PdfFailure> { if got.pdf is .Err(f) { .Some(f) } else { .None } }
+
+test "the PDF is asked for with the cookie and kept to the byte" {
+    provide { Machine, Cancel.WithTask } {
+        let got = fetch_from([pdf_reply()])?
+        let .Ok(pdf) = got.pdf else { assert false; return }
+        assert pdf.size_bytes == 13 && pdf.sha256 == abb.core.sha256_hex(b"%PDF-1.7\nbody")
+        assert got.files == 1 && got.heard[got.heard.len() - 1] == (13, .Some(13))
+        let request = got.requests[0]
+        assert request.target == "/companion-file/B000000001"
+        assert header_of(request, "cookie") == .Some("at-main=cookie-a; sess-at-main=cookie-b")
+        assert header_of(request, "accept") == .Some("application/pdf,*/*")
+    }
+}
+
+test "a redirect to another host does not get the cookie" {
+    provide { Machine, Cancel.WithTask } {
+        // The same server under another name.
+        let elsewhere = moved_to("http://localhost:{port}/book.pdf")
+        let got = fetch_from([Reply { names_port: true, ..elsewhere }, pdf_reply()])?
+        assert got.pdf.is_ok() && got.requests.len() == 2
+        assert header_of(got.requests[0], "cookie").is_some() && header_of(got.requests[1], "cookie").is_none()
+    }
+}
+
+test "what is not a PDF is refused and leaves nothing" {
+    provide { Machine, Cancel.WithTask } {
+        for (reply, fault, status) in [
+            (raw("HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nnot-pdf"), PdfFault.PdfMagic, 0u32)
+            (raw("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"), PdfFault.Empty, 0)
+            (raw("HTTP/1.1 200 OK\r\nContent-Length: ${abb.core.MAX_SUPPLEMENTAL_PDF_BYTES + 1}\r\n\r\n"), PdfFault.SizeLimit, 0)
+            (raw("HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\n%PDF"), PdfFault.Read, 0)
+            (raw("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"), PdfFault.Status, 403)
+            (raw("HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\r\n"), PdfFault.MissingLocation, 0)
+        ] {
+            let got = fetch_from([reply.clone()])?
+            assert fault_of_pdf(got) == .Some(PdfFailure { fault, status }) && got.files == 0
+        }
+    }
+}
+
+test "Amazon's sign-in page or address asks for a new sign-in" {
+    provide { Machine, Cancel.WithTask } {
+        let page = "<html><form name=\"signIn\" method=\"post\" action=\"https://www.amazon.com/ap/signin\"></form></html>"
+        for reply in [ok_json(page), moved_to("http://www.amazon.com/ap/signin?openid.return_to=x")] {
+            let .Some(f) = fault_of_pdf(fetch_from([reply.clone()])?) else { assert false; return }
+            assert pdf_failure_message(f) == "Sign in to Audible again to get the PDF."
+        }
+    }
+}
+
+test "redirects end after five" {
+    provide { Machine, Cancel.WithTask } {
+        let again = moved_to("/companion-file/next")
+        let got = fetch_from([Reply { again: true, ..again }])?
+        assert fault_of_pdf(got) == .Some(PdfFailure { fault: .RedirectLimit, status: 302 })
+        assert got.requests.len() == 6
+    }
+}
+
+test "a stop in the middle leaves no PDF" {
+    provide { Machine, Cancel.After(4) } {
+        let half = raw("HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\n%PDF")
+        let got = fetch_from([Reply { hold: true, ..half }])?
+        assert fault_of_pdf(got) == .Some(PdfFailure { fault: .Cancelled }) && got.files == 0
+    }
+}
+
+test "the cookie goes only to Audible, and the way there stays private" {
+    provide { Bridge } {
+        for (address, takes) in [("https://www.audible.com/x", true), ("https://audible.com/x", true), ("https://notaudible.com/x", false), ("https://audible.com.example/x", false)] {
+            let .Some(link) = parse_link(address) else { assert false; return }
+            assert takes_cookie(link, "audible.com") == takes
+        }
+        let .Some(from) = parse_link("https://www.audible.com/companion-file/B000000001") else { assert false; return }
+        assert (try redirect_target(from, .Some("http://cdn.example.test/book.pdf"), true)) is .Err(f) && f.fault is .RedirectNonHttps
+    }
+}
+
+test "the cookie header has one order, and needs a cookie" {
+    let auth = signing_auth()
+    let cookies: Vec<Cookie> = [Cookie { name: "sess", value: " b " }, Cookie { name: "at", value: "a" }, Cookie { name: "blank", value: " " }]
+    let r = auth.registration.clone()
+    assert website_cookie(Auth { registration: Registration { website_cookies: cookies, ..r }, ..auth.clone() })? == "at=a; sess=b; store-cookie"
+    let bare = auth.registration.clone()
+    assert (try website_cookie(Auth { registration: Registration { store_authentication_cookie: "", ..bare }, ..auth })) is .Err(f) && f.fault is .MissingCookieAuth
+}

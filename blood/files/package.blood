@@ -1,0 +1,10 @@
+Package {
+    name: "abb.files"
+    deps: [
+        Dep { name: "abb.core", caps: [] }
+        Dep { name: "abb.media", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "mp4tag", caps: [.Fs, .Env, .Stdio] }
+    ]
+    caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler]
+    ffi: Ffi { symbols: ["fstatfs", "ioctl", "fcopyfile"] }
+}

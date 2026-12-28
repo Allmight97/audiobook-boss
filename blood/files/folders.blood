@@ -1,0 +1,318 @@
+/// The folders ABB makes for its outputs, so that a run that ends without a book takes away
+/// the empty folders made for it, and no other. Each folder is recorded on disk before it is
+/// made: a crash leaves a record, and the next start removes the folder if it is still empty.
+namespace abb.files
+
+const RECORDS: str = "output-folders"
+
+priv struct MadeFolder {
+    dir: str
+    /// The folder that existed before, above everything the run made.
+    anchor: str
+    record: str
+}
+
+priv struct FolderBook {
+    /// The folder of each output still to come, once per output, across all runs.
+    claims: Vec<str> = []
+    made: Vec<MadeFolder> = []
+}
+
+/// The folders of one run. Whoever holds it defers `OutputFolders.close`.
+pub linear struct RunFolders {
+    /// Those the run made and has not yet kept or taken away.
+    priv dirs: Vec<str>
+    /// Per output of the run, the folder it goes to while that is still open.
+    priv titles: Vec<Option<str>>
+}
+
+/// Whose folders are whose. One instance serves the whole program.
+pub shareable service OutputFolders default OutputFolders.Live {
+    /// Makes the folders for a run. `outputs` has an entry per title, `.None` for one that will
+    /// not be written. Either all folders are there afterwards or none that this call made.
+    fn prepare(cache_dir: str, root: str, outputs: Vec<Option<str>>) -> RunFolders fails { abb.core.AppError };
+    /// The title at `position` is over. Without a published book its empty folders go, unless
+    /// another title needs them.
+    fn end_title(mut run: RunFolders, position: u64, published: bool) fails { abb.core.AppError };
+    /// Keeps what is there.
+    fn keep(mut run: RunFolders);
+    /// Removes every empty folder of the run that no other run needs.
+    fn clean_up(mut run: RunFolders) fails { abb.core.AppError };
+    /// Cleans up what the run neither kept nor cleaned up itself.
+    fn close(move run: RunFolders);
+}
+
+pub layer OutputFolders.Live: OutputFolders needs { std.sys.Fs, std.Log } {
+    let book: std.sync.Shared<std.sync.Mutex<FolderBook>> = std.sync.Shared.new_mutex(FolderBook {})
+
+    fn prepare(cache_dir: str, root: str, outputs: Vec<Option<str>>) -> RunFolders fails { abb.core.AppError } {
+        book.with_mutex({ mut book => book.prepare(cache_dir, root, outputs)? })
+    }
+
+    fn end_title(mut run: RunFolders, position: u64, published: bool) fails { abb.core.AppError } {
+        if position >= run.titles.len() { return }
+        let .Some(dir) = run.titles[position].clone() else { return }
+        run.titles[position] = .None
+        book.with_mutex({ mut book =>
+            book.unclaim(dir)
+            if published {
+                book.forget({ made => holds_path(made.dir, dir) })
+            } else {
+                book.prune([dir.clone()])?
+            }
+        })
+    }
+
+    fn keep(mut run: RunFolders) {
+        book.with_mutex({ mut book =>
+            book.forget({ made => run.dirs.contains(made.dir) })
+            book.unclaim_all(run.titles)
+        })
+        run.dirs = []
+        run.titles = []
+    }
+
+    fn clean_up(mut run: RunFolders) fails { abb.core.AppError } { book.with_mutex({ mut book => book.clean_up(mut run)? }) }
+
+    fn close(move run: RunFolders) {
+        try { book.with_mutex({ mut book => book.clean_up(mut run)? }) } catch {
+            e => std.Log.warn("output_parent_cleanup status=drop_err err=${e.message()}")
+        }
+        let RunFolders { .. } = move run
+    }
+}
+
+/// Removes the empty folders that runs before a crash left. Call at the start, before any run.
+pub fn remove_abandoned_folders(cache_dir: str) needs { std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    let records = std.path.join(cache_dir, RECORDS)
+    if !target_exists(records) { return }
+    let left: Vec<MadeFolder> = []
+    for entry in (std.sys.Fs.list(records) catch { e => fail abb.core.AppError.from_io(e) }) {
+        let record = std.path.join(records, entry.name)
+        if read_record(record) is .Some(made) {
+            left.push(made)
+        } else {
+            std.Log.warn("output_folder_record status=unreadable")
+            remove_quiet(record)
+        }
+    }
+    left.sort_by_key({ made => 0 - depth(made.dir) })
+    for made in left {
+        if !target_exists(made.anchor) {
+            // The drive may only be unplugged; the record waits for it.
+            std.Log.info("output_folder_record status=anchor_missing")
+            continue
+        }
+        try {
+            remove_if_empty(made.anchor, made.dir)?
+            made.forget()
+        } catch { e => std.Log.warn("output_folder_record status=kept err=${e.message()}") }
+    }
+}
+
+priv fn read_record(path: str) -> Option<MadeFolder> needs { std.sys.Fs } {
+    try {
+        let text = std.sys.Fs.read_text(path)?
+        let parts = text.split_once("\0")?
+        .Some(MadeFolder { anchor: parts.before.clone(), dir: parts.after.clone(), record: path.clone() })
+    } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None, std.NotFound { .. } => .None }
+}
+
+fn MadeFolder.forget(made: MadeFolder) needs { std.sys.Fs, std.Log } {
+    try { std.sys.Fs.remove(made.record)? } catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) { std.Log.warn("output_folder_record status=forget_err err=${kind.message()}") }
+        }
+    }
+}
+
+fn FolderBook.unclaim(mut book: FolderBook, dir: str) {
+    for i in 0..book.claims.len() {
+        if book.claims[i] == dir {
+            let _ = book.claims.swap_remove(i) ?? ""
+            return
+        }
+    }
+}
+
+fn FolderBook.unclaim_all(mut book: FolderBook, titles: Vec<Option<str>>) {
+    for title in titles { if title is .Some(dir) { book.unclaim(dir) } }
+}
+
+fn FolderBook.clean_up(mut book: FolderBook, mut run: RunFolders) needs { std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    let dirs = run.dirs.clone()
+    for title in run.titles { if title is .Some(dir) { dirs.push(dir.clone()) } }
+    book.unclaim_all(run.titles)
+    run.dirs = []
+    run.titles = []
+    book.prune(dirs)?
+}
+
+fn FolderBook.forget(mut book: FolderBook, over: MadeFolder -> bool from { over }) needs { std.sys.Fs, std.Log } {
+    for made in book.made { if over(made) { made.forget() } }
+    book.made.retain({ made => !over(made) })
+}
+
+/// Removes the empty folders on the way to `dirs` that no claim needs, deepest first.
+fn FolderBook.prune(mut book: FolderBook, dirs: Vec<str>) needs { std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    book.made.sort_by_key({ made => 0 - depth(made.dir) })
+    let first: Option<abb.core.AppError> = .None
+    let gone: Vec<str> = []
+    for made in book.made {
+        if !any_under(dirs, made.dir) || any_under(book.claims, made.dir) { continue }
+        try {
+            remove_if_empty(made.anchor, made.dir)?
+            made.forget()
+            gone.push(made.record.clone())
+        } catch {
+            e => {
+                std.Log.warn("output_parent_cleanup status=err err=${e.message()}")
+                if first.is_none() { first = .Some(e) }
+            }
+        }
+    }
+    book.made.retain({ made => !gone.contains(made.record) })
+    if first is .Some(e) { fail e.clone() }
+}
+
+fn FolderBook.prepare(
+    mut book: FolderBook, cache_dir: str, root: str, outputs: Vec<Option<str>>,
+) -> RunFolders needs { std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    let top = abb.core.tidy_path(root)
+    let anchor = std.sys.Fs.resolve(nearest_existing(top)?) catch { _ => fail cannot_validate("root", top, "") }
+    let run = RunFolders { dirs: [], titles: [] }
+    try {
+        book.fill(cache_dir, top, anchor, outputs, mut run)?
+    } catch {
+        e => {
+            try { book.clean_up(mut run)? } catch { left => std.Log.warn("output_parent_cleanup status=drop_err err=${left.message()}") }
+            let RunFolders { .. } = move run
+            fail e
+        }
+    }
+    run
+}
+
+priv fn FolderBook.fill(
+    mut book: FolderBook, cache_dir: str, root: str, anchor: str, outputs: Vec<Option<str>>, mut run: RunFolders,
+) needs { std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    book.make_missing(cache_dir, root, anchor, mut run.dirs)?
+    let real_root = std.sys.Fs.resolve(root) catch { e => fail cannot_validate("root", root, ": ${e.kind.message()}") }
+    for output in outputs {
+        let .Some(path) = output else {
+            run.titles.push(.None)
+            continue
+        }
+        let dir = abb.core.tidy_path(std.path.parent(path) ?? ".")
+        run.titles.push(.Some(dir.clone()))
+        book.claims.push(dir.clone())
+        check_under(real_root, dir)?
+        book.make_missing(cache_dir, dir, anchor, mut run.dirs)?
+    }
+}
+
+/// Makes `target` and the folders above it that are missing, top one first.
+fn FolderBook.make_missing(
+    mut book: FolderBook, cache_dir: str, target: str, anchor: str, mut dirs: Vec<str>,
+) needs { std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    let missing: Vec<str> = []
+    let at = target.clone()
+    while !at.is_empty() && !exists_or_fail(at)? {
+        missing.push(at.clone())
+        at = std.path.parent(at) ?? ""
+    }
+    for i in 0..missing.len() {
+        let dir = missing[missing.len() - 1 - i].clone()
+        // A step up out of a folder that was not there is no path ABB made.
+        if abb.core.path_for_display(dir) == ".." { fail escapes(target) }
+        let made = record_folder(cache_dir, dir, anchor)?
+        let made_now = try std.sys.Fs.create_dir(dir)
+        if made_now is .Err(e) {
+            made.forget()
+            if e.kind is .Exists && is_dir(dir) { continue }
+            fail abb.core.invalid_file("Cannot create output directory '${abb.core.path_for_display(dir)}': ${e.kind.message()}")
+        }
+        dirs.push(dir.clone())
+        book.made.push(made)
+    }
+}
+
+priv fn record_folder(cache_dir: str, dir: str, anchor: str) -> MadeFolder needs { std.sys.Fs } fails { abb.core.AppError } {
+    let records = std.path.join(cache_dir, RECORDS)
+    try {
+        std.sys.Fs.make_dir_all(records)?
+        let record = sibling(std.path.join(records, "of"), "folder", "")?
+        std.sys.Fs.write(record, std.bytes.of_str("$anchor\0$dir"))?
+        MadeFolder { dir: dir.clone(), anchor: anchor.clone(), record }
+    } catch {
+        std.sys.IoError { kind, .. } => fail abb.core.invalid_file("Cannot record an output folder ABB creates: ${kind.message()}")
+    }
+}
+
+priv fn check_under(real_root: str, dir: str) needs { std.sys.Fs } fails { abb.core.AppError } {
+    let above = nearest_existing(dir)?
+    let real = std.sys.Fs.resolve(above) catch { e => fail cannot_validate("directory", above, ": ${e.kind.message()}") }
+    if !holds_path(real_root, real) { fail escapes(dir) }
+}
+
+priv fn escapes(dir: str) -> abb.core.AppError {
+    abb.core.invalid_file("Output directory '${abb.core.path_for_display(dir)}' escapes the configured output root.")
+}
+
+priv fn cannot_validate(what: str, path: str, why: str) -> abb.core.AppError {
+    abb.core.invalid_file("Cannot validate output $what '${abb.core.path_for_display(path)}'$why.")
+}
+
+priv fn nearest_existing(path: str) -> str needs { std.sys.Fs } fails { abb.core.AppError } {
+    let at = path.clone()
+    loop {
+        if exists_or_fail(at)? { break at }
+        at = std.path.parent(at) catch { NotFound { .. } => fail cannot_validate("directory", path, "") }
+        if at.is_empty() { break "." }
+    }
+}
+
+priv fn exists_or_fail(path: str) -> bool needs { std.sys.Fs } fails { abb.core.AppError } {
+    try {
+        let _ = stat_target(path)?
+        true
+    } catch {
+        std.sys.IoError { kind, path: at } => if kind is .NotFound { false } else { fail abb.core.AppError.from_io(std.sys.io(kind, at)) }
+    }
+}
+
+priv fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    try { stat_target(path)?.kind is .Dir } catch { std.sys.IoError { .. } => false }
+}
+
+/// Removes `dir` if it is empty and still the plain folder that ABB made below `anchor`.
+priv fn remove_if_empty(anchor: str, dir: str) needs { std.sys.Fs, std.Log } fails { abb.core.AppError } {
+    if !exists_or_fail(dir)? { return }
+    let st = std.sys.Fs.lstat(dir) catch { e => fail abb.core.AppError.from_io(e) }
+    if st.kind is .Symlink { fail abb.core.AppError.new(.ResourceCleanupFailed, "Refusing to cleanup symlinked output directory") }
+    let real = std.sys.Fs.resolve(dir) catch {
+        e => fail abb.core.AppError.new(.ResourceCleanupFailed, "Invalid output cleanup directory: ${e.kind.message()}")
+    }
+    if !std.path.is_under_in(.Posix, real, anchor) {
+        fail abb.core.AppError.new(.ResourceCleanupFailed, "Refusing to cleanup output directory outside configured output root")
+    }
+    try {
+        std.sys.Fs.remove(dir)?
+        std.Log.info("output_parent_cleanup status=removed dir=${artifact(dir)}")
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound | .NotEmpty { return }
+            fail abb.core.AppError.new(.ResourceCleanupFailed, "Failed to remove output directory '${abb.core.path_for_display(dir)}': ${kind.message()}")
+        }
+    }
+}
+
+/// Whether `path` is `dir` or lies below it, by their text.
+priv fn holds_path(dir: str, path: str) -> bool { path == dir || std.path.is_under_in(.Posix, path, dir) }
+
+priv fn any_under(paths: Vec<str>, dir: str) -> bool {
+    for path in paths { if holds_path(dir, path) { return true } }
+    false
+}
+
+priv fn depth(path: str) -> i64 { std.text.count(path, "/").to_i64() }

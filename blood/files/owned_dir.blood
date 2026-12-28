@@ -1,0 +1,37 @@
+/// Removing ABB's own scratch folders without ever following a path out of them.
+namespace abb.files
+
+/// A folder only ABB writes to; `label` names it in messages.
+pub struct OwnedRoot { path: str, label: str }
+
+pub fn OwnedRoot.remove_child(root: OwnedRoot, child: str) needs { std.sys.Fs } fails { abb.core.AppError } {
+    if !target_exists(child) { return }
+    let within = root.resolved(root.path)?
+    let target = root.resolved(child)?
+    if !std.path.is_under_in(.Posix, target, within) {
+        fail abb.core.AppError.new(.ResourceCleanupFailed, "Refusing to cleanup path outside ABB ${root.label} root")
+    }
+    root.remove_dir(child)?
+}
+
+pub fn OwnedRoot.remove_root(root: OwnedRoot) needs { std.sys.Fs } fails { abb.core.AppError } {
+    if target_exists(root.path) { root.remove_dir(root.path)? }
+}
+
+pub fn OwnedRoot.ensure_not_symlink(root: OwnedRoot, path: str) needs { std.sys.Fs } fails { abb.core.AppError } {
+    let st = std.sys.Fs.stat(path) catch { e => fail abb.core.AppError.from_io(e) }
+    if st.kind is .Symlink {
+        fail abb.core.AppError.new(.ResourceCleanupFailed, "Refusing to follow ${root.label} symlink during cleanup")
+    }
+}
+
+priv fn OwnedRoot.resolved(root: OwnedRoot, path: str) -> str needs { std.sys.Fs } fails { abb.core.AppError } {
+    std.sys.Fs.resolve(path) catch {
+        e => fail abb.core.AppError.new(.ResourceCleanupFailed, "Invalid ${root.label} path: ${e.kind}")
+    }
+}
+
+priv fn OwnedRoot.remove_dir(root: OwnedRoot, path: str) needs { std.sys.Fs } fails { abb.core.AppError } {
+    root.ensure_not_symlink(path)?
+    std.sys.Fs.remove_tree(path) catch { e => fail abb.core.AppError.from_io(e) }
+}

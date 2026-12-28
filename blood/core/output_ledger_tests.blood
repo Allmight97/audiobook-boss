@@ -1,0 +1,156 @@
+namespace abb.core
+
+const POLICIES: [CollisionPolicy; 4] = [.Fail, .ReplaceExisting, .RenameNew, .SkipExisting]
+
+priv fn touch(dir: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(dir, name)
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "")?
+    std.sys.Fs.write(path, [])?
+    path
+}
+
+/// The plan for `path`, or the message that refused it, in a few words.
+priv fn outcome(mut ledger: OutputLedger, path: str, policy: CollisionPolicy, sources: Vec<str>) -> str needs { std.sys.Fs, std.Log } {
+    try {
+        let plan = ledger.plan(path, .Final, policy, sources)?
+        "${bare_name("${plan.action}")} ${std.path.file_name(plan.resolved_path) ?? ""} ${bare_name("${plan.verdict()}")}"
+    } catch { e => e.message() }
+}
+
+priv fn outcomes(path: str, sources: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.Log } {
+    [outcome(mut OutputLedger.new(), path, policy, sources) for policy in POLICIES]
+}
+
+test "files on disk are kept, replaced under their own name, or worked around" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.Log.Null } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let free = ["Write new.m4b Proceed", "Write new.m4b Proceed", "Write new.m4b Proceed", "Write new.m4b Proceed"]
+        assert outcomes(std.path.join(dir.path(), "none/new.m4b"), []) == free
+        let book = touch(dir.path(), "same/book.m4b")?
+        assert outcomes(book, []) == ["ReviewRequired book.m4b Review", "ReplaceExisting book.m4b Proceed", "RenameNew book-1.m4b Proceed", "SkipExisting book.m4b Proceed"]
+        let _ = touch(dir.path(), "cased/CAFE\u{301}.m4b")?
+        let other = outcomes(std.path.join(dir.path(), "cased/café.m4b"), [])
+        assert other[1] == "ReplaceExisting CAFE\u{301}.m4b Proceed"
+        assert other[2] == "RenameNew café-1.m4b Proceed"
+    }
+}
+
+test "a source book is never an output, by name, link or letter case" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.Log.Null } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let source = touch(dir.path(), "real/Book.m4b")?
+        std.sys.Fs.symlink("real", std.path.join(dir.path(), "link"))?
+        for spelling in ["real/Book.m4b", "real/./Book.m4b", "real/book.m4b", "link/Book.m4b", "link/BOOK.m4b"] {
+            for result in outcomes("${dir.path()}/$spelling", [source.clone()]) {
+                assert result.starts_with("ReviewRequired") && result.ends_with("Blocked")
+            }
+        }
+    }
+}
+
+test "books of one run never take the same path" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.Log.Null } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(dir.path(), "book.m4b")
+        for policy in [CollisionPolicy.RenameNew, CollisionPolicy.ReplaceExisting] {
+            let ledger = OutputLedger.new()
+            assert outcome(mut ledger, path, policy, []) == "Write book.m4b Proceed"
+            assert outcome(mut ledger, std.path.join(dir.path(), "BOOK.m4b"), policy, []) == "RenameNew BOOK-1.m4b Proceed"
+            assert outcome(mut ledger, "${dir.path()}//book.m4b", policy, []) == "RenameNew book-2.m4b Proceed"
+        }
+    }
+}
+
+test "a skipped output leaves its path free for the next" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.Log.Null } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let book = touch(dir.path(), "book.m4b")?
+        let ledger = OutputLedger.new()
+        assert outcome(mut ledger, book, .SkipExisting, []) == "SkipExisting book.m4b Proceed"
+        assert outcome(mut ledger, book, .ReplaceExisting, []) == "ReplaceExisting book.m4b Proceed"
+    }
+}
+
+test "names too long to write or to rename are refused, and choices say so" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.Log.Null } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        assert outcome(mut OutputLedger.new(), "${dir.path()}/${"a".repeat(252)}.m4b", .Fail, []).contains("at most 255")
+        let full = touch(dir.path(), "${"t".repeat(251)}.m4b")?
+        let ledger = OutputLedger.new()
+        let first = ledger.plan(full, .Final, .Fail, [])?
+        let second = ledger.plan(full, .Final, .Fail, [])?
+        assert first.choices == CollisionChoices { rename: .Some(.TooLong) }
+        assert second.choices == CollisionChoices { replace: .Some(.TooLong), rename: .Some(.TooLong) }
+        let results = outcomes(full, [])
+        assert results[1].starts_with("ReplaceExisting") && results[2].contains("would be too long")
+    }
+}
+
+test "when every renamed name is taken only renaming is refused" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.Log.Null } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let book = touch(dir.path(), "book.m4b")?
+        for n in 1..=99 { let _ = touch(dir.path(), "book-$n.m4b")? }
+        let results = outcomes(book, [])
+        assert results[1] == "ReplaceExisting book.m4b Proceed"
+        assert results[2].contains("\"book-99.m4b\" is already taken")
+        assert results[3] == "SkipExisting book.m4b Proceed"
+    }
+}
+
+priv fn plan_once(path: str, kind: OutputKind, policy: CollisionPolicy, sources: Vec<str>) -> OutputPlan needs { std.sys.Fs, std.Log } fails { AppError } {
+    let ledger = OutputLedger.new()
+    ledger.plan(path, kind, policy, sources)?
+}
+
+test "a run starts only on plans the user reviewed, and never over a source" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.Log.Null } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let book = touch(dir.path(), "book.m4b")?
+        let review = plan_once(book, .Final, .Fail, [])?
+        let blocked = plan_once(book, .Final, .ReplaceExisting, [book.clone()])?
+        let free = plan_once("$book.m4a", .Final, .Fail, [])?
+        assert start_refusal(.Some("a"), "a", .ReplaceExisting, review) == ""
+        assert start_refusal(.Some("a"), "b", .Fail, free).contains("changed after review")
+        assert start_refusal(.None, "a", .RenameNew, free).contains("require a reviewed preflight plan")
+        assert start_refusal(.None, "a", .Fail, free) == ""
+        assert start_refusal(.None, "a", .Fail, review).contains("review is required for 'book.m4b'")
+        assert start_refusal(.Some("a"), "a", .ReplaceExisting, blocked).contains("'book.m4b' targets an input source file")
+    }
+}
+
+priv fn start_refusal(expected: Option<str>, current: str, policy: CollisionPolicy, plan: OutputPlan) -> str {
+    try {
+        check_output_review(expected, current, policy, [plan.clone()])?
+        ""
+    } catch { e => e.message() }
+}
+
+test "refreshing plans against the disk as it is now" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.Log.Null } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let early = plan_once(std.path.join(dir.path(), "book.m4b"), .Preview, .Fail, [])?
+        assert early.action is .Write
+        let _ = touch(dir.path(), "book.preview.m4b")?
+        let ledger = OutputLedger.new()
+        assert ledger.refresh(early, .Fail, [])?.action is .ReviewRequired
+    }
+}
+
+test "a link that leads nowhere still occupies its name" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.Log.Null } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(dir.path(), "book.m4b")
+        std.sys.Fs.symlink("missing.m4b", path)?
+        assert outcomes(path, [])[0] == "ReviewRequired book.m4b Review"
+    }
+}

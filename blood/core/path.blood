@@ -1,0 +1,48 @@
+/// Paths as ABB compares and shows them.
+namespace abb.core
+
+/// `path` without repeated slashes, a trailing slash or `.` steps, so that two spellings of one
+/// path are equal as text. `..` stays, because folding it is wrong when a folder is a link.
+pub fn tidy_path(path: str) -> str {
+    let out = if path.starts_with("/") { "/" } else { "" }
+    let first = true
+    for part in path.split("/") {
+        // Only a leading `.` says something: that the path is relative.
+        if !part.is_empty() && (part != "." || (first && out.is_empty())) {
+            if !first { out.push("/") }
+            out.push(part)
+            first = false
+        }
+    }
+    out
+}
+
+/// The last name in a path. Messages and logs show this, never the folders above it.
+pub fn path_for_display(path: str) -> str {
+    let tidy = tidy_path(path)
+    let name = std.path.file_name(tidy) ?? last_step(tidy)
+    if name.is_empty() { "[path]" } else { name }
+}
+
+/// The last part of a path that has no file name: `..`, `.` or `/`.
+priv fn last_step(tidy: str) -> str {
+    if tidy.ends_with("..") { ".." } else { tidy.clone() }
+}
+
+/// A path's file name without its extension, or `.None` when it has no file name.
+pub fn file_stem(path: str) -> Option<str> {
+    let .Some(name) = std.path.file_name_view(path) else { return .None }
+    if std.path.extension_view(path) is .Some(ext) { return .Some(name[..name.len() - ext.len() - 1].clone()) }
+    .Some(name.to_owned())
+}
+
+/// The key under which two names are the same file on a disk that ignores letter case and how
+/// accents are composed, as macOS disks do.
+pub fn name_key(name: str) -> str {
+    if name.is_ascii() { return std.text.ascii_lower_str(name) }
+    let folded: Vec<u32> = []
+    for c in decompose(scalars(name)) { push_case_fold(mut folded, c) }
+    let out = ""
+    for c in decompose(folded) { out.push_scalar(c) }
+    out
+}

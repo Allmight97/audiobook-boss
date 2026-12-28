@@ -1,0 +1,246 @@
+namespace abb.files
+
+const SHORT: str = "Old"
+const LONG: str = "A title that is a good deal longer than the one it stands in for, by some way"
+
+/// Every way a save can change the file's shape.
+const CHANGES: [(str, str, Shape); 7] = [
+    (SHORT, "New", .MoovEnd), (SHORT, LONG, .MoovEnd), (LONG, SHORT, .MoovEnd),
+    (SHORT, "Newer title", .Roomy), (LONG, SHORT, .Roomy), (SHORT, LONG, .Tight), (LONG, SHORT, .Tight),
+]
+
+priv bundle Memory = { std.sys.MemFs, std.sys.Clock.Live, std.Log.Null, Media.Fake }
+
+priv fn save_in_place(path: str, title: str) needs { std.sys.Fs, std.sys.Clock, std.Log, Media } fails { abb.core.AppError, std.sys.IoError, mp4tag.TagError } {
+    let stamp = fingerprint(path)?
+    let audio = audio_ranges(path)?
+    let patch = mp4tag.plan(path, titled(title))?
+    let .Some(fd) = lock_for_patch(path)? else { fail abb.core.failed("not locked") }
+    defer std.sys.Fs.close_quiet(move fd)
+    patch_in_place(fd, path, patch, audio, stamp)?
+}
+
+/// Why an in-place save failed, or nothing.
+priv fn why_not(path: str, title: str) -> str needs { std.sys.Fs, std.sys.Clock, std.Log, Media } {
+    try {
+        save_in_place(path, title)?
+        ""
+    } catch {
+        abb.core.AppError { reason, .. } => reason
+        std.sys.IoError { kind, .. } => kind.message()
+        mp4tag.TagError.Invalid(_) | mp4tag.TagError.Failed(_) => "bad tags"
+    }
+}
+
+/// Leaves `path` as a save stopped after `steps` of its writes would, journal and all.
+priv fn stop_save(path: str, title: str, steps: u64) needs { std.sys.Fs } fails { std.sys.IoError, mp4tag.TagError } {
+    let patch = mp4tag.plan(path, titled(title))?
+    let fd = std.sys.Fs.open(path, .ReadWrite)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write(journal_path(path)?, capture(fd, std.sys.Fs.size(fd)?, patch)?.to_bytes().into_vec())?
+    for i in 0..std.num.min(steps, patch.edits.len()) { write_exact(fd, patch.edits[i].offset, patch.edits[i].data)? }
+    if steps > patch.edits.len() { std.sys.Fs.truncate(fd, patch.final_len)? }
+}
+
+test "an in-place save changes the title and takes its journal along" {
+    provide { Memory } {
+        for (old, new, shape) in CHANGES {
+            std.sys.Fs.write("/book.m4b", mp4(old, shape))?
+            save_in_place("/book.m4b", new)?
+            assert title_of("/book.m4b")? == new
+            assert names_in("/")? == ["book.m4b"]
+        }
+    }
+}
+
+test "a stop after any write is undone, and undoing twice changes nothing" {
+    provide { Memory } {
+        for (old, new, shape) in CHANGES {
+            for steps in 0..5u64 {
+                let before = mp4(old, shape)
+                std.sys.Fs.write("/book.m4b", before)?
+                stop_save("/book.m4b", new, steps)?
+                assert recover("/book.m4b")? is .RolledBack
+                assert std.sys.Fs.read("/book.m4b")? == before
+                assert recover("/book.m4b")? is .None
+                assert names_in("/")? == ["book.m4b"]
+            }
+        }
+    }
+}
+
+/// Saves in place and lets the power fail at every step.
+priv layer std.sim.CutSweepTarget.Save(move before: Vec<u8>, move title: str): std.sim.CutSweepTarget needs { std.sys.Fs, std.sys.Clock, std.Log, Media } {
+    fn setup() fails { std.sys.IoError } { std.sys.Fs.write("/book.m4b", before)? }
+    fn run() fails { std.sys.IoError } { save_in_place("/book.m4b", title) catch { _ => fail std.sys.io(.Invalid, "") } }
+    fn verify() -> bool fails { std.sys.IoError } { settles(before, title)? }
+}
+
+/// Undoes a finished-looking save whose journal is still there, with the power failing meanwhile.
+priv layer std.sim.CutSweepTarget.Undo(move before: Vec<u8>, move title: str): std.sim.CutSweepTarget needs { std.sys.Fs, std.sys.Clock, std.Log, Media } {
+    fn setup() fails { std.sys.IoError } {
+        std.sys.Fs.write("/book.m4b", before)?
+        try { stop_save("/book.m4b", title, 9)? } catch { _ => fail std.sys.io(.Invalid, "") }
+    }
+    fn run() fails { std.sys.IoError } { let _ = recover("/book.m4b") catch { _ => fail std.sys.io(.Invalid, "") } }
+    fn verify() -> bool fails { std.sys.IoError } {
+        settles(before, title)? && holds_bytes("/book.m4b", before)
+    }
+}
+
+/// Whether the next look at the book finds it whole, old or new, with nothing left beside it.
+priv fn settles(before: Vec<u8>, title: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.Log } fails { std.sys.IoError } {
+    let _ = recover("/book.m4b") catch { _ => fail std.sys.io(.Invalid, "") }
+    if holds_bytes("/book.m4b", before) { return true }
+    try { title_of("/book.m4b")? == title && has_audio(std.sys.Fs.read("/book.m4b")?) } catch { std.sys.IoError { .. } | mp4tag.TagError.Invalid(_) | mp4tag.TagError.Failed(_) => false }
+}
+
+test "a power loss at any step of an in-place save leaves the old file or the new one" {
+    for (old, new, shape) in CHANGES {
+        provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Live, std.Log.Null, Media.Fake } {
+            provide { std.sim.CutSweepTarget.Save(mp4(old, shape), new.clone()) } {
+                let sweep = std.sim.sim_fs_cut_sweep()?
+                assert sweep.baseline()
+                assert sweep.edges() >= 8
+                assert sweep.first_bad() == (0, false)
+                assert sweep.passed()
+            }
+        }
+    }
+}
+
+test "a power loss during the undo itself still ends with the old file" {
+    for (old, new, shape) in CHANGES {
+        provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Live, std.Log.Null, Media.Fake } {
+            provide { std.sim.CutSweepTarget.Undo(mp4(old, shape), new.clone()) } {
+                let sweep = std.sim.sim_fs_cut_sweep()?
+                assert sweep.baseline()
+                assert sweep.first_bad() == (0, false)
+                assert sweep.passed()
+            }
+        }
+    }
+}
+
+test "an undo that lost power after regrowing the file is finished, not refused" {
+    provide { Memory } {
+        let before = mp4(LONG, .MoovEnd)
+        std.sys.Fs.write("/book.m4b", before)?
+        stop_save("/book.m4b", SHORT, 9)?
+        let fd = std.sys.Fs.open("/book.m4b", .ReadWrite)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.truncate(fd, before.len())?
+        assert recover("/book.m4b")? is .RolledBack
+        assert std.sys.Fs.read("/book.m4b")? == before
+    }
+}
+
+test "a journal of another file is set aside whole and the file left alone" {
+    provide { Memory } {
+        let other = mp4("Something else", .Roomy)
+        let longer = mp4(SHORT, .MoovEnd)
+        longer.push_bytes(b"extra-replaced-bytes")
+        let audio_changed = mp4(SHORT, .MoovEnd)
+        audio_changed[20] = audio_changed[20] ^ 0x5a
+        let title_changed = mp4("Olx", .MoovEnd)
+        for replaced in [other, longer, audio_changed, title_changed] {
+            std.sys.Fs.write("/book.m4b", mp4(SHORT, .MoovEnd))?
+            stop_save("/book.m4b", "New", 0)?
+            let journal = std.sys.Fs.read(journal_path("/book.m4b")?)?
+            std.sys.Fs.write("/book.m4b", replaced)?
+            assert recover("/book.m4b")? is .SetAside
+            assert std.sys.Fs.read("/book.m4b")? == replaced
+            let names = names_in("/")?
+            assert names.len() == 2 && names[0].ends_with(".unmatched") && names[1] == "book.m4b"
+            assert std.sys.Fs.read("/${names[0]}")? == journal
+            std.sys.Fs.remove("/${names[0]}")?
+        }
+    }
+}
+
+test "a journal cut short at any byte is dropped and the file left alone" {
+    provide { Memory } {
+        let before = mp4(SHORT, .MoovEnd)
+        std.sys.Fs.write("/book.m4b", before)?
+        stop_save("/book.m4b", "New", 0)?
+        let at = journal_path("/book.m4b")?
+        let journal = std.sys.Fs.read(at)?
+        for len in 0..journal.len() {
+            std.sys.Fs.write(at, journal[..len].to_vec())?
+            assert recover("/book.m4b")? is .Discarded
+            assert std.sys.Fs.read("/book.m4b")? == before && names_in("/")? == ["book.m4b"]
+        }
+    }
+}
+
+test "a save that fails its check, its journal or its fingerprint leaves the file as it was" {
+    provide { Memory } {
+        let before = mp4(LONG, .MoovEnd)
+        std.sys.Fs.write("/book.m4b", before)?
+        provide { Media.Broken } {
+            assert why_not("/book.m4b", SHORT) == "cannot open"
+        }
+        assert std.sys.Fs.read("/book.m4b")? == before && names_in("/")? == ["book.m4b"]
+        provide { std.sys.Fs.DirSyncFails } {
+            assert why_not("/book.m4b", SHORT) == std.sys.io_of(std.os.EIO, "").kind.message()
+        }
+        assert std.sys.Fs.read("/book.m4b")? == before && names_in("/")? == ["book.m4b"]
+        provide { std.sys.Fs.MeddlesAfter(".jrn", "/book.m4b") } {
+            assert why_not("/book.m4b", SHORT).contains("changed while ABB was using it")
+        }
+        before.push(0)
+        assert std.sys.Fs.read("/book.m4b")? == before && names_in("/")? == ["book.m4b"]
+    }
+}
+
+test "an edit that reaches the audio is refused before anything is written" {
+    provide { Memory } {
+        let before = mp4(SHORT, .MoovEnd)
+        std.sys.Fs.write("/book.m4b", before)?
+        let fd = std.sys.Fs.open("/book.m4b", .ReadWrite)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let patch = mp4tag.Patch { edits: [mp4tag.Edit { offset: 30, data: [1, 2, 3] }], final_len: before.len(), before: .MoovEnd, after: .MoovEnd }
+        let reason = try { patch_in_place(fd, "/book.m4b", patch, audio_ranges("/book.m4b")?, fingerprint("/book.m4b")?)?; "" } catch {
+            abb.core.AppError { reason, .. } => reason
+            std.sys.IoError { kind, .. } => kind.message()
+        }
+        assert reason.contains("overlapping mdat")
+        assert std.sys.Fs.read("/book.m4b")? == before && names_in("/")? == ["book.m4b"]
+    }
+}
+
+test "a file locked elsewhere times out, and a shared or lockless file asks for a copy" {
+    provide { Machine, std.sys.Clock.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("locked.m4b")?
+        put(path, "book")?
+        let holder = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move holder)
+        std.sys.Fs.lock(holder, .Exclusive)?
+        let contender = std.sys.Fs.open(path, .ReadWrite)?
+        defer std.sys.Fs.close_quiet(move contender)
+        let reason = try { let _ = lock_within(contender, path, 40_000_000)?; "" } catch { abb.core.AppError { reason, .. } => reason, std.sys.IoError { kind, .. } => kind.message() }
+        assert reason == "Timed out waiting for exclusive file lock on 'locked.m4b'"
+        std.sys.Fs.lock(holder, .Unlock)?
+
+        provide { std.sys.Fs.LockFails(std.os.ENOTSUP) } { assert is_none_fd(lock_for_patch(path)?) }
+        provide { std.sys.Fs.LockFails(std.os.EACCES) } {
+            let why = try { if is_none_fd(lock_for_patch(path)?) { "a copy" } else { "a lock" } } catch { std.sys.IoError { kind, .. } => kind.message(), abb.core.AppError { reason, .. } => reason }
+            std.r#test.assert_eq_str("refused", why, std.sys.io_of(std.os.EACCES, "").kind.message())
+        }
+        assert !is_none_fd(lock_for_patch(path)?)
+        std.sys.Fs.link_os(std.path.OsPath.from_str(path), std.path.OsPath.from_str(dir.join("other.m4b")?))?
+        assert is_none_fd(lock_for_patch(path)?)
+    }
+}
+
+priv fn is_none_fd(move lock: Option<std.os.Fd>) -> bool needs { std.sys.Fs } {
+    match move lock {
+        .Some(fd) => {
+            std.sys.Fs.close_quiet(move fd)
+            false
+        }
+        .None => true
+    }
+}

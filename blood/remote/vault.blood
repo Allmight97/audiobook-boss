@@ -1,0 +1,63 @@
+/// Where sign-ins and API keys are kept.
+namespace abb.remote
+
+pub shareable service Vault {
+    fn get(key: str) -> Option<std.crypto.Secret<std.bytes.Bytes>> fails { abb.core.AppError };
+    fn set(key: str, value: [u8]) fails { abb.core.AppError };
+    /// Succeeds when there was nothing to remove.
+    fn delete(key: str) fails { abb.core.AppError };
+    /// False when the system forgets its secrets at a restart.
+    fn survives_restart() -> bool;
+}
+
+/// The system's own store, under `service`.
+pub layer Vault.Keyring(move service: str): Vault needs { Bridge } {
+    fn get(key: str) -> Option<std.crypto.Secret<std.bytes.Bytes>> fails { abb.core.AppError } {
+        let status: i32 = 0
+        let found = Bridge.secret_get(std.bytes.of_str(service), std.bytes.of_str(key), mut status)
+        if status == SECRET_DONE {
+            return if found is .Some(found) { .Some(std.crypto.Secret.new(taken(found))) } else { .None }
+        }
+        check_secret(status, found, "read provider secret from")?
+        .None
+    }
+
+    fn set(key: str, value: [u8]) fails { abb.core.AppError } {
+        let status: i32 = 0
+        let why = Bridge.secret_set(std.bytes.of_str(service), std.bytes.of_str(key), value, mut status)
+        check_secret(status, why, "write provider secret to")?
+    }
+
+    fn delete(key: str) fails { abb.core.AppError } {
+        let status: i32 = 0
+        let why = Bridge.secret_delete(std.bytes.of_str(service), std.bytes.of_str(key), mut status)
+        check_secret(status, why, "delete provider secret from")?
+    }
+
+    fn survives_restart() -> bool { Bridge.secrets_survive_restart() == 1 }
+}
+
+const SECRET_DONE: i32 = 0
+const SECRET_ABSENT: i32 = 1
+const STORE_UNAVAILABLE: i32 = -1
+const STORE_NO_ACCESS: i32 = -2
+
+pub fn secure_storage_failed(move reason: str) -> abb.core.AppError { abb.core.AppError.new(.SecureStorageFailed, reason) }
+
+/// Frees what the bridge returned and raises it as the reason, unless the store did as asked.
+priv fn check_secret(status: i32, returned: Option<Blob>, action: str) needs { Bridge } fails { abb.core.AppError } {
+    let why = taken_text(returned)
+    if status == SECRET_DONE || status == SECRET_ABSENT { return }
+    fail secure_storage_failed(match status {
+        STORE_UNAVAILABLE => "Secure storage is unavailable: $why"
+        STORE_NO_ACCESS => "Keychain access failed: $why"
+        _ => "Failed to $action secure storage: $why"
+    })
+}
+
+const NOT_REMEMBERED: str = "Sign-in won't be remembered after a restart."
+
+priv fn account_message(base: Option<str>, survives_restart: bool) -> Option<str> {
+    if survives_restart { return base.clone() }
+    .Some(if base is .Some(message) { "$message $NOT_REMEMBERED" } else { NOT_REMEMBERED })
+}

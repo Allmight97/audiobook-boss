@@ -1,0 +1,204 @@
+/// Where an exported book goes: folder and file names built from its metadata.
+namespace abb.core
+
+@derive(Copy, Eq, Show)
+pub enum NamingPreset {
+    /// Author / Series / Book, the layout Audiobookshelf reads.
+    AbsDefault
+    CustomTemplate
+}
+
+@derive(Eq)
+pub struct Naming {
+    pub preset: NamingPreset = .AbsDefault
+    pub include_year: bool = false
+    pub custom_template: Option<str> = .None
+}
+
+/// The metadata a name can use.
+@derive(Eq, Default)
+pub struct NamingFields {
+    pub title: Option<str> = .None
+    pub artist: Option<str> = .None
+    pub series: Option<str> = .None
+    pub series_part: Option<str> = .None
+    pub subseries: Option<str> = .None
+    pub subseries_part: Option<str> = .None
+    pub date: Option<str> = .None
+}
+
+pub fn Metadata.naming_fields(m: Metadata) -> NamingFields {
+    NamingFields {
+        title: m.title.clone()
+        artist: m.artist.clone()
+        series: m.series.clone()
+        series_part: m.series_part.clone()
+        subseries: m.subseries.clone()
+        subseries_part: m.subseries_part.clone()
+        date: m.date.clone()
+    }
+}
+
+/// Drops series numbers such as `1/5` that other tools wrote, which would otherwise refuse the
+/// name. Only for numbers read from a file: one the user typed should be refused.
+pub fn NamingFields.drop_invalid_parts(mut fields: NamingFields) {
+    if fields.series_part is .Some(part) && part.contains("/") { fields.series_part = .None }
+    if fields.subseries_part is .Some(part) && part.contains("/") { fields.subseries_part = .None }
+}
+
+/// The output path for a book, `extension` included. Without a title the name of `source_path`
+/// stands in for it.
+pub fn build_output_path(
+    base_dir: str, fields: NamingFields, naming: Naming, source_path: Option<str>, extension: str,
+) -> str fails { AppError } {
+    let source_stem: Option<str> = if source_path is .Some(source) { file_stem(source) } else { .None }
+    let values = NamingFields {
+        title: .Some(or_else(clean_name(fields.title ?? source_stem ?? "Untitled"), "Untitled"))
+        artist: .Some(or_else(clean_author(fields.artist ?? "Unknown Author"), "Unknown Author"))
+        series: cleaned(fields.series)
+        series_part: clean_part(fields.series_part)?
+        subseries: cleaned(fields.subseries)
+        subseries_part: clean_part(fields.subseries_part)?
+        date: if publication_year(fields.date) is .Some(year) { .Some("$year") } else { .None }
+    }
+    let relative = match naming.preset {
+        .AbsDefault => abs_path(values, naming.include_year, extension)
+        .CustomTemplate => {
+            let .Some(template) = naming.custom_template else {
+                fail invalid_input("Custom template preset requires customTemplate to be set")
+            }
+            template_path(render_template(template, values)?, extension)?
+        }
+    }
+    std.path.join(base_dir, relative)
+}
+
+priv fn or_else(move text: str, fallback: str) -> str { if text.is_empty() { fallback.clone() } else { text } }
+
+/// `text` as a folder or file name. Commas go too, except in authors, where they separate people.
+pub fn clean_name(text: str) -> str { clean(text, true) }
+
+priv fn clean_author(text: str) -> str { clean(text, false) }
+
+priv fn clean(text: str, commas: bool) -> str {
+    let spaced = ""
+    for c in text.chars() {
+        match c {
+            ':' => spaced.push(" - ")
+            ',' if commas => spaced.push(" - ")
+            '/' | '\\' | '*' | '?' | '"' | '<' | '>' | '|' => spaced.push(" ")
+            _ => spaced.push_char(c)
+        }
+    }
+    let name = std.text.join(split_words(spaced), " ")
+    if !name.is_empty() && name.trim_matches(".").is_empty() { "_" } else { name }
+}
+
+priv fn cleaned(text: Option<str>) -> Option<str> {
+    let .Some(raw) = text else { return .None }
+    let name = clean_name(raw)
+    if name.is_empty() { .None } else { .Some(name) }
+}
+
+priv fn clean_part(part: Option<str>) -> Option<str> fails { AppError } {
+    check_series_part(part)?
+    cleaned(part)
+}
+
+/// Author / Series / Subseries / Title / Title.extension.
+priv fn abs_path(values: NamingFields, include_year: bool, extension: str) -> str {
+    let steps: Vec<str> = [values.artist.clone() ?? ""]
+    if values.series is .Some(series) { steps.push(series.clone()) }
+    if values.subseries is .Some(subseries) {
+        if values.subseries_part is .Some(part) && !has_part_word(subseries) {
+            steps.push("Part $part - $subseries")
+        } else {
+            steps.push(subseries.clone())
+        }
+    }
+    let title = ""
+    if values.series_part is .Some(part) { title.push("Book $part - ") }
+    if include_year && values.date is .Some(year) { title.push("$year - ") }
+    title.push(values.title ?? "")
+    steps.push(title.clone())
+    steps.push("$title.$extension")
+    std.text.join(steps, "/")
+}
+
+/// Whether a subseries already starts by saying which part it is.
+priv fn has_part_word(subseries: str) -> bool {
+    let lower = std.text.ascii_lower_str(subseries)
+    lower.starts_with("part") || lower.starts_with("book") || lower.starts_with("vol")
+}
+
+/// Fills in the `{tokens}`. A slash right after an empty one is dropped, so that a book without
+/// a series does not get a nameless folder.
+priv fn render_template(template: str, values: NamingFields) -> str fails { AppError } {
+    let out = ""
+    let after_empty = false
+    let at: u64 = 0
+    while at < template.len() {
+        let open = template.find_from("{", at) ?? template.len()
+        let literal = template[at..open]
+        let skip: u64 = if after_empty && (literal.starts_with("/") || literal.starts_with("\\")) { 1 } else { 0 }
+        out.push(literal[skip..])
+        if open == template.len() { break }
+        let close = template.find_from("}", open) catch {
+            NotFound {} => fail invalid_input("Custom template contains an unclosed token '{...}'")
+        }
+        let value = token_value(template[open + 1..close], values)?
+        out.push(value)
+        after_empty = value.is_empty()
+        at = close + 1
+    }
+    if trim(out).is_empty() { fail invalid_input("Custom template resolved to an empty output path") }
+    trim(out).to_owned()
+}
+
+priv fn token_value(token: str, values: NamingFields) -> str fails { AppError } {
+    if trim(token).is_empty() { fail invalid_input("Custom template contains an empty token '{}'") }
+    if token.contains("{") { fail invalid_input("Custom template token '$token' is invalid") }
+    let value = match token {
+        "author" => values.artist.clone()
+        "title" => values.title.clone()
+        "series" => values.series.clone()
+        "seriesPart" => values.series_part.clone()
+        "subseries" => values.subseries.clone()
+        "subseriesPart" => values.subseries_part.clone()
+        "year" => values.date.clone()
+        _ => fail invalid_input("Unknown template token '{$token}'. Allowed tokens: {author},{title},{series},{seriesPart},{subseries},{subseriesPart},{year}")
+    }
+    value ?? ""
+}
+
+const TEMPLATE_SUFFIX: str = ".m4b"
+
+/// Turns a filled-in template into a path that cannot leave the output folder.
+priv fn template_path(rendered: str, extension: str) -> str fails { AppError } {
+    if rendered.starts_with("/") { fail invalid_file("Custom template must resolve to a relative path") }
+    let steps: Vec<str> = []
+    let parts = rendered.split("/")
+    for i in 0..parts.len() {
+        if parts[i] == ".." || (i == 0 && parts[i] == ".") {
+            fail invalid_file("Custom template path traversal is not allowed")
+        }
+        // A backslash also separates folders. `clean_name` renames a step made only of dots.
+        for step in parts[i].split("\\") {
+            if !trim(step).is_empty() { steps.push(clean_name(step)) }
+        }
+    }
+    // A last step of nothing but forbidden characters would make a hidden file named `.m4b`.
+    if steps.is_empty() || steps[steps.len() - 1].is_empty() {
+        fail invalid_input("Custom template resolved to an empty output path")
+    }
+    steps.retain { step => !step.is_empty() }
+    let last = steps.len() - 1
+    // Templates written before other formats existed end in `.m4b`.
+    let name = steps[last].clone()
+    let stem_len = if name.len() > 4 { name.len() - 4 } else { name.len() }
+    if name.is_char_boundary(stem_len) && std.text.ascii_lower_str(name[stem_len..].clone()) == TEMPLATE_SUFFIX {
+        name = name[..stem_len].clone()
+    }
+    steps[last] = "$name.$extension"
+    std.text.join(steps, "/")
+}

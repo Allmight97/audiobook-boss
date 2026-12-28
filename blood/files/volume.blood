@@ -1,0 +1,139 @@
+/// What the disk under a file can do beyond `std.sys.Fs`: sharing blocks between two files and
+/// copying a file with everything macOS keeps beside its bytes.
+namespace abb.files
+
+const COPY_CHUNK: u64 = 2097152
+
+/// What `std.sys.Fs` cannot ask of a volume. Tests swap in layers that can or cannot clone.
+pub shareable service Volume default Volume.System {
+    /// Makes the new file `to` share `from`'s blocks. Answers `false`, with nothing left at
+    /// `to`, when this volume cannot.
+    fn clone_file(from: str, to: str) -> bool fails { std.sys.IoError };
+    /// The volume's file system, such as `apfs` or `smbfs`, or `other`.
+    fn kind_of(path: str) -> str;
+    /// Gives `to` the extended attributes, ACL and dates of `from`; Finder tags live there.
+    fn copy_attributes(from: str, to: str) fails { std.sys.IoError };
+}
+
+shareable extern service VolumeSys {
+    @target(os: "linux")
+    fn clone_blocks(to: i32, request: u64, ...from: i32) -> i32 fails { std.os.Errno } = "ioctl";
+    @target(os: "macos")
+    fn copy_metadata(from: i32, to: i32, state: u64, flags: u32) -> i32 fails { std.os.Errno } = "fcopyfile";
+    @target(os: "linux", os: "macos")
+    fn stat_volume(fd: i32, @ptr mut out: [u8]) -> i32 fails { std.os.Errno } = "fstatfs";
+}
+
+const FICLONE: u64 = 0x40049409
+/// `COPYFILE_ACL | COPYFILE_STAT | COPYFILE_XATTR`.
+const COPYFILE_METADATA: u32 = 7
+/// Room for `struct statfs` on every target (2168 bytes on macOS).
+const STATFS_ROOM: u64 = 4096
+const LINUX_VOLUMES: [(u32, str); 10] = [
+    (0xef53, "ext4"), (0x9123683e, "btrfs"), (0x58465342, "xfs"), (0xfe534d42, "smb2"), (0xff534d42, "cifs"),
+    (0x6969, "nfs"), (0x01021994, "tmpfs"), (0x65735546, "fuse"), (0x794c7630, "overlay"), (0x2fc12fc1, "zfs"),
+]
+const MACOS_VOLUMES: [str; 9] = ["apfs", "smbfs", "nfs", "hfs", "exfat", "msdos", "afpfs", "webdav", "autofs"]
+
+pub layer Volume.System: Volume needs { std.sys.Fs, std.os.Libc, VolumeSys } {
+    fn clone_file(from: str, to: str) -> bool fails { std.sys.IoError } {
+        let source = std.sys.Fs.open(from, .Read)?
+        defer std.sys.Fs.close_quiet(move source)
+        if std.os.target() is .MacOs { clone_on_macos(source, to)? } else { clone_on_linux(source, to)? }
+    }
+
+    fn kind_of(path: str) -> str {
+        let .Ok(fd) = try std.sys.Fs.open(path, .Read) else { return "other" }
+        defer std.sys.Fs.close_quiet(move fd)
+        volume_kind(fd)
+    }
+
+    fn copy_attributes(from: str, to: str) fails { std.sys.IoError } {
+        if std.os.target() is .MacOs {
+            let source = std.sys.Fs.open(from, .Read)?
+            defer std.sys.Fs.close_quiet(move source)
+            let target = std.sys.Fs.open(to, .ReadWrite)?
+            defer std.sys.Fs.close_quiet(move target)
+            try {
+                let _ = VolumeSys.copy_metadata(source.borrow().raw_fd(), target.borrow().raw_fd(), 0, COPYFILE_METADATA)?
+            } catch {
+                std.os.Errno { code } => fail std.sys.io_of(code, to)
+            }
+        }
+    }
+}
+
+/// A volume that can do none of it, for in-memory disks.
+pub layer Volume.Plain: Volume {
+    fn clone_file(_from: str, _to: str) -> bool { false }
+    fn kind_of(_path: str) -> str { "other" }
+    fn copy_attributes(_from: str, _to: str) {}
+}
+
+priv fn clone_on_macos(source: std.os.Fd, to: str) -> bool needs { std.os.Libc } fails { std.sys.IoError } {
+    try {
+        std.os.clone_file_fd_to_path(source, to)?
+    } catch {
+        std.os.Errno { code } => fail std.sys.io_of(code, to)
+    }
+}
+
+priv fn clone_on_linux(source: std.os.Fd, to: str) -> bool needs { std.sys.Fs, VolumeSys } fails { std.sys.IoError } {
+    let target = std.sys.Fs.open(to, .CreateNew)?
+    defer std.sys.Fs.close_quiet(move target)
+    errdefer remove_quiet(to)
+    let cloned = try {
+        let _ = VolumeSys.clone_blocks(target.borrow().raw_fd(), FICLONE, source.borrow().raw_fd())?
+        true
+    } catch {
+        std.os.Errno { code } if code == std.os.ENOTSUP || code == std.os.EXDEV || code == std.os.EINVAL || code == std.os.ENOTTY => false
+        std.os.Errno { code } => fail std.sys.io_of(code, to)
+    }
+    if !cloned { remove_quiet(to) }
+    cloned
+}
+
+priv fn volume_kind(fd: std.os.Fd) -> str needs { VolumeSys } {
+    let raw: Vec<u8> = Vec.filled(STATFS_ROOM, 0)
+    let .Ok(_) = try VolumeSys.stat_volume(fd.borrow().raw_fd(), mut raw) else { return "other" }
+    if std.os.target() is .MacOs {
+        // `f_fstypename` follows 72 bytes of sizes, counts and flags.
+        for name in MACOS_VOLUMES {
+            if raw[72..72 + name.len()].eq(std.bytes.of_str(name)) && raw[72 + name.len()] == 0 { return name.clone() }
+        }
+    } else {
+        let magic = std.bytes.load_u32_le(raw, 0)
+        for (known, name) in LINUX_VOLUMES { if known == magic { return name.clone() } }
+    }
+    "other"
+}
+
+/// Copies the bytes of `from` into the new file `to`; a failed copy leaves nothing there.
+pub fn copy_new(from: str, to: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let source = std.sys.Fs.open(from, .Read)?
+    defer std.sys.Fs.close_quiet(move source)
+    let target = std.sys.Fs.open(to, .CreateNew)?
+    defer std.sys.Fs.close_quiet(move target)
+    errdefer remove_quiet(to)
+    let chunk = std.bytes.Bytes.with_capacity(COPY_CHUNK)
+    let at: u64 = 0
+    loop {
+        chunk.clear()
+        let got = std.sys.Fs.read_at(source, at, COPY_CHUNK, mut chunk)?
+        if got == 0 { break }
+        std.sys.Fs.write_all(target, chunk)?
+        at += got
+    }
+    at
+}
+
+/// Copies `from` for a save that will replace it. SMB gets the bytes only: it stores
+/// attributes slowly or not at all.
+pub fn copy_for_save(from: str, to: str, kind: str) -> u64 needs { std.sys.Fs, Volume } fails { std.sys.IoError } {
+    let copied = copy_new(from, to)?
+    if kind != "smbfs" {
+        let kept = try Volume.copy_attributes(from, to)
+        if kept is .Err(e) && !(e.kind is .Denied | .NotPermitted) { fail e }
+    }
+    copied
+}

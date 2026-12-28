@@ -1,0 +1,67 @@
+namespace abb.core
+
+test "natural order compares numbers by value and ignores case" {
+    assert natural_cmp("Part 2", "Part 10") is .Less
+    assert natural_cmp("part 1", "PART 1x") is .Less
+    assert natural_cmp("Über 10", "über 2") is .Greater
+    assert natural_cmp("9999999999999999999998", "9999999999999999999999") is .Less
+    assert natural_cmp("ΟΔΟΣ 2", "οδος 10") is .Less
+}
+
+test "natural order never calls two different names equal" {
+    assert natural_cmp("01.mp3", "1.mp3") is .Less
+    assert natural_cmp("1.mp3", "01.mp3") is .Greater
+    assert natural_cmp("a", "a") is .Equal
+}
+
+test "names a macOS disk treats as one file share a key" {
+    let same: Vec<(str, str)> = [
+        ("Book.M4B", "book.m4b"), ("CAFÉ", "cafe\u{301}"), ("Straße", "STRASSE"), ("ﬁn", "FIN"), ("한글", "\u{1112}\u{1161}\u{11ab}\u{1100}\u{1173}\u{11af}")
+        ("a\u{301}\u{327}", "a\u{327}\u{301}"), ("ΟΔΟΣ", "οδος"), ("İ", "i\u{307}")
+    ]
+    for (a, b) in same { assert name_key(a) == name_key(b) }
+    assert name_key("ı") != name_key("i")
+    assert name_key("cafe") != name_key("café")
+}
+
+test "paths are shown by their last name only" {
+    let cases: Vec<(str, str)> = [
+        ("/Users/example/private/book.mp3", "book.mp3"), ("/Users/example/private/", "private")
+        ("", "[path]"), ("/", "/"), ("a/..", ".."), ("a/.", "a")
+    ]
+    for (path, shown) in cases { assert path_for_display(path) == shown }
+}
+
+test "tidying keeps the steps that mean something" {
+    let cases: Vec<(str, str)> = [("/a//b/", "/a/b"), ("/a/./b/../c", "/a/b/../c"), ("./a", "./a"), ("//", "/"), ("", "")]
+    for (path, tidy) in cases { assert tidy_path(path) == tidy }
+}
+
+test "an error's text and details follow from its code" {
+    assert cancelled().is_cancelled() && cancelled().message() == "Processing was cancelled"
+    assert cancelled().code.category() is .Cancellation
+    let io = AppError.from_io(std.sys.IoError { kind: .NotFound, path: "/secret/place" })
+    assert io.code.category() is .Io && io.detail().is_some()
+    assert io.message().starts_with("IO operation failed: ") && !io.message().contains("secret")
+    assert invalid_input("no").message() == "Invalid input: no" && invalid_input("no").detail().is_none()
+    assert closing().message() == "Operation failed: ABB is closing." && closing().code.log_label() == "internal_error"
+    assert already_running("/cache").message() == "ABB is already running: another copy is using /cache"
+    assert ErrorCode.StaleIntent.category().log_label() == "conflict"
+}
+
+test "containers are known by extension, and protection by container and scheme" {
+    assert container_of_path("book.M4B") is .M4b && container_of_path("a.b/book") is .Unknown
+    assert container_of_path("book.mpd") is .Dash && container_of_path("guide.pdf") is .SupplementalPdf
+    assert ContainerKind.M4a.is_import_ready_audio() && !ContainerKind.Aax.is_import_ready_audio()
+    assert protection_of(.M4b, .None) is .None && protection_of(.M4b, .Some("widevine")) is .Widevine
+    assert protection_of(.Aax, .Some("Mpeg")) is .AudibleAax && protection_of(.Aaxc, .None) is .AudibleAaxc
+    assert protection_of(.Unknown, .Some("x")) is .UnknownProtected && protection_of(.Unknown, .None) is .None
+}
+
+test "a PDF is identified the same whole or in pieces" {
+    assert sha256_hex(b"abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    let id = PdfIdentifier.new()
+    id.update(b"%P")
+    id.update(b"DF-1.7\nbody")
+    assert id.finish() == PdfIdentity { size_bytes: 13, sha256: sha256_hex(b"%PDF-1.7\nbody"), has_pdf_magic: true }
+}

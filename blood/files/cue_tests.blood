@@ -1,0 +1,72 @@
+namespace abb.files
+
+priv fn chapters_of(path: str, embedded: Vec<abb.core.Chapter>) -> (ChapterPlan, Option<CueSource>) needs { std.sys.Fs, CueListings } fails { abb.core.AppError } {
+    plan_chapters(path, ChapterReading { embedded: embedded.clone(), duration_ms: 2000, length_estimated: false, source_fingerprint: "" })?
+}
+
+/// The plan's first start, the sheet's status and its message.
+priv fn seen(path: str) -> str needs { std.sys.Fs } {
+    provide { CueListings.Live } {
+        try {
+            let (plan, cue) = chapters_of(path, [])?
+            let start = if plan.chapters.is_empty() { "-" } else { "${plan.chapters[0].start_ms}" }
+            if cue is .Some(c) { "$start ${"${c.status}"["CueStatus.".len()..]} ${c.message}" } else { "$start none" }
+        } catch { e => e.message() }
+    }
+}
+
+priv fn sheet(file: str, time: str) -> str { "FILE \"$file\" MP3\nTRACK 01 AUDIO\nTITLE \"First\"\nINDEX 01 $time" }
+
+test "a sheet of the same name gives an MP3 its chapters" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (one, two) = (dir.join("one.mp3")?, dir.join("two.mp3")?)
+        assert seen(one) == "- none"
+        put(dir.join("one.cue")?, sheet("stale.mp3", "00:00:94"))?
+        put(dir.join("two.cue")?, sheet("two.mp3", "00:01:00"))?
+        assert seen(one) == "940 NeedsConfirmation CUE FILE names ‘stale.mp3’; using the selected same-stem MP3."
+        assert seen(two) == "1000 Ready "
+        assert seen(dir.join("one.m4b")?) == "- none" && seen(dir.join("three.mp3")?) == "- none"
+        provide { CueListings.Live } {
+            let (plan, cue) = chapters_of(two, [chapter("Own", 0, 2000)])?
+            assert !plan.from_cue && plan.chapters == [chapter("Own", 0, 2000)]
+            assert cue is .Some(c) && c.status == .EmbeddedPreferred && c.status.actions().is_empty()
+        }
+        put(dir.join("two.CUE")?, "again")?
+        assert seen(two).starts_with("- Invalid Multiple same-stem")
+    }
+}
+
+test "a sheet that is unsafe, no text or too long is refused with its reason" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (book, cue) = (dir.join("one.mp3")?, dir.join("one.cue")?)
+        put(cue, "FILE \"../unsafe.mp3\" MP3")?
+        assert seen(book).starts_with("- Invalid Invalid input: CUE line 1")
+        std.sys.Fs.write(cue, [0xff, 0xfe])?
+        assert seen(book).starts_with("- Invalid Invalid input: CUE text must be UTF-8.")
+        std.sys.Fs.write(cue, Vec.filled(1048577, 32u8))?
+        assert seen(book) == "- Invalid Invalid input: CUE exceeds the 1 MiB text limit"
+        std.sys.Fs.write(cue, Vec.filled(1048576, 32u8))?
+        assert !seen(book).contains("1 MiB")
+        std.sys.Fs.remove(cue)?
+        std.sys.Fs.make_dir_all(cue)?
+        assert seen(book) == "- Invalid Invalid input: CUE sidecar is not a regular file"
+        std.sys.Fs.remove(cue)?
+        std.sys.Fs.make_dir_all(dir.join("other")?)?
+        put(std.path.join(dir.path(), "other/one.cue"), sheet("one.mp3", "00:01:00"))?
+        std.sys.Fs.symlink("other/one.cue", cue)?
+        assert seen(book) == "- Invalid Invalid input: CUE sidecar must remain in the audio directory"
+    }
+}
+
+test "folders are listed once for a whole import" {
+    provide { std.sys.MemFs, CueListings.Live } {
+        put("/one.cue", sheet("one.mp3", "00:01:00"))?
+        assert chapters_of("/one.mp3", [])?.1.is_some()
+        put("/two.cue", sheet("two.mp3", "00:01:00"))?
+        assert chapters_of("/two.mp3", [])?.1.is_none()
+    }
+}

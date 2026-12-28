@@ -1,0 +1,221 @@
+/// One book as a metadata service describes it, in ABB's terms.
+namespace abb.remote
+
+@derive(Eq, Show)
+pub struct LookupResult {
+    pub source: LookupSource
+    pub source_id: str
+    pub title: str
+    pub authors: Vec<str> = []
+    pub narrators: Vec<str> = []
+    pub series: Option<str> = .None
+    pub series_part: Option<str> = .None
+    pub subseries: Option<str> = .None
+    pub subseries_part: Option<str> = .None
+    pub description: Option<str> = .None
+    pub published_date: Option<str> = .None
+    pub duration_seconds: Option<u32> = .None
+    pub cover_url: Option<str> = .None
+    /// Whether Audible alone described it. Unknown for Audnexus, which always has more.
+    pub audible_only: Option<bool> = .None
+}
+
+@derive(std.Json)
+priv struct Person { name: str }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct AudnexusBook {
+    asin: str
+    title: str
+    subtitle: Option<str>
+    authors: Vec<Person>
+    narrators: Vec<Person>
+    series_primary: Option<AudnexusSeries>
+    series_secondary: Option<AudnexusSeries>
+    description: Option<str>
+    summary: Option<str>
+    release_date: Option<str>
+    runtime_length_min: Option<f64>
+    image: Option<str>
+}
+
+@derive(std.Json)
+priv struct AudnexusSeries {
+    name: str
+    position: Option<str>
+}
+
+@derive(std.Json)
+priv struct AudibleSearch { products: Vec<AudibleProduct> }
+
+@derive(std.Json)
+priv struct AudibleProduct {
+    asin: str
+    title: Option<str>
+    subtitle: Option<str>
+    authors: Option<Vec<Person>>
+    narrators: Option<Vec<Person>>
+    release_date: Option<str>
+    runtime_length_min: Option<f64>
+    publisher_summary: Option<str>
+    merchandising_summary: Option<str>
+    product_images: Option<Map<str, str>>
+    series: Option<Vec<AudibleSeries>>
+}
+
+@derive(std.Json)
+priv struct AudibleSeries {
+    title: Option<str>
+    sequence: Option<str>
+}
+
+@derive(std.Json)
+priv struct OpenLibrarySearch { @std.Json(default) docs: Vec<OpenLibraryDoc> }
+
+@derive(std.Json)
+priv struct OpenLibraryDoc {
+    key: str
+    title: str
+    @std.Json(default) author_name: Vec<str>
+    cover_i: Option<i64>
+    first_publish_year: Option<i32>
+    description: Option<str>
+}
+
+priv struct SeriesPlace {
+    name: str
+    part: Option<str>
+}
+
+priv struct SeriesFields {
+    series: Option<SeriesPlace>
+    subseries: Option<SeriesPlace>
+}
+
+priv fn result_of_book(book: AudnexusBook) -> LookupResult needs { Bridge } {
+    let first = if book.series_primary is .Some(s) { series_place(s.name, s.position) } else { Option<SeriesPlace>.None }
+    let second = if book.series_secondary is .Some(s) { series_place(s.name, s.position) } else { Option<SeriesPlace>.None }
+    with_series(LookupResult {
+        source: .Audnexus
+        source_id: book.asin.clone()
+        title: full_title(book.title, book.subtitle)
+        authors: [person.name.clone() for person in book.authors]
+        narrators: [person.name.clone() for person in book.narrators]
+        description: either(book.summary, book.description)
+        published_date: published(book.release_date)
+        duration_seconds: seconds_of(book.runtime_length_min)
+        cover_url: secure_link(book.image)
+    }, series_fields(first, second))
+}
+
+priv fn result_of_product(item: AudibleProduct) -> LookupResult needs { Bridge } {
+    let places: Vec<SeriesPlace> = []
+    for listed in item.series ?? [] { if listed.title is .Some(name) && series_place(name, listed.sequence) is .Some(place) { places.push(place) } }
+    let second = (try places.swap_remove(1)).ok()
+    let first = (try places.swap_remove(0)).ok()
+    with_series(LookupResult {
+        source: .Audnexus
+        source_id: item.asin.clone()
+        title: full_title(item.title ?? item.asin, item.subtitle)
+        authors: [person.name.clone() for person in item.authors ?? []]
+        narrators: [person.name.clone() for person in item.narrators ?? []]
+        description: either(item.publisher_summary, item.merchandising_summary)
+        published_date: published(item.release_date)
+        duration_seconds: seconds_of(item.runtime_length_min)
+        cover_url: if item.product_images is .Some(images) { secure_link(largest_image(images)) } else { .None }
+        audible_only: .Some(true)
+    }, series_fields(first, second))
+}
+
+priv fn result_of_doc(doc: OpenLibraryDoc) -> LookupResult {
+    LookupResult {
+        source: .OpenLibrary
+        source_id: doc.key.clone()
+        title: doc.title.clone()
+        authors: doc.author_name.clone()
+        description: doc.description.clone()
+        published_date: if doc.first_publish_year is .Some(year) { .Some("$year") } else { .None }
+        cover_url: if doc.cover_i is .Some(id) { .Some("https://covers.openlibrary.org/b/id/$id-L.jpg") } else { .None }
+        audible_only: .Some(false)
+    }
+}
+
+priv fn full_title(title: str, subtitle: Option<str>) -> str {
+    let main = abb.core.trim(title)
+    if trimmed(subtitle ?? "") is .Some(second) { "$main: $second" } else { main.to_owned() }
+}
+
+priv fn either(first: Option<str>, second: Option<str>) -> Option<str> { if first.is_some() { first.clone() } else { second.clone() } }
+
+priv fn published(date: Option<str>) -> Option<str> { abb.core.normalize_publication_date(date?) }
+
+priv fn seconds_of(minutes: Option<f64>) -> Option<u32> {
+    let seconds = std.f64.round(minutes? * 60.0)
+    .Some(if seconds <= 0.0 { 0 } else if seconds >= 4294967295.0 { 4294967295 } else { seconds.to_u32() })
+}
+
+/// The address in its normal form, if it is an `https` one.
+priv fn secure_link(url: Option<str>) -> Option<str> needs { Bridge } {
+    let link = parse_link(url?)?
+    if link.is_https() { .Some(link.text) } else { .None }
+}
+
+/// 1024 or 500 pixels wide, or else the widest there is.
+priv fn largest_image(images: Map<str, str>) -> Option<str> {
+    for width in ["1024", "500"] { if (try images.get(width)).ok() is .Some(url) { return .Some(url) } }
+    let widest: u64 = 0
+    let best: Option<str> = .None
+    for (key, url) in images.entries() {
+        let width = whole_number(key) ?? 0
+        if width > widest && width <= 0xffffffff {
+            widest = width
+            best = .Some(url.clone())
+        }
+    }
+    best
+}
+
+priv fn series_place(name: str, position: Option<str>) -> Option<SeriesPlace> { .Some(SeriesPlace { name: name.clone(), part: series_number(position ?? "") }) }
+
+/// The first whole or decimal number in a place such as `Book 2.5 of 7`.
+priv fn series_number(position: str) -> Option<str> {
+    let number: str = ""
+    let dotted = false
+    for b in std.bytes.of_str(position) {
+        if std.text.is_ascii_digit(b) { number.push_byte(b) } else if number.is_empty() { continue } else if b == '.' && !dotted {
+            number.push_byte(b)
+            dotted = true
+        } else { break }
+    }
+    if number.is_empty() { .None } else { .Some(number) }
+}
+
+/// Audible writes some series and their part of a larger one as a single name.
+priv fn series_fields(first: Option<SeriesPlace>, second: Option<SeriesPlace>) -> SeriesFields {
+    if second.is_none() && first is .Some(place) && place.part.is_some() && split_series_name(place.name) is .Some((series, subseries)) {
+        return SeriesFields { series: .Some(SeriesPlace { name: series, part: place.part.clone() }), subseries: .Some(SeriesPlace { name: subseries, part: place.part.clone() }) }
+    }
+    SeriesFields { series: first.clone(), subseries: second.clone() }
+}
+
+priv fn split_series_name(name: str) -> Option<(str, str)> {
+    let halves = (try name.split_once(",")).ok()?
+    let series = trimmed(halves.before)?
+    let rest = trimmed(halves.after)?
+    let lower = std.text.ascii_lower_str(rest)
+    if !(lower.starts_with("part") || lower.starts_with("book") || lower.starts_with("vol")) { return .None }
+    .Some((series, rest.replace(": ", " - ")))
+}
+
+priv fn with_series(move result: LookupResult, fields: SeriesFields) -> LookupResult {
+    if fields.series is .Some(place) {
+        result.series = .Some(place.name.clone())
+        result.series_part = place.part.clone()
+    }
+    if fields.subseries is .Some(place) {
+        result.subseries = .Some(place.name.clone())
+        result.subseries_part = place.part.clone()
+    }
+    result
+}

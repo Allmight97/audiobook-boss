@@ -1,0 +1,23 @@
+Package {
+    name: "abb.media"
+    deps: [Dep { name: "abb.core", caps: [] }]
+    caps: [.Fs, .Clock, .Scheduler]
+    test_caps: [.Fs, .Env, .Clock, .Scheduler, .Process, .Stdio]
+    ffi: Ffi {
+        symbols: [
+            "abbm_*", "av_packet_alloc", "av_packet_unref", "av_frame_alloc", "av_read_frame", "av_strerror",
+            "av_interleaved_write_frame", "av_write_trailer", "av_version_info", "avformat_version", "avcodec_version",
+            "avformat_free_context", "avcodec_get_name", "avcodec_send_packet", "avcodec_receive_packet",
+            "avcodec_send_frame", "avcodec_receive_frame", "swr_get_delay", "faad_strerror",
+        ]
+        common: Link {
+            c_sources: ["native/container.c", "native/codec.c"]
+            include_dirs: ["build/include", "native"]
+            c_flags: ["-std=c11", "-Wall"]
+            lib_dirs: ["build/lib"]
+            libs: ["avformat", "avcodec", "swresample", "avutil", "opus", "faac", "faad3"]
+        }
+        linux: Link { libs: ["m", "pthread"] }
+        macos: Link { frameworks: ["AudioToolbox", "CoreFoundation", "CoreMedia"] }
+    }
+}
