@@ -1,0 +1,159 @@
+namespace mp4tag
+
+const AUDIO: [u8; 13] = b"AUDIO-PAYLOAD"
+
+priv fn boxed(kind: u32, content: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    push_header(mut out, kind, content.len())
+    out.push_bytes(content)
+    out
+}
+
+priv fn joined(parts: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for part in parts { out.push_bytes(part) }
+    out
+}
+
+priv fn titled(title: str) -> Tag {
+    let tag = Tag.new()
+    tag.set_text(TITLE, title)
+    tag
+}
+
+/// A `moov` with one opaque child and a tag list, in ISO or QuickTime form.
+priv fn movie(title: str, quicktime: bool) -> Vec<u8> {
+    let meta: Vec<u8> = if quicktime { [] } else { [0, 0, 0, 0] }
+    meta.push_bytes(titled(title).encode())
+    boxed(MOOV, joined([boxed(MVEX + 1, b"offsets"), boxed(UDTA, boxed(META, meta))]))
+}
+
+priv fn ftyp() -> Vec<u8> { boxed(FTYP, b"isom\x00\x00\x00\x00") }
+
+/// Writes `bytes` to a file, saves `title` into it and returns the patch and the new bytes.
+priv fn saved(bytes: Vec<u8>, title: str) -> (Patch, Vec<u8>) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, TagError } {
+    let dir = std.r#test.TempDir.new()?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let path = std.path.join(dir.path(), "book.m4b")
+    std.sys.Fs.write(path, bytes)?
+    let patch = write_tag(path, titled(title))?
+    let tag = read_tag_strict(path)?
+    assert tag.texts(.Code(TITLE)) == [title.clone()]
+    (patch, std.sys.Fs.read(path)?)
+}
+
+priv fn has_audio_at(bytes: [u8], at: u64) -> bool { bytes[at..at + AUDIO.len()].eq(AUDIO) }
+
+test "a moov at the end grows and shrinks without moving the audio" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let head = joined([ftyp(), boxed(MDAT, AUDIO)])
+        let at = head.len() - AUDIO.len()
+        let file = joined([head, movie("Short", false)])
+        for title in ["A much longer title for growth", "X"] {
+            let (patch, bytes) = saved(file, title)?
+            assert patch.before is .MoovEnd && patch.after is .MoovEnd
+            assert has_audio_at(bytes, at)
+            assert bytes.len() == patch.final_len
+        }
+    }
+}
+
+test "free space takes growth exactly or with 8 bytes to spare, and a smaller gap relocates" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let moov = movie("Short", false)
+        let head = joined([ftyp(), moov, boxed(FREE, [0; 24])])
+        let file = joined([head.clone(), boxed(MDAT, AUDIO)])
+        let at = head.len() + 8
+        // The free box holds 32 bytes, so a 37-byte title fills it.
+        let cases: Vec<(u64, Layout)> = [(6, Layout.MoovFront), (24, Layout.MoovFront), (29, Layout.MoovEnd), (32, Layout.MoovFront), (33, Layout.MoovEnd)]
+        for (extra, after) in cases {
+            let title = "A".repeat(5 + extra)
+            let (patch, bytes) = saved(file, title)?
+            assert patch.before is .MoovFront
+            assert patch.after == after
+            assert has_audio_at(bytes, at)
+        }
+    }
+}
+
+test "relocating past open-ended audio gives the audio an explicit size" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let head = joined([ftyp(), movie("Start", true)])
+        let file = joined([head.clone(), b"\x00\x00\x00\x00mdat", AUDIO.to_vec()])
+        let (patch, bytes) = saved(file, "An expanded title that moves moov")?
+        assert patch.after is .MoovEnd
+        assert std.bytes.load_u32_be(bytes, head.len()) == 21
+        assert has_audio_at(bytes, head.len() + 8)
+    }
+}
+
+test "a fragmented file is refused and left as it was" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(dir.path(), "book.m4b")
+        let file = joined([ftyp(), movie("Frag", false), boxed(MOOF, [0; 16]), boxed(MDAT, AUDIO)])
+        std.sys.Fs.write(path, file)?
+        let result = try { let _ = write_tag(path, titled("A title too long to fit"))?; "" } catch {
+            TagError.Invalid(m) => m
+            _ => ?
+        }
+        assert result.contains("fragmented MP4")
+        assert std.sys.Fs.read(path)? == file
+    }
+}
+
+test "a second udta that holds the tag list is the one edited" {
+    let bare = boxed(UDTA, boxed(META, [0, 0, 0, 0]))
+    let tagged = movie("Old", false)
+    let moov = joined([bare.clone(), tagged[8..].to_vec()])
+    let new = rebuild_moov(moov, titled("New"))
+    let body = new[8..]
+    assert body[..bare.len()].eq(bare)
+    let at = ilst_range(body)
+    assert Tag.parse(body[at.0..at.1]).texts(.Code(TITLE)) == ["New"]
+}
+
+test "a new meta goes before QuickTime's zero terminator" {
+    let udta = joined([boxed(NAME, b"Clip"), [0, 0, 0, 0]])
+    let new = rebuild_moov(boxed(UDTA, udta), titled("New"))
+    assert new[new.len() - 4..].eq([0, 0, 0, 0])
+    let at = ilst_range(new[8..])
+    assert at.1 > at.0
+}
+
+test "items this port does not understand write back unchanged" {
+    let nameless = boxed(FREEFORM, joined([boxed(MEAN, b"\x00\x00\x00\x00com.vendor"), boxed(DATA, b"\x00\x00\x00\x01\x00\x00\x00\x00val")]))
+    let versioned = boxed(0x63757374, joined([boxed(DATA, b"\x01\x00\x00\x01\x00\x00\x00\x00v1"), boxed(META, b"custom")]))
+    let broken_text = boxed(ALBUM, boxed(DATA, b"\x00\x00\x00\x02\x00\x00\x00\x00\xd8\x00A"))
+    let body = joined([nameless, versioned, broken_text])
+    let tag = Tag.parse_strict(body)?
+    assert tag.encode()[8..].eq(body)
+}
+
+test "utf-16 text decodes, and bytes that are not utf-8 show as latin-1" {
+    let utf16: Atom = .Data { code: UTF16, payload: b"\x20\x14\x00A" }
+    assert utf16.text() == .Some("—A")
+    let bad: Atom = .Data { code: UTF8, payload: b"caf\xe9" }
+    assert bad.text() == .Some("café")
+}
+
+test "damaged children are refused when strict and end the list when not" {
+    let whole = boxed(DATA, b"ok")
+    let tails: Vec<Vec<u8>> = [b"\x00\x00\x00\x00bad ", b"\x00\x00\x00\x0cab", b"\x00\x00\x00\x40\xa9cmtshort"]
+    for tail in tails {
+        let bytes = joined([whole.clone(), tail.clone()])
+        assert children(bytes).len() == 1
+        assert (try children_strict(bytes)) is .Err
+    }
+}
+
+test "setting a value replaces the first item and drops its duplicates" {
+    let item = boxed(TITLE, boxed(DATA, b"\x00\x00\x00\x01\x00\x00\x00\x00A"))
+    let other = boxed(ALBUM, boxed(DATA, b"\x00\x00\x00\x01\x00\x00\x00\x00B"))
+    let tag = Tag.parse_strict(joined([item.clone(), other, item]))?
+    tag.set_text(TITLE, "New")
+    assert tag.entries.len() == 2
+    assert is_item(tag.entries[0], .Code(TITLE))
+    assert tag.texts(.Code(TITLE)) == ["New"]
+}

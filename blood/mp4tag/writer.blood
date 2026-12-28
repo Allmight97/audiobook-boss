@@ -1,0 +1,235 @@
+/// Reads and saves the tag of an MP4 file without ever moving its audio.
+namespace mp4tag
+
+@derive(Copy, Eq, Show)
+pub enum Layout { MoovEnd, MoovFront, MoovMid }
+
+pub fn Layout.name(l: Layout) -> str {
+    match l { .MoovEnd => "moov_end", .MoovFront => "moov_front", .MoovMid => "moov_mid" }
+}
+
+pub struct Edit {
+    pub offset: u64
+    pub data: Vec<u8>
+}
+
+/// The writes that save a tag, planned in full before the file is touched.
+pub struct Patch {
+    pub edits: Vec<Edit>
+    pub final_len: u64
+    pub before: Layout
+    pub after: Layout
+}
+
+pub fn Patch.bytes_written(p: Patch) -> u64 {
+    let n: u64 = 0
+    for edit in p.edits { n += edit.data.len() }
+    n
+}
+
+/// `hdlr` for a new `meta`, after the 4-byte version and flags `meta` starts with.
+const FRESH_META: [u8; 37] = b"\x00\x00\x00\x00\x00\x00\x00\x21hdlr\x00\x00\x00\x00\x00\x00\x00\x00mdirappl\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+
+/// Where a child sits in its parent, or, when absent, the empty place a new one goes: after
+/// the last whole child and before any terminator.
+@derive(Copy)
+struct Slot { start: u64, body: u64, end: u64, found: bool }
+
+priv fn slot(content: [u8], want: Child -> bool) -> Slot {
+    let at: u64 = 0
+    while child_at(content, at) is .Some(c) {
+        if want(c) { return Slot { start: c.start, body: c.body, end: c.end, found: true } }
+        at = c.end
+    }
+    Slot { start: at, body: at, end: at, found: false }
+}
+
+priv fn has_ilst(meta: [u8]) -> bool {
+    slot(meta[meta_header_len(meta)..], { c => c.kind == ILST }).found
+}
+
+/// The `meta` to edit in a `udta`: one with a tag list if there is one, else the first.
+priv fn meta_slot(udta: [u8]) -> Slot {
+    let tagged = slot(udta, { c => c.kind == META && has_ilst(udta[c.body..c.end]) })
+    if tagged.found { tagged } else { slot(udta, { c => c.kind == META }) }
+}
+
+/// The `udta` to edit: one with a tag list, else one with a `meta`, else the first.
+priv fn udta_slot(moov: [u8]) -> Slot {
+    let first: Option<Slot> = .None
+    let with_meta: Option<Slot> = .None
+    let at: u64 = 0
+    while child_at(moov, at) is .Some(c) {
+        if c.kind == UDTA {
+            let udta = moov[c.body..c.end]
+            let here = Slot { start: c.start, body: c.body, end: c.end, found: true }
+            let meta = meta_slot(udta)
+            if meta.found {
+                if has_ilst(udta[meta.body..meta.end]) { return here }
+                if with_meta is .None { with_meta = .Some(here) }
+            }
+            if first is .None { first = .Some(here) }
+        }
+        at = c.end
+    }
+    if with_meta is .Some(s) { return s }
+    if first is .Some(s) { return s }
+    Slot { start: at, body: at, end: at, found: false }
+}
+
+/// The whole `moov` box with `tag` in place of its tag list, and room for a `free` header.
+/// Every other byte of `moov` is copied as it was.
+priv fn rebuild_moov(moov: [u8], tag: Tag) -> Vec<u8> {
+    let us = udta_slot(moov)
+    let udta = moov[us.body..us.end]
+    let ms = meta_slot(udta)
+    let old_meta = udta[ms.body..ms.end]
+    let meta: [u8] = if ms.found { old_meta } else { FRESH_META }
+    let skip = if ms.found { meta_header_len(meta) } else { 0 }
+    let ts = if ms.found {
+        slot(meta[skip..], { c => c.kind == ILST })
+    } else {
+        Slot { start: meta.len(), body: meta.len(), end: meta.len(), found: false }
+    }
+    let meta_len = meta.len() - (ts.end - ts.start) + tag.len()
+    let udta_len = udta.len() - (ms.end - ms.start) + box_len(meta_len)
+    let moov_len = moov.len() - (us.end - us.start) + box_len(udta_len)
+
+    let out = Vec.with_capacity<u8>(box_len(moov_len) + 16)
+    push_header(mut out, MOOV, moov_len)
+    out.push_bytes(moov[..us.start])
+    push_header(mut out, UDTA, udta_len)
+    out.push_bytes(udta[..ms.start])
+    push_header(mut out, META, meta_len)
+    out.push_bytes(meta[..skip + ts.start])
+    tag.write(mut out)
+    out.push_bytes(meta[skip + ts.end..])
+    out.push_bytes(udta[ms.end..])
+    out.push_bytes(moov[us.end..])
+    out
+}
+
+priv fn moov_index(boxes: Vec<FileBox>) -> u64 fails { TagError } {
+    match boxes.find_index({ b => b.kind == MOOV }) {
+        .Some(i) => i
+        .None => fail TagError.Failed("MP4 file contains no moov atom")
+    }
+}
+
+priv fn layout_of(boxes: Vec<FileBox>, moov: u64) -> Layout {
+    if moov + 1 == boxes.len() { return .MoovEnd }
+    match boxes.find_index({ b => b.kind == MDAT }) {
+        .Some(mdat) if moov < mdat => .MoovFront
+        _ => .MoovMid
+    }
+}
+
+/// Reads the tag, tolerating damage; a file without one gives an empty tag.
+pub fn read_tag(path: str) -> Tag needs { std.sys.Fs } fails { std.sys.IoError, TagError } {
+    let moov = read_moov(path, false)?
+    let at = ilst_range(moov)
+    Tag.parse(moov[at.0..at.1])
+}
+
+/// Reads the tag for editing, refusing damage that saving would make permanent.
+pub fn read_tag_strict(path: str) -> Tag needs { std.sys.Fs } fails { std.sys.IoError, TagError } {
+    let moov = read_moov(path, true)?
+    let at = ilst_range(moov)
+    Tag.parse_strict(moov[at.0..at.1])?
+}
+
+priv fn read_moov(path: str, strict: bool) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, TagError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let file_len = std.sys.Fs.size(fd)?
+    let boxes = if strict { scan_strict(fd, file_len)? } else { scan(fd, file_len)? }
+    let moov = boxes[moov_index(boxes)?]
+    std.sys.Fs.read_exact_at(fd, moov.content_offset(), moov.content_len())?
+}
+
+/// Where the first tag list's content lies in `moov`; `(0, 0)` when there is none.
+priv fn ilst_range(moov: [u8]) -> (u64, u64) {
+    for u in children(moov) {
+        if u.kind == UDTA {
+            let udta = moov[u.body..u.end]
+            for m in children(udta) {
+                if m.kind == META {
+                    let meta = udta[m.body..m.end]
+                    let skip = meta_header_len(meta)
+                    let found = slot(meta[skip..], { c => c.kind == ILST })
+                    if found.found {
+                        let base = u.body + m.body + skip
+                        return (base + found.body, base + found.end)
+                    }
+                }
+            }
+        }
+    }
+    (0, 0)
+}
+
+/// Plans the writes that save `tag`, or refuses when only moving the audio would make room.
+pub fn plan(path: str, tag: Tag) -> Patch needs { std.sys.Fs } fails { std.sys.IoError, TagError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let file_len = std.sys.Fs.size(fd)?
+    let boxes = scan_strict(fd, file_len)?
+    let index = moov_index(boxes)?
+    let moov = boxes[index]
+    let old = std.sys.Fs.read_exact_at(fd, moov.content_offset(), moov.content_len())?
+    let new = rebuild_moov(old, tag)
+    let new_len = new.len()
+    let before = layout_of(boxes, index)
+
+    if before is .MoovEnd {
+        return Patch { edits: [Edit { offset: moov.offset, data: new }], final_len: moov.offset + new_len, before, after: before }
+    }
+
+    let room_end = moov.end()
+    let next = index + 1
+    while next < boxes.len() && (boxes[next].kind == FREE || boxes[next].kind == SKIP) {
+        room_end = boxes[next].end()
+        next += 1
+    }
+    let room = room_end - moov.offset
+    if room == new_len || room >= new_len + 8 {
+        let spare = room - new_len
+        if spare > 0 { push_sized_header(mut new, FREE, spare, spare > MAX_U32) }
+        return Patch { edits: [Edit { offset: moov.offset, data: new }], final_len: file_len, before, after: before }
+    }
+
+    if boxes.any({ b => b.kind == MOOF }) || is_fragmented(old) {
+        fail TagError.Invalid("Cannot save metadata that overflows available space in a fragmented MP4 without shifting fragment offsets")
+    }
+    let last = boxes[boxes.len() - 1]
+    if last.open_ended && last.size > MAX_U32 {
+        fail TagError.Invalid("Cannot save metadata in place for an MP4 over 4 GB whose final box has no explicit size. Re-export or remux this title first.")
+    }
+    let hole: Vec<u8> = []
+    push_sized_header(mut hole, FREE, moov.size, moov.header_len == 16 || moov.size > MAX_U32)
+    let edits: Vec<Edit> = [Edit { offset: moov.offset, data: hole }]
+    if last.open_ended {
+        let size: Vec<u8> = []
+        size.push_u32_be(last.size.to_u32())
+        edits.push(Edit { offset: last.offset, data: size })
+    }
+    edits.push(Edit { offset: file_len, data: new })
+    Patch { edits, final_len: file_len + new_len, before, after: .MoovEnd }
+}
+
+/// Carries out `patch` and waits until the disk has it.
+pub fn apply(path: str, patch: Patch) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadWrite)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let old_len = std.sys.Fs.size(fd)?
+    for edit in patch.edits { let _ = std.sys.Fs.write_at(fd, edit.offset, edit.data)? }
+    if patch.final_len != old_len { std.sys.Fs.truncate(fd, patch.final_len)? }
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+/// Saves `tag` into the file and returns what was written.
+pub fn write_tag(path: str, tag: Tag) -> Patch needs { std.sys.Fs } fails { std.sys.IoError, TagError } {
+    let patch = plan(path, tag)?
+    apply(path, patch)?
+    patch
+}

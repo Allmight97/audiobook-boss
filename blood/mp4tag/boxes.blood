@@ -1,0 +1,224 @@
+/// MP4 box headers: scanning a file's top level and walking a parent's children.
+/// Four-character codes are big-endian `u32`s, so they compare and copy as numbers.
+namespace mp4tag
+
+pub const FTYP: u32 = 0x66747970
+pub const MOOV: u32 = 0x6d6f6f76
+pub const MDAT: u32 = 0x6d646174
+pub const MOOF: u32 = 0x6d6f6f66
+pub const MVEX: u32 = 0x6d766578
+pub const FREE: u32 = 0x66726565
+pub const SKIP: u32 = 0x736b6970
+pub const UDTA: u32 = 0x75647461
+pub const META: u32 = 0x6d657461
+pub const ILST: u32 = 0x696c7374
+
+pub const MAX_TOP_LEVEL_BOXES: u64 = 65536
+pub const MAX_SCANNED_BOXES: u64 = 4096
+const MAX_U32: u64 = 0xffffffff
+
+/// The file or the request is wrong, as opposed to `std.sys.IoError`.
+@derive(Eq, Show)
+pub enum TagError {
+    /// The file breaks the contract a safe write needs.
+    Invalid { message: str }
+    /// The operation cannot go ahead.
+    Failed { message: str }
+}
+
+/// A top-level box, by absolute file offset.
+@derive(Copy, Eq)
+pub struct FileBox {
+    pub kind: u32
+    pub offset: u64
+    pub size: u64
+    pub header_len: u64
+    /// The header said size 0: the box runs to the end of the file.
+    pub open_ended: bool
+}
+
+pub fn FileBox.content_offset(b: FileBox) -> u64 { b.offset + b.header_len }
+pub fn FileBox.content_len(b: FileBox) -> u64 { b.size - b.header_len }
+pub fn FileBox.end(b: FileBox) -> u64 { b.offset + b.size }
+
+/// A child box, by offsets into its parent's content.
+@derive(Copy, Eq)
+pub struct Child {
+    pub kind: u32
+    pub start: u64
+    pub body: u64
+    pub end: u64
+}
+
+/// Reads the box header at `offset`; a file that ends inside it fails `UnexpectedEof`.
+/// The size is not yet checked against the file.
+priv fn read_header(fd: std.os.Fd, offset: u64, file_len: u64, mut buf: std.bytes.Bytes) -> FileBox needs { std.sys.Fs } fails { std.sys.IoError } {
+    buf.clear()
+    let got = std.sys.Fs.read_at(fd, offset, 16, mut buf)?
+    let head = buf.view_of()
+    if got < 8 { fail std.sys.IoError { kind: .UnexpectedEof, path: "" } }
+    let size32 = std.bytes.load_u32_be(head, 0)
+    let kind = std.bytes.load_u32_be(head, 4)
+    if size32 == 0 {
+        FileBox { kind, offset, size: file_len - offset, header_len: 8, open_ended: true }
+    } else if size32 == 1 {
+        if got < 16 { fail std.sys.IoError { kind: .UnexpectedEof, path: "" } }
+        FileBox { kind, offset, size: std.bytes.load_u64_be(head, 8), header_len: 16, open_ended: false }
+    } else {
+        FileBox { kind, offset, size: size32.to_u64(), header_len: 8, open_ended: false }
+    }
+}
+
+priv fn fits(b: FileBox, file_len: u64) -> bool {
+    b.size >= b.header_len && b.size <= file_len - b.offset
+}
+
+/// Lists the top-level boxes, stopping quietly at the first malformed one.
+pub fn scan(fd: std.os.Fd, file_len: u64) -> Vec<FileBox> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let boxes: Vec<FileBox> = []
+    let buf = std.bytes.Bytes.with_capacity(16)
+    let offset: u64 = 0
+    while file_len - offset >= 8 && boxes.len() < MAX_TOP_LEVEL_BOXES {
+        let b = read_header(fd, offset, file_len, mut buf)?
+        if !fits(b, file_len) { break }
+        boxes.push(b)
+        offset = b.end()
+    }
+    boxes
+}
+
+/// Lists the top-level boxes, refusing a file whose boxes do not cover it exactly.
+pub fn scan_strict(fd: std.os.Fd, file_len: u64) -> Vec<FileBox> needs { std.sys.Fs } fails { std.sys.IoError, TagError } {
+    let boxes: Vec<FileBox> = []
+    let buf = std.bytes.Bytes.with_capacity(16)
+    let offset: u64 = 0
+    while offset < file_len {
+        if boxes.len() >= MAX_TOP_LEVEL_BOXES {
+            fail TagError.Invalid("MP4 container exceeded the $MAX_TOP_LEVEL_BOXES-atom scan limit")
+        }
+        let remaining = file_len - offset
+        if remaining < 8 {
+            fail TagError.Invalid("MP4 file has $remaining trailing byte(s) after top-level boxes")
+        }
+        let b = read_header(fd, offset, file_len, mut buf)?
+        if !fits(b, file_len) {
+            fail TagError.Invalid("MP4 top-level box extends past end of file (offset=$offset size=${b.size} file_len=$file_len)")
+        }
+        boxes.push(b)
+        offset = b.end()
+    }
+    boxes
+}
+
+/// Whether the file opens like an MP4: well-formed boxes up to an `ftyp` or `moov`.
+pub fn looks_like_mp4(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let file_len = std.sys.Fs.size(fd)?
+    let buf = std.bytes.Bytes.with_capacity(16)
+    let offset: u64 = 0
+    for _ in 0..MAX_SCANNED_BOXES {
+        if file_len - offset < 8 { return false }
+        let .Ok(b) = try read_header(fd, offset, file_len, mut buf) else { return false }
+        if !fits(b, file_len) { return false }
+        if b.kind == FTYP || b.kind == MOOV { return true }
+        offset = b.end()
+    }
+    false
+}
+
+/// The child at `at`, or `.None` when what is there is not a whole, sized box.
+pub fn child_at(content: [u8], at: u64) -> Option<Child> {
+    let left = content.len() - at
+    if left < 8 { return .None }
+    let size32 = std.bytes.load_u32_be(content, at)
+    let size = size32.to_u64()
+    let header_len: u64 = 8
+    if size32 == 1 {
+        if left < 16 { return .None }
+        size = std.bytes.load_u64_be(content, at + 8)
+        header_len = 16
+    }
+    if size < header_len || size > left { return .None }
+    .Some(Child { kind: std.bytes.load_u32_be(content, at + 4), start: at, body: at + header_len, end: at + size })
+}
+
+/// The children of `content`, up to the first malformed one or QuickTime's zero terminator.
+pub fn children(content: [u8]) -> Vec<Child> {
+    let out: Vec<Child> = []
+    let at: u64 = 0
+    while child_at(content, at) is .Some(c) {
+        out.push(c)
+        at = c.end
+    }
+    out
+}
+
+/// The children of `content`, which they must fill exactly.
+pub fn children_strict(content: [u8]) -> Vec<Child> fails { TagError } {
+    let out: Vec<Child> = []
+    let at: u64 = 0
+    while at < content.len() {
+        let .Some(c) = child_at(content, at) else { fail TagError.Invalid(malformed_child(content, at)) }
+        out.push(c)
+        at = c.end
+    }
+    out
+}
+
+/// Says why `child_at` found nothing at `at`.
+priv fn malformed_child(content: [u8], at: u64) -> str {
+    let left = content.len() - at
+    let why = if left < 8 {
+        "truncated child atom header"
+    } else {
+        let size32 = std.bytes.load_u32_be(content, at)
+        if size32 == 0 {
+            "unexpected zero-sized child atom"
+        } else if size32 == 1 && left < 16 {
+            "truncated 64-bit child atom header"
+        } else {
+            "child atom extends past parent"
+        }
+    }
+    "Malformed MP4 container: $why"
+}
+
+/// Whether a plausible child box starts at `at`: a printable name and a size that fits.
+priv fn plausible_child(content: [u8], at: u64) -> bool {
+    let .Some(_) = child_at(content, at) else { return false }
+    for i in at + 4..at + 8 {
+        if content[i] < ' ' || content[i] > '~' { return false }
+    }
+    true
+}
+
+/// ISO files give `meta` a 4-byte version and flags; QuickTime files do not.
+pub fn meta_header_len(content: [u8]) -> u64 {
+    let len = content.len()
+    if len < 4 { return 0 }
+    if std.bytes.load_u32_be(content, 0) == 0 && (len == 4 || plausible_child(content, 4)) { return 4 }
+    if plausible_child(content, 0) { 0 } else { 4 }
+}
+
+/// Whether the movie is fragmented, so moving `moov` would break fragment offsets.
+pub fn is_fragmented(moov: [u8]) -> bool {
+    children(moov).any { c => c.kind == MVEX }
+}
+
+/// The size of a box around `content_len` bytes.
+pub fn box_len(content_len: u64) -> u64 {
+    if content_len + 8 <= MAX_U32 { content_len + 8 } else { content_len + 16 }
+}
+
+/// Appends the header of a box around `content_len` bytes.
+pub fn push_header(mut out: Vec<u8>, kind: u32, content_len: u64) {
+    push_sized_header(mut out, kind, box_len(content_len), content_len + 8 > MAX_U32)
+}
+
+/// Appends a header claiming `size` bytes in all, as a 64-bit header when `wide`.
+pub fn push_sized_header(mut out: Vec<u8>, kind: u32, size: u64, wide: bool) {
+    out.push_u32_be(if wide { 1 } else { size.to_u32() })
+    out.push_u32_be(kind)
+    if wide { out.push_u64_be(size) }
+}

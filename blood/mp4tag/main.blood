@@ -1,0 +1,120 @@
+/// Command line for comparing this port with the Rust original on the same files.
+namespace mp4tag
+
+const USAGE: str = "usage: mp4tag digest FILE | set-title FILE TITLE | bench FILE | parity FILE...\n"
+
+priv enum Job { Digest, SetTitle { title: str }, Bench, IsMp4, Read, ReadStrict, EditMany }
+
+priv fn run(job: Job, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, TagError } {
+    match job {
+        .Digest => show_digest(digest(path)?)
+        .SetTitle(title) => set_title(path, title)?
+        .Bench => bench(path)?
+        .IsMp4 => "mp4 ${looks_like_mp4(path)?}\n"
+        .Read => show_tag(read_tag(path)?)
+        .ReadStrict => show_tag(read_tag_strict(path)?)
+        .EditMany => edit_many(path)?
+    }
+}
+
+/// Runs one job, turning a failure into one printed line.
+priv fn report(job: Job, path: str) -> str needs { std.sys.Fs } {
+    try { run(job, path)? } catch {
+        TagError.Invalid(m) => "ERR File validation failed: $m\n"
+        TagError.Failed(m) => "ERR Operation failed: $m\n"
+        std.sys.IoError { .. } => "ERR io\n"
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() == 2 && args[0] == "digest" {
+        std.sys.Stdio.write_out(report(.Digest, args[1]))?
+    } else if args.len() == 3 && args[0] == "set-title" {
+        std.sys.Stdio.write_out(report(.SetTitle(args[2].clone()), args[1]))?
+    } else if args.len() == 2 && args[0] == "bench" {
+        std.sys.Stdio.write_out(report(.Bench, args[1]))?
+    } else if args.len() >= 2 && args[0] == "parity" {
+        for i in 1..args.len() { std.sys.Stdio.write_out(parity(args[i]))? }
+    } else {
+        std.sys.Stdio.write_out(USAGE)?
+        return 2
+    }
+    0
+}
+
+priv fn show_digest(d: Digest) -> str {
+    let out = ""
+    for b in d.boxes { out.push("${b.kind} ${b.offset} ${b.size}\n") }
+    for hash in d.mdat { out.push("mdat $hash\n") }
+    out
+}
+
+priv fn show_patch(p: Patch) -> str { "${p.before.name()} ${p.after.name()} ${p.bytes_written()}\n" }
+
+priv fn set_title(path: str, title: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, TagError } {
+    let tag = read_tag_strict(path)?
+    tag.set_text(TITLE, title)
+    show_patch(write_tag(path, tag)?)
+}
+
+priv fn show_number(n: Option<u16>) -> str { if n is .Some(v) { "$v" } else { "-" } }
+
+priv fn show_tag(tag: Tag) -> str {
+    let track = tag.position(TRACK)
+    let disc = tag.position(DISC)
+    let out = "ilst ${std.enc.hex_str(tag.encode())}\n"
+    out.push("track ${show_number(track.0)}/${show_number(track.1)} disc ${show_number(disc.0)}/${show_number(disc.1)}\n")
+    for kind in [TITLE, ARTIST, ALBUM_ARTIST, ALBUM] {
+        for text in tag.texts(.Code(kind)) { out.push("text ${std.enc.hex_str(text)}\n") }
+    }
+    if tag.artwork() is .Some(art) { out.push("art ${std.enc.hex_str(art)}\n") }
+    out
+}
+
+/// Every read this port does, then two saves, so the files can be compared as well.
+priv fn parity(path: str) -> str needs { std.sys.Fs } {
+    let out = "== $path\n"
+    let jobs: Vec<Job> = [.IsMp4, .Read, .ReadStrict, .Digest, .SetTitle("Short"), .EditMany, .Digest]
+    for job in jobs { out.push(report(job, path)) }
+    out
+}
+
+priv fn edit_many(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, TagError } {
+    let tag = read_tag_strict(path)?
+    tag.set_text(TITLE, "A longer title — with a dash, that needs more room than before")
+    tag.set(.Freeform { mean: "com.apple.iTunes", name: "SERIES" }, .Data { code: UTF8, payload: std.bytes.of_str("Saga") })
+    tag.set_position(TRACK, 3, 12)
+    tag.remove(.Code(ARTIST))
+    tag.set_audiobook()
+    show_patch(write_tag(path, tag)?)
+}
+
+const ROUNDS: u64 = 7
+
+/// Times `work` in rounds of `runs` calls and reports the median and best round.
+priv fn timed(name: str, runs: u64, work: () -> u64 fails E) -> str fails E {
+    let samples: Vec<u64> = []
+    let allocs: u64 = 0
+    for _ in 0..ROUNDS {
+        let before = std.perf.heap_allocs()
+        let start = std.perf.now_ns()
+        for _ in 0..runs { let _ = work()?.black_box() }
+        samples.push((std.perf.now_ns() - start) / runs)
+        allocs = (std.perf.heap_allocs() - before) / runs
+    }
+    samples.sort()
+    "$name: median ${samples[ROUNDS / 2]} ns, min ${samples[0]} ns, allocs $allocs\n"
+}
+
+priv fn bench(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, TagError } {
+    let tag = read_tag_strict(path)?
+    let whole = tag.encode()
+    let out = "ilst bytes ${whole.len()}\n"
+    out.push(timed("parse", 2000, { => Tag.parse_strict(whole[8..])?.entries.len() })?)
+    out.push(timed("encode", 2000, { => tag.encode().len() }))
+    out.push(timed("read_file", 200, { => read_tag_strict(path)?.entries.len() })?)
+    out.push(timed("plan", 200, { => plan(path, tag)?.edits.len() })?)
+    out.push(timed("digest", 1, { => digest(path)?.boxes.len() })?)
+    out
+}
