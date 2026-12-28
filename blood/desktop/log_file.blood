@@ -1,0 +1,31 @@
+/// The app's log, since a program started from Finder has no terminal.
+namespace abb.desktop
+
+const CURRENT_LOG: str = "abb.log"
+const PREVIOUS_LOG: str = "abb.previous.log"
+const MAX_LOG_BYTES: u64 = 5242880
+
+/// Makes the log's folder, and sets a log that has grown large aside.
+fn start_log(dir: str) needs { std.sys.Fs, std.sys.Stdio } {
+    std.sys.Fs.make_dir_all(dir) catch { e => std.sys.Stdio.eprintln("ABB cannot keep a log: ${e.kind.message()}") }
+    let current = std.path.join(dir, CURRENT_LOG)
+    let size = (std.sys.Fs.stat(current) catch { _ => return }).len
+    if size > MAX_LOG_BYTES {
+        std.sys.Fs.rename(current, std.path.join(dir, PREVIOUS_LOG)) catch { e => std.sys.Stdio.eprintln("The log was not set aside: ${e.kind.message()}") }
+    }
+}
+
+/// Adds warnings and errors to the file at `path`, one line each, and to standard error.
+layer std.Log.File(path: str): std.Log needs { std.Log, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    fn enabled(level: std.log.Level, _target: str) -> bool { level.severity() >= std.log.Level.Warn.severity() }
+    fn emit(level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, msg: str, _fields: [std.log.Field]) {
+        if level.severity() < std.log.Level.Warn.severity() { return }
+        let line = "${std.time.format_rfc3339(std.sys.Clock.wall())} [${level.as_str()}] $msg"
+        std.sys.Stdio.eprintln(line)
+        line.push("\n")
+        let fd = std.sys.Fs.open(path, .Append) catch { _ => return }
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, std.bytes.of_str(line)) catch { _ => {} }
+    }
+    ..
+}

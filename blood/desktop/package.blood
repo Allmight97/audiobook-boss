@@ -1,0 +1,20 @@
+/// `abb.desktop`: AudioBook Boss as an app: its engine and its window in one program.
+Package {
+    name: "abb.desktop"
+    entry: "abb.desktop.main"
+    deps: [
+        Dep { name: "abb.core", caps: [] }
+        Dep { name: "abb.contract", caps: [] }
+        Dep { name: "abb.app", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.mac", allow_ffi: true }
+        Dep { name: "abb.media", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.files", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.jobs", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random], allow_ffi: true }
+        Dep { name: "abb.remote", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.engine", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random, .Net], allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+    ]
+    caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random, .Net]
+    ffi: Ffi {}
+}

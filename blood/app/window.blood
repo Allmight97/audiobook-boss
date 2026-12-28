@@ -78,6 +78,11 @@ priv fn keys(mut v: ui.View<Msg>, s: App) {
 pub fn measure(mut s: App, scene: ui.Scene<Msg>, height: f32) -> bool {
     s.places = Places { left: scene.rect_of(left_id()), cover: scene.rect_of(cover_id()) }
     let changed = s.rows.measure(scene)
+    let on_no = s.prompts.len() > 0 && scene.eph.focus == prompt_no_id()
+    if on_no != s.on_no {
+        s.on_no = on_no
+        changed = true
+    }
     let bars = find_bars(scene, s.rows)
     if bars != s.bars {
         s.bars = move bars

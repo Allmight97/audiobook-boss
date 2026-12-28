@@ -1,0 +1,78 @@
+/// The program: where it keeps its files, its engine and its window.
+namespace abb.desktop
+
+/// Not the Rust app's, so the two never share settings, sign-ins or work files.
+const APP_IDENTIFIER: str = "com.audiobook-boss.blood"
+const NAME: str = "ABB Blood"
+
+priv bundle Machine = { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, std.os.Libc, std.Log, abb.media.Av, abb.files.VolumeSys, abb.jobs.MacCores, abb.remote.Bridge }
+priv bundle Screen = { abb.mac.Desktop, ui.desktop.Host, ui.WindowHost }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, abb.mac.Native, abb.mac.Live, ui.desktop.Host.Live } {
+        let found = places(std.os.macos(), [std.sys.Env.var(name) ?? "" for name in ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"]])
+        let .Some(at) = found else { return abb.app.run_failure("ABB could not start", "ABB found no home folder for its settings.") }
+        start_log(at.log_dir)
+        provide { std.tasks.PoolTasks, std.Log.Null, std.Log.File(std.path.join(at.log_dir, CURRENT_LOG)), abb.media.Av, abb.files.VolumeSys, abb.jobs.MacCores, abb.remote.Bridge } { run(at) }
+    }
+}
+
+@derive(Eq, Show)
+priv struct Places { config_dir: str, cache_dir: str, log_dir: str }
+
+/// The folders the system gives an app of this name, from HOME and the XDG config, cache and data
+/// folders. An XDG path that is not absolute is ignored.
+priv fn places(mac: bool, vars: [str]) -> Option<Places> {
+    let home = vars[0]
+    if home.is_empty() { return .None }
+    if mac {
+        let library = std.path.join(home, "Library")
+        return .Some(Places {
+            config_dir: std.path.join(std.path.join(library, "Application Support"), APP_IDENTIFIER)
+            cache_dir: std.path.join(std.path.join(library, "Caches"), APP_IDENTIFIER)
+            log_dir: std.path.join(std.path.join(library, "Logs"), APP_IDENTIFIER)
+        })
+    }
+    .Some(Places {
+        config_dir: xdg(home, vars[1], ".config")
+        cache_dir: xdg(home, vars[2], ".cache")
+        log_dir: std.path.join(xdg(home, vars[3], ".local/share"), "logs")
+    })
+}
+
+priv fn xdg(home: str, set: str, usual: str) -> str {
+    std.path.join(if set.starts_with("/") { set.clone() } else { std.path.join(home, usual) }, APP_IDENTIFIER)
+}
+
+/// Runs the engine beside the window until the window closes.
+priv fn run(at: Places) -> u8 needs { Machine, Screen } {
+    let config = abb.engine.EngineConfig { cache_dir: at.cache_dir.clone(), config_dir: at.config_dir.clone(), app_identifier: APP_IDENTIFIER }
+    provide { abb.jobs.JobSlots.Live(abb.jobs.default_limit()) } {
+        provide { abb.engine.Real, abb.remote.Vault.Keyring(abb.engine.keyring_name(APP_IDENTIFIER)) } {
+            let core = abb.engine.open(config) catch { e =>
+                return abb.app.run_failure(if e.code == .AlreadyRunning { "ABB is already running" } else { "ABB could not start" }, e.message())
+            }
+            defer abb.engine.close(move core)
+            let code: u8 = 0
+            scope {
+                let host = fork { abb.engine.serve(core) }
+                provide { abb.contract.Engine.Live(core) } { code = abb.app.run(NAME, NAME) }
+                abb.engine.stop(core)
+                host.join_ok()
+            }
+            code
+        }
+    }
+}
+
+test "the app keeps its files apart from the Rust app's" {
+    let .Some(mac) = places(true, ["/Users/a", "/x", "", ""]) else { assert false; return }
+    assert mac.config_dir == "/Users/a/Library/Application Support/com.audiobook-boss.blood"
+    assert mac.cache_dir == "/Users/a/Library/Caches/com.audiobook-boss.blood"
+    assert mac.log_dir == "/Users/a/Library/Logs/com.audiobook-boss.blood"
+    let .Some(linux) = places(false, ["/home/a", "relative", "/fast", ""]) else { assert false; return }
+    assert linux.config_dir == "/home/a/.config/com.audiobook-boss.blood"
+    assert linux.cache_dir == "/fast/com.audiobook-boss.blood"
+    assert linux.log_dir == "/home/a/.local/share/com.audiobook-boss.blood/logs"
+    assert places(true, ["", "", "", ""]) is .None
+}

@@ -120,6 +120,8 @@ pub struct App {
     pub paste: Option<PasteInto> = .None
     /// Turns the loop must take without waiting, so it can read the layout a change led to.
     pub unsettled: u8 = 0
+    /// The keyboard is on the second answer of the open question.
+    pub on_no: bool = false
     pub repaint: Repaint = Repaint {}
 }
 

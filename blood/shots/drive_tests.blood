@@ -394,3 +394,19 @@ test "the controls above the list stay inside their panel at every window size" 
         }
     }
 }
+
+test "Return gives a question its main answer, or the answer the keyboard is on" {
+    provide { Bench } {
+        for (tabs, waits) in [(0u8, true), (2u8, false), (3u8, true)] {
+            let d = sit(app_with(session(true))?)
+            d.app.quit = .ShuttingDown
+            abb.app.shutdown_slow(mut d.app, d.app.shutdown_serial)
+            d.w.invalidate()
+            d.settle()
+            for _ in 0..tabs { d.key(.Tab, ui.Mods {}) }
+            d.key(.Enter, ui.Mods {})
+            assert d.app.prompts.len() == 0
+            assert (d.app.quit is .Exiting) != waits
+        }
+    }
+}
