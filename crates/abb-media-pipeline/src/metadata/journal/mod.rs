@@ -1,3 +1,18 @@
+mod codec;
+mod planner;
+
+#[cfg(test)]
+mod crash_model_tests;
+
+#[cfg(test)]
+#[path = "journal_tests.rs"]
+mod tests;
+
+use self::codec::ParsedJournal;
+use self::planner::{
+    capture_from_store, classify_target, execute_rollback_ops, plan_rollback, JournalStore,
+    TargetJournalMatch,
+};
 use super::mp4::writer::SurgicalPatch;
 use super::validate_source_fingerprint;
 use super::verify::verify_surgical_mp4;
@@ -10,8 +25,9 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const JOURNAL_MAGIC: &[u8; 8] = b"ABBJRN01";
-const ANCHOR_WINDOW_BYTES: u64 = 4096;
+#[cfg(test)]
+use self::codec::{encode_journal, parse_and_verify_journal, JournalAnchor, JournalExtent};
+
 const FLOCK_WAIT_BUDGET: Duration = Duration::from_secs(2);
 const FLOCK_POLL_STEP: Duration = Duration::from_millis(25);
 
@@ -23,33 +39,34 @@ pub(crate) enum RecoveryOutcome {
     RolledBack,
 }
 
-#[derive(Debug)]
-struct JournalAnchor {
-    offset: u64,
-    len: u32,
-    sha256: [u8; 32],
-}
+impl JournalStore for File {
+    fn file_len(&mut self) -> Result<u64> {
+        Ok(self.metadata().map_err(MediaError::Io)?.len())
+    }
 
-#[derive(Debug)]
-struct JournalExtent {
-    offset: u64,
-    pre_bytes: Vec<u8>,
-    post_bytes: Vec<u8>,
-}
+    fn read_exact_at(&mut self, offset: u64, len: usize) -> Result<Vec<u8>> {
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+        self.seek(SeekFrom::Start(offset)).map_err(MediaError::Io)?;
+        let mut buf = vec![0u8; len];
+        self.read_exact(&mut buf).map_err(MediaError::Io)?;
+        Ok(buf)
+    }
 
-#[derive(Debug)]
-struct ParsedJournal {
-    original_file_len: u64,
-    target_file_len: u64,
-    anchors: Vec<JournalAnchor>,
-    extents: Vec<JournalExtent>,
-}
+    fn write_all_at(&mut self, offset: u64, bytes: &[u8]) -> Result<()> {
+        self.seek(SeekFrom::Start(offset)).map_err(MediaError::Io)?;
+        self.write_all(bytes).map_err(MediaError::Io)?;
+        Ok(())
+    }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TargetJournalMatch {
-    AlreadyOriginal,
-    MatchesInterruptedWrite,
-    Mismatch,
+    fn set_len(&mut self, len: u64) -> Result<()> {
+        File::set_len(self, len).map_err(MediaError::Io)
+    }
+
+    fn sync_all(&mut self) -> Result<()> {
+        File::sync_all(self).map_err(MediaError::Io)
+    }
 }
 
 pub(crate) fn journal_path_for(target: &Path) -> Result<PathBuf> {
@@ -77,7 +94,7 @@ pub(crate) fn recover_if_present(target: &Path) -> Result<RecoveryOutcome> {
         Err(error) => return Err(MediaError::Io(error)),
     };
 
-    let Some(parsed) = parse_and_verify_journal(&bytes) else {
+    let Some(parsed) = codec::parse_and_verify_journal(&bytes) else {
         log::warn!(
             "Discarding corrupt or truncated metadata journal for {}",
             artifact_id(target)
@@ -253,13 +270,7 @@ fn apply_journaled_patch_locked_with_hooks(
     let initial_stat = file.metadata().map_err(MediaError::Io)?;
     validate_source_fingerprint(&initial_stat, expected_fingerprint)?;
     let original_file_len = initial_stat.len();
-    let (anchors, extents, journal_bytes) = capture_journal(&mut file, original_file_len, patch)?;
-    let parsed = ParsedJournal {
-        original_file_len,
-        target_file_len: patch.final_len,
-        anchors,
-        extents,
-    };
+    let (parsed, journal_bytes) = capture_from_store(&mut file, original_file_len, patch)?;
 
     write_atomically(&journal_path, &journal_bytes).map_err(MediaError::Io)?;
     sync_parent_dir_best_effort(&journal_path);
@@ -329,134 +340,6 @@ fn ensure_edits_disjoint_from_mdat(patch: &SurgicalPatch) -> Result<()> {
     Ok(())
 }
 
-fn capture_journal(
-    file: &mut File,
-    original_file_len: u64,
-    patch: &SurgicalPatch,
-) -> Result<(Vec<JournalAnchor>, Vec<JournalExtent>, Vec<u8>)> {
-    let anchors = capture_anchors(file, original_file_len, patch)?;
-    let mut extents = Vec::with_capacity(patch.edits.len() + 1);
-    for edit in &patch.edits {
-        let pre_len = if edit.offset < original_file_len {
-            usize::try_from((original_file_len - edit.offset).min(edit.data.len() as u64))
-                .unwrap_or(0)
-        } else {
-            0
-        };
-        let pre_bytes = read_exact_or_eof(file, edit.offset, pre_len)?;
-        extents.push(JournalExtent {
-            offset: edit.offset,
-            pre_bytes,
-            post_bytes: edit.data.clone(),
-        });
-    }
-    if patch.final_len < original_file_len {
-        let tail_len = usize::try_from(original_file_len - patch.final_len).map_err(|_| {
-            MediaError::General("Shrinking truncation tail exceeds memory".to_string())
-        })?;
-        let pre_bytes = read_exact_or_eof(file, patch.final_len, tail_len)?;
-        extents.push(JournalExtent {
-            offset: patch.final_len,
-            pre_bytes,
-            post_bytes: Vec::new(),
-        });
-    }
-    let bytes = encode_journal(original_file_len, patch.final_len, &anchors, &extents)?;
-    Ok((anchors, extents, bytes))
-}
-
-fn untouched_intervals(original_file_len: u64, patch: &SurgicalPatch) -> Vec<(u64, u64)> {
-    let mut covered = Vec::with_capacity(patch.edits.len() + 1);
-    for edit in &patch.edits {
-        let start = edit.offset.min(original_file_len);
-        let end = edit
-            .offset
-            .saturating_add(edit.data.len() as u64)
-            .min(original_file_len);
-        if start < end {
-            covered.push((start, end));
-        }
-    }
-    if patch.final_len < original_file_len {
-        covered.push((patch.final_len, original_file_len));
-    }
-    covered.sort_unstable();
-    let mut untouched = Vec::new();
-    let mut cursor = 0u64;
-    for (start, end) in covered {
-        if cursor < start {
-            untouched.push((cursor, start));
-        }
-        cursor = cursor.max(end);
-    }
-    if cursor < original_file_len {
-        untouched.push((cursor, original_file_len));
-    }
-    untouched
-}
-
-fn capture_anchors(
-    file: &mut File,
-    original_file_len: u64,
-    patch: &SurgicalPatch,
-) -> Result<Vec<JournalAnchor>> {
-    let intervals = untouched_intervals(original_file_len, patch);
-    if intervals.is_empty() {
-        return Ok(Vec::new());
-    }
-    let first = intervals[0];
-    let largest = intervals
-        .iter()
-        .copied()
-        .max_by_key(|(start, end)| end - start)
-        .unwrap_or(first);
-    let last = intervals[intervals.len() - 1];
-
-    let mut windows: Vec<(u64, u32)> = Vec::with_capacity(3);
-    push_anchor_window(
-        &mut windows,
-        first.0,
-        (first.1 - first.0).min(ANCHOR_WINDOW_BYTES),
-    );
-    let largest_len = (largest.1 - largest.0).min(ANCHOR_WINDOW_BYTES);
-    let largest_off = largest.0 + ((largest.1 - largest.0) - largest_len) / 2;
-    push_anchor_window(&mut windows, largest_off, largest_len);
-    let last_len = (last.1 - last.0).min(ANCHOR_WINDOW_BYTES);
-    push_anchor_window(&mut windows, last.1 - last_len, last_len);
-
-    let mut anchors = Vec::with_capacity(windows.len());
-    for (offset, len) in windows {
-        let bytes = read_exact_or_eof(file, offset, len as usize)?;
-        let sha256: [u8; 32] = Sha256::digest(&bytes).into();
-        anchors.push(JournalAnchor {
-            offset,
-            len,
-            sha256,
-        });
-    }
-    Ok(anchors)
-}
-
-fn push_anchor_window(windows: &mut Vec<(u64, u32)>, offset: u64, len: u64) {
-    let Ok(len) = u32::try_from(len) else {
-        return;
-    };
-    if len == 0 || windows.contains(&(offset, len)) {
-        return;
-    }
-    windows.push((offset, len));
-}
-
-fn read_exact_or_eof(file: &mut File, offset: u64, len: usize) -> Result<Vec<u8>> {
-    if len == 0 {
-        return Ok(Vec::new());
-    }
-    file.seek(SeekFrom::Start(offset)).map_err(MediaError::Io)?;
-    let mut buf = vec![0u8; len];
-    file.read_exact(&mut buf).map_err(MediaError::Io)?;
-    Ok(buf)
-}
-
 fn apply_edits_and_sync(
     file: &mut File,
     original_file_len: u64,
@@ -464,15 +347,13 @@ fn apply_edits_and_sync(
     after_writes_before_verify: impl FnOnce() -> Result<()>,
 ) -> Result<u128> {
     for edit in &patch.edits {
-        file.seek(SeekFrom::Start(edit.offset))
-            .map_err(MediaError::Io)?;
-        file.write_all(&edit.data).map_err(MediaError::Io)?;
+        file.write_all_at(edit.offset, &edit.data)?;
     }
     if patch.final_len != original_file_len {
-        file.set_len(patch.final_len).map_err(MediaError::Io)?;
+        file.set_len(patch.final_len)?;
     }
     let sync_started = Instant::now();
-    file.sync_all().map_err(MediaError::Io)?;
+    file.sync_all()?;
     after_writes_before_verify()?;
     Ok(sync_started.elapsed().as_millis())
 }
@@ -484,7 +365,15 @@ fn rollback_and_fail(
     parsed: &ParsedJournal,
     original_error: MediaError,
 ) -> Result<()> {
-    match restore_with_open_file(&mut file, parsed) {
+    let rollback = file.file_len().and_then(|current_len| {
+        let ops = plan_rollback(
+            current_len,
+            parsed,
+            TargetJournalMatch::MatchesInterruptedWrite,
+        );
+        execute_rollback_ops(&mut file, &ops)
+    });
+    match rollback {
         Ok(()) => {
             drop(file);
             remove_journal_best_effort(journal_path);
@@ -516,16 +405,14 @@ fn restore_from_parsed(
     if !journal_path.exists() {
         return Ok(RecoveryOutcome::None);
     }
-    match classify_target_against_journal(&mut file, parsed)? {
-        TargetJournalMatch::Mismatch => {
-            set_journal_aside(journal_path)?;
-            return Ok(RecoveryOutcome::SetAside);
-        }
-        TargetJournalMatch::AlreadyOriginal => {}
-        TargetJournalMatch::MatchesInterruptedWrite => {
-            restore_with_open_file(&mut file, parsed)?;
-        }
+    let classification = classify_target(&mut file, parsed)?;
+    if classification == TargetJournalMatch::Mismatch {
+        set_journal_aside(journal_path)?;
+        return Ok(RecoveryOutcome::SetAside);
     }
+    let current_len = file.file_len()?;
+    let ops = plan_rollback(current_len, parsed, classification);
+    execute_rollback_ops(&mut file, &ops)?;
     match std::fs::remove_file(journal_path) {
         Ok(()) => sync_parent_dir_best_effort(journal_path),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -547,75 +434,6 @@ fn set_journal_aside(journal_path: &Path) -> Result<()> {
         Err(error) => return Err(MediaError::Io(error)),
     }
     Ok(())
-}
-
-fn classify_target_against_journal(
-    file: &mut File,
-    parsed: &ParsedJournal,
-) -> Result<TargetJournalMatch> {
-    let current_len = file.metadata().map_err(MediaError::Io)?.len();
-    let min_len = parsed.original_file_len.min(parsed.target_file_len);
-    let max_len = parsed.original_file_len.max(parsed.target_file_len);
-    if current_len < min_len || current_len > max_len {
-        return Ok(TargetJournalMatch::Mismatch);
-    }
-    if !anchors_match(file, current_len, &parsed.anchors)? {
-        return Ok(TargetJournalMatch::Mismatch);
-    }
-    let mut all_pre = current_len == parsed.original_file_len;
-    for extent in &parsed.extents {
-        match classify_extent(file, current_len, extent)? {
-            Some(matches_all_pre) => all_pre &= matches_all_pre,
-            None => return Ok(TargetJournalMatch::Mismatch),
-        }
-    }
-    if all_pre {
-        Ok(TargetJournalMatch::AlreadyOriginal)
-    } else {
-        Ok(TargetJournalMatch::MatchesInterruptedWrite)
-    }
-}
-
-fn anchors_match(file: &mut File, current_len: u64, anchors: &[JournalAnchor]) -> Result<bool> {
-    for anchor in anchors {
-        let Some(end) = anchor.offset.checked_add(u64::from(anchor.len)) else {
-            return Ok(false);
-        };
-        if end > current_len {
-            return Ok(false);
-        }
-        let actual = read_exact_or_eof(file, anchor.offset, anchor.len as usize)?;
-        let digest: [u8; 32] = Sha256::digest(&actual).into();
-        if digest != anchor.sha256 {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn classify_extent(
-    file: &mut File,
-    current_len: u64,
-    extent: &JournalExtent,
-) -> Result<Option<bool>> {
-    let max_span = extent.pre_bytes.len().max(extent.post_bytes.len()) as u64;
-    let present_len =
-        usize::try_from(current_len.saturating_sub(extent.offset).min(max_span)).unwrap_or(0);
-    let actual = read_exact_or_eof(file, extent.offset, present_len)?;
-    for (idx, &byte) in actual.iter().enumerate() {
-        let matches = match (extent.pre_bytes.get(idx), extent.post_bytes.get(idx)) {
-            (Some(&pre), Some(&post)) => byte == pre || byte == post,
-            (Some(&pre), None) => byte == pre,
-            (None, Some(&post)) => byte == post || byte == 0,
-            (None, None) => false,
-        };
-        if !matches {
-            return Ok(None);
-        }
-    }
-    Ok(Some(
-        present_len == extent.pre_bytes.len() && actual == extent.pre_bytes,
-    ))
 }
 
 fn sync_parent_dir_best_effort(path: &Path) {
@@ -655,27 +473,6 @@ fn sync_parent_dir_best_effort(path: &Path) {
     let _ = path;
 }
 
-fn restore_with_open_file(file: &mut File, parsed: &ParsedJournal) -> Result<()> {
-    let current_len = file.metadata().map_err(MediaError::Io)?.len();
-    if parsed.original_file_len > current_len {
-        file.set_len(parsed.original_file_len)
-            .map_err(MediaError::Io)?;
-    }
-    for extent in parsed.extents.iter().rev() {
-        if !extent.pre_bytes.is_empty() {
-            file.seek(SeekFrom::Start(extent.offset))
-                .map_err(MediaError::Io)?;
-            file.write_all(&extent.pre_bytes).map_err(MediaError::Io)?;
-        }
-    }
-    if parsed.original_file_len != current_len {
-        file.set_len(parsed.original_file_len)
-            .map_err(MediaError::Io)?;
-    }
-    file.sync_all().map_err(MediaError::Io)?;
-    Ok(())
-}
-
 fn remove_journal_best_effort(journal_path: &Path) {
     if let Err(error) = std::fs::remove_file(journal_path) {
         if error.kind() != io::ErrorKind::NotFound {
@@ -687,129 +484,14 @@ fn remove_journal_best_effort(journal_path: &Path) {
     }
 }
 
-fn encode_journal(
+#[cfg(test)]
+fn capture_journal(
+    file: &mut File,
     original_file_len: u64,
-    target_file_len: u64,
-    anchors: &[JournalAnchor],
-    extents: &[JournalExtent],
-) -> Result<Vec<u8>> {
-    let anchor_count = u32::try_from(anchors.len())
-        .map_err(|_| MediaError::General("Too many journal anchors".to_string()))?;
-    let count = u32::try_from(extents.len())
-        .map_err(|_| MediaError::General("Too many journal extents".to_string()))?;
-    let mut out = Vec::new();
-    out.extend_from_slice(JOURNAL_MAGIC);
-    out.extend_from_slice(&original_file_len.to_be_bytes());
-    out.extend_from_slice(&target_file_len.to_be_bytes());
-    out.extend_from_slice(&anchor_count.to_be_bytes());
-    for anchor in anchors {
-        out.extend_from_slice(&anchor.offset.to_be_bytes());
-        out.extend_from_slice(&anchor.len.to_be_bytes());
-        out.extend_from_slice(&anchor.sha256);
-    }
-    out.extend_from_slice(&count.to_be_bytes());
-    for extent in extents {
-        let pre_len = u32::try_from(extent.pre_bytes.len())
-            .map_err(|_| MediaError::General("Pre-image extent exceeds u32".to_string()))?;
-        let post_len = u32::try_from(extent.post_bytes.len())
-            .map_err(|_| MediaError::General("Post-image extent exceeds u32".to_string()))?;
-        out.extend_from_slice(&extent.offset.to_be_bytes());
-        out.extend_from_slice(&pre_len.to_be_bytes());
-        out.extend_from_slice(&extent.pre_bytes);
-        out.extend_from_slice(&post_len.to_be_bytes());
-        out.extend_from_slice(&extent.post_bytes);
-    }
-    let checksum: [u8; 32] = Sha256::digest(&out).into();
-    out.extend_from_slice(&checksum);
-    Ok(out)
-}
-
-fn parse_and_verify_journal(bytes: &[u8]) -> Option<ParsedJournal> {
-    if bytes.len() < 8 + 8 + 8 + 4 + 4 + 32 || &bytes[0..8] != JOURNAL_MAGIC {
-        return None;
-    }
-    let payload_len = bytes.len() - 32;
-    let payload = &bytes[..payload_len];
-    let actual_digest: [u8; 32] = Sha256::digest(payload).into();
-    if actual_digest.as_slice() != &bytes[payload_len..] {
-        return None;
-    }
-    let original_file_len = read_u64_be(payload, 8)?;
-    let target_file_len = read_u64_be(payload, 16)?;
-    let mut pos = 24usize;
-    let anchors = parse_anchors(payload, &mut pos)?;
-    let extents = parse_extents(payload, &mut pos)?;
-    if pos != payload.len() {
-        return None;
-    }
-    Some(ParsedJournal {
-        original_file_len,
-        target_file_len,
-        anchors,
-        extents,
-    })
-}
-
-fn parse_anchors(payload: &[u8], pos: &mut usize) -> Option<Vec<JournalAnchor>> {
-    let count = read_u32_be(payload, *pos)? as usize;
-    *pos += 4;
-    let mut anchors = Vec::with_capacity(count.min(1024));
-    for _ in 0..count {
-        let end = pos.checked_add(44)?;
-        if end > payload.len() {
-            return None;
-        }
-        let offset = read_u64_be(payload, *pos)?;
-        let len = read_u32_be(payload, *pos + 8)?;
-        let mut sha256 = [0u8; 32];
-        sha256.copy_from_slice(&payload[*pos + 12..end]);
-        *pos = end;
-        anchors.push(JournalAnchor {
-            offset,
-            len,
-            sha256,
-        });
-    }
-    Some(anchors)
-}
-
-fn read_len_prefixed_bytes(payload: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
-    let len = read_u32_be(payload, *pos)? as usize;
-    let start = pos.checked_add(4)?;
-    let end = start.checked_add(len)?;
-    if end > payload.len() {
-        return None;
-    }
-    *pos = end;
-    Some(payload[start..end].to_vec())
-}
-
-fn parse_extents(payload: &[u8], pos: &mut usize) -> Option<Vec<JournalExtent>> {
-    let count = read_u32_be(payload, *pos)? as usize;
-    *pos += 4;
-    let mut extents = Vec::with_capacity(count.min(1024));
-    for _ in 0..count {
-        let offset = read_u64_be(payload, *pos)?;
-        *pos += 8;
-        let pre_bytes = read_len_prefixed_bytes(payload, pos)?;
-        let post_bytes = read_len_prefixed_bytes(payload, pos)?;
-        extents.push(JournalExtent {
-            offset,
-            pre_bytes,
-            post_bytes,
-        });
-    }
-    Some(extents)
-}
-
-fn read_u64_be(bytes: &[u8], at: usize) -> Option<u64> {
-    let slice: [u8; 8] = bytes.get(at..at + 8)?.try_into().ok()?;
-    Some(u64::from_be_bytes(slice))
-}
-
-fn read_u32_be(bytes: &[u8], at: usize) -> Option<u32> {
-    let slice: [u8; 4] = bytes.get(at..at + 4)?.try_into().ok()?;
-    Some(u32::from_be_bytes(slice))
+    patch: &SurgicalPatch,
+) -> Result<(Vec<JournalAnchor>, Vec<JournalExtent>, Vec<u8>)> {
+    let (parsed, bytes) = capture_from_store(file, original_file_len, patch)?;
+    Ok((parsed.anchors, parsed.extents, bytes))
 }
 
 #[cfg(test)]
@@ -820,17 +502,12 @@ pub(crate) fn plant_interrupted_patch_for_test(target: &Path, patch: &SurgicalPa
         .write(true)
         .open(target)
         .expect("open target");
-    let (_, _, journal_bytes) = capture_journal(&mut file, original_len, patch).expect("capture");
+    let (_, journal_bytes) = capture_from_store(&mut file, original_len, patch).expect("capture");
     for edit in &patch.edits {
-        file.seek(SeekFrom::Start(edit.offset)).expect("seek");
-        file.write_all(&edit.data).expect("write");
+        file.write_all_at(edit.offset, &edit.data).expect("write");
     }
     file.set_len(patch.final_len).expect("set_len");
     drop(file);
     let journal_path = journal_path_for(target).expect("journal path");
     std::fs::write(&journal_path, &journal_bytes).expect("plant journal");
 }
-
-#[cfg(test)]
-#[path = "journal_tests.rs"]
-mod tests;

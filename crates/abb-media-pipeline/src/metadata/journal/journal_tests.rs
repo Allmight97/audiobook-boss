@@ -596,3 +596,80 @@ fn a_journal_is_set_aside_when_the_audio_was_replaced_at_the_same_length() {
 
     assert_set_aside(&target);
 }
+
+#[test]
+fn recover_restores_shrinking_patch_after_interrupted_rollback_zero_tail() {
+    let dir = TempDir::new().expect("temp dir");
+    let target = dir.path().join("shrink-double-crash.m4b");
+    fs::copy(UNTAGGED_M4B, &target).expect("copy");
+
+    let mut initial = mp4::read_tag(&target).expect("read");
+    initial.set_fourcc_utf8(
+        TITLE_ATOM,
+        "A Very Long Initial Title That Expands Moov Before Shrink",
+    );
+    initial.set_data(
+        AtomIdent::freeform("com.apple.iTunes", "series"),
+        AtomData::Utf8("Long Series Name".to_string()),
+    );
+    mp4::write_tag(&target, &initial).expect("write long");
+    let original = fs::read(&target).expect("original");
+    let patch = surgical_plan_for_title(&target, "Tiny");
+    assert!(patch.final_len < original.len() as u64);
+
+    plant_interrupted_patch_for_test(&target, &patch);
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&target)
+        .expect("open shrunk");
+    file.set_len(original.len() as u64)
+        .expect("simulate interrupted rollback zero-extension");
+    drop(file);
+
+    assert_eq!(
+        recover_if_present(&target).expect("recover interrupted rollback"),
+        RecoveryOutcome::RolledBack
+    );
+    assert!(!journal_path_for(&target).expect("jpath").exists());
+    assert_eq!(fs::read(&target).expect("restored"), original);
+}
+
+#[test]
+fn journal_wire_format_v1_fixture_round_trips_byte_for_byte() {
+    let anchor = JournalAnchor {
+        offset: 0,
+        len: 4,
+        sha256: [0x11; 32],
+    };
+    let extent = JournalExtent {
+        offset: 4,
+        pre_bytes: vec![0xAA, 0xBB],
+        post_bytes: vec![0xCC],
+    };
+    let encoded = encode_journal(6, 5, &[anchor], &[extent]).expect("encode");
+    let mut expected = Vec::new();
+    expected.extend_from_slice(b"ABBJRN01");
+    expected.extend_from_slice(&6u64.to_be_bytes());
+    expected.extend_from_slice(&5u64.to_be_bytes());
+    expected.extend_from_slice(&1u32.to_be_bytes());
+    expected.extend_from_slice(&0u64.to_be_bytes());
+    expected.extend_from_slice(&4u32.to_be_bytes());
+    expected.extend_from_slice(&[0x11; 32]);
+    expected.extend_from_slice(&1u32.to_be_bytes());
+    expected.extend_from_slice(&4u64.to_be_bytes());
+    expected.extend_from_slice(&2u32.to_be_bytes());
+    expected.extend_from_slice(&[0xAA, 0xBB]);
+    expected.extend_from_slice(&1u32.to_be_bytes());
+    expected.extend_from_slice(&[0xCC]);
+    let checksum: [u8; 32] = Sha256::digest(&expected).into();
+    expected.extend_from_slice(&checksum);
+    assert_eq!(encoded, expected);
+    let parsed = parse_and_verify_journal(&encoded).expect("parse v1 fixture");
+    assert_eq!(parsed.original_file_len, 6);
+    assert_eq!(parsed.target_file_len, 5);
+    assert_eq!(parsed.anchors.len(), 1);
+    assert_eq!(parsed.extents.len(), 1);
+    assert_eq!(parsed.extents[0].pre_bytes, vec![0xAA, 0xBB]);
+    assert_eq!(parsed.extents[0].post_bytes, vec![0xCC]);
+}
