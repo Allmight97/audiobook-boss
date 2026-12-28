@@ -121,8 +121,10 @@ pub fn State.list_download(mut s: State, job_id: str, titles: Vec<ArrivedTitle>,
     if s.list_locked() { return .Locked }
     let before = s.list.source_paths()
     let count: u64 = 0
+    let started_empty = s.list.titles.is_empty()
+    let added: u64 = 0
     for arrived in titles {
-        let _ = s.list.append(arrived.files.clone(), s.audio.request())
+        added += s.list.append(arrived.files.clone(), s.audio.request())
         s.note_names(arrived.files)
         for read in arrived.files {
             let path = read.file.path.clone()
@@ -134,6 +136,7 @@ pub fn State.list_download(mut s: State, job_id: str, titles: Vec<ArrivedTitle>,
             count += 1
         }
     }
+    s.list.finish_append(started_empty, added)
     if count == 0 { return .NothingAdded }
     if !leftovers.is_empty() { s.staged.register_leftovers(job_id, leftovers) }
     .Listed { count, reads: s.rebind() }

@@ -1,0 +1,22 @@
+/// Log lines on standard error, as many as `RUST_LOG` asks for.
+namespace abb.cli
+
+/// The least severe level to print; `.None` prints nothing. Unknown words mean warnings.
+pub fn wanted_level(setting: str) -> Option<std.log.Level> {
+    match std.text.ascii_lower_str(setting) {
+        "off" => .None
+        "error" => .Some(.Error)
+        "info" => .Some(.Info)
+        "debug" => .Some(.Debug)
+        "trace" => .Some(.Trace)
+        _ => .Some(.Warn)
+    }
+}
+
+pub layer std.Log.Terminal(least: Option<std.log.Level>): std.Log needs { std.Log, std.sys.Stdio } {
+    fn enabled(level: std.log.Level, _target: str) -> bool { least is .Some(floor) && level.severity() >= floor.severity() }
+    fn emit(level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, msg: str, _fields: [std.log.Field]) {
+        if least is .Some(floor) && level.severity() >= floor.severity() { std.sys.Stdio.eprintln("[${level.as_str()}] $msg") }
+    }
+    ..
+}

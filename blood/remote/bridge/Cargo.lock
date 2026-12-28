@@ -11,6 +11,7 @@ dependencies = [
  "aws-lc-rs",
  "bytes",
  "cbc",
+ "getrandom 0.4.3",
  "keyring-core",
  "linux-keyutils-keyring-store",
  "rcgen",

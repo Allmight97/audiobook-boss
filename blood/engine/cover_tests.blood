@@ -1,0 +1,138 @@
+/// Covers by address, covers for a title, and the online lookup, against a scripted internet.
+namespace abb.engine
+
+test "a cover inside a listed file is served, and an address nobody shows is not" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            let source = book("$root/library/alpha.wav")?
+            core.import_one(source)
+            let bare = cover_address(core)
+            expect(core.load(bare) == .Some(.None), "a file without a cover has none")
+            let made = core.output_of(core.export_and_finish("$root/made")?)
+            put("$root/cover.jpg", jpeg())?
+            abb.files.save_edit(made, abb.core.Patch { cover_art: .Some(.Set(jpeg())) })?
+            let hidden = abb.session.audio_cover(made, 0)
+            expect(core.load(hidden).is_none(), "only listed files are read")
+            expect(core.load("nonsense").is_none())
+            let _ = core.send(.ClearAll)
+            core.import_one(made)
+            expect(core.load(cover_address(core)) is .Some(.Some(bytes)) && !bytes.is_empty())
+        } }?
+    }
+}
+
+test "a cover from a web address is fetched once and shown" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import_one(book("$root/library/alpha.wav")?)
+            Stage.show_cover(.Some(jpeg()))
+            core.apply(.EditCover { binding: core.metadata().binding, edit: .Url("https://example.test/a.jpg") })
+            let cover = core.metadata().cover
+            expect(cover.custom && !cover.loading && cover.image is .Some(address) && core.load(address) is .Some(.Some(_)), "$cover")
+            core.apply(.EditCover { binding: core.metadata().binding, edit: .Clear })
+            core.apply(.EditCover { binding: core.metadata().binding, edit: .Url("https://example.test/a.jpg") })
+            expect(Stage.fetches() == ["https://example.test/a.jpg"], "${Stage.fetches()}")
+        } }?
+    }
+}
+
+test "a newer choice wins over a cover still loading" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import_one(book("$root/library/alpha.wav")?)
+            Stage.show_cover(.Some(jpeg()))
+            Stage.hold(true)
+            let slow = core.begin(.EditCover { binding: core.metadata().binding, edit: .Url("https://example.test/a.jpg") })
+            core.until("the fetch begins") { => core.metadata().cover.loading && !Stage.fetches().is_empty() }
+            core.apply(.EditCover { binding: core.metadata().binding, edit: .Clear })
+            Stage.hold(false)
+            expect(core.answer_to(slow) is .Superseded, "${Stage.session_reply(slow)}")
+            expect(core.metadata().cover.image.is_none() && !core.metadata().cover.loading)
+        } }?
+    }
+}
+
+test "a cover that does not load leaves the title as it was" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import_one(book("$root/library/alpha.wav")?)
+            expect(core.send(.EditCover { binding: core.metadata().binding, edit: .Url("https://example.test/a.jpg") }) is .CoverLoadFailed)
+            expect(core.metadata().cover.notice is .Some(.LoadFailed { .. }) && !core.metadata().cover.custom)
+            expect(core.send(.EditCover { binding: core.metadata().binding, edit: .Url("no address") }) is .CoverLoadFailed | .Applied | .Rejected { .. })
+            expect(Stage.fetches().len() == 1, "${Stage.fetches()}")
+        } }?
+    }
+}
+
+test "a lookup finds, applies and fetches the cover" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import_one(book("$root/library/alpha.wav")?)
+            Stage.show_cover(.Some(jpeg()))
+            Stage.offer(.Some([found("Found A"), found("Found B")]))
+            core.apply(.LookupOpen)
+            let seen = core.lookup()
+            expect(seen.open && seen.results.len() == 2 && seen.status is .Some(.Found { count: 2, partial: false, .. }), "${seen.status}")
+            expect(seen.results[1].cover is .Some(address) && core.load(address) is .Some(.Some(_)), "${seen.results[1]}")
+            core.apply(.LookupSetReplaceCover { replace: true })
+            core.apply(.LookupApply { index: 1, revision: core.lookup().revision })
+            expect(core.field(.Title) == "Found B" && core.metadata().cover.custom, "${core.lookup().status} ${core.metadata()}")
+            expect(core.lookup().status is .Some(.Applied { cover_failed: false }), "${core.lookup().status}")
+        } }?
+    }
+}
+
+test "a lookup goes through the chosen titles one after the other" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import([book("$root/library/alpha.wav", 5, "Alpha")?, book("$root/library/beta.wav", 5, "Beta")?])
+            core.apply(.SelectAll)
+            Stage.offer(.Some([found("Found")]))
+            core.apply(.LookupOpen)
+            expect(core.lookup().is_queue_mode && core.lookup().queue_position is .Some(at) && at.index == 0 && at.total == 2, "${core.lookup()}")
+            core.apply(.LookupApply { index: 0, revision: core.lookup().revision })
+            expect(core.lookup().queue_position is .Some(at) && at.index == 1, "${core.lookup()}")
+            core.apply(.LookupSkip)
+            expect(core.lookup().status is .Some(.QueueComplete { .. }), "${core.lookup().status}")
+            core.apply(.LookupClose)
+            expect(!core.lookup().open)
+        } }?
+    }
+}
+
+test "a search that fails says so, and one that was replaced changes nothing" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import_one(book("$root/library/alpha.wav")?)
+            Stage.offer(.None)
+            let _ = core.send(.LookupOpen)
+            expect(core.lookup().status is .Some(.SearchFailed { .. }), "${core.lookup().status}")
+            Stage.offer(.Some([found("Old")]))
+            Stage.hold(true)
+            let old = core.begin(.LookupSearch)
+            core.until("the search runs") { => core.lookup().status is .Some(.Searching) }
+            core.apply(.LookupClose)
+            Stage.hold(false)
+            let _ = core.answer_to(old)
+            expect(!core.lookup().open && core.lookup().results.is_empty(), "${core.lookup()}")
+        } }?
+    }
+}
+
+fn Core.lookup(core: Core) -> abb.contract.LookupSnapshot needs { Play } { core.shown().lookup ?? abb.contract.LookupSnapshot {} }
+
+fn cover_address(core: Core) -> str needs { Play } {
+    if core.titles()[0].anchor.status is .Ready(facts) && facts.cover is .Some(address) { address.clone() } else { "" }
+}
+
+/// `.None` when it was refused, and inside, `.None` when there is no cover.
+fn Core.load(core: Core, address: str) -> Option<Option<Vec<u8>>> needs { Play } {
+    let before = Stage.covers(address).len()
+    provide { abb.contract.Engine.Live(core) } { abb.contract.Engine.load_cover(address) }
+    core.until("the cover comes") { => Stage.covers(address).len() > before }
+    Stage.covers(address)[before].clone()
+}
+
+fn found(title: str) -> abb.remote.LookupResult {
+    abb.remote.LookupResult { source: .Audnexus, source_id: title.clone(), title: title.clone(), cover_url: .Some("https://example.test/$title.jpg") }
+}

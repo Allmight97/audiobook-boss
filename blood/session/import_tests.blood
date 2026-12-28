@@ -79,6 +79,17 @@ test "an import waits for a submission, and one from the button is refused at on
     }
 }
 
+test "a lone download is selected like a lone import" {
+    provide { Quiet } {
+        let desk = open_desk([], [])
+        let arrived: Vec<ArrivedTitle> = [ArrivedTitle { files: [read_file("alpha", .None)], companions: [] }]
+        assert desk.state.list_download("job", arrived, []) is .Listed { count: 1, .. }
+        assert desk.state.list.chosen() == ["alpha"]
+        assert desk.state.list_download("job", arrived, []) is .NothingAdded
+        assert desk.state.list.notice is .Some(.DuplicatesOnly)
+    }
+}
+
 test "an import without audio says why" {
     provide { Quiet } {
         let desk = open_desk([], [])

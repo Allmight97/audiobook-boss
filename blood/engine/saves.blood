@@ -1,0 +1,74 @@
+/// Tags written into the picked files, now or once their exports are done.
+namespace abb.engine
+
+layer abb.session.SaveWatch.Recorded(core: Core, id: str): abb.session.SaveWatch needs { std.sys.Clock, std.os.Libc } {
+    fn is_cancelled() -> bool { core.look({ mut s => abb.work.is_stopped(s.work, id, 0) }) }
+    fn progress(update: abb.session.SaveProgress) {
+        let news = abb.work.Progress { title: .Some(update.index), step: step_of(update.stage), percentage: update.percentage, message: update.message.clone() }
+        let now = now_ms()
+        core.note({ mut s => if (try abb.work.apply_progress(mut s.work, id, news, now)) is .Ok(shown) { s.emit_work(.Some(shown)) } })
+    }
+}
+
+priv fn step_of(stage: abb.contract.WorkProgressStage) -> abb.work.Step {
+    match stage {
+        .Pending | .Analyzing => .Analyzing
+        .Converting => .Converting
+        .Writing | .Cleaning => .Writing
+        .Complete => .Ended(.Success)
+        .Failed => .Ended(.Failed)
+        .Cancelled => .Ended(.Cancelled)
+    }
+}
+
+fn Core.save(core: Core, work: abb.session.SaveWork) -> abb.session.Step needs { Outside } {
+    let outputs = core.offer_edits(work.outputs)
+    let written: Result<abb.session.SaveResult, abb.core.AppError> = if work.immediate.is_empty() { .Ok(abb.session.SaveResult {}) } else { try core.write_files(work.immediate) }
+    if written is .Err(e) { std.Log.error("Failed to save metadata: ${e.message()}") }
+    core.step({ mut s => s.session.finish_save(work, outputs, written) })
+}
+
+/// The job behind the session's claim. It ends when nothing waits any more.
+fn Core.write_deferred(core: Core) needs { Outside } {
+    while true {
+        let items = core.wait_until({ mut s => match s.session.next_deferred(abb.work.sources_in_use(s.work)) {
+            .End => .Some(Option<Vec<abb.session.SaveItem>>.None)
+            .Wait => .None
+            .Write(items) => .Some(.Some(items.clone()))
+        } })
+        let .Some(ready) = items else { return }
+        let outcomes = match try core.write_files(ready) {
+            .Ok(result) => result.outcomes.clone()
+            .Err(e) => {
+                std.Log.error("Failed to save waiting metadata: ${e.message()}")
+                abb.session.failed_writes(ready)
+            }
+        }
+        core.change({ mut s => s.session.finish_deferred(outcomes) })
+    }
+}
+
+/// Writes files as one operation of the work list.
+priv fn Core.write_files(core: Core, items: Vec<abb.session.SaveItem>) -> abb.session.SaveResult needs { Outside } fails { abb.core.AppError } {
+    let id = new_id()
+    core.change({ mut s =>
+        abb.jobs.JobSlots.hold()
+        s.emit_work(.Some(abb.work.accept_save(mut s.work, id, [item.path.clone() for item in items])))
+        if (try abb.work.mark_running(mut s.work, id, now_ms())) is .Ok(news) { s.emit_work(.Some(news)) }
+    })
+    let written: Result<abb.session.SaveResult, abb.core.AppError> = .Ok(abb.session.SaveResult {})
+    provide { abb.session.SaveWatch.Recorded(core, id) } { core.awake_while({ => written = try abb.session.save_items(items) }) }
+    core.change({ mut s =>
+        abb.jobs.JobSlots.release()
+        let result = if written is .Ok(done) { done.clone() } else { abb.session.SaveResult {} }
+        let ends = [abb.work.SaveEnd { index: entry.input_index, result: entry.status, message: entry.message.clone() } for entry in result.results]
+        match try abb.work.finish_save(mut s.work, id, result.summary, ends, now_ms()) {
+            .Ok(news) => s.emit_work(.Some(news))
+            .Err(e) => std.Log.error("Could not report metadata save results: ${e.message()}")
+        }
+    })
+    match written {
+        .Ok(done) => done.clone()
+        .Err(e) => fail e.clone()
+    }
+}

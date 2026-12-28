@@ -199,6 +199,9 @@ pub fn begin_reset(mut s: Sources) -> ResetLease fails { abb.core.AppError } {
     ResetLease { held: true }
 }
 
+/// For an engine that ends before the reset has its answer.
+pub fn drop_lease(move lease: ResetLease) { let ResetLease { held: _ } = move lease }
+
 /// `connection` is the saved one after a reset that was applied, and nothing if it was not. Keys
 /// stay in the keyring under their address; ABB no longer asks for them.
 pub fn finish_reset(mut s: Sources, move lease: ResetLease, connection: Option<abb.contract.IndexerConnection>) -> Step {

@@ -356,6 +356,14 @@ test "a reset takes the draft, old failures and releases with it" {
     }
 }
 
+test "an engine that ends during a reset only lets it go" {
+    provide { Machine } {
+        let d = desk()
+        drop_lease(begin_reset(mut d.s)?)
+        assert begun(mut d, search()) is .Done(.Rejected { .. })
+    }
+}
+
 test "a reset that was not applied changes nothing" {
     provide { Machine } {
         let d = desk(connection_to("http://indexer.test"))

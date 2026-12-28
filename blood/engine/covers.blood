@@ -1,0 +1,238 @@
+/// The pictures the interface asks for by address, and the covers fetched for a title. What was
+/// loaded is kept for the next time.
+namespace abb.engine
+
+const COVERS_KEPT: u64 = 4096
+const BYTES_KEPT: u64 = 67_108_864
+/// How many covers of one lane load at once. Decoding from files is heavy, fetching is not.
+const REMOTE_AT_ONCE: u64 = 12
+const LOCAL_AT_ONCE: u64 = 2
+
+@derive(Copy)
+enum CoverLane { Remote, Local }
+
+struct CoverLanes {
+    remote: std.VecDeque<str> = std.VecDeque.new()
+    local: std.VecDeque<str> = std.VecDeque.new()
+    remote_busy: u64 = 0
+    local_busy: u64 = 0
+}
+
+struct CoverCache {
+    priv entries: Map<str, CoverEntry> = Map.new()
+    priv bytes: u64 = 0
+    priv uses: u64 = 0
+}
+
+priv struct CoverEntry {
+    state: CoverState
+    used: u64
+}
+
+priv enum CoverState {
+    /// Someone is at it.
+    Loading
+    /// `.None`: there is no cover.
+    Loaded(Option<Vec<u8>>)
+}
+
+priv fn CoverEntry.size(e: CoverEntry) -> u64 { if e.state is .Loaded(.Some(bytes)) { bytes.len() } else { 0 } }
+
+priv fn CoverCache.put(mut c: CoverCache, key: str, move state: CoverState) {
+    c.drop(key)
+    c.uses += 1
+    let entry = CoverEntry { state, used: c.uses }
+    c.bytes += entry.size()
+    c.entries.insert(key.clone(), entry)
+    while c.entries.len() > COVERS_KEPT || (c.bytes > BYTES_KEPT && c.entries.len() > 1) {
+        let .Some(oldest) = c.oldest(key) else { return }
+        c.drop(oldest)
+    }
+}
+
+priv fn CoverCache.drop(mut c: CoverCache, key: str) { if c.entries.remove(key) is .Some(old) { c.bytes -= old.size() } }
+
+/// The cover not asked for the longest, except `spared` and those still loading.
+priv fn CoverCache.oldest(c: CoverCache, spared: str) -> Option<str> {
+    let found: Option<(u64, str)> = .None
+    for key in c.entries.keys_view() {
+        let .Some(entry) = c.entries.get_view(key) else { continue }
+        if key == spared || entry.state is .Loading { continue }
+        if found is .Some(best) && best.0 <= entry.used { continue }
+        found = .Some((entry.used, key.clone()))
+    }
+    if found is .Some(best) { .Some(best.1.clone()) } else { .None }
+}
+
+/// What is kept under `key`, or a claim on loading it, which [[Core.keep_cover]] ends.
+priv enum CoverClaim { Kept(Option<Vec<u8>>), Load, Wait }
+
+priv fn CoverCache.claim(mut c: CoverCache, key: str) -> CoverClaim {
+    let .Some(entry) = c.entries.get_cloned(key) else {
+        c.put(key, .Loading)
+        return .Load
+    }
+    if entry.state is .Loaded(bytes) {
+        c.uses += 1
+        c.entries.insert(key.clone(), CoverEntry { state: .Loaded(bytes.clone()), used: c.uses })
+        return .Kept(bytes.clone())
+    }
+    .Wait
+}
+
+/// Loads a cover once, however many ask for it. A failure is not kept.
+priv fn Core.kept_cover(core: Core, key: str, load: () -> Result<Option<Vec<u8>>, abb.core.AppError>) -> Option<Vec<u8>> needs { std.sys.Clock } fails { abb.core.AppError } {
+    while true {
+        match core.covers.with_mutex({ mut c => c.claim(key) }) {
+            .Kept(bytes) => return bytes.clone()
+            .Load => break
+            .Wait => std.sys.Clock.sleep(std.time.Duration { ns: LOOK_NS })
+        }
+    }
+    match load() {
+        .Ok(bytes) => {
+            core.covers.with_mutex({ mut c => c.put(key, .Loaded(bytes.clone())) })
+            bytes.clone()
+        }
+        .Err(e) => {
+            core.covers.with_mutex({ mut c => c.drop(key) })
+            fail e.clone()
+        }
+    }
+}
+
+/// The downloaded picture at `url`, made ready to embed.
+fn Core.whole_cover(core: Core, url: str) -> Result<Vec<u8>, abb.core.AppError> needs { Outside } {
+    try {
+        core.kept_cover("full $url", { => try { .Some(abb.files.cover_for_write(Web.cover(url, core.closing)?)?) } })? ?? fail abb.core.failed("The cover could not be loaded.")
+    }
+}
+
+priv fn Core.small_cover(core: Core, url: str) -> Option<Vec<u8>> needs { Outside } fails { abb.core.AppError } {
+    core.kept_cover("small $url", { =>
+        let whole = core.covers.with_mutex({ mut c => if c.entries.get_view("full $url") is .Some(entry) && entry.state is .Loaded(bytes) { bytes.clone() } else { Option<Vec<u8>>.None } })
+        try { .Some(abb.files.thumbnail(whole ?? Web.cover(url, core.closing)?)?) }
+    })?
+}
+
+/// Names a state of a file, so that a changed file is read again.
+priv fn embedded_key(path: str, identity: abb.files.FileIdentity) -> str { "file ${identity.len} ${identity.modified_ns} $path" }
+
+priv fn Core.embedded_cover(core: Core, path: str) -> Option<Vec<u8>> needs { Outside } fails { abb.core.AppError } {
+    let identity = abb.files.FileIdentity.of(path) catch { e => fail abb.core.AppError.from_io(e) }
+    core.kept_cover(embedded_key(path, identity), { => try { abb.files.read_cover_thumbnail(path)? } })?
+}
+
+/// An import has drawn the cover already.
+fn Core.remember_thumbnail(core: Core, read: abb.jobs.ReadFile) {
+    if read.identity is .Some(identity) && read.thumbnail is .Some(thumbnail) {
+        let bytes: Option<Vec<u8>> = if thumbnail is .Shown(bytes) { .Some(bytes.clone()) } else { .None }
+        core.covers.with_mutex({ mut c => c.put(embedded_key(read.file.path, identity), .Loaded(bytes)) })
+    }
+}
+
+fn Core.begin_cover(core: Core, address: str) needs { Desk } {
+    core.note({ mut s =>
+        if s.closing {
+            s.emit(.CoverFailed { address: address.clone(), error: abb.contract.envelope(abb.core.closing()) })
+            return
+        }
+        match try abb.session.parse_cover_address(address) {
+            .Ok(.Session { revision }) => s.emit(.CoverLoaded { address: address.clone(), bytes: s.session.shown_cover(revision) })
+            .Ok(.Remote { .. }) => {
+                s.covers.remote.push_back(address.clone())
+                if s.covers.remote_busy < REMOTE_AT_ONCE {
+                    s.covers.remote_busy += 1
+                    s.start(.Covers(.Remote))
+                }
+            }
+            .Ok(_) => {
+                s.covers.local.push_back(address.clone())
+                if s.covers.local_busy < LOCAL_AT_ONCE {
+                    s.covers.local_busy += 1
+                    s.start(.Covers(.Local))
+                }
+            }
+            .Err(e) => {
+                std.Log.warn("cover_load outcome=refused reason=malformed_address")
+                s.emit(.CoverFailed { address: address.clone(), error: abb.contract.envelope(e) })
+            }
+        }
+    })
+}
+
+/// Loads covers of one lane until none waits.
+fn Core.load_covers(core: Core, lane: CoverLane) needs { Outside } {
+    while true {
+        let next = core.look({ mut s => match lane {
+            .Remote => {
+                let next = s.covers.remote.pop_front()
+                if next.is_none() { s.covers.remote_busy -= 1 }
+                next
+            }
+            .Local => {
+                let next = s.covers.local.pop_front()
+                if next.is_none() { s.covers.local_busy -= 1 }
+                next
+            }
+        } })
+        let .Some(address) = next else { return }
+        let served = try core.serve_cover(address)
+        core.note({ mut s => s.emit(match served {
+            .Ok(bytes) => .CoverLoaded { address: address.clone(), bytes: bytes.clone() }
+            .Err(e) => .CoverFailed { address: address.clone(), error: abb.contract.envelope(e) }
+        }) })
+    }
+}
+
+priv fn Core.serve_cover(core: Core, address: str) -> Option<Vec<u8>> needs { Outside } fails { abb.core.AppError } {
+    if core.is_closing() { fail abb.core.closing() }
+    let request = abb.session.parse_cover_address(address)?
+    let unknown = abb.core.invalid_input("That cover is not one ABB is showing.")
+    core.find_cover(request, unknown) catch { e => {
+        std.Log.info("cover_load kind=${kind_of(request)} outcome=failed reason=${e.code.log_label()}")
+        fail e
+    } }
+}
+
+priv fn kind_of(request: abb.session.CoverRequest) -> str {
+    match request {
+        .Remote { .. } => "remote"
+        .Audio { .. } => "audio"
+        .Session { .. } => "session"
+        .Preview { .. } => "preview"
+        .Export { .. } => "export"
+    }
+}
+
+priv fn Core.find_cover(core: Core, request: abb.session.CoverRequest, unknown: abb.core.AppError) -> Option<Vec<u8>> needs { Outside } fails { abb.core.AppError } {
+    match request {
+        .Remote { url } => {
+            let offered = core.look({ mut s => s.session.offers_cover(url) || abb.sources.library_offers_cover(s.sources, abb.session.remote_cover(url)) })
+            if !offered { fail unknown.clone() }
+            core.small_cover(url)?
+        }
+        .Audio { path } => {
+            let real = abb.media.check_audio_path(path)?
+            if !core.look({ mut s => s.session.lists_source(real) }) { fail unknown.clone() }
+            core.embedded_cover(real)?
+        }
+        .Session { revision } => core.look({ mut s => s.session.shown_cover(revision) })
+        .Preview { run_id } => core.title_cover(core.look({ mut s => s.session.preview_artwork(run_id) }) ?? fail unknown.clone())?
+        .Export { operation_id, index } => {
+            let artwork = core.look({ mut s =>
+                let .Some(export) = s.exports.get_view(operation_id) else { return Option<abb.jobs.TitleArtwork>.None }
+                if index < export.artwork.len() { .Some(export.artwork[index].clone()) } else { .None }
+            })
+            core.title_cover(artwork ?? fail unknown.clone())?
+        }
+    }
+}
+
+priv fn Core.title_cover(core: Core, artwork: abb.jobs.TitleArtwork) -> Option<Vec<u8>> needs { Outside } fails { abb.core.AppError } {
+    match artwork {
+        .None => .None
+        .Source(path) => core.embedded_cover(path)?
+        .Bytes(bytes) => .Some(abb.files.thumbnail(bytes)?)
+    }
+}

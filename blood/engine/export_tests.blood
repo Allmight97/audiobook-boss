@@ -1,0 +1,253 @@
+/// Exports, from the first import to the file in the library.
+namespace abb.engine
+
+test "a book is imported and exported, and a folder brings its files in order" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            let folder = std.path.join(root, "library")
+            for name in ["2.wav", "1.wav"] { let _ = book(std.path.join(folder, name), 5, name)? }
+            put(std.path.join(folder, "notes.txt"), [104])?
+            core.import([folder])
+            expect([title.anchor.label.clone() for title in core.titles()].len() == 2)
+            let id = core.export_and_finish("$root/exports")?
+            let first = abb.session.read_tags(core.output_of(id))?
+            expect(first.title == .Some("1.wav") && first.artist == .Some("Source Author"))
+            expect(files_under("$root/exports").len() == 2, "${files_under("$root/exports")}")
+            expect(!(core.shown().titles ?? abb.contract.TitlesSnapshot {}).order_locked)
+        } }?
+    }
+}
+
+test "a file that is no audio is listed with its reason, and the rest is imported" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            put("$root/broken.m4b", [1, 2, 3])?
+            core.import(["$root/broken.m4b", book("$root/alpha.wav")?])
+            let titles = core.titles()
+            expect(titles.len() == 2 && titles[1].anchor.status is .Failed { .. } && titles[0].anchor.status is .Ready(_), "$titles")
+            expect(core.send(.Import { paths: [] }) is .Applied)
+        } }?
+    }
+}
+
+test "a group becomes one book with a chapter for each file, and a save reaches it and not its files" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            let paths = [book("$root/library/$name.wav", 5, name)? for name in ["a", "b", "c"]]
+            core.import(paths)
+            core.apply(.SelectAll)
+            core.apply(.GroupSelected)
+            expect(core.titles().len() == 1 && core.titles()[0].sources.len() == 3)
+            let id = core.export_and_finish("$root/exports")?
+            let out = core.output_of(id)
+            let saved = core.edit_genre_and_save()
+            expect(saved.status is .Some(.SaveComplete { outputs, .. }) && outputs.updated == 1 && outputs.failed == 0, "${saved.status}")
+            expect(genre_in(out)? == "Mystery")
+            for path in paths { expect(genre_in(path)? == "Fantasy") }
+            let asked = core.send(.ClearAll)
+            expect(asked is .ReviewRemoval(_), "the group's edits go with it: $asked")
+            if asked is .ReviewRemoval(review) { core.apply(.ConfirmRemoval(review)) }
+            core.import([out])
+            expect(core.titles()[0].anchor.status is .Ready(facts) && [(c.title ?? "").clone() for c in facts.chapters] == ["a", "b", "c"], "${core.titles()}")
+        } }?
+    }
+}
+
+test "a finished output takes later tags where it is" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import([book("$root/library/alpha.wav")?])
+            let id = core.export_and_finish("$root/exports")?
+            let out = core.output_of(id)
+            core.type_in(.Title, "Beta")
+            core.apply(.Save)
+            expect(core.metadata().status is .Some(.SaveComplete { outputs, .. }) && outputs.updated == 1 && outputs.elsewhere == 1, "${core.metadata().status}")
+            expect(abb.session.read_tags(out)?.title == .Some("Beta"))
+        } }?
+    }
+}
+
+test "the Opus containers are written and take later tags" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import([book("$root/library/alpha.wav")?])
+            make_folder("$root/exports")?
+            core.apply(.SetOutputDirectory { directory: "$root/exports" })
+            for (format, ending) in [(abb.contract.AudiobookFormat.M4aOpus, ".m4a"), (.MkaOpus, ".mka")] {
+                core.apply(.SetTitleAudio { title_ids: core.title_ids(), edit: .Format(format) })
+                let id = core.submit_export()
+                expect(core.wait_for(id) is .Completed, "${core.operation(id).children}")
+                let out = core.output_of(id)
+                expect(out.ends_with(ending), out)
+                core.type_in(.Genre, "Mystery $ending")
+                core.apply(.Save)
+                expect(genre_in(out)? == "Mystery $ending")
+            }
+        } }?
+    }
+}
+
+test "one title of an export is stopped alone and leaves nothing" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import([book("$root/library/alpha.wav", 10, "Alpha")?, book("$root/library/beta.wav", 10, "Beta")?])
+            let folder = "$root/exports/Source Author/Beta"
+            make_folder(folder)?
+            let id = abb.files.with_output_lock("$folder/Beta.m4b") { => try {
+                let id = core.export("$root/exports")?
+                core.until("the first title is out") { => core.operation(id).children[0].status is .Completed { .. } }
+                core.cancel(id, .Some(core.operation(id).children[1].child_job_id.clone()))
+                id
+            } }?
+            expect(core.wait_for(id) is .Mixed)
+            expect(core.operation(id).children[1].status is .Cancelled(_))
+            expect(files_under("$root/exports") == [core.output_of(id)])
+        } }?
+    }
+}
+
+test "a title is exported again elsewhere, without waiting for the title ahead" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            expect(core.set(.SetConcurrency { preference: .Fixed(1) }).outcome is .Applied)
+            core.import([book("$root/library/alpha.wav", 10, "Alpha")?, book("$root/library/beta.wav", 10, "Beta")?])
+            core.apply(.SelectFile { title_id: core.title_ids()[1].clone(), modifiers: abb.contract.SelectionModifiers {} })
+            let ahead = "$root/exports/Source Author/Alpha"
+            make_folder(ahead)?
+            let (first, second) = abb.files.with_output_lock("$ahead/Alpha.m4b") { => try {
+                let first = core.export("$root/exports")?
+                core.until("the title ahead runs") { => core.operation(first).children[0].status is .Running { .. } }
+                core.type_in(.Author, "Other Author")
+                core.apply(.Save)
+                let offers = core.output().restart_offers
+                expect(offers.len() == 1 && offers[0].to.contains("Other Author"), "$offers")
+                core.apply(.RestartTitle { title_id: offers[0].title_id.clone(), revision: offers[0].revision })
+                let second = core.accepted()
+                expect(first != second && !exists("$root/exports/Source Author/Beta"))
+                expect(core.operation(first).children[0].status is .Running { .. })
+                (first, second)
+            } }?
+            expect(core.wait_for(first) is .Mixed && core.wait_for(second) is .Completed)
+            expect(core.output_of(second).contains("Other Author"))
+        } }?
+    }
+}
+
+test "a title that stays where it is takes the latest offered tags" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import([book("$root/library/alpha.wav")?])
+            let folder = "$root/exports/Source Author/Alpha"
+            make_folder(folder)?
+            let id = abb.files.with_output_lock("$folder/Alpha.m4b") { => try {
+                let id = core.export("$root/exports")?
+                for author in ["First choice", "Latest choice"] {
+                    core.type_in(.Author, author)
+                    core.apply(.Save)
+                }
+                let offers = core.output().restart_offers
+                expect(offers.len() == 1 && offers[0].from.ends_with("Source Author/Alpha/Alpha.m4b"), "$offers")
+                core.apply(.KeepTitleLocation { title_id: offers[0].title_id.clone(), revision: offers[0].revision })
+                expect(core.output().restart_offers.is_empty())
+                id
+            } }?
+            expect(core.wait_for(id) is .Completed)
+            expect(core.output_of(id).ends_with("Source Author/Alpha/Alpha.m4b"))
+            expect(abb.session.read_tags(core.output_of(id))?.artist == .Some("Latest choice"))
+            expect(files_under("$root/exports").len() == 1)
+        } }?
+    }
+}
+
+test "a reviewed rename keeps both files" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import([book("$root/library/alpha.wav")?])
+            let _ = core.export_and_finish("$root/exports")?
+            core.apply(.Submit)
+            let review = core.review()
+            core.apply(.ChooseCollisionPolicy { review_id: review.review_id, policy: .RenameNew })
+            expect(core.wait_for(core.accepted()) is .Completed)
+            expect(names_in("$root/exports/Source Author/Alpha") == ["Alpha-1.m4b", "Alpha.m4b"])
+        } }?
+    }
+}
+
+test "a file that comes up during a review is reviewed before any choice counts" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import([book("$root/library/alpha.wav", 10, "Alpha")?, book("$root/library/beta.wav", 10, "Beta")?])
+            let _ = core.export_and_finish("$root/exports")?
+            let outputs = files_under("$root/exports")
+            let bytes = [std.sys.Fs.read(path) ?? [] for path in outputs]
+            expect(outputs.len() == 2)
+            let aside = "$root/aside.m4b"
+            move_file(outputs[1], aside)?
+            core.apply(.Submit)
+            let old = core.review()
+            expect(old.outputs.len() == 1)
+            move_file(aside, outputs[1])?
+            let _ = core.send(.ChooseCollisionPolicy { review_id: old.review_id, policy: .ReplaceExisting })
+            let next = core.review()
+            expect(next.outputs.len() == 2 && next.review_id != old.review_id)
+            expect(core.send(.ChooseCollisionPolicy { review_id: old.review_id, policy: .ReplaceExisting }) is .Superseded)
+            expect(core.send(.CancelCollisionReview { review_id: old.review_id }) is .Superseded)
+            expect(core.review().review_id == next.review_id && !core.output().can_submit)
+            for i in 0..outputs.len() { expect((std.sys.Fs.read(outputs[i]) ?? []) == bytes[i]) }
+            core.apply(.CancelCollisionReview { review_id: next.review_id })
+            expect(core.output().collision_review.is_none() && core.output().submission is .Some(.Cancelled) && core.output().can_submit)
+        } }?
+    }
+}
+
+test "a preview is made, opened once and leaves no work behind" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import([book("$root/library/alpha.wav", 20)?])
+            make_folder("$root/exports")?
+            core.apply(.SetOutputDirectory { directory: "$root/exports" })
+            core.type_in(.Title, "Preview Title")
+            core.apply(.Preview)
+            let output = core.output()
+            expect(output.submission is .Some(.PreviewFinished { .. }), "${output.submission}")
+            let .Some(run) = output.preview_run else { return .Ok(expect(false, "no preview is shown")) }
+            expect(run.open_ready && run.operation.state is .Finished { status: .Completed, .. }, "$run")
+            let id = run.operation.operation_id.id
+            let taken = core.send(.TakePreviewOutput { run_id: id.clone() })
+            expect(taken is .PreviewOutput { path: .Some(path) } && abb.session.read_tags(path)?.title == .Some("Preview Title"), "$taken")
+            expect(core.send(.TakePreviewOutput { run_id: id.clone() }) is .PreviewOutput { path: .None })
+        } }?
+    }
+}
+
+test "a preview is stopped while it waits for its turn" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import([book("$root/library/alpha.wav", 20)?])
+            make_folder("$root/exports")?
+            core.apply(.SetOutputDirectory { directory: "$root/exports" })
+            let turns = [abb.jobs.JobSlots.enter() for _ in 0..2]
+            for turn in turns { expect(abb.jobs.JobSlots.try_start(turn)) }
+            let ticket = core.begin(.Preview)
+            core.until("the preview is shown") { => core.output().preview_run.is_some() }
+            let id = if core.output().preview_run is .Some(run) { run.operation.operation_id.id.clone() } else { "" }
+            core.apply(.CancelPreview { run_id: id, child_job_id: .None })
+            let _ = core.answer_to(ticket)
+            for turn in turns { abb.jobs.JobSlots.leave(turn) }
+            expect(core.output().preview_run is .Some(run) && run.operation.state is .Finished { status: .Cancelled, .. }, "${core.output().preview_run}")
+        } }?
+    }
+}
+
+test "what a submission lacks is said at once" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.apply(.Submit)
+            expect(core.output().submission is .Some(.Refused { reason: .NoTitles }), "${core.output().submission}")
+            core.import([book("$root/library/alpha.wav")?])
+            let _ = core.send(.Submit)
+            expect(core.output().submission is .Some(.Refused { reason: .NoOutputDirectory }), "${core.output().submission}")
+            expect(core.work_list().operations.is_empty())
+        } }?
+    }
+}

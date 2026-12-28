@@ -1,0 +1,142 @@
+/// Saves into the picked files, at once or when their exports are done, and removals.
+namespace abb.engine
+
+test "a save writes every edited title and lists its new size" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            let paths = [book("$root/library/$name.wav", 5, name)? for name in ["a", "b"]]
+            core.import(paths)
+            core.apply(.SelectAll)
+            let before = core.titles()[0].totals.size_bytes
+            core.type_in(.Author, "An author with a much longer name than the one before")
+            core.type_in(.Genre, "Mystery")
+            core.apply(.Save)
+            expect(core.metadata().status is .Some(.SaveComplete { succeeded: 2, failed: 0, waiting: 0, .. }), "${core.metadata().status}")
+            for path in paths { expect(genre_in(path)? == "Mystery") }
+            expect(core.titles()[0].totals.size_bytes > before && !core.metadata().has_pending_edits)
+            let _ = core.send(.Save)
+            expect(core.metadata().status is .Some(.NoPendingChanges), "${core.metadata().status}")
+        } }?
+    }
+}
+
+test "a save during an export reaches the source once the export is done" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            let source = book("$root/library/alpha.wav")?
+            core.import_one(source)
+            let folder = "$root/exports/Source Author/Alpha"
+            make_folder(folder)?
+            let id = abb.files.with_output_lock("$folder/Alpha.m4b") { => try {
+                let id = core.export("$root/exports")?
+                let saved = core.edit_genre_and_save()
+                expect(saved.status is .Some(.SaveComplete { succeeded: 0, waiting: 1, held: 0, outputs, .. }) && outputs.updated == 1, "${saved.status}")
+                expect(genre_in(source)? == "Fantasy")
+                expect(core.try_close(abb.contract.QuitConsent {}) is .Some(running) && running.waiting_writes == 1 && running.exports == 1)
+                id
+            } }?
+            core.until("the waiting save is done") { => core.metadata().status is .Some(.DeferredWritesFinished { written: 1, failed: 0 }) }
+            expect(core.wait_for(id) is .Completed)
+            expect(genre_in(source)? == "Mystery" && genre_in(core.output_of(id))? == "Mystery")
+            expect(!core.metadata().has_pending_edits)
+        } }?
+    }
+}
+
+test "a save on a download in use never writes the download" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            let source = book("$root/cache/remote-source/sessions/job-1/alpha.wav")?
+            core.import_one(source)
+            let before = std.sys.Fs.read(source) ?? []
+            let folder = "$root/exports/Source Author/Alpha"
+            make_folder(folder)?
+            let id = abb.files.with_output_lock("$folder/Alpha.m4b") { => try {
+                let id = core.export("$root/exports")?
+                let saved = core.edit_genre_and_save()
+                expect(saved.status is .Some(.SaveComplete { succeeded: 0, waiting: 0, held: 1, outputs, .. }) && outputs.updated == 1, "${saved.status}")
+                id
+            } }?
+            expect(core.wait_for(id) is .Completed)
+            expect(genre_in(core.output_of(id))? == "Mystery" && core.field(.Genre) == "Mystery" && core.metadata().has_pending_edits)
+            expect((std.sys.Fs.read(source) ?? before) == before)
+        } }?
+    }
+}
+
+test "a save that cannot be written says so and keeps the edit" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            let source = book("$root/library/alpha.wav")?
+            core.import_one(source)
+            std.sys.Fs.remove(source) catch { e => fail abb.core.AppError.from_io(e) }
+            let saved = core.edit_genre_and_save()
+            expect(saved.status is .Some(.SaveComplete { succeeded: 0, failed: 1, .. }) && saved.has_pending_edits, "${saved.status}")
+            let listed = core.work_list().operations
+            expect(listed.len() == 1 && listed[0].kind is .MetadataSave && listed[0].state is .Finished { status: .Failed, .. }, "$listed")
+        } }?
+    }
+}
+
+test "a chosen cover is written, and a cleared one is gone" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            let source = book("$root/library/alpha.wav")?
+            put("$root/library/cover.jpg", jpeg())?
+            let mp4 = made_m4b(core, root, source)?
+            core.apply(.EditCover { binding: core.metadata().binding, edit: .File("$root/library/cover.jpg") })
+            expect(core.metadata().cover.custom && core.metadata().cover.image.is_some(), "${core.metadata().cover}")
+            core.apply(.Save)
+            expect(abb.session.read_tags(mp4)?.cover_art.is_some(), "${core.metadata().status}")
+            core.apply(.EditCover { binding: core.metadata().binding, edit: .Clear })
+            core.apply(.Save)
+            expect(abb.session.read_tags(mp4)?.cover_art.is_none(), "${core.metadata().status}")
+        } }?
+    }
+}
+
+test "titles with edits leave the list only once the person has seen them" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import([book("$root/library/alpha.wav", 5, "Alpha")?, book("$root/library/beta.wav", 5, "Beta")?])
+            let ids = core.title_ids()
+            core.apply(.SelectFile { title_id: ids[0].clone(), modifiers: abb.contract.SelectionModifiers {} })
+            core.type_in(.Genre, "Mystery")
+            let first = core.send(.ClearAll)
+            expect(first is .ReviewRemoval(review) && review.count == 2 && review.edited == 1, "$first")
+            core.type_in(.Genre, "Horror")
+            if first is .ReviewRemoval(review) { expect(core.send(.ConfirmRemoval(review)) is .DraftRejected { .. }) }
+            expect(core.titles().len() == 2)
+            core.apply(.RemoveTitles { title_ids: [ids[1].clone()] })
+            expect(core.title_ids() == [ids[0].clone()] && core.field(.Genre) == "Horror")
+        } }?
+    }
+}
+
+/// Exports `source` and lists the result in its place.
+fn made_m4b(core: Core, root: str, source: str) -> str needs { Play } fails { abb.core.AppError } {
+    core.import_one(source)
+    let made = core.output_of(core.export_and_finish("$root/made")?)
+    let _ = core.send(.ClearAll)
+    core.import_one(made)
+    made
+}
+
+layer abb.jobs.SleepHold.Refused: abb.jobs.SleepHold {
+    fn take() fails { abb.core.AppError } { fail abb.core.failed("no") }
+    fn let_go() {}
+}
+
+test "only work that lasts asks the computer to stay awake" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } { provide { abb.jobs.SleepHold.Refused } { provide { abb.jobs.KeepAwake.Live } {
+        trial() { core, root => try {
+            abb.jobs.KeepAwake.set_enabled(true)
+            core.import_one(book("$root/library/alpha.wav")?)
+            core.type_in(.Genre, "Mystery")
+            core.apply(.Save)
+            expect(core.look({ mut s => s.awake_problem.is_none() }), "a quick save asked")
+            core.awake_while({ => core.until("lasting work asks") { => core.look({ mut s => s.awake_problem.is_some() }) } })
+            expect(core.look({ mut s => s.awake_problem.is_none() }), "the warning outlived the work")
+        } }?
+    } } }
+}

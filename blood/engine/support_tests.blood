@@ -1,0 +1,416 @@
+/// A whole engine in a temporary folder, without a network or the user's keyring, driven as the
+/// interface drives it.
+namespace abb.engine
+
+bundle Machine = {
+    std.sys.Host, std.tasks.PoolTasks, std.os.Libc, std.Log.Null, abb.jobs.MacCores,
+    abb.media.Av, abb.files.VolumeSys, abb.files.Volume.System, abb.files.Pictures.Live, abb.files.Media.Ffmpeg,
+    abb.files.Writers.Live, abb.files.OutputFolders.Live, abb.files.Thumbnails.Live,
+    abb.jobs.SleepHold.Still, abb.jobs.KeepAwake.Live, abb.media.SpareCores.Slots,
+    abb.remote.Bridge, abb.remote.MediaTools.Ffmpeg, abb.remote.Vault.Drawer, Stage.Live, Web.Staged,
+}
+
+/// What a test needs in its body.
+bundle Play = { std.sys.Stdio, Outside, Stage }
+
+/// The internet as a test has it, and what the interface was told.
+shareable service Stage {
+    fn next_ticket() -> abb.contract.Ticket;
+    fn heard(event: abb.contract.EngineEvent);
+    fn session_reply(ticket: abb.contract.Ticket) -> Option<abb.contract.SessionReply>;
+    fn settings_reply(ticket: abb.contract.Ticket) -> Option<abb.contract.SettingsReply>;
+    /// Tickets that were not answered exactly once.
+    fn astray() -> Vec<u64>;
+    fn events() -> Vec<abb.contract.EngineEvent>;
+    fn endings() -> Vec<abb.contract.ShutdownOutcome>;
+    /// Every answer about a cover: `.None` for a refusal, and inside, `.None` for no cover.
+    fn covers(address: str) -> Vec<Option<Option<Vec<u8>>>>;
+    /// What a search finds from now on. `.None` makes it fail.
+    fn offer(results: Option<Vec<abb.remote.LookupResult>>);
+    fn found() -> Option<Vec<abb.remote.LookupResult>>;
+    /// The picture at every address from now on.
+    fn show_cover(bytes: Option<Vec<u8>>);
+    fn cover() -> Option<Vec<u8>>;
+    /// While held, no search or cover comes back.
+    fn hold(held: bool);
+    fn held() -> bool;
+    /// Counts a cover request.
+    fn fetched(url: str);
+    fn fetches() -> Vec<str>;
+}
+
+struct Scene {
+    tickets: u64 = 0
+    events: Vec<abb.contract.EngineEvent> = []
+    results: Option<Vec<abb.remote.LookupResult>> = .Some([])
+    cover: Option<Vec<u8>> = .None
+    held: bool = false
+    fetches: Vec<str> = []
+}
+
+layer Stage.Live: Stage {
+    let scene: std.sync.Shared<std.sync.Mutex<Scene>> = std.sync.Shared.new_mutex(Scene {})
+
+    fn next_ticket() -> abb.contract.Ticket {
+        scene.with_mutex({ mut s =>
+            s.tickets += 1
+            abb.contract.Ticket { id: s.tickets }
+        })
+    }
+    fn heard(event: abb.contract.EngineEvent) { scene.with_mutex({ mut s => s.events.push(event.clone()) }) }
+    fn session_reply(ticket: abb.contract.Ticket) -> Option<abb.contract.SessionReply> {
+        scene.with_mutex({ mut s =>
+            for event in s.events { if event is .SessionAnswered { ticket: t, reply } && t == ticket { return .Some(reply.clone()) } }
+            .None
+        })
+    }
+    fn settings_reply(ticket: abb.contract.Ticket) -> Option<abb.contract.SettingsReply> {
+        scene.with_mutex({ mut s =>
+            for event in s.events { if event is .SettingsAnswered { ticket: t, reply } && t == ticket { return .Some(reply.clone()) } }
+            .None
+        })
+    }
+    fn astray() -> Vec<u64> {
+        scene.with_mutex({ mut s =>
+            let answers: Vec<u64> = Vec.filled(s.tickets + 1, 0)
+            for event in s.events { match event {
+                .SessionAnswered { ticket, .. } => { answers[ticket.id] += 1 }
+                .SettingsAnswered { ticket, .. } => { answers[ticket.id] += 1 }
+                _ => {}
+            } }
+            [id for id in 1..=s.tickets if answers[id] != 1]
+        })
+    }
+    fn events() -> Vec<abb.contract.EngineEvent> { scene.with_mutex({ mut s => s.events.clone() }) }
+    fn endings() -> Vec<abb.contract.ShutdownOutcome> {
+        scene.with_mutex({ mut s =>
+            let out: Vec<abb.contract.ShutdownOutcome> = []
+            for event in s.events { if event is .ShutDown { outcome } { out.push(outcome.clone()) } }
+            out
+        })
+    }
+    fn covers(address: str) -> Vec<Option<Option<Vec<u8>>>> {
+        scene.with_mutex({ mut s =>
+            let out: Vec<Option<Option<Vec<u8>>>> = []
+            for event in s.events {
+                if event is .CoverLoaded { address: at, bytes } && at == address { out.push(.Some(bytes.clone())) }
+                if event is .CoverFailed { address: at, .. } && at == address { out.push(.None) }
+            }
+            out
+        })
+    }
+    fn offer(results: Option<Vec<abb.remote.LookupResult>>) { scene.with_mutex({ mut s => s.results = results.clone() }) }
+    fn found() -> Option<Vec<abb.remote.LookupResult>> { scene.with_mutex({ mut s => s.results.clone() }) }
+    fn show_cover(bytes: Option<Vec<u8>>) { scene.with_mutex({ mut s => s.cover = bytes.clone() }) }
+    fn cover() -> Option<Vec<u8>> { scene.with_mutex({ mut s => s.cover.clone() }) }
+    fn hold(held: bool) { scene.with_mutex({ mut s => s.held = held }) }
+    fn held() -> bool { scene.with_mutex({ mut s => s.held }) }
+    fn fetched(url: str) { scene.with_mutex({ mut s => s.fetches.push(url.clone()) }) }
+    fn fetches() -> Vec<str> { scene.with_mutex({ mut s => s.fetches.clone() }) }
+}
+
+layer Web.Staged: Web needs { Stage, std.sys.Clock } {
+    fn search(_query: str, _sources: Vec<abb.remote.LookupSource>, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> abb.remote.LookupResponse fails { abb.core.AppError } {
+        wait_backstage(closing)?
+        let .Some(results) = Stage.found() else { fail abb.core.failed("The service is down.") }
+        abb.remote.LookupResponse { results, notes: [] }
+    }
+    fn cover(url: str, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> Vec<u8> fails { abb.core.AppError } {
+        Stage.fetched(url)
+        wait_backstage(closing)?
+        Stage.cover() ?? fail abb.core.failed("The cover is gone.")
+    }
+}
+
+fn wait_backstage(closing: std.sync.Shared<std.sync.Atomic<bool>>) needs { Stage, std.sys.Clock } fails { abb.core.AppError } {
+    while Stage.held() {
+        if closing.with({ flag => flag.load(.Acquire) }) { fail abb.core.closing() }
+        std.sys.Clock.sleep(std.time.millis(2))
+    }
+}
+
+/// Stands for the system's own tool.
+layer abb.jobs.SleepHold.Still: abb.jobs.SleepHold { fn take() {}  fn let_go() {} }
+
+/// A keyring in memory.
+layer abb.remote.Vault.Drawer: abb.remote.Vault {
+    let kept: std.sync.Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = std.sync.Shared.new_mutex(Map.new())
+    fn get(key: str) -> Option<std.crypto.Secret<std.bytes.Bytes>> fails { abb.core.AppError } {
+        let found = kept.with_mutex({ mut k => k.get_cloned(key) })
+        if found is .Some(value) { .Some(std.crypto.Secret.new(std.bytes.Bytes.from_vec(value.clone()))) } else { .None }
+    }
+    fn set(key: str, value: [u8]) fails { abb.core.AppError } { kept.with_mutex({ mut k => k.insert(key.clone(), value.to_vec()) }) }
+    fn delete(key: str) fails { abb.core.AppError } { kept.with_mutex({ mut k => { let _ = k.remove(key) } }) }
+    fn survives_restart() -> bool { true }
+}
+
+fn config_in(root: str) -> EngineConfig { EngineConfig { cache_dir: std.path.join(root, "cache"), config_dir: std.path.join(root, "config"), app_identifier: "abb.engine.tests" } }
+
+/// Runs an engine on `folder`, or on one of its own, while `play` lasts.
+fn trial(folder: str = "", play: (Core, str) -> Result<(), abb.core.AppError>) needs { Play, std.sys.Unix, std.sys.Env, abb.jobs.MacCores } fails { abb.core.AppError, std.sys.IoError } {
+    let dir = std.r#test.TempDir.new()?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let root = if folder.is_empty() { dir.path().clone() } else { folder.clone() }
+    let core = open(config_in(root))?
+    defer close(move core)
+    let played = scope {
+        let host = fork { serve(core) }
+        let played = play(core, root)
+        finish(core)
+        host.join_ok()
+        played
+    }
+    expect(leftovers(root).is_empty(), "left behind: ${leftovers(root)}")
+    played?
+}
+
+fn finish(core: Core) needs { Play } {
+    stop(core)
+    while core.pump(0) {}
+    expect(Stage.astray().is_empty(), "tickets without exactly one answer: ${Stage.astray()}")
+}
+
+const PATIENCE_NS: u64 = 60_000_000_000
+
+/// Takes one event, waiting for the engine to announce it. False when none came within `wait_ms`.
+fn Core.pump(core: Core, wait_ms: i32) -> bool needs { Play } {
+    provide { abb.contract.Engine.Live(core) } {
+        let next = abb.contract.Engine.next_event()
+        if next.is_none() && wait_ms > 0 && abb.contract.Engine.wake_fd() is .Some(fd) {
+            let _ = std.os.term_poll(fd, 1, wait_ms)
+            next = abb.contract.Engine.next_event()
+        }
+        if next is .Some(event) {
+            Stage.heard(event)
+            return true
+        }
+        false
+    }
+}
+
+/// Listens until `done` holds. What holds has to come with an event, so a change that the
+/// interface never hears of fails the test.
+fn Core.until(core: Core, what: str, done: () -> bool) needs { Play } {
+    let from = std.sys.Clock.now()
+    while !done() {
+        if std.sys.Clock.now() > from + PATIENCE_NS { expect(false, "waited too long until $what: ${core.standing()}") }
+        let _ = core.pump(100)
+    }
+}
+
+/// What a stuck engine is at.
+priv fn Core.standing(core: Core) -> str {
+    core.look({ mut s => "${s.crew.queued} jobs queued, ${s.crew.busy} busy, ${s.arrivals.len()} arrivals, importing ${s.importing}, review ${s.session.submitting.review().is_some()}, waiting ${s.session.waiting_writes()}, ends ${s.ends_told} of ${s.ends_asked}, ${[o.state for o in s.work.snapshot().operations]}" })
+}
+
+fn Core.begin(core: Core, move intent: abb.contract.SessionIntent) -> abb.contract.Ticket needs { Play } {
+    let ticket = Stage.next_ticket()
+    provide { abb.contract.Engine.Live(core) } { abb.contract.Engine.begin_session(ticket, move intent) }
+    ticket
+}
+
+fn Core.answer_to(core: Core, ticket: abb.contract.Ticket) -> abb.contract.SessionOutcome needs { Play } {
+    core.until("ticket ${ticket.id} is answered") { => Stage.session_reply(ticket).is_some() }
+    if Stage.session_reply(ticket) is .Some(reply) { reply.outcome.clone() } else { .Superseded }
+}
+
+fn Core.send(core: Core, move intent: abb.contract.SessionIntent) -> abb.contract.SessionOutcome needs { Play } { core.answer_to(core.begin(move intent)) }
+
+/// Sends what has to be taken as it is.
+fn Core.apply(core: Core, move intent: abb.contract.SessionIntent) needs { Play } {
+    let outcome = core.send(move intent)
+    expect(outcome is .Applied, "the intent was not applied: $outcome")
+}
+
+fn Core.set(core: Core, move intent: abb.contract.SettingsIntent) -> abb.contract.SettingsReply needs { Play } {
+    let ticket = Stage.next_ticket()
+    provide { abb.contract.Engine.Live(core) } { abb.contract.Engine.begin_settings(ticket, move intent) }
+    core.until("settings ticket ${ticket.id} is answered") { => Stage.settings_reply(ticket).is_some() }
+    Stage.settings_reply(ticket) ?? abb.contract.SettingsReply {}
+}
+
+fn Core.shown(core: Core) -> abb.contract.SessionUpdate needs { Play } { provide { abb.contract.Engine.Live(core) } { abb.contract.Engine.session_snapshot() } }
+fn Core.settings_shown(core: Core) -> abb.contract.SettingsSnapshot needs { Play } { provide { abb.contract.Engine.Live(core) } { abb.contract.Engine.settings_snapshot() } }
+fn Core.titles(core: Core) -> Vec<abb.contract.TitleSnapshot> needs { Play } { if core.shown().titles is .Some(t) { t.titles.clone() } else { [] } }
+fn Core.title_ids(core: Core) -> Vec<str> needs { Play } { [title.anchor.input_id.clone() for title in core.titles()] }
+fn Core.metadata(core: Core) -> abb.contract.MetadataSnapshot needs { Play } { core.shown().metadata ?? abb.contract.MetadataSnapshot {} }
+fn Core.output(core: Core) -> abb.contract.OutputSnapshot needs { Play } { core.shown().output ?? abb.contract.OutputSnapshot {} }
+fn Core.field(core: Core, field: abb.contract.MetadataField) -> str needs { Play } {
+    for shown in core.metadata().form.fields { if shown.field == field { return shown.value.clone() } }
+    ""
+}
+
+fn Core.import(core: Core, paths: Vec<str>) needs { Play } { core.apply(.Import { paths: paths.clone() }) }
+fn Core.import_one(core: Core, path: str) needs { Play } { core.apply(.Import { paths: [path.clone()] }) }
+
+fn Core.plan(core: Core) -> abb.contract.TitlePlan needs { Play } {
+    if core.shown().audio is .Some(audio) { for title in audio.titles.values_view() { return title.plan.clone() } }
+    .Pending
+}
+
+/// Saves an indexer connection with a made-up key.
+fn Core.connect(core: Core, base_url: str) needs { Play } {
+    core.apply(.Remote { intent: .SelectLane { lane: .Indexer } })
+    core.apply(.Remote { intent: .EditConnection { base_url: .Some(base_url.clone()), category_ids: .Some([3030]), api_key: .Some("made-up") } })
+    let outcome = core.send(.Remote { intent: .SaveConnection })
+    expect(outcome is .RemoteSaved, "the connection was not saved: $outcome")
+}
+
+fn Core.type_in(core: Core, field: abb.contract.MetadataField, value: str) needs { Play } {
+    core.apply(.SetField { binding: core.metadata().binding, field, value: value.clone() })
+}
+
+fn Core.edit_genre_and_save(core: Core) -> abb.contract.MetadataSnapshot needs { Play } {
+    core.type_in(.Genre, "Mystery")
+    core.apply(.Save)
+    core.metadata()
+}
+
+/// Has every title encoded into `folder`.
+fn Core.prepare_export(core: Core, folder: str) needs { Play } fails { abb.core.AppError } {
+    make_folder(folder)?
+    core.apply(.SetOutputDirectory { directory: folder.clone() })
+    core.apply(.SetTitleAudio { title_ids: core.title_ids(), edit: .Intent(.Encode) })
+    core.apply(.SetTitleAudio { title_ids: core.title_ids(), edit: .Encoder(.NativeAac) })
+}
+
+/// Submits and answers the id of the export, which has to be accepted.
+fn Core.submit_export(core: Core) -> str needs { Play } {
+    core.apply(.Submit)
+    core.accepted()
+}
+
+fn Core.accepted(core: Core) -> str needs { Play } {
+    let submission = core.output().submission
+    if submission is .Some(.Submitted { operation_id, .. }) { return operation_id.id.clone() }
+    expect(false, "the export was not accepted: $submission")
+    ""
+}
+
+fn Core.export(core: Core, folder: str) -> str needs { Play } fails { abb.core.AppError } {
+    core.prepare_export(folder)?
+    core.submit_export()
+}
+
+fn Core.work_list(core: Core) -> abb.contract.WorkOperationsSnapshot needs { Play } { provide { abb.contract.Engine.Live(core) } { abb.contract.Engine.list_work_operations() } }
+fn Core.operation(core: Core, id: str) -> abb.contract.OperationSnapshot needs { Play } {
+    for operation in core.work_list().operations { if operation.operation_id.id == id { return operation.clone() } }
+    expect(false, "operation $id is not listed")
+    abb.contract.OperationSnapshot {}
+}
+fn Core.ended(core: Core, id: str) -> Option<abb.contract.FinishedStatus> needs { Play } { if core.operation(id).state is .Finished { status, .. } { .Some(status) } else { .None } }
+fn Core.wait_for(core: Core, id: str) -> abb.contract.FinishedStatus needs { Play } {
+    core.until("export $id ends") { => core.ended(id).is_some() }
+    core.ended(id) ?? .Failed
+}
+fn Core.output_of(core: Core, id: str, title: u64 = 0) -> str needs { Play } {
+    let child = core.operation(id).children[title].clone()
+    if child.status is .Completed { output_path: .Some(path), .. } { return path.clone() }
+    expect(false, "the title was not published: $child")
+    ""
+}
+fn Core.export_and_finish(core: Core, folder: str) -> str needs { Play } fails { abb.core.AppError } {
+    let id = core.export(folder)?
+    let end = core.wait_for(id)
+    expect(end is .Completed, "the export ended $end: ${core.operation(id).children}")
+    id
+}
+
+fn Core.cancel(core: Core, id: str, child: Option<str> = .None) needs { Play } {
+    provide { abb.contract.Engine.Live(core) } {
+        let _ = abb.contract.Engine.cancel_work_operation(abb.contract.OperationId { id: id.clone() }, child) catch { e => {
+            expect(false, "the cancel was refused: ${e.message}")
+            abb.contract.OperationSnapshot {}
+        } }
+    }
+}
+
+/// The question about files that are there already, which has to be open.
+fn Core.review(core: Core) -> abb.contract.CollisionReview needs { Play } {
+    let output = core.output()
+    expect(output.submission is .Some(.ReviewRequired) && output.collision_review.is_some(), "no review: ${output.submission}")
+    output.collision_review ?? abb.contract.CollisionReview {}
+}
+
+fn Core.press_quit_now(core: Core) -> abb.contract.QuitPress needs { Play } { provide { abb.contract.Engine.Live(core) } { abb.contract.Engine.quit_pressed() } }
+fn Core.try_close(core: Core, consent: abb.contract.QuitConsent) -> Option<abb.contract.RunningWork> needs { Play } { provide { abb.contract.Engine.Live(core) } { abb.contract.Engine.close_for_quit(consent) } }
+
+fn Core.open(core: Core, paths: Vec<str>) needs { Play } { provide { abb.contract.Engine.Live(core) } { abb.contract.Engine.open_audio_files(paths) } }
+
+/// Ends the engine as the interface does and answers how it ended.
+fn Core.quit(core: Core) -> abb.contract.ShutdownOutcome needs { Play } {
+    let before = Stage.endings().len()
+    provide { abb.contract.Engine.Live(core) } { abb.contract.Engine.begin_shutdown() }
+    core.until("the engine has shut down") { => Stage.endings().len() > before }
+    Stage.endings()[before].clone()
+}
+
+fn push_le(mut out: Vec<u8>, value: u32, len: u32) { for i in 0..len { out.push(((value >> (8 * i)) & 255).to_u8()) } }
+
+/// Silence at 22050 Hz, one channel, eight bits a sample.
+fn wav(tenths: u32) -> Vec<u8> {
+    let size = 2205 * tenths
+    let out = b"RIFF".to_vec()
+    push_le(mut out, 36 + size, 4)
+    out.push_bytes(b"WAVEfmt ")
+    for (value, len) in [(16u32, 4u32), (1, 2), (1, 2), (22050, 4), (22050, 4), (1, 2), (8, 2)] { push_le(mut out, value, len) }
+    out.push_bytes(b"data")
+    push_le(mut out, size, 4)
+    out.push_bytes(Vec.filled(size.to_u64(), 128u8))
+    out
+}
+
+/// One black pixel.
+fn jpeg() -> Vec<u8> {
+    let head = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xdb\x00\x43\x00".to_vec()
+    head.push_bytes(Vec.filled(64, 1u8))
+    head.push_bytes(b"\xff\xc0\x00\x0b\x08\x00\x01\x00\x01\x01\x01\x11\x00")
+    head.push_bytes(b"\xff\xc4\x00\x14\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+    head.push_bytes(b"\xff\xc4\x00\x14\x10\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+    head.push_bytes(b"\xff\xda\x00\x08\x01\x01\x00\x00\x3f\x00\x3f\xff\xd9")
+    head
+}
+
+fn wanted(value: str) -> Option<abb.core.PatchOp<str>> { .Some(.Set(value.clone())) }
+
+/// A sound file with tags, at `path`.
+fn book(path: str, tenths: u32 = 10, title: str = "Alpha") -> str needs { Play } fails { abb.core.AppError } {
+    put(path, wav(tenths))?
+    abb.files.save_edit(path, abb.core.Patch { title: wanted(title), album: wanted(title), artist: wanted("Source Author"), genre: wanted("Fantasy") })?
+    path.clone()
+}
+
+fn genre_in(path: str) -> str needs { Play } fails { abb.core.AppError } { abb.session.read_tags(path)?.genre ?? "" }
+fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+fn names_in(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let found = [entry.name.clone() for entry in std.sys.Fs.list(path) ?? []]
+    found.sort()
+    found
+}
+/// Every file below a folder.
+fn files_under(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for name in names_in(folder) {
+        let path = std.path.join(folder, name)
+        // A file cannot be listed.
+        if (try std.sys.Fs.list(path)) is .Err(_) { out.push(path) } else { for inner in files_under(path) { out.push(inner.clone()) } }
+    }
+    out
+}
+/// Work folders of exports, which must be gone when nothing runs.
+fn leftovers(root: str) -> Vec<str> needs { std.sys.Fs } { names_in(std.path.join(root, "cache/processing/sessions")) }
+
+/// An `assert` for the body of a [[trial]], where the compiler takes none. It says what it saw.
+fn expect(held: bool, why: str = "") needs { std.sys.Stdio } {
+    if !held { std.sys.Stdio.eprintln(why) }
+    assert held
+}
+
+fn make_folder(path: str) needs { std.sys.Fs } fails { abb.core.AppError } { std.sys.Fs.make_dir_all(path) catch { e => fail abb.core.AppError.from_io(e) } }
+
+fn put(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { abb.core.AppError } {
+    make_folder(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, bytes) catch { e => fail abb.core.AppError.from_io(e) }
+}
+
+fn move_file(from: str, to: str) needs { std.sys.Fs } fails { abb.core.AppError } { std.sys.Fs.rename(from, to) catch { e => fail abb.core.AppError.from_io(e) } }

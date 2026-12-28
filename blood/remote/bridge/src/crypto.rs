@@ -109,7 +109,7 @@ pub unsafe extern "C" fn abb_aes128_cbc_decrypt(
 #[no_mangle]
 pub unsafe extern "C" fn abb_random(out: *mut u8, len: usize) -> i32 {
     // SAFETY: the caller promises `len` writable bytes.
-    match aws_lc_rs::rand::fill(unsafe { bytes_mut(out, len) }) {
+    match getrandom::fill(unsafe { bytes_mut(out, len) }) {
         Ok(()) => OK,
         Err(_) => UNREADABLE,
     }

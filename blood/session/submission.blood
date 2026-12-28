@@ -207,6 +207,11 @@ fn State.cancel_review(mut s: State, review_id: u64) -> Step needs { std.sys.Clo
 /// Takes back whichever review is open, as when ABB closes.
 pub fn State.cancel_open_review(mut s: State) needs { std.sys.Clock, std.Log } { if s.submitting.review() is .Some(view) { let _ = s.cancel_review(view.review_id) } }
 
+/// Ends a review that opened after ABB began to close.
+pub fn State.refuse_open_review(mut s: State) needs { std.sys.Clock, std.Log } {
+    if s.submitting.review() is .Some(view) && s.leave_review(view.review_id) is .Some(draft) { let _ = s.finish_submission(draft, .Refused { reason: .Closing }) }
+}
+
 /// The list is free again. Every draft ends here, once.
 pub fn State.finish_submission(mut s: State, draft: Draft, status: abb.contract.SubmissionStatus) -> Step needs { std.sys.Clock, std.Log } {
     s.preview.finish(draft, status)

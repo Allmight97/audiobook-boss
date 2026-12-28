@@ -1,9 +1,16 @@
 /// `abb.cli`: ABB from a terminal, with the arguments of the Rust app's `abb-dev`.
 Package {
     name: "abb.cli"
+    entry: "abb.cli.main"
     deps: [
         Dep { name: "abb.core", caps: [] }
         Dep { name: "abb.contract", caps: [] }
+        Dep { name: "abb.media", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.files", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.jobs", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random], allow_ffi: true }
+        Dep { name: "abb.remote", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.engine", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random, .Net], allow_ffi: true }
     ]
-    caps: []
+    caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random, .Net]
+    ffi: Ffi {}
 }

@@ -1,0 +1,65 @@
+/// What the engine reaches beyond this computer, and the tools a download needs.
+namespace abb.engine
+
+/// The metadata services and cover servers. `closing` turns true when the engine stops, and the
+/// call then fails.
+pub shareable service Web {
+    fn search(query: str, sources: Vec<abb.remote.LookupSource>, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> abb.remote.LookupResponse fails { abb.core.AppError };
+    fn cover(url: str, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> Vec<u8> fails { abb.core.AppError };
+}
+
+pub layer Web.Live: Web needs { abb.remote.Bridge, std.Log } {
+    fn search(query: str, sources: Vec<abb.remote.LookupSource>, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> abb.remote.LookupResponse fails { abb.core.AppError } {
+        provide { abb.remote.Cancel.Flagged(closing) } { abb.remote.search_metadata(query, sources, .Some(abb.session.LOOKUP_RESULTS))? }
+    }
+    fn cover(url: str, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> Vec<u8> fails { abb.core.AppError } {
+        provide { abb.remote.Cancel.Flagged(closing) } { abb.remote.download_cover(url)?.into_vec() }
+    }
+}
+
+/// Unlocks a download with FFmpeg and reads it as an import would.
+pub layer abb.remote.MediaTools.Ffmpeg: abb.remote.MediaTools needs { abb.media.Av, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log, abb.files.Media, abb.files.Thumbnails } {
+    fn copy_unlocked(from: str, to: str, options: [abb.remote.DemuxerOption], report: f32 -> bool) fails { abb.core.AppError } { unlock_copy(from, to, options, report)? }
+    fn check_decodes(path: str) fails { abb.core.AppError } { abb.media.check_plays(path)? }
+    fn accept(path: str) -> Option<abb.remote.AcceptedFile> fails { abb.core.AppError } {
+        let found: Option<abb.remote.AcceptedFile> = .None
+        abb.jobs.inspect_files([path.clone()], .Auto, { move read =>
+            if read.file.status is .Ready(_) { found = .Some(abb.remote.AcceptedFile { input_id: read.file.input_id.clone(), path: read.file.path.clone() }) }
+            true
+        })
+        found
+    }
+}
+
+/// Stops the copy when `stop` turns true, and keeps its progress in thousandths.
+priv layer abb.media.Job.Unlock(stop: std.sync.Shared<std.sync.Atomic<bool>>, done: std.sync.Shared<std.sync.Atomic<u32>>): abb.media.Job {
+    fn is_cancelled() -> bool { stop.with({ flag => flag.load(.Acquire) }) }
+    fn progress(update: abb.media.Progress) { done.with({ n => n.store((update.percentage.clamp(0.0, 100.0) * 10.0).to_u32(), .Release) }) }
+}
+
+const REPORT_NS: i64 = 20_000_000
+
+/// The copy runs on a task of its own, because `report` belongs to the caller's.
+priv fn unlock_copy(from: str, to: str, options: [abb.remote.DemuxerOption], report: f32 -> bool) needs { abb.media.Av, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, std.Log } fails { abb.core.AppError } {
+    let stop = std.sync.Shared.new_atomic(false)
+    defer std.sync.Shared.release_atomic(move stop)
+    let done = std.sync.Shared.new_atomic<u32>(0)
+    defer std.sync.Shared.release_atomic(move done)
+    let ended = std.sync.Shared.new_atomic(false)
+    defer std.sync.Shared.release_atomic(move ended)
+    let tags = abb.media.Tags {}
+    for option in options { tags.push(option.name, option.value) }
+    let copied = scope {
+        let copy = fork {
+            let result = provide { abb.media.Job.Unlock(stop, done) } { try abb.media.stream_copy_to_mp4(from, to, tags.clone()) }
+            ended.with({ flag => flag.store(true, .Release) })
+            result
+        }
+        while !ended.with({ flag => flag.load(.Acquire) }) {
+            if !report(done.with({ n => n.load(.Acquire) }).to_f32() / 1000.0) { stop.with({ flag => flag.store(true, .Release) }) }
+            std.sys.Clock.sleep(std.time.Duration { ns: REPORT_NS })
+        }
+        copy.join_ok()
+    }
+    copied?
+}

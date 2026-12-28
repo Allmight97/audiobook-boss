@@ -1,0 +1,164 @@
+/// The ends of an engine: consent, shutdown with work under way, and the next launch.
+namespace abb.engine
+
+test "consent covers the work it named, also when that work is over" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import([book("$root/library/alpha.wav")?])
+            let folder = "$root/exports/Source Author/Alpha"
+            make_folder(folder)?
+            let asked = abb.files.with_output_lock("$folder/Alpha.m4b") { => try {
+                let _ = core.export("$root/exports")?
+                core.try_close(abb.contract.QuitConsent {})
+            } }?
+            let .Some(running) = asked else { return .Ok(expect(false, "a running export needs consent")) }
+            expect(running.exports == 1)
+            let first = core.accepted()
+            expect(core.wait_for(first) is .Completed)
+            core.apply(.Submit)
+            let review = core.review()
+            let .Some(other) = core.try_close(running.consent) else { return .Ok(expect(false, "another export needs its own consent")) }
+            expect(other.exports == 1)
+            core.apply(.ChooseCollisionPolicy { review_id: review.review_id, policy: .RenameNew })
+            let second = core.accepted()
+            expect(core.try_close(other.consent).is_none(), "the reviewed export is the same work once it runs")
+            let _ = core.send(.Submit)
+            expect(core.output().submission is .Some(.Refused { reason: .Closing }), "${core.output().submission}")
+            expect(core.quit() is .Settled)
+            expect(core.ended(second).is_some())
+        } }?
+    }
+}
+
+test "a shutdown stops the export, writes the waiting save and refuses new work" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            let source = book("$root/library/alpha.wav")?
+            core.import_one(source)
+            let folder = "$root/exports/Source Author/Alpha"
+            make_folder(folder)?
+            let id = abb.files.with_output_lock("$folder/Alpha.m4b") { => try {
+                let id = core.export("$root/exports")?
+                let _ = core.edit_genre_and_save()
+                expect(core.quit() is .Settled)
+                id
+            } }?
+            expect(core.ended(id) is .Some(.Cancelled), "${core.operation(id).state}")
+            expect(genre_in(source)? == "Mystery")
+            expect(files_under("$root/exports").is_empty() && leftovers(root).is_empty())
+            let _ = core.send(.Submit)
+            expect(core.output().submission is .Some(.Refused { reason: .Closing }))
+            expect(core.send(.Import { paths: [source] }) is .Rejected { .. })
+            expect(core.set(.SetPressQuitTwice { enabled: true }).outcome is .Rejected { .. })
+        } }?
+    }
+}
+
+test "a collision found during a shutdown opens no review" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.import_one(book("$root/library/alpha.wav")?)
+            expect(core.wait_for(core.export("$root/exports")?) is .Completed)
+            let beta = book("$root/library/beta.wav")?
+            let _ = core.begin(.Submit)
+            // It waits for the list, which the submission holds.
+            let _ = core.begin(.Import { paths: [beta] })
+            expect(core.quit() is .Settled)
+            expect(core.output().collision_review.is_none() && core.output().submission is .Some(.Refused { reason: .Closing } | .Cancelled), "${core.output().submission}")
+        } }?
+    }
+}
+
+test "a shutdown finishes a save and a submission that nobody waits for" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            let source = book("$root/library/alpha.wav")?
+            core.import_one(source)
+            make_folder("$root/exports")?
+            core.apply(.SetOutputDirectory { directory: "$root/exports" })
+            core.type_in(.Genre, "Mystery")
+            let _ = core.begin(.Save)
+            let _ = core.begin(.Submit)
+            expect(core.quit() is .Settled)
+            expect(genre_in(source)? == "Mystery" && !core.metadata().save_in_progress)
+            expect(core.output().submission is .Some(.Refused { .. }) | .Some(.Submitted { .. }), "${core.output().submission}")
+            for operation in core.work_list().operations { expect(operation.state is .Finished { .. }, "$operation") }
+        } }?
+    }
+}
+
+test "a shutdown answers an open review, so a waiting save lands" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            let source = book("$root/library/alpha.wav")?
+            core.import_one(source)
+            let _ = core.export_and_finish("$root/exports")?
+            core.apply(.Submit)
+            let _ = core.review()
+            let saved = core.edit_genre_and_save()
+            expect(saved.status is .Some(.SaveComplete { waiting: 1, .. }), "${saved.status}")
+            expect(core.quit() is .Settled)
+            expect(genre_in(source)? == "Mystery")
+        } }?
+    }
+}
+
+test "the second press quits when the person wants two" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, _root =>
+            expect(core.set(.SetPressQuitTwice { enabled: false }).outcome is .Applied)
+            expect(core.press_quit_now() is .Proceed)
+            expect(core.set(.SetPressQuitTwice { enabled: true }).outcome is .Applied)
+            expect(core.press_quit_now() is .PressAgain && core.press_quit_now() is .Proceed)
+            core.until("the interface hears of the first press") { => Stage.events().any({ e => e is .QuitPressAgain { .. } }) }
+            .Ok(())
+        }?
+    }
+}
+
+test "files opened while closing are refused with a word" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root =>
+            expect(core.quit() is .Settled)
+            core.open(["$root/alpha.wav"])
+            core.until("the refusal comes") { => Stage.events().any({ e => e is .OpenedFilesRefused { .. } }) }
+            expect(core.quit() is .Settled, "a second shutdown is answered too")
+            .Ok(())
+        }?
+    }
+}
+
+test "files opened from outside join the list" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        trial() { core, root => try {
+            core.open([book("$root/library/alpha.wav")?])
+            core.until("the file is listed") { => core.titles().len() == 1 }
+        } }?
+    }
+}
+
+test "a second ABB on the same folder is refused, and the next one finds it swept" {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = dir.path().clone()
+        let folders = ["$place/cache/processing/sessions/crashed", "$place/cache/remote-source/sessions/crashed"]
+        for folder in folders { put("$folder/part.m4b", [1])? }
+        let first = open(config_in(place))?
+        defer close(move first)
+        for folder in folders { assert !exists(folder) }
+        for folder in folders { put("$folder/part.m4b", [1])? }
+        assert second_start(place) .starts_with("ABB is already running")
+        for folder in folders { assert exists("$folder/part.m4b") }
+    }
+}
+
+fn second_start(root: str) -> str needs { Play, std.sys.Unix, abb.jobs.MacCores } {
+    match move try open(config_in(root)) {
+        .Ok(core) => {
+            close(move core)
+            "it started"
+        }
+        .Err(e) => e.message()
+    }
+}

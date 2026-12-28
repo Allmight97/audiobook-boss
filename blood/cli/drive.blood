@@ -1,0 +1,141 @@
+/// One run: import, edit, save, export or preview, then print what the session holds.
+namespace abb.cli
+
+/// Why the run failed; the program then ends with 1.
+@derive(Eq, Show)
+struct RunFailure { message: str }
+
+fn stop(move message: str) -> RunFailure { RunFailure { message } }
+
+/// The engine must be running, and is shut down on every way out.
+fn drive(o: Options) needs { abb.contract.Engine, TagReader, std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { RunFailure, std.sys.IoError } {
+    let c = Client {}
+    {
+        defer c.shut_down()
+        work_through(mut c, o)?
+    }
+    let session = abb.contract.Engine.session_snapshot()
+    std.sys.Stdio.write_out(session_text(session))?
+    if !(session.titles is .Some(titles)) || titles.titles.is_empty() { fail stop("nothing imported") }
+    if o.save && save_problem(session) is .Some(problem) { fail stop(problem) }
+    if session.output is .Some(output) && output.collision_review.is_some() { fail stop("a collision review is still pending") }
+}
+
+fn work_through(mut c: Client, o: Options) needs { abb.contract.Engine, TagReader, std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { RunFailure, std.sys.IoError } {
+    if o.decoder is .Some(decoder) {
+        let outcome = c.ask_settings(.SetAacDecoder { decoder })
+        if !(outcome is .Applied) { fail stop("decoder choice was not applied: ${word(outcome)}") }
+    }
+    c.send("Import", .Import { paths: o.paths.clone() })?
+    c.send("SelectAll", .SelectAll)?
+    if o.merge {
+        c.send("GroupSelected", .GroupSelected)?
+        c.send("SelectAll", .SelectAll)?
+    }
+    for edit in o.edits { c.set_field(edit)? }
+    if o.save { c.send("Save", .Save)? }
+    c.plan(o)?
+    if o.export || o.preview { c.produce(o)? }
+}
+
+fn Client.send(mut c: Client, name: str, move intent: abb.contract.SessionIntent) needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio } fails { RunFailure } {
+    let outcome = c.ask(move intent)
+    if !(outcome is .Applied) { fail stop("$name was not applied: ${word(outcome)}") }
+}
+
+/// The form must be named by its current binding, which changes with the selection.
+fn Client.set_field(mut c: Client, edit: Edit) needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio } fails { RunFailure } {
+    let .Some(form) = abb.contract.Engine.session_snapshot().metadata else { fail stop("the session shows no metadata form") }
+    c.send("SetField", .SetField { binding: form.binding, field: edit.field, value: edit.value.clone() })?
+}
+
+fn Client.plan(mut c: Client, o: Options) needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio, std.sys.Fs } fails { RunFailure } {
+    let titles = abb.contract.Engine.session_snapshot().titles ?? abb.contract.TitlesSnapshot {}
+    let title_ids = [title.anchor.input_id.clone() for title in titles.titles]
+    for edit in o.audio { c.send("SetTitleAudio", .SetTitleAudio { title_ids: title_ids.clone(), edit })? }
+    if o.out is .Some(folder) {
+        let here = std.sys.Fs.resolve(".") catch { e => fail stop("bad export folder: ${e.kind.message()}") }
+        let directory = std.path.join(here, folder)
+        std.sys.Fs.make_dir_all(directory) catch { e => fail stop("could not create the export folder: ${e.kind.message()}") }
+        c.send("SetOutputDirectory", .SetOutputDirectory { directory })?
+    }
+    if o.template is .Some(template) {
+        c.send("SetNamingPreset", .SetNamingPreset { preset: .CustomTemplate })?
+        c.send("SetNamingTemplate", .SetNamingTemplate { template: template.clone() })?
+    }
+}
+
+fn Client.produce(mut c: Client, o: Options) needs { abb.contract.Engine, TagReader, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { RunFailure, std.sys.IoError } {
+    match c.submit(o)? {
+        .Submitted { operation_id, title, .. } => {
+            std.sys.Stdio.eprintln("Exporting $title")
+            c.run_late_steps(operation_id.id, o)?
+            let operation = c.follow(operation_id, o.cancel_title)?
+            c.await_landed(o.late_steps)?
+            std.sys.Stdio.write_out(export_text(operation))?
+            if !ended_as_asked(operation, o.cancel_title) { fail stop("the export ended ${state_word(operation.state)}") }
+        }
+        .PreviewFinished { result } => {
+            for entry in result.results { std.sys.Stdio.write_out("Preview ${entry.input_index}: ${word(entry.status)} ${entry.output_path ?? ""}\n")? }
+            if !(result.terminal_class is .Success) { fail stop("the preview ended ${word(result.terminal_class)}") }
+        }
+        other => fail stop("not exported: ${word(other)}")
+    }
+}
+
+fn Client.submit(mut c: Client, o: Options) -> abb.contract.SubmissionStatus needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio } fails { RunFailure } {
+    if o.preview { c.send("Preview", .Preview)? } else { c.send("Submit", .Submit)? }
+    let output = abb.contract.Engine.session_snapshot().output ?? abb.contract.OutputSnapshot {}
+    let .Some(status) = output.submission else { fail stop("the engine did not answer the submission") }
+    if !(status is .ReviewRequired) { return status.clone() }
+    let .Some(review) = output.collision_review else { fail stop("the engine did not hold the review") }
+    let .Some(policy) = o.on_collision else {
+        c.send("CancelCollisionReview", .CancelCollisionReview { review_id: review.review_id })?
+        let paths = [planned.resolved_path.clone() for planned in review.outputs]
+        fail stop("these exports already exist; choose --on-collision: ${std.text.join(paths, ", ")}")
+    }
+    c.send("ChooseCollisionPolicy", .ChooseCollisionPolicy { review_id: review.review_id, policy })?
+    let reviewed = abb.contract.Engine.session_snapshot().output ?? abb.contract.OutputSnapshot {}
+    reviewed.submission ?? fail stop("the engine did not answer the review")
+}
+
+/// Waits until the export ends, and cancels one of its titles on the way when asked to.
+fn Client.follow(mut c: Client, id: abb.contract.OperationId, cancel_title: Option<u64>) -> abb.contract.OperationSnapshot needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio } fails { RunFailure } {
+    let to_cancel = cancel_title
+    loop () {
+        if c.operations.get_cloned(id.id) is .Some(operation) {
+            if to_cancel is .Some(n) {
+                let .Some(child) = operation.children.get_view(n - 1) else { fail stop("there is no title $n") }
+                if child.status is .Queued { .. } | .Running { .. } {
+                    let _ = abb.contract.Engine.cancel_work_operation(id, .Some(child.child_job_id.clone())) catch { e => fail stop(e.message.clone()) }
+                    std.sys.Stdio.eprintln("Cancelled title $n: ${child.label}")
+                    to_cancel = .None
+                }
+            }
+            if operation.state is .Finished { .. } { return operation }
+        }
+        if event_within(PATIENCE_MS) is .Some(event) { c.note(event) }
+        continue()
+    }
+}
+
+/// Every title completed, except the one that was to be cancelled, which was.
+fn ended_as_asked(operation: abb.contract.OperationSnapshot, cancel_title: Option<u64>) -> bool {
+    for i in 0..operation.children.len() {
+        let status = operation.children[i].status
+        let right = if cancel_title == .Some(i + 1) { status is .Cancelled(_) } else { status is .Completed { .. } }
+        if !right { return false }
+    }
+    true
+}
+
+/// What the last Save could not do.
+fn save_problem(session: abb.contract.SessionUpdate) -> Option<str> {
+    let .Some(metadata) = session.metadata else { return .None }
+    match metadata.status ?? return .None {
+        .SaveFailed { error } => .Some("Save failed: ${error.message}")
+        .SaveInvalid => .Some("Save was refused: the edits are invalid")
+        .SaveComplete { failed, .. } | .DeferredWritesFinished { failed, .. } if failed > 0 => .Some("Save could not write $failed file(s)")
+        _ => .None
+    }
+}

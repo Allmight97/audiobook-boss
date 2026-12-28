@@ -1,0 +1,50 @@
+/// The program: its engine, its exit code and what it leaves behind.
+namespace abb.cli
+
+const APP_IDENTIFIER: str = "com.audiobook-boss.devtool"
+
+pub fn main() -> u8 needs { std.sys.Env } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, std.Log.Null, std.Log.Terminal(wanted_level(std.sys.Env.var("RUST_LOG") ?? "warn")), Natives } {
+        let args = std.os.args()
+        if args.any({ arg => arg == "--help" || arg == "-h" }) {
+            if (try std.sys.Stdio.write_out(USAGE)).is_err() { return 1 }
+            return 0
+        }
+        let o = parse(args) catch { BadArguments { message } => {
+            std.sys.Stdio.eprintln("abb-dev: $message\n\n$USAGE")
+            return 2
+        } }
+        let state_dir = (o.state_dir ?? std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "abb-dev-${std.sys.Process.pid()}")).clone()
+        let problem = run_in(state_dir, o)
+        if o.state_dir is .None { std.sys.Fs.remove_tree(state_dir) catch { e => std.sys.Stdio.eprintln("could not remove the working folder: ${e.kind.message()}") } }
+        if problem is .Some(message) {
+            std.sys.Stdio.eprintln("abb-dev: $message")
+            return 1
+        }
+        0
+    }
+}
+
+/// What went wrong, if anything did.
+fn run_in(state_dir: str, o: Options) -> Option<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, std.os.Libc, std.Log, Natives } {
+    let config = abb.engine.EngineConfig { cache_dir: std.path.join(state_dir, "cache"), config_dir: std.path.join(state_dir, "config"), app_identifier: APP_IDENTIFIER }
+    let result: Option<str> = .None
+    provide { abb.jobs.JobSlots.Live(abb.jobs.default_limit()) } {
+        provide { abb.engine.Real, abb.remote.Vault.Keyring(abb.engine.keyring_name(config.app_identifier)) } {
+            let core = abb.engine.open(config) catch { e => return .Some("engine failed to start: ${e.message()}") }
+            defer abb.engine.close(move core)
+            scope {
+                let host = fork { abb.engine.serve(core) }
+                provide { abb.contract.Engine.Live(core), TagReader.Files } {
+                    try { drive(o)? } catch {
+                        RunFailure { message } => { result = .Some(message.clone()) }
+                        std.sys.IoError { kind, .. } => { result = .Some("could not print: ${kind.message()}") }
+                    }
+                }
+                abb.engine.stop(core)
+                host.join_ok()
+            }
+        }
+    }
+    result
+}

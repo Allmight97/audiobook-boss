@@ -1,0 +1,115 @@
+/// The engine as the interface sees it, and how it is brought to an end.
+namespace abb.engine
+
+pub layer abb.contract.Engine.Live(core: Core): abb.contract.Engine needs { Desk } {
+    fn wake_fd() -> Option<i32> { .Some(core.wake_fd()) }
+    fn next_event() -> Option<abb.contract.EngineEvent> { core.next_event() }
+    fn begin_session(ticket: abb.contract.Ticket, move intent: abb.contract.SessionIntent) { core.begin_session(ticket, move intent) }
+    fn begin_settings(ticket: abb.contract.Ticket, move intent: abb.contract.SettingsIntent) { core.begin_settings(ticket, move intent) }
+    fn session_snapshot() -> abb.contract.SessionUpdate {
+        core.look({ mut s =>
+            let all = s.session.snapshot()
+            abb.sources.add_parts(s.sources, .None, mut all)
+            all
+        })
+    }
+    fn settings_snapshot() -> abb.contract.SettingsSnapshot { core.look({ mut s => s.settings.snapshot() }) }
+    fn list_work_operations() -> abb.contract.WorkOperationsSnapshot { core.look({ mut s => s.work.snapshot() }) }
+    fn cancel_work_operation(operation_id: abb.contract.OperationId, child_job_id: Option<str>) -> abb.contract.OperationSnapshot fails { abb.contract.AppErrorEnvelope } { core.cancel_operation(operation_id.id, child_job_id)? }
+    fn load_cover(address: str) { core.begin_cover(address) }
+    fn open_audio_files(paths: Vec<str>) { core.open_files(paths) }
+    fn quit_pressed() -> abb.contract.QuitPress { core.press_quit() }
+    fn close_for_quit(consent: abb.contract.QuitConsent) -> Option<abb.contract.RunningWork> { core.close_if_agreed(consent) }
+    fn begin_shutdown() { core.shut_down() }
+}
+
+priv fn Core.cancel_operation(core: Core, id: str, item: Option<str>) -> abb.contract.OperationSnapshot needs { Desk } fails { abb.contract.AppErrorEnvelope } {
+    let cancelled: Result<abb.contract.WorkOperationsUpdate, abb.core.AppError> = .Ok(abb.contract.WorkOperationsUpdate {})
+    core.note({ mut s =>
+        cancelled = try abb.work.cancel(mut s.work, id, item)
+        if cancelled is .Ok(news) { s.emit_work(.Some(news.clone())) }
+    })
+    match cancelled {
+        .Ok(update) => update.changed ?? fail abb.contract.envelope(abb.core.failed("Work operation was not found."))
+        .Err(e) => fail abb.contract.envelope(e)
+    }
+}
+
+priv fn Core.open_files(core: Core, paths: Vec<str>) needs { Desk } {
+    core.change({ mut s =>
+        if s.closing { return s.emit(.OpenedFilesRefused { error: abb.contract.envelope(abb.core.closing()) }) }
+        let import = s.session.accept_import(paths.clone())
+        s.arrive(.Picked { import, asker: .None })
+    })
+}
+
+/// What quitting now would stop.
+priv fn Inner.stopping(s: Inner) -> abb.work.Stopping {
+    let exports = abb.work.unfinished_exports(s.work)
+    if s.session.export_in_preparation() is .Some(id) && !exports.contains(id) { exports.push(id) }
+    abb.work.Stopping { exports, waiting_writes: s.session.waiting_writes(), acquisitions: abb.sources.running_downloads(s.sources) }
+}
+
+priv fn Core.press_quit(core: Core) -> abb.contract.QuitPress needs { Desk } {
+    let press: abb.contract.QuitPress = .PressAgain
+    core.note({ mut s =>
+        press = abb.work.quit_pressed(mut s.quitting, std.sys.Clock.now(), s.settings.current().press_quit_twice, s.stopping())
+        if press is .PressAgain { s.emit(.QuitPressAgain { window_ms: (abb.work.QUIT_WINDOW_NS / 1_000_000).to_u32() }) }
+    })
+    press
+}
+
+/// The look at the running work and the refusal of more are one step, so nothing slips between.
+priv fn Core.close_if_agreed(core: Core, consent: abb.contract.QuitConsent) -> Option<abb.contract.RunningWork> needs { Desk } {
+    let unseen: Option<abb.contract.RunningWork> = .None
+    core.note({ mut s =>
+        unseen = abb.work.unseen_work(mut s.quitting, consent, s.stopping())
+        if unseen.is_none() { core.refuse_more(mut s) }
+    })
+    unseen
+}
+
+priv fn Core.refuse_more(core: Core, mut s: Inner) {
+    s.closing = true
+    core.closing.with({ flag => flag.store(true, .Release) })
+    abb.settings.start_closing(mut s.settings)
+}
+
+/// Stops what runs. The job it starts sends `ShutDown` when everything has ended. Asked again,
+/// it tries once more to save the settings, and answers that too.
+fn Core.shut_down(core: Core) needs { Desk } {
+    core.change({ mut s =>
+        s.ends_asked += 1
+        // The job that is at it answers this one too.
+        if s.ending { return }
+        s.ending = true
+        core.refuse_more(mut s)
+        s.session.cancel_open_review()
+        if s.session.preview_run() is .Some(run) { let _ = s.session.cancel_preview(run, .None) }
+        for id in abb.work.unfinished_exports(s.work) {
+            match try abb.work.cancel(mut s.work, id, .None) {
+                .Ok(news) => s.emit_work(.Some(news))
+                .Err(e) => std.Log.warn("Failed to cancel an export while shutting down: ${e.message()}")
+            }
+        }
+        s.start(.ShutDown)
+    })
+}
+
+fn Core.finish_shutdown(core: Core) needs { Outside } {
+    while core.look({ mut s =>
+        s.ending = s.ends_told < s.ends_asked
+        s.ending
+    }) {
+        // The one busy worker is this one.
+        core.wait_until({ mut s => if s.crew.queued == 0 && s.crew.busy <= 1 { .Some(()) } else { .None } })
+        let change = 0u64
+        core.change({ mut s => change = s.submit(.Flush, .Engine) })
+        let end = core.settings_answer(change)
+        let unsaved: Option<abb.contract.AppErrorEnvelope> = if end is .Flushed { unsaved } { unsaved.clone() } else { .None }
+        core.change({ mut s =>
+            s.ends_told += 1
+            s.emit(.ShutDown { outcome: if unsaved is .Some(error) { .SettingsUnsaved { error: error.clone() } } else { .Settled } })
+        })
+    }
+}

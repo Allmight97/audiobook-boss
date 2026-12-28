@@ -64,6 +64,11 @@ fn Exports.retain_listed(mut x: Exports, listed: Set<str>) {
     x.declined.retain { id, _ => listed.contains(id) }
 }
 
+/// Whether a listed title still has its edits written into this export.
+pub fn State.follows_export(s: State, operation_id: str) -> bool {
+    s.exports.links.values_view().any { link => link.output.operation_id == operation_id }
+}
+
 /// The edit of every linked title, or of those in `only`.
 fn Exports.current_edits(mut x: Exports, tags: TagCache, only: Option<Vec<str>>) -> Vec<OutputEdit> {
     if x.links.is_empty() { return [] }

@@ -1,0 +1,15 @@
+/// `abb.indexer_probe`: times the indexer work the interface asks for, one JSON line per step.
+Package {
+    name: "abb.indexer_probe"
+    entry: "abb.indexer_probe.main"
+    deps: [
+        Dep { name: "abb.core", caps: [] }
+        Dep { name: "abb.contract", caps: [] }
+        Dep { name: "abb.cli", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random, .Net], allow_ffi: true }
+        Dep { name: "abb.jobs", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random], allow_ffi: true }
+        Dep { name: "abb.remote", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.engine", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random, .Net], allow_ffi: true }
+    ]
+    caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random, .Net]
+    ffi: Ffi {}
+}

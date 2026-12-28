@@ -1,0 +1,47 @@
+/// `indexer-probe <prowlarr address> <searches>`: times ABB's own indexer work as the interface
+/// drives it, on an engine of its own in a temporary folder.
+namespace abb.indexer_probe
+
+pub fn main() -> u8 needs { std.sys.Env } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, std.Log.Null, std.Log.Terminal(abb.cli.wanted_level(std.sys.Env.var("RUST_LOG") ?? "off")), abb.cli.Natives } {
+        let args = std.os.args()
+        let searches: Option<u64> = if args.len() == 2 { (try std.num.parse_u64(args[1])).ok() } else { .None }
+        let .Some(count) = searches else {
+            std.sys.Stdio.eprintln("Usage: indexer-probe <prowlarr address> <searches>")
+            return 2
+        }
+        let dir = std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "indexer-probe-${std.sys.Process.pid()}")
+        let problem = probe(dir, args[0], count)
+        std.sys.Fs.remove_tree(dir) catch { e => std.sys.Stdio.eprintln("could not remove the working folder: ${e.kind.message()}") }
+        if problem is .Some(message) {
+            std.sys.Stdio.eprintln("indexer-probe: $message")
+            return 1
+        }
+        0
+    }
+}
+
+fn probe(dir: str, address: str, searches: u64) -> Option<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, std.os.Libc, std.Log, abb.cli.Natives } {
+    let config = abb.engine.EngineConfig { cache_dir: std.path.join(dir, "cache"), config_dir: std.path.join(dir, "config"), app_identifier: "com.audiobook-boss.indexer-probe" }
+    let result: Option<str> = .None
+    provide { abb.jobs.JobSlots.Live(abb.jobs.default_limit()) } {
+        provide { abb.engine.Real, abb.remote.Vault.Keyring(abb.engine.keyring_name(config.app_identifier)) } {
+            let core = abb.engine.open(config) catch { e => return .Some("engine failed to start: ${e.message()}") }
+            defer abb.engine.close(move core)
+            scope {
+                let host = fork { abb.engine.serve(core) }
+                provide { abb.contract.Engine.Live(core) } {
+                    let client = abb.cli.new_client()
+                    try { run_steps(mut client, address, searches)? } catch {
+                        Stopped { step, reason } => { result = .Some("$step: $reason") }
+                        std.sys.IoError { kind, .. } => { result = .Some("could not print: ${kind.message()}") }
+                    }
+                    client.shut_down()
+                }
+                abb.engine.stop(core)
+                host.join_ok()
+            }
+        }
+    }
+    result
+}

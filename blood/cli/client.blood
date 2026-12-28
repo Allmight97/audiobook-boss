@@ -1,0 +1,91 @@
+/// Asks the engine one thing at a time and waits for the answer, as a terminal program can.
+namespace abb.cli
+
+pub struct Client {
+    priv last_ticket: u64 = 0
+    /// The newest report of every export and save, by id.
+    priv operations: Map<str, abb.contract.OperationSnapshot> = Map.new()
+    /// The last line printed for each title at work.
+    priv printed: Map<str, str> = Map.new()
+}
+
+const READABLE: i16 = 1
+const PATIENCE_MS: i32 = 1000
+
+pub fn new_client() -> Client { Client {} }
+
+pub fn Client.ask(mut c: Client, move intent: abb.contract.SessionIntent) -> abb.contract.SessionOutcome needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio } {
+    let ticket = c.next_ticket()
+    abb.contract.Engine.begin_session(ticket, move intent)
+    loop () {
+        match move wait_for_event() {
+            .SessionAnswered { ticket: answered, reply } if answered == ticket => return reply.outcome.clone()
+            other => c.note(other)
+        }
+        continue()
+    }
+}
+
+pub fn Client.ask_settings(mut c: Client, intent: abb.contract.SettingsIntent) -> abb.contract.SettingsOutcome needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio } {
+    let ticket = c.next_ticket()
+    abb.contract.Engine.begin_settings(ticket, intent)
+    loop () {
+        match move wait_for_event() {
+            .SettingsAnswered { ticket: answered, reply } if answered == ticket => return reply.outcome.clone()
+            other => c.note(other)
+        }
+        continue()
+    }
+}
+
+/// Stops the engine and waits until it has saved what it can.
+pub fn Client.shut_down(mut c: Client) needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio } {
+    abb.contract.Engine.begin_shutdown()
+    loop () {
+        match move wait_for_event() {
+            .ShutDown { outcome } => {
+                if outcome is .SettingsUnsaved { error } { std.sys.Stdio.eprintln("settings were not saved: ${error.message}") }
+                return
+            }
+            other => c.note(other)
+        }
+        continue()
+    }
+}
+
+fn Client.next_ticket(mut c: Client) -> abb.contract.Ticket {
+    c.last_ticket += 1
+    abb.contract.Ticket { id: c.last_ticket }
+}
+
+fn wait_for_event() -> abb.contract.EngineEvent needs { abb.contract.Engine, std.os.Libc } {
+    loop () {
+        if event_within(PATIENCE_MS) is .Some(event) { return event }
+        continue()
+    }
+}
+
+/// The next event, or nothing when none came in time.
+fn event_within(wait_ms: i32) -> Option<abb.contract.EngineEvent> needs { abb.contract.Engine, std.os.Libc } {
+    if abb.contract.Engine.next_event() is .Some(event) { return .Some(event) }
+    if abb.contract.Engine.wake_fd() is .Some(fd) { let _ = std.os.term_poll(fd, READABLE, wait_ms) }
+    abb.contract.Engine.next_event()
+}
+
+/// Keeps the newest report of each export, and prints a title's line when it changes.
+fn Client.note(mut c: Client, event: abb.contract.EngineEvent) needs { std.sys.Stdio } {
+    let .WorkOperations(update) = event else { return }
+    let .Some(operation) = update.changed else { return }
+    let id = operation.operation_id.id
+    if c.operations.get_view(id) is .Some(known) && known.revision >= operation.revision { return }
+    for child in operation.children {
+        let line = "${child_word(child.status)} ${word(child.progress.stage)}"
+        if c.printed.get_view(child.child_job_id) is .Some(last) && last == line { continue }
+        std.sys.Stdio.eprintln("  ${child.label}: $line")
+        c.printed.insert(child.child_job_id.clone(), line)
+    }
+    c.operations.insert(id.clone(), operation.clone())
+}
+
+/// The C and system libraries the engine calls, which only a program's `main` can provide.
+pub bundle Natives = { abb.media.Av, abb.files.VolumeSys, abb.jobs.MacCores, abb.remote.Bridge }

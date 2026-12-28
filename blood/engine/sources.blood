@@ -1,0 +1,150 @@
+/// The work of the Audible and indexer panels.
+namespace abb.engine
+
+/// ABB is closing.
+layer abb.remote.Cancel.Flagged(closing: std.sync.Shared<std.sync.Atomic<bool>>): abb.remote.Cancel {
+    fn requested() -> bool { closing.with({ flag => flag.load(.Acquire) }) }
+}
+
+/// The person stopped this download, or ABB is closing.
+layer abb.remote.Cancel.Download(core: Core, job_id: str): abb.remote.Cancel {
+    fn requested() -> bool { core.is_closing() || !core.look({ mut s => abb.sources.is_downloading(s.sources, job_id) }) }
+}
+
+layer abb.remote.Screen.Download(core: Core, job_id: str): abb.remote.Screen needs { std.sys.Clock, std.os.Libc } {
+    fn show(progress: abb.remote.Progress) {
+        core.note({ mut s =>
+            abb.sources.show_progress(mut s.sources, job_id, progress, std.sys.Clock.now())
+            s.publish()
+        })
+    }
+}
+
+fn Inner.begin_source(mut s: Inner, move intent: abb.contract.RemoteUiIntent, move asker: Asker, id: str) needs { Desk } {
+    let around = abb.sources.Around { connection: s.settings.current().indexer_connection.clone(), output_folder_set: s.session.has_output_folder(), new_id: id.clone() }
+    match move abb.sources.apply(mut s.sources, move intent, around) {
+        .Done(outcome) => s.answer_now(.Some(asker), outcome)
+        .Slow(.SaveConnection(work)) => {
+            let change = s.submit(.Connection(work.connection.clone()), .Engine)
+            s.start(.SaveConnection { work, change, asker: .Some(asker) })
+        }
+        .Slow(work) => s.start(.Source { work, asker: .Some(asker) })
+        .Answered { outcome, work } => {
+            s.start(.Source { work, asker: .None })
+            s.answer_now(.Some(asker), outcome)
+        }
+    }
+}
+
+/// Does a piece of work and whatever comes of it.
+fn Core.run_source(core: Core, move first: abb.sources.Work, move asker: Option<Asker>) needs { Outside } {
+    let work = move first
+    let waiting = move asker
+    while true {
+        // Titles take their turn with the other files on their way into the list.
+        if work is .HandOff(job) && job.content is .Titles { .. } {
+            core.change({ mut s => s.arrive(.Download { job: job.clone(), asker: waiting }) })
+            return
+        }
+        let step: abb.sources.Step = .Done(.Applied)
+        if work.keeps_awake() { core.awake_while({ => step = core.do_source(work) }) } else { step = core.do_source(work) }
+        match move step {
+            .Done(outcome) => {
+                core.change({ mut s => s.answer(waiting, outcome.clone()) })
+                return
+            }
+            .Slow(next) => work = next
+            .Answered { outcome, work: next } => {
+                core.change({ mut s => s.answer(waiting, outcome.clone()) })
+                waiting = .None
+                work = next
+            }
+        }
+    }
+}
+
+priv fn Core.do_source(core: Core, work: abb.sources.Work) -> abb.sources.Step needs { Outside } {
+    if work is .Download(d) {
+        let answer = provide { abb.remote.Cancel.Download(core, d.job_id), abb.remote.Screen.Download(core, d.job_id) } { abb.sources.download(d) }
+        return core.source_step({ mut s => abb.sources.finish_download(mut s.sources, d, answer.clone()) })
+    }
+    provide { abb.remote.Cancel.Flagged(core.closing) } { core.do_quietly(work) }
+}
+
+/// Work without a progress line.
+priv fn Core.do_quietly(core: Core, work: abb.sources.Work) -> abb.sources.Step needs { Outside, abb.remote.Cancel } {
+    match work {
+        .CompleteSignIn(w) => {
+            let answer = abb.sources.complete_sign_in(w.clone())
+            core.source_step({ mut s => abb.sources.finish_sign_in(mut s.sources, answer.clone()) })
+        }
+        .SignOut(w) => {
+            let answer = abb.sources.sign_out(w)
+            core.source_step({ mut s => abb.sources.finish_sign_out(mut s.sources, answer) })
+        }
+        .ReadAccount(w) => {
+            let result = abb.sources.read_account(w)
+            core.source_step({ mut s => abb.sources.finish_account(mut s.sources, w, result) })
+        }
+        .LoadLibrary { request } => {
+            let answer = abb.sources.load_library()
+            core.source_step({ mut s => abb.sources.finish_library(mut s.sources, request, answer.clone()) })
+        }
+        .SaveRejection { request } => {
+            let saved = abb.sources.save_rejection()
+            core.source_step({ mut s => abb.sources.finish_rejection(mut s.sources, request, saved) })
+        }
+        .FindKey(w) => {
+            let result = abb.sources.find_key(w)
+            core.source_step({ mut s => abb.sources.finish_key_search(mut s.sources, w, result) })
+        }
+        .TestConnection(w) => {
+            let result = abb.sources.test_connection(w)
+            core.source_step({ mut s => abb.sources.finish_test(mut s.sources, w, result) })
+        }
+        .Search(w) => {
+            let result = abb.sources.search_releases(w)
+            core.source_step({ mut s => abb.sources.finish_search(mut s.sources, w, result) })
+        }
+        .SendRelease(w) => {
+            let result = abb.sources.send_release(w)
+            core.source_step({ mut s => abb.sources.finish_send(mut s.sources, w.clone(), result) })
+        }
+        .MakeFolder(w) => {
+            let made = abb.sources.make_download_folder(w)
+            core.source_step({ mut s => abb.sources.start_download(mut s.sources, w.clone(), made) })
+        }
+        .HandOff(job) => {
+            let outcome = core.hand_off_pdf(job)
+            core.source_step({ mut s => abb.sources.finish_handoff(mut s.sources, job.job_id, outcome) })
+        }
+        .Purge { folder } => {
+            abb.sources.purge_folder(folder)
+            .Done(.Applied)
+        }
+        // `run_source` and `begin_source` keep these for themselves.
+        .Download(_) | .SaveConnection(_) => .Done(refused(abb.core.failed("Remote work failed: a step came out of turn.")))
+    }
+}
+
+/// The key follows once the settings have taken the connection.
+fn Core.save_connection(core: Core, work: abb.sources.SaveWork, change: u64, asker: Option<Asker>) needs { Outside } {
+    let settled = core.settings_answer(change)
+    let outcome: abb.contract.SettingsOutcome = if settled is .Changed { reply, .. } { reply.outcome.clone() } else { .Applied }
+    let answer = provide { abb.remote.Cancel.Flagged(core.closing) } { abb.sources.save_key(work, outcome) }
+    let step = core.source_step({ mut s =>
+        s.emit(.Settings(s.settings.snapshot()))
+        abb.sources.finish_save(mut s.sources, work, answer)
+    })
+    match move step {
+        .Done(outcome) => core.change({ mut s => s.answer(asker, outcome.clone()) })
+        .Slow(next) => core.run_source(move next, asker)
+        .Answered { outcome, work: next } => {
+            core.change({ mut s => s.answer(asker, outcome.clone()) })
+            core.run_source(move next, .None)
+        }
+    }
+}
+
+/// Waits until a change the engine made for itself is settled.
+fn Core.settings_answer(core: Core, change: u64) -> abb.settings.AnswerKind needs { Outside } { core.wait_until({ mut s => s.kept_answers.remove(change) }) }

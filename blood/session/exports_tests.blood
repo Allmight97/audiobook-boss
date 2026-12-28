@@ -163,9 +163,13 @@ test "an accepted export links its titles to their outputs" {
         desk.type_into(.Genre, "Mystery")
         let draft = desk.submit(false).get()?
         let edits = desk.state.link_exports(draft)
+        assert desk.state.follows_export("op-1") && !desk.state.follows_export("op-2")
         assert edits.len() == 1 && edits[0].output == OutputRef { operation_id: "op-1", index: 0 } && edits[0].edit.genre == .Some(.Set("Mystery"))
         let _ = desk.state.finish_export_submission(draft)
         assert desk.output().submission is .Some(.Submitted { operation_id, title, left_out }) && operation_id.id == "op-1" && title == "Alpha" && left_out == 0
         assert desk.free()
+        let _ = desk.state.list.clear_all()
+        let _ = desk.state.settle(Set.new(), 0)
+        assert !desk.state.follows_export("op-1")
     }
 }
