@@ -92,24 +92,30 @@ pub(crate) fn recover_if_present(target: &Path) -> Result<RecoveryOutcome> {
         return Ok(RecoveryOutcome::None);
     }
 
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(target)
-        .map_err(MediaError::Io)?;
-    if !is_single_link(&file).map_err(MediaError::Io)? {
-        return Err(MediaError::FileValidation(
-            "Refusing in-place journal recovery on multi-link file".to_string(),
-        ));
+    match OpenOptions::new().read(true).write(true).open(target) {
+        Ok(mut file) => recover_with_writable_target(&mut file, target, &journal_path),
+        Err(open_err)
+            if matches!(
+                open_err.kind(),
+                io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+            ) =>
+        {
+            recover_with_readonly_target(target, &journal_path, open_err)
+        }
+        Err(open_err) => Err(MediaError::Io(open_err)),
     }
-    #[cfg(unix)]
-    if !lock_exclusive_with_budget(&file, target, true, FLOCK_WAIT_BUDGET, FLOCK_POLL_STEP)? {
-        return Err(MediaError::FileValidation(
-            "Refusing in-place journal recovery without exclusive file lock".to_string(),
-        ));
-    }
+}
 
-    let bytes = match std::fs::read(&journal_path) {
+fn recover_with_writable_target(
+    file: &mut File,
+    target: &Path,
+    journal_path: &Path,
+) -> Result<RecoveryOutcome> {
+    #[cfg(unix)]
+    let _locked =
+        lock_exclusive_with_budget(file, target, true, FLOCK_WAIT_BUDGET, FLOCK_POLL_STEP)?;
+
+    let bytes = match std::fs::read(journal_path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(RecoveryOutcome::None),
         Err(error) => return Err(MediaError::Io(error)),
@@ -120,13 +126,50 @@ pub(crate) fn recover_if_present(target: &Path) -> Result<RecoveryOutcome> {
             "Discarding corrupt or truncated metadata journal for {}",
             artifact_id(target)
         );
-        remove_journal_best_effort(&journal_path);
-        drop(file);
+        remove_journal_best_effort(journal_path);
         return Ok(RecoveryOutcome::DiscardedCorrupt);
     };
 
-    let outcome = restore_locked(&mut file, &journal_path, &parsed)?;
-    drop(file);
+    let outcome = restore_locked(file, journal_path, &parsed)?;
+    log_recovery_outcome(target, outcome);
+    Ok(outcome)
+}
+
+fn recover_with_readonly_target(
+    target: &Path,
+    journal_path: &Path,
+    open_err: io::Error,
+) -> Result<RecoveryOutcome> {
+    let mut file = File::open(target).map_err(MediaError::Io)?;
+    #[cfg(unix)]
+    let _locked =
+        lock_exclusive_with_budget(&file, target, true, FLOCK_WAIT_BUDGET, FLOCK_POLL_STEP)?;
+
+    let bytes = match std::fs::read(journal_path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(RecoveryOutcome::None),
+        Err(error) => return Err(MediaError::Io(error)),
+    };
+
+    let Some(parsed) = codec::parse_and_verify_journal(&bytes) else {
+        log::warn!(
+            "Discarding corrupt or truncated metadata journal for {}",
+            artifact_id(target)
+        );
+        remove_journal_best_effort(journal_path);
+        return Ok(RecoveryOutcome::DiscardedCorrupt);
+    };
+
+    if classify_target(&mut file, &parsed)? == TargetJournalMatch::Mismatch {
+        set_journal_aside(journal_path)?;
+        log_recovery_outcome(target, RecoveryOutcome::SetAside);
+        return Ok(RecoveryOutcome::SetAside);
+    }
+
+    Err(MediaError::Io(open_err))
+}
+
+fn log_recovery_outcome(target: &Path, outcome: RecoveryOutcome) {
     match outcome {
         RecoveryOutcome::RolledBack => log::warn!(
             "Rolled back interrupted metadata write for {} from journal",
@@ -138,7 +181,6 @@ pub(crate) fn recover_if_present(target: &Path) -> Result<RecoveryOutcome> {
         ),
         RecoveryOutcome::None | RecoveryOutcome::DiscardedCorrupt => {}
     }
-    Ok(outcome)
 }
 
 #[cfg(unix)]
@@ -459,15 +501,25 @@ fn sync_parent_dir_strict(path: &Path) -> Result<()> {
         } else {
             parent
         };
-        let dir = File::open(dir_path).map_err(MediaError::Io)?;
-        if let Err(error) = dir.sync_all() {
-            if !is_ignorable_dir_sync_error(&error) {
-                return Err(MediaError::Io(error));
-            }
-        }
+        return sync_dir_strict_from_open(File::open(dir_path));
     }
     #[cfg(not(unix))]
     let _ = path;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn sync_dir_strict_from_open(opened: io::Result<File>) -> Result<()> {
+    let dir = match opened {
+        Ok(dir) => dir,
+        Err(error) if is_ignorable_dir_sync_error(&error) => return Ok(()),
+        Err(error) => return Err(MediaError::Io(error)),
+    };
+    if let Err(error) = dir.sync_all() {
+        if !is_ignorable_dir_sync_error(&error) {
+            return Err(MediaError::Io(error));
+        }
+    }
     Ok(())
 }
 

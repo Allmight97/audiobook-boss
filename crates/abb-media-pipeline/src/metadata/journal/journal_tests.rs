@@ -676,20 +676,98 @@ fn journal_wire_format_v1_fixture_round_trips_byte_for_byte() {
 
 #[cfg(unix)]
 #[test]
-fn recover_refuses_multi_link_target_and_preserves_journal_and_sibling() {
+fn recover_repairs_multi_link_damaged_inode_and_sets_aside_foreign_multi_link_journal() {
     let dir = TempDir::new().expect("temp dir");
     let target = dir.path().join("book.m4b");
     let sibling = dir.path().join("sibling.m4b");
     fs::copy(UNTAGGED_M4B, &target).expect("copy");
+    let original_bytes = fs::read(&target).expect("read original");
     let patch = surgical_plan_for_title(&target, "Interrupted");
     plant_interrupted_patch_for_test(&target, &patch);
-    let interrupted_bytes = fs::read(&target).expect("read interrupted");
     let jpath = journal_path_for(&target).expect("jpath");
 
     fs::hard_link(&target, &sibling).expect("create hard link");
 
-    let err = recover_if_present(&target).expect_err("multi-link recovery must be refused");
-    assert!(err.to_string().contains("multi-link"), "{err}");
-    assert!(jpath.exists(), "journal preserved on refusal");
-    assert_eq!(fs::read(&sibling).expect("sibling"), interrupted_bytes);
+    assert_eq!(
+        recover_if_present(&target).expect("multi-link damaged inode recovers"),
+        RecoveryOutcome::RolledBack
+    );
+    assert!(!jpath.exists(), "journal removed after rollback");
+    assert_eq!(fs::read(&target).expect("target"), original_bytes);
+    assert_eq!(fs::read(&sibling).expect("sibling"), original_bytes);
+
+    let foreign = dir.path().join("foreign.m4b");
+    let foreign_sibling = dir.path().join("foreign-sibling.m4b");
+    fs::copy(UNTAGGED_M4B, &foreign).expect("copy foreign");
+    let foreign_patch = surgical_plan_for_title(&foreign, "Stale");
+    plant_interrupted_patch_for_test(&foreign, &foreign_patch);
+    let replacement = dir.path().join("replacement.m4b");
+    fs::copy(UNTAGGED_M4B, &replacement).expect("copy replacement");
+    let mut replacement_bytes = fs::read(&replacement).expect("read replacement");
+    replacement_bytes[0] ^= 0xFF;
+    fs::write(&replacement, &replacement_bytes).expect("modify replacement");
+    fs::remove_file(&foreign).expect("remove original foreign");
+    fs::hard_link(&replacement, &foreign).expect("link replacement");
+    fs::hard_link(&replacement, &foreign_sibling).expect("second hard link");
+
+    assert_eq!(
+        recover_if_present(&foreign).expect("unmatched multi-link sets journal aside"),
+        RecoveryOutcome::SetAside
+    );
+    assert_eq!(fs::read(&foreign).expect("foreign"), replacement_bytes);
+    assert_eq!(
+        fs::read(&foreign_sibling).expect("foreign sibling"),
+        replacement_bytes
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn recover_discards_corrupt_journal_for_readonly_target_and_refuses_readonly_rollback() {
+    let dir = TempDir::new().expect("temp dir");
+    let target = dir.path().join("readonly.m4b");
+    fs::copy(UNTAGGED_M4B, &target).expect("copy");
+    let jpath = journal_path_for(&target).expect("jpath");
+    fs::write(&jpath, b"corrupt-journal-bytes").expect("write corrupt journal");
+
+    let outcome = recover_with_readonly_target(
+        &target,
+        &jpath,
+        io::Error::new(io::ErrorKind::PermissionDenied, "read-only file"),
+    )
+    .expect("corrupt journal discarded on readonly target");
+    assert_eq!(outcome, RecoveryOutcome::DiscardedCorrupt);
+    assert!(!jpath.exists(), "corrupt journal removed");
+    let metadata = crate::metadata::read_metadata(&target).expect("read metadata succeeds");
+    assert!(metadata.title.is_none());
+
+    let patch = surgical_plan_for_title(&target, "NeedsRollback");
+    plant_interrupted_patch_for_test(&target, &patch);
+    let err = recover_with_readonly_target(
+        &target,
+        &jpath,
+        io::Error::new(io::ErrorKind::PermissionDenied, "read-only file"),
+    )
+    .expect_err(
+        "interrupted write on readonly target must still fail instead of skipping rollback",
+    );
+    assert!(
+        matches!(err, MediaError::Io(ref io_err) if io_err.kind() == io::ErrorKind::PermissionDenied)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn sync_parent_dir_strict_ignores_permission_denied_on_open_and_propagates_io_errors() {
+    assert!(sync_dir_strict_from_open(Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "non-listable directory",
+    )))
+    .is_ok());
+
+    let io_err = sync_dir_strict_from_open(Err(io::Error::from_raw_os_error(
+        rustix::io::Errno::IO.raw_os_error(),
+    )))
+    .expect_err("genuine EIO on parent directory open must propagate");
+    assert!(matches!(io_err, MediaError::Io(_)));
 }
