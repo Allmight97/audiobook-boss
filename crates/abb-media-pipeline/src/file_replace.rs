@@ -17,6 +17,16 @@ impl CommitTimings {
     }
 }
 
+const SIBLING_PREFIX: &str = ".abb_";
+
+pub(crate) fn is_leftover_sibling(path: &Path) -> bool {
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .and_then(|stem| stem.strip_prefix(SIBLING_PREFIX))
+        .and_then(|stem| stem.rsplit_once('_'))
+        .is_some_and(|(_, id)| uuid::Uuid::try_parse(id).is_ok())
+}
+
 pub(crate) struct SiblingTemp {
     path: PathBuf,
     committed: bool,
@@ -24,7 +34,7 @@ pub(crate) struct SiblingTemp {
 
 impl SiblingTemp {
     pub(crate) fn name_prefix(tag: &str) -> String {
-        format!(".abb_{tag}_")
+        format!("{SIBLING_PREFIX}{tag}_")
     }
 
     pub(crate) fn beside(destination: &Path, tag: &str, extension: &str) -> io::Result<Self> {

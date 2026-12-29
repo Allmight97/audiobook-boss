@@ -7,6 +7,7 @@ use super::path_validation::{
     validate_input_audio_path, validate_input_directory_path, validate_input_pdf_path,
 };
 use crate::errors::{sanitize_path_for_display, MediaError};
+use crate::file_replace::is_leftover_sibling;
 use crate::natural_order::natural_cmp;
 use crate::output_artifact::SupplementalProcessingAsset;
 
@@ -225,7 +226,12 @@ fn discover_directory(path: &Path, walk: &mut DiscoveryWalk) -> Option<ScopedDir
             }
 
             if file_type.is_file() {
-                if is_pdf_path(&path) {
+                if is_leftover_sibling(&path) {
+                    log::info!(
+                        "Skipping a copy that an interrupted ABB save left behind: artifact={}",
+                        crate::diagnostics::artifact_id(&path)
+                    );
+                } else if is_pdf_path(&path) {
                     collect_pdf_file(&path, &mut walk.discovery, &mut scoped.pdfs);
                 } else {
                     collect_supported_file(

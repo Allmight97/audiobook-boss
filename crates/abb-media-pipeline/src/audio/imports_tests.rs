@@ -42,6 +42,30 @@ fn discover_audio_import_paths_recurses_filters_dedupes_and_sorts() {
 }
 
 #[test]
+fn a_folder_import_leaves_out_what_an_interrupted_save_left_beside_the_book() {
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path().canonicalize().expect("canonical root");
+    let mut books: Vec<_> = [
+        ".Hidden Book.m4b",
+        ".abb_meta_Notes on Saving.m4b",
+        "Book.m4b",
+    ]
+    .iter()
+    .map(|name| root.join(name))
+    .collect();
+    books.iter().for_each(|book| write_file(book));
+    let leftover = crate::file_replace::SiblingTemp::beside(&root.join("Book.m4b"), "meta", ".m4b")
+        .expect("sibling name");
+    write_file(leftover.path());
+
+    let mut found = discover_audio_import_paths(std::slice::from_ref(&root)).paths;
+
+    found.sort();
+    books.sort();
+    assert_eq!(found, books);
+}
+
+#[test]
 fn discover_audio_import_paths_skips_direct_unsupported_files() {
     let temp = TempDir::new().expect("temp dir");
     let unsupported = temp.path().join("notes.txt");
