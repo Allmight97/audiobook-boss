@@ -4,6 +4,24 @@ All notable changes to AudioBook Boss™ will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Quitting with metadata edits that aren't saved now asks first and says how many titles have them. Edits that a finished export already carries don't count.
+
+### Fixed
+
+- When a source being encoded ends more than a second before its stated length, as an incomplete download does, the export still finishes but now warns you, naming the file and both lengths.
+- Importing a folder skips the hidden copy that an interrupted save can leave beside a book, instead of listing it as another title.
+- Typing metadata for a file ABB can't read now says the text won't be kept, instead of seeming to accept it.
+- Fields stay filled in when you save a title while ABB is still reading its tags.
+- A stray file or a folder that can't be deleted in ABB's temporary folder no longer stops the rest of an interrupted export's leftovers from being cleared at launch.
+- If Audible refuses an old sign-in just after you sign in again, the new sign-in stays connected.
+
+### Security
+
+- Requests that carry your Audible sign-in no longer follow a redirect to another site.
+- The log no longer records metadata search text, ASINs from lookups, the values in an unusable `settings.toml`, or the names of Audible titles that fail their audio check.
+
 ## [1.24.1] - 2026-12-26
 
 ### Added
