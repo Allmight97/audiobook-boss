@@ -132,7 +132,7 @@ async fn an_acquisition_auth_rejection_persists_needs_auth_in_the_vault() {
         "Audible rejected the sign-in (HTTP 401).".to_string(),
     );
 
-    super::persist_acquisition_auth_rejection(&runtime, &mut outcome).await;
+    super::persist_acquisition_auth_rejection(&runtime, auth, &mut outcome).await;
 
     let state = crate::remote_source::providers::audible::AudibleProvider::account_state(
         runtime.inner.vault.as_ref(),
@@ -161,7 +161,7 @@ async fn a_failed_vault_write_on_acquisition_auth_rejection_adds_a_diagnostic() 
         "Audible rejected the sign-in (HTTP 401).".to_string(),
     );
 
-    super::persist_acquisition_auth_rejection(&runtime, &mut outcome).await;
+    super::persist_acquisition_auth_rejection(&runtime, auth, &mut outcome).await;
 
     let super::AcquisitionOutcome::Failed { diagnostics } = outcome else {
         panic!("expected failed outcome");

@@ -95,6 +95,7 @@ struct RemoteSourceRuntimeInner {
     handoff: OnceLock<Handoff>,
     indexer_turn: Arc<tokio::sync::RwLock<()>>,
     sent_releases: Mutex<std::collections::HashSet<String>>,
+    sign_in_writes: Mutex<()>,
 }
 
 impl RemoteSourceRuntime {
@@ -122,6 +123,7 @@ impl RemoteSourceRuntime {
                 handoff: OnceLock::new(),
                 indexer_turn: Arc::default(),
                 sent_releases: Mutex::default(),
+                sign_in_writes: Mutex::default(),
             }),
         })
     }
@@ -192,6 +194,7 @@ impl RemoteSourceRuntime {
         let write = self.inner.tasks.admit(|| {
             #[expect(clippy::disallowed_methods, reason = "joined by complete_auth")]
             let write = tokio::task::spawn_blocking(move || {
+                let _write = runtime.sign_in_write();
                 AudibleProvider::persist_auth(runtime.inner.vault.as_ref(), &auth)
             });
             write
@@ -201,8 +204,18 @@ impl RemoteSourceRuntime {
             .map_err(|_| AppError::General("Audible credential persistence failed.".into()))?
     }
 
+    fn sign_in_write(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.inner
+            .sign_in_writes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn disconnect_credentials(&self) -> Result<RemoteAccountState> {
-        AudibleProvider::logout(self.inner.vault.as_ref())?;
+        {
+            let _write = self.sign_in_write();
+            AudibleProvider::logout(self.inner.vault.as_ref())?;
+        }
         let account = self.account_state(RemoteProviderId::Audible);
         {
             let mut state = self.ui();
@@ -306,10 +319,14 @@ impl RemoteSourceRuntime {
         .await
     }
 
-    pub(in crate::remote_source) async fn persist_audible_sign_in_rejection(&self) -> Result<()> {
+    pub(in crate::remote_source) async fn persist_audible_sign_in_rejection(
+        &self,
+        refused: providers::audible::Auth,
+    ) -> Result<()> {
         if let Err(error) = self
-            .vault_blocking(|runtime| {
-                AudibleProvider::mark_sign_in_rejected(runtime.inner.vault.as_ref())
+            .vault_blocking(move |runtime| {
+                let _write = runtime.sign_in_write();
+                AudibleProvider::mark_sign_in_rejected(runtime.inner.vault.as_ref(), &refused)
             })
             .await
         {

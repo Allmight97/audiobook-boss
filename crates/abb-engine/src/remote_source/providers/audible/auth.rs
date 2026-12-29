@@ -30,6 +30,12 @@ pub(in crate::remote_source) struct Auth {
     pub(super) sign_in_rejected: bool,
 }
 
+impl Auth {
+    pub(super) fn is_same_sign_in(&self, other: &Self) -> bool {
+        self.device_registration.adp_token == other.device_registration.adp_token
+    }
+}
+
 impl fmt::Debug for Auth {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Auth").finish_non_exhaustive()

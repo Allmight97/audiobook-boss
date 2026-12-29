@@ -149,7 +149,7 @@ fn sign_in_rejection_persists_across_account_state_reads_until_sign_in_or_logout
     let auth = fixture_auth();
     AudibleProvider::persist_auth(&vault, &auth).expect("persist auth");
 
-    AudibleProvider::mark_sign_in_rejected(&vault).expect("mark rejected");
+    AudibleProvider::mark_sign_in_rejected(&vault, &auth).expect("mark rejected");
     let rejected = AudibleProvider::account_state(&vault).expect("state after reject");
     assert_eq!(rejected.status, RemoteAccountStatus::NeedsAuth);
     assert_eq!(rejected.message.as_deref(), Some(SIGN_IN_REJECTED_MESSAGE));
@@ -159,7 +159,7 @@ fn sign_in_rejection_persists_across_account_state_reads_until_sign_in_or_logout
     assert_eq!(reconnected.status, RemoteAccountStatus::Connected);
     assert_eq!(reconnected.message, None);
 
-    AudibleProvider::mark_sign_in_rejected(&vault).expect("mark rejected again");
+    AudibleProvider::mark_sign_in_rejected(&vault, &auth).expect("mark rejected again");
     AudibleProvider::logout(&vault).expect("logout clears rejection");
     let logged_out = AudibleProvider::account_state(&vault).expect("state after logout");
     assert_eq!(logged_out.status, RemoteAccountStatus::NeedsAuth);
@@ -167,4 +167,30 @@ fn sign_in_rejection_persists_across_account_state_reads_until_sign_in_or_logout
         .message
         .as_deref()
         .is_some_and(|message| message.contains("Connect Audible")));
+}
+
+#[test]
+fn a_late_rejection_of_an_old_sign_in_leaves_a_newer_one_connected() {
+    let vault = MemoryVault::default();
+    let refused = fixture_auth();
+    let mut newer = fixture_auth();
+    newer.device_registration.adp_token = "newer-adp-token".to_string();
+    AudibleProvider::persist_auth(&vault, &newer).expect("persist newer sign-in");
+
+    AudibleProvider::mark_sign_in_rejected(&vault, &refused).expect("late rejection");
+
+    let state = AudibleProvider::account_state(&vault).expect("state");
+    assert_eq!(state.status, RemoteAccountStatus::Connected);
+}
+
+#[test]
+fn a_late_rejection_does_not_restore_a_removed_sign_in() {
+    let vault = MemoryVault::default();
+    let refused = fixture_auth();
+    AudibleProvider::persist_auth(&vault, &refused).expect("persist auth");
+    AudibleProvider::logout(&vault).expect("logout");
+
+    AudibleProvider::mark_sign_in_rejected(&vault, &refused).expect("late rejection");
+
+    assert_eq!(vault.secret_count(), 0);
 }

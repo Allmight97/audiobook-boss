@@ -61,7 +61,7 @@ pub(super) fn audible_acquire() -> AcquireTitles {
                 Err(error) => return Err(error),
             };
             let mut outcome = super::providers::audible::AudibleProvider::acquire(
-                auth,
+                auth.clone(),
                 &work,
                 &job_id,
                 &job_dir,
@@ -72,7 +72,7 @@ pub(super) fn audible_acquire() -> AcquireTitles {
                 || lifecycle.job_is_cancelled(&job_id),
             )
             .await?;
-            persist_acquisition_auth_rejection(&runtime, &mut outcome).await;
+            persist_acquisition_auth_rejection(&runtime, auth, &mut outcome).await;
             Ok(outcome)
         })
     })
@@ -80,12 +80,13 @@ pub(super) fn audible_acquire() -> AcquireTitles {
 
 async fn persist_acquisition_auth_rejection(
     runtime: &RemoteSourceRuntime,
+    refused: super::providers::audible::Auth,
     outcome: &mut AcquisitionOutcome,
 ) {
     if !outcome.has_auth_required() {
         return;
     }
-    if let Err(error) = runtime.persist_audible_sign_in_rejection().await {
+    if let Err(error) = runtime.persist_audible_sign_in_rejection(refused).await {
         outcome.push_diagnostic(types::RemoteSourceDiagnostic {
             kind: types::RemoteAcquisitionFailureKind::ProviderPrivateProtocolFailed,
             title_id: None,
