@@ -693,26 +693,50 @@ async fn a_flush_saves_typing_and_idle_settings_leave_no_tracked_task() {
         .expect("idle settings hold no task open");
 }
 
-#[tokio::test]
-async fn a_dropped_flush_still_finishes_its_write_before_the_next_one() {
-    let rig = start();
-    rig.set_writable(false);
-    rig.remember_output("/kept").await;
-    rig.set_writable(true);
-    {
-        let mut flush = std::pin::pin!(rig.settings.flush());
-        let waker = std::task::Waker::noop();
-        assert!(flush
-            .as_mut()
-            .poll(&mut std::task::Context::from_waker(waker))
-            .is_pending());
-    }
-    drop(rig.settings.inner.writer.lock().await);
-    assert_eq!(rig.on_disk().output_defaults, output_in("/kept"));
-    assert_eq!(
-        rig.settings.snapshot().await.status,
-        SettingsStatus::Current
-    );
+#[test]
+fn a_dropped_flush_still_finishes_its_write_before_the_next_one() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .expect("single-blocking-thread runtime");
+
+    rt.block_on(async {
+        let rig = start();
+        rig.set_writable(false);
+        rig.remember_output("/kept").await;
+        rig.set_writable(true);
+
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "test barrier on a single-blocking-thread runtime"
+        )]
+        let blocker = tokio::task::spawn_blocking(move || {
+            entered_tx.send(()).expect("signal blocking thread entered");
+            release_rx.recv().expect("wait for release signal");
+        });
+        entered_rx.await.expect("blocking thread occupied");
+
+        {
+            let mut flush = std::pin::pin!(rig.settings.flush());
+            let waker = std::task::Waker::noop();
+            assert!(flush
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(waker))
+                .is_pending());
+        }
+
+        release_tx.send(()).expect("release blocking thread");
+        blocker.await.expect("blocker finishes");
+        drop(rig.settings.inner.writer.lock().await);
+        assert_eq!(rig.on_disk().output_defaults, output_in("/kept"));
+        assert_eq!(
+            rig.settings.snapshot().await.status,
+            SettingsStatus::Current
+        );
+    });
 }
 
 #[path = "recovery_tests.rs"]

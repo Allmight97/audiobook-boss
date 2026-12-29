@@ -187,3 +187,52 @@ async fn an_encoder_edit_that_conflicts_with_the_recovered_format_saves_the_show
     assert_eq!(rig.on_disk(), expected);
     assert!(!expected.press_quit_twice, "other saved choices survive");
 }
+
+#[tokio::test]
+async fn a_corrupt_original_kept_aside_survives_a_failed_replacement_save_and_retry() {
+    let (rig, path) = interrupted_launch().await;
+    let dir = path.parent().expect("config dir");
+    std::fs::write(&path, b"[invalid").expect("unusable file");
+    let enabled = !AppSettings::default().press_quit_twice;
+
+    let work = {
+        let mut live = rig.settings.live();
+        let turn = live.core.call(
+            crate::app_settings::core::Change::Intent(SettingsIntent::SetPressQuitTwice {
+                enabled,
+            }),
+            &rig.settings.inner.jobs,
+        );
+        live.core
+            .next_work(turn.call.ticket)
+            .expect("pending recovery save")
+    };
+    let crate::app_settings::core::Task::Save(ref job) = work.task else {
+        panic!("expected save job");
+    };
+    let done = job.run_with(dir, |_, _| Err(AppError::General("disk full".into())));
+    let Aside::Kept(kept_name) = done.aside.clone() else {
+        panic!("corrupt file should have been set aside before failing save");
+    };
+    assert!(done.result.is_err());
+    rig.settings.live().core.finish(&work, done);
+    assert!(matches!(
+        rig.settings.snapshot().await.status,
+        SettingsStatus::SaveFailed(_)
+    ));
+
+    let retry = rig.send(SettingsIntent::Retry).await;
+    assert_eq!(retry.snapshot.status, SettingsStatus::Recovered);
+    assert_eq!(
+        retry
+            .snapshot
+            .recovery
+            .and_then(|recovery| recovery.set_aside_as),
+        Some(kept_name.clone())
+    );
+    assert_eq!(
+        std::fs::read(path.with_file_name(kept_name)).expect("kept copy"),
+        b"[invalid"
+    );
+    assert_eq!(rig.on_disk().press_quit_twice, enabled);
+}

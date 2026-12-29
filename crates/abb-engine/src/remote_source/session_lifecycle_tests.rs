@@ -213,3 +213,75 @@ async fn a_locked_keychain_during_acquisition_does_not_reject_a_connected_accoun
         crate::remote_source::types::RemoteAccountStatus::Connected
     );
 }
+
+#[test]
+fn a_cancel_during_staging_dir_creation_leaves_no_orphaned_folder() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .expect("single-blocking-thread runtime");
+
+    rt.block_on(async {
+        let root = TempDir::new().expect("temp root");
+        let runtime = test_runtime(&root);
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let blocker = runtime.inner.tasks.spawn_blocking(move || {
+            entered_tx.send(()).expect("signal blocking thread entered");
+            release_rx.recv().expect("wait for release signal");
+        });
+        entered_rx.await.expect("blocking thread occupied");
+
+        runtime
+            .start_acquisition(AcquisitionWork::Titles(AcquisitionPlan {
+                selections: vec![AcquisitionSelection {
+                    title_id: "B000000001".to_string(),
+                    include_supplemental_pdf: false,
+                }],
+            }))
+            .await
+            .expect("the job starts");
+        let job_id = recorded_job_ids(&runtime).remove(0);
+        tokio::task::yield_now().await;
+
+        runtime.cancel_acquisition(&job_id).expect("cancel");
+        tokio::task::yield_now().await;
+
+        release_tx.send(()).expect("release blocking thread");
+        blocker.await.expect("blocker finishes");
+        runtime.inner.tasks.close();
+        runtime.inner.tasks.wait().await;
+
+        let job_dir = runtime.inner.lifecycle.staging.session_root().join(&job_id);
+        assert!(
+            !job_dir.exists(),
+            "cancelling while staging dir creation is queued must not leave an orphaned folder"
+        );
+    });
+}
+
+#[tokio::test]
+async fn a_staging_dir_failure_reports_materialization_failed() {
+    let root = TempDir::new().expect("temp root");
+    let runtime = test_runtime(&root);
+    let outside = root.path().join("outside");
+    std::fs::create_dir_all(&outside).expect("outside dir");
+    let sessions = runtime.inner.lifecycle.staging.session_root();
+    std::os::unix::fs::symlink(&outside, &sessions).expect("symlink sessions root");
+
+    runtime
+        .start_acquisition(AcquisitionWork::Titles(AcquisitionPlan {
+            selections: vec![AcquisitionSelection {
+                title_id: "B000000001".to_string(),
+                include_supplemental_pdf: false,
+            }],
+        }))
+        .await
+        .expect("the job starts");
+
+    assert_eq!(
+        settled_diagnostics(&runtime).await,
+        [RemoteAcquisitionFailureKind::MaterializationFailed]
+    );
+}

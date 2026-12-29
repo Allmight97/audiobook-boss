@@ -10,9 +10,9 @@ pub(super) enum TargetJournalMatch {
     Mismatch,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RollbackOp {
-    Write { offset: u64, bytes: Vec<u8> },
+    WriteExtent(usize),
     SetLen(u64),
     Sync,
 }
@@ -136,10 +136,22 @@ fn classify_extent(
     let present_len =
         usize::try_from(current_len.saturating_sub(extent.offset).min(max_span)).unwrap_or(0);
     let actual = store.read_exact_at(extent.offset, present_len)?;
+    let mut seen_zero_tail = false;
     for (idx, &byte) in actual.iter().enumerate() {
         let matches = match (extent.pre_bytes.get(idx), extent.post_bytes.get(idx)) {
             (Some(&pre), Some(&post)) => byte == pre || byte == post,
-            (Some(&pre), None) => byte == pre || byte == 0,
+            (Some(&pre), None) => {
+                if seen_zero_tail {
+                    byte == 0
+                } else if byte == pre {
+                    true
+                } else if byte == 0 {
+                    seen_zero_tail = true;
+                    true
+                } else {
+                    false
+                }
+            }
             (None, Some(&post)) => byte == post || byte == 0,
             (None, None) => false,
         };
@@ -162,12 +174,9 @@ pub(super) fn plan_rollback(
         TargetJournalMatch::AlreadyOriginal => vec![RollbackOp::Sync],
         TargetJournalMatch::MatchesInterruptedWrite => {
             let mut ops = Vec::with_capacity(parsed.extents.len() + 2);
-            for extent in parsed.extents.iter().rev() {
+            for (idx, extent) in parsed.extents.iter().enumerate().rev() {
                 if !extent.pre_bytes.is_empty() {
-                    ops.push(RollbackOp::Write {
-                        offset: extent.offset,
-                        bytes: extent.pre_bytes.clone(),
-                    });
+                    ops.push(RollbackOp::WriteExtent(idx));
                 }
             }
             if current_len > parsed.original_file_len {
@@ -181,12 +190,16 @@ pub(super) fn plan_rollback(
 
 pub(super) fn execute_rollback_ops(
     store: &mut impl JournalStore,
+    parsed: &ParsedJournal,
     ops: &[RollbackOp],
 ) -> Result<()> {
     for op in ops {
-        match op {
-            RollbackOp::Write { offset, bytes } => store.write_all_at(*offset, bytes)?,
-            RollbackOp::SetLen(len) => store.set_len(*len)?,
+        match *op {
+            RollbackOp::WriteExtent(idx) => {
+                let extent = &parsed.extents[idx];
+                store.write_all_at(extent.offset, &extent.pre_bytes)?;
+            }
+            RollbackOp::SetLen(len) => store.set_len(len)?,
             RollbackOp::Sync => store.sync_all()?,
         }
     }

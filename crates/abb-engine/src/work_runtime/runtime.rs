@@ -98,7 +98,9 @@ impl WorkRuntime {
             .tasks
             .spawn_blocking(move || canonicalize_source_paths(raw_sources))
             .await
-            .unwrap_or_else(|_| collect_raw_source_paths(&request.payload));
+            .map_err(|error| {
+                AppError::General(format!("Source path preparation failed: {error}"))
+            })?;
         let (accepted, update) = self.inner.tasks.admit(|| {
             self.register_processing_operation(
                 host.clone(),

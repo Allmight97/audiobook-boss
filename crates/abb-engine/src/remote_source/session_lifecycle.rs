@@ -266,12 +266,33 @@ impl RemoteAcquisitionLifecycle {
         job_id: String,
     ) {
         let _active_work = runtime.inner.power.begin();
-        let staging = self.staging.clone();
+        let dir_runtime = runtime.clone();
         let dir_job_id = job_id.clone();
         let job_dir_result = runtime
             .inner
             .tasks
-            .spawn_blocking(move || staging.create_job_dir(&dir_job_id))
+            .spawn_blocking(move || {
+                let lifecycle = &dir_runtime.inner.lifecycle;
+                if lifecycle.job_should_abort_staging(&dir_job_id, &dir_runtime.inner.tasks) {
+                    return Err(AppError::Cancellation(
+                        "Remote acquisition was cancelled.".to_string(),
+                    ));
+                }
+                let dir = lifecycle.staging.create_job_dir(&dir_job_id)?;
+                if lifecycle.job_should_abort_staging(&dir_job_id, &dir_runtime.inner.tasks) {
+                    if let Err(error) = lifecycle.staging.purge_session(&dir_job_id) {
+                        log::warn!(
+                            "remote_source acquisition job_id={} cancelled_dir_cleanup_failed={}",
+                            dir_job_id,
+                            error
+                        );
+                    }
+                    return Err(AppError::Cancellation(
+                        "Remote acquisition was cancelled.".to_string(),
+                    ));
+                }
+                Ok(dir)
+            })
             .await
             .map_err(|error| AppError::General(format!("Staging task failed: {error}")))
             .and_then(|res| res);
@@ -279,13 +300,13 @@ impl RemoteAcquisitionLifecycle {
             Ok(dir) => dir,
             Err(error) => {
                 self.remove_acquisition_task(&job_id);
-                if self.job_is_cancelled(&job_id) {
+                if self.job_is_cancelled(&job_id) || matches!(error, AppError::Cancellation(_)) {
                     self.finish_cancelled(&job_id).await;
                 } else {
                     self.apply_outcome(
                         &job_id,
                         AcquisitionOutcome::failed(
-                            types::RemoteAcquisitionFailureKind::ProviderPrivateProtocolFailed,
+                            types::RemoteAcquisitionFailureKind::MaterializationFailed,
                             error.to_string(),
                         ),
                     );
@@ -411,6 +432,14 @@ impl RemoteAcquisitionLifecycle {
         self.locked_jobs()
             .get(job_id)
             .is_some_and(|job| job.state.is_cancelled())
+    }
+
+    fn job_should_abort_staging(&self, job_id: &str, tasks: &EngineTasks) -> bool {
+        tasks.is_closed()
+            || self
+                .locked_jobs()
+                .get(job_id)
+                .is_none_or(|job| job.state.is_cancelled())
     }
 
     fn remove_acquisition_task(&self, job_id: &str) {

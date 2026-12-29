@@ -673,3 +673,23 @@ fn journal_wire_format_v1_fixture_round_trips_byte_for_byte() {
     assert_eq!(parsed.extents[0].pre_bytes, vec![0xAA, 0xBB]);
     assert_eq!(parsed.extents[0].post_bytes, vec![0xCC]);
 }
+
+#[cfg(unix)]
+#[test]
+fn recover_refuses_multi_link_target_and_preserves_journal_and_sibling() {
+    let dir = TempDir::new().expect("temp dir");
+    let target = dir.path().join("book.m4b");
+    let sibling = dir.path().join("sibling.m4b");
+    fs::copy(UNTAGGED_M4B, &target).expect("copy");
+    let patch = surgical_plan_for_title(&target, "Interrupted");
+    plant_interrupted_patch_for_test(&target, &patch);
+    let interrupted_bytes = fs::read(&target).expect("read interrupted");
+    let jpath = journal_path_for(&target).expect("jpath");
+
+    fs::hard_link(&target, &sibling).expect("create hard link");
+
+    let err = recover_if_present(&target).expect_err("multi-link recovery must be refused");
+    assert!(err.to_string().contains("multi-link"), "{err}");
+    assert!(jpath.exists(), "journal preserved on refusal");
+    assert_eq!(fs::read(&sibling).expect("sibling"), interrupted_bytes);
+}

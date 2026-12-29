@@ -179,12 +179,15 @@ fn step_recovering(
         next.phase = Phase::IdleClean;
         return next;
     }
-    match &active_ops[op] {
-        RollbackOp::Write { offset, bytes } => {
-            if byte_idx < bytes.len() {
-                next.store
-                    .write_byte(*offset as usize + byte_idx, bytes[byte_idx]);
-                next.phase = if byte_idx + 1 == bytes.len() {
+    match active_ops[op] {
+        RollbackOp::WriteExtent(idx) => {
+            let extent = &parsed.extents[idx];
+            if byte_idx < extent.pre_bytes.len() {
+                next.store.write_byte(
+                    extent.offset as usize + byte_idx,
+                    extent.pre_bytes[byte_idx],
+                );
+                next.phase = if byte_idx + 1 == extent.pre_bytes.len() {
                     Phase::Recovering {
                         start_len,
                         start_class,
@@ -209,7 +212,7 @@ fn step_recovering(
             }
         }
         RollbackOp::SetLen(len) => {
-            next.store.set_len(*len).expect("set_len");
+            next.store.set_len(len).expect("set_len");
             next.phase = Phase::Recovering {
                 start_len,
                 start_class,
@@ -458,4 +461,34 @@ fn already_original_recovery_plan_always_syncs_before_journal_removal() {
     let (parsed, _) = capture_from_store(&mut store, 6, &patch).expect("capture");
     let ops = plan_rollback(6, &parsed, TargetJournalMatch::AlreadyOriginal);
     assert_eq!(ops, vec![RollbackOp::Sync]);
+}
+
+#[test]
+fn shrinking_classifier_rejects_isolated_external_zero_inside_tail() {
+    let original = vec![10u8, 11, 12, 13, 14, 15];
+    let mut store = MemStore::new(original);
+    let patch = SurgicalPatch {
+        edits: vec![ByteEdit {
+            offset: 2,
+            data: vec![42, 43],
+        }],
+        final_len: 4,
+        layout_before: "moov_end",
+        layout_after: "moov_end",
+        mdat_ranges: vec![(0, 2)],
+        bytes_written: 2,
+    };
+    let (parsed, _) = capture_from_store(&mut store, 6, &patch).expect("capture");
+
+    let mut isolated_zero = MemStore::new(vec![10, 11, 12, 13, 0, 15]);
+    assert_eq!(
+        classify_target(&mut isolated_zero, &parsed).expect("classify"),
+        TargetJournalMatch::Mismatch
+    );
+
+    let mut contiguous_zero_suffix = MemStore::new(vec![10, 11, 42, 43, 14, 0]);
+    assert_eq!(
+        classify_target(&mut contiguous_zero_suffix, &parsed).expect("classify"),
+        TargetJournalMatch::MatchesInterruptedWrite
+    );
 }

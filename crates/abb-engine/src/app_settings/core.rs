@@ -155,7 +155,15 @@ impl Work {
 
 impl SaveJob {
     fn run(&self, config_dir: &Path) -> Done {
-        let aside = match &self.aside {
+        self.run_with(config_dir, storage::save)
+    }
+
+    pub(super) fn run_with(
+        &self,
+        config_dir: &Path,
+        save: impl FnOnce(&Path, &AppSettings) -> crate::Result<()>,
+    ) -> Done {
+        let mut aside = match &self.aside {
             Aside::Needed => match storage::set_aside(config_dir) {
                 Ok(Some(name)) => Aside::Kept(name),
                 Ok(None) => Aside::NotNeeded,
@@ -168,10 +176,18 @@ impl SaveJob {
             },
             kept @ (Aside::NotNeeded | Aside::Kept(_)) => kept.clone(),
         };
-        let result = self
-            .source
-            .target(config_dir, (*self.settings).clone())
-            .and_then(|(target, found)| storage::save(config_dir, &target).map(|()| found));
+        let result = match self.source.target(config_dir, (*self.settings).clone()) {
+            Ok((target, found)) => {
+                if let Some(name) = found
+                    .as_ref()
+                    .and_then(|recovery| recovery.set_aside_as.clone())
+                {
+                    aside = Aside::Kept(name);
+                }
+                save(config_dir, &target).map(|()| found)
+            }
+            Err(error) => Err(error),
+        };
         Done { aside, result }
     }
 }

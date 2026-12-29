@@ -88,6 +88,27 @@ pub(crate) fn journal_path_for(target: &Path) -> Result<PathBuf> {
 
 pub(crate) fn recover_if_present(target: &Path) -> Result<RecoveryOutcome> {
     let journal_path = journal_path_for(target)?;
+    if !journal_path.exists() {
+        return Ok(RecoveryOutcome::None);
+    }
+
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(target)
+        .map_err(MediaError::Io)?;
+    if !is_single_link(&file).map_err(MediaError::Io)? {
+        return Err(MediaError::FileValidation(
+            "Refusing in-place journal recovery on multi-link file".to_string(),
+        ));
+    }
+    #[cfg(unix)]
+    if !lock_exclusive_with_budget(&file, target, true, FLOCK_WAIT_BUDGET, FLOCK_POLL_STEP)? {
+        return Err(MediaError::FileValidation(
+            "Refusing in-place journal recovery without exclusive file lock".to_string(),
+        ));
+    }
+
     let bytes = match std::fs::read(&journal_path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(RecoveryOutcome::None),
@@ -100,10 +121,12 @@ pub(crate) fn recover_if_present(target: &Path) -> Result<RecoveryOutcome> {
             artifact_id(target)
         );
         remove_journal_best_effort(&journal_path);
+        drop(file);
         return Ok(RecoveryOutcome::DiscardedCorrupt);
     };
 
-    let outcome = restore_from_parsed(target, &journal_path, &parsed)?;
+    let outcome = restore_locked(&mut file, &journal_path, &parsed)?;
+    drop(file);
     match outcome {
         RecoveryOutcome::RolledBack => log::warn!(
             "Rolled back interrupted metadata write for {} from journal",
@@ -273,7 +296,10 @@ fn apply_journaled_patch_locked_with_hooks(
     let (parsed, journal_bytes) = capture_from_store(&mut file, original_file_len, patch)?;
 
     write_atomically(&journal_path, &journal_bytes).map_err(MediaError::Io)?;
-    sync_parent_dir_best_effort(&journal_path);
+    if let Err(error) = sync_parent_dir_strict(&journal_path) {
+        remove_journal_best_effort(&journal_path);
+        return Err(error);
+    }
 
     before_commit();
     let rechecked_stat = std::fs::metadata(target).map_err(MediaError::Io)?;
@@ -371,12 +397,12 @@ fn rollback_and_fail(
             parsed,
             TargetJournalMatch::MatchesInterruptedWrite,
         );
-        execute_rollback_ops(&mut file, &ops)
+        execute_rollback_ops(&mut file, parsed, &ops)
     });
     match rollback {
         Ok(()) => {
-            drop(file);
             remove_journal_best_effort(journal_path);
+            drop(file);
             Err(original_error)
         }
         Err(rollback_error) => {
@@ -390,35 +416,24 @@ fn rollback_and_fail(
     }
 }
 
-fn restore_from_parsed(
-    target: &Path,
+fn restore_locked(
+    file: &mut File,
     journal_path: &Path,
     parsed: &ParsedJournal,
 ) -> Result<RecoveryOutcome> {
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(target)
-        .map_err(MediaError::Io)?;
-    #[cfg(unix)]
-    let _ = lock_exclusive_with_budget(&file, target, true, FLOCK_WAIT_BUDGET, FLOCK_POLL_STEP)?;
-    if !journal_path.exists() {
-        return Ok(RecoveryOutcome::None);
-    }
-    let classification = classify_target(&mut file, parsed)?;
+    let classification = classify_target(file, parsed)?;
     if classification == TargetJournalMatch::Mismatch {
         set_journal_aside(journal_path)?;
         return Ok(RecoveryOutcome::SetAside);
     }
     let current_len = file.file_len()?;
     let ops = plan_rollback(current_len, parsed, classification);
-    execute_rollback_ops(&mut file, &ops)?;
+    execute_rollback_ops(file, parsed, &ops)?;
     match std::fs::remove_file(journal_path) {
         Ok(()) => sync_parent_dir_best_effort(journal_path),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(MediaError::Io(error)),
     }
-    drop(file);
     Ok(RecoveryOutcome::RolledBack)
 }
 
@@ -436,7 +451,7 @@ fn set_journal_aside(journal_path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn sync_parent_dir_best_effort(path: &Path) {
+fn sync_parent_dir_strict(path: &Path) -> Result<()> {
     #[cfg(unix)]
     if let Some(parent) = path.parent() {
         let dir_path = if parent.as_os_str().is_empty() {
@@ -444,33 +459,41 @@ fn sync_parent_dir_best_effort(path: &Path) {
         } else {
             parent
         };
-        if let Ok(dir) = File::open(dir_path) {
-            if let Err(error) = dir.sync_all() {
-                let ignorable = matches!(
-                    error.kind(),
-                    io::ErrorKind::InvalidInput
-                        | io::ErrorKind::Unsupported
-                        | io::ErrorKind::PermissionDenied
-                ) || matches!(
-                    error.raw_os_error(),
-                    Some(errno)
-                        if errno == rustix::io::Errno::INVAL.raw_os_error()
-                            || errno == rustix::io::Errno::BADF.raw_os_error()
-                            || errno == rustix::io::Errno::NOTSUP.raw_os_error()
-                            || errno == rustix::io::Errno::OPNOTSUPP.raw_os_error()
-                            || errno == rustix::io::Errno::ROFS.raw_os_error()
-                );
-                if !ignorable {
-                    log::warn!(
-                        "Parent folder fsync failed near {}: {error}",
-                        artifact_id(path)
-                    );
-                }
+        let dir = File::open(dir_path).map_err(MediaError::Io)?;
+        if let Err(error) = dir.sync_all() {
+            if !is_ignorable_dir_sync_error(&error) {
+                return Err(MediaError::Io(error));
             }
         }
     }
     #[cfg(not(unix))]
     let _ = path;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn is_ignorable_dir_sync_error(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported | io::ErrorKind::PermissionDenied
+    ) || matches!(
+        error.raw_os_error(),
+        Some(errno)
+            if errno == rustix::io::Errno::INVAL.raw_os_error()
+                || errno == rustix::io::Errno::BADF.raw_os_error()
+                || errno == rustix::io::Errno::NOTSUP.raw_os_error()
+                || errno == rustix::io::Errno::OPNOTSUPP.raw_os_error()
+                || errno == rustix::io::Errno::ROFS.raw_os_error()
+    )
+}
+
+fn sync_parent_dir_best_effort(path: &Path) {
+    if let Err(error) = sync_parent_dir_strict(path) {
+        log::warn!(
+            "Parent folder fsync failed near {}: {error}",
+            artifact_id(path)
+        );
+    }
 }
 
 fn remove_journal_best_effort(journal_path: &Path) {

@@ -55,7 +55,7 @@ impl EngineTasks {
         }
     }
 
-    fn is_closed(&self) -> bool {
+    pub(crate) fn is_closed(&self) -> bool {
         self.tracker.is_closed()
     }
 
