@@ -43,7 +43,7 @@ fn in_process_run_record_sanitizes_paths_and_names_the_encoder() {
         &temp_output,
         &files,
         &diagnostics,
-        &Ok(()),
+        &Ok(Vec::new()),
     );
     assert!(formatted.contains("status=success"));
     assert!(formatted.contains("encoder=aac_at"));

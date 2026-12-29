@@ -2,6 +2,8 @@
 pub(crate) mod id3_frames;
 #[path = "integration_cancel_events_tests.rs"]
 mod integration_cancel_events_tests;
+#[path = "integration_cut_short_tests.rs"]
+mod integration_cut_short_tests;
 #[path = "integration_estimated_length_tests.rs"]
 mod integration_estimated_length_tests;
 #[path = "integration_faac_execution_tests.rs"]
