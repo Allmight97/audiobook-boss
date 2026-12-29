@@ -4,23 +4,31 @@ All notable changes to AudioBook Boss™ will be documented in this file.
 
 ## [Unreleased]
 
+## [1.24.2] - 2026-12-29
+
 ### Changed
 
 - Quitting with metadata edits that aren't saved now asks first and says how many titles have them. Edits that a finished export already carries don't count.
+- Settings changes apply right away without waiting out the custom-template typing pause, and workspace redraws share snapshots instead of copying them each frame.
 
 ### Fixed
 
+- Recovering a shrinking metadata save that is interrupted again during rollback now restores the original book instead of setting the journal aside, and recovery syncs restored bytes before removing the journal.
+- Starting an export or an Audible download on a slow or stalled disk no longer freezes the window.
 - When a source being encoded ends more than a second before its stated length, as an incomplete download does, the export still finishes but now warns you, naming the file and both lengths.
 - Importing a folder skips the hidden copy that an interrupted save can leave beside a book, instead of listing it as another title.
 - Typing metadata for a file ABB can't read now says the text won't be kept, instead of seeming to accept it.
 - Fields stay filled in when you save a title while ABB is still reading its tags.
 - A stray file or a folder that can't be deleted in ABB's temporary folder no longer stops the rest of an interrupted export's leftovers from being cleared at launch.
 - If Audible refuses an old sign-in just after you sign in again, the new sign-in stays connected.
+- Saving settings after an initially unreadable file turns out to be corrupt keeps the saved `.unusable-*` copy's name if the replacement write fails and is retried.
+- An invalid series number in custom output naming no longer repeats the "Invalid input:" prefix.
 
 ### Security
 
 - Requests that carry your Audible sign-in no longer follow a redirect to another site.
 - The log no longer records metadata search text, ASINs from lookups, the values in an unusable `settings.toml`, or the names of Audible titles that fail their audio check.
+- Updated `zbus` to 5.19.2 and 6.10.0 (`RUSTSEC-2026-0724`, `RUSTSEC-2026-0740`).
 
 ## [1.24.1] - 2026-12-26
 
