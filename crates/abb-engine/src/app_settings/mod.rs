@@ -1,3 +1,4 @@
+mod core;
 mod edit_stamp;
 mod indexer_connection;
 mod recovery;
@@ -22,5 +23,7 @@ mod contract_tests;
 #[cfg(test)]
 mod encoder_capabilities_tests;
 
+#[cfg(test)]
+mod model_tests;
 #[cfg(test)]
 mod saved_format_tests;

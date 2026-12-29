@@ -118,14 +118,17 @@ impl AudibleProvider {
         Self::account_state(vault)
     }
 
-    pub(in crate::remote_source) fn mark_sign_in_rejected(vault: &dyn SecretVault) -> Result<()> {
+    pub(in crate::remote_source) fn mark_sign_in_rejected(
+        vault: &dyn SecretVault,
+        refused: &Auth,
+    ) -> Result<()> {
         let Some(secret) = vault.get_secret(AUTH_SECRET_KEY)? else {
             return Ok(());
         };
         let mut auth = serde_json::from_str::<Auth>(secret.expose_secret()).map_err(|error| {
             AppError::SecureStorage(format!("Stored Audible auth is invalid: {error}"))
         })?;
-        if auth.sign_in_rejected {
+        if auth.sign_in_rejected || !auth.is_same_sign_in(refused) {
             return Ok(());
         }
         auth.sign_in_rejected = true;

@@ -46,6 +46,7 @@ pub use output::{OutputPreview, OutputSnapshot};
 pub use plans::{SizeEstimate, TitlePlan};
 pub use runtime::SessionRun;
 pub(crate) use runtime::{Session, SessionDeps};
+pub(crate) use state::UnsavedEdits;
 pub use state::{
     CoverNotice, CoverSnapshot, MetadataSnapshot, MetadataStatus, RemovalReview, SessionUpdate,
     TagPreview,

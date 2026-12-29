@@ -24,17 +24,24 @@ pub(super) struct Routing {
 
 #[derive(Debug, Default)]
 pub(super) struct WriteQueue {
-    writing: Vec<PathBuf>,
+    writing: Vec<(PathBuf, u64)>,
     deferred: Vec<DeferredWrite>,
 }
 
 impl WriteQueue {
     pub(super) fn accepted(&self, path: &Path, revision: u64) -> bool {
-        self.deferred.iter().any(|write| {
-            write.phase != DeferredPhase::Failed
-                && write.item.path == path
-                && write.item.revision == revision
-        })
+        self.writing
+            .iter()
+            .any(|(written, written_revision)| written == path && *written_revision == revision)
+            || self.deferred.iter().any(|write| {
+                write.phase != DeferredPhase::Failed
+                    && write.item.path == path
+                    && write.item.revision == revision
+            })
+    }
+
+    fn is_writing_now(&self, path: &Path) -> bool {
+        self.writing.iter().any(|(written, _)| written == path)
     }
 
     pub(super) fn save_running(&self) -> bool {
@@ -61,7 +68,7 @@ impl WriteQueue {
             held: 0,
         };
         for item in items {
-            let queued = self.writing.contains(&item.path)
+            let queued = self.is_writing_now(&item.path)
                 || self.deferred.iter().any(|write| {
                     write.phase != DeferredPhase::Failed && write.item.path == item.path
                 });
@@ -75,8 +82,12 @@ impl WriteQueue {
                 routing.immediate.push(item);
             }
         }
-        self.writing
-            .extend(routing.immediate.iter().map(|item| item.path.clone()));
+        self.writing.extend(
+            routing
+                .immediate
+                .iter()
+                .map(|item| (item.path.clone(), item.revision)),
+        );
         routing
     }
 
@@ -100,26 +111,25 @@ impl WriteQueue {
 
     pub(super) fn release(&mut self, paths: &[PathBuf]) {
         for path in paths {
-            if let Some(index) = self.writing.iter().position(|writing| writing == path) {
+            if let Some(index) = self.writing.iter().position(|(writing, _)| writing == path) {
                 self.writing.swap_remove(index);
             }
         }
     }
 
     pub(super) fn take_ready(&mut self, in_use: &HashSet<PathBuf>) -> Vec<SaveItem> {
-        let held = &self.writing;
         let running: HashSet<PathBuf> = self
             .deferred
             .iter()
             .filter(|write| write.phase == DeferredPhase::Writing)
             .map(|write| write.item.path.clone())
+            .chain(self.writing.iter().map(|(path, _)| path.clone()))
             .collect();
         self.deferred
             .iter_mut()
             .filter(|write| {
                 write.phase == DeferredPhase::Waiting
                     && !in_use.contains(&write.item.path)
-                    && !held.contains(&write.item.path)
                     && !running.contains(&write.item.path)
             })
             .map(|write| {

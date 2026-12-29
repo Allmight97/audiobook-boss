@@ -596,3 +596,178 @@ fn a_journal_is_set_aside_when_the_audio_was_replaced_at_the_same_length() {
 
     assert_set_aside(&target);
 }
+
+#[test]
+fn recover_restores_shrinking_patch_after_interrupted_rollback_zero_tail() {
+    let dir = TempDir::new().expect("temp dir");
+    let target = dir.path().join("shrink-double-crash.m4b");
+    fs::copy(UNTAGGED_M4B, &target).expect("copy");
+
+    let mut initial = mp4::read_tag(&target).expect("read");
+    initial.set_fourcc_utf8(
+        TITLE_ATOM,
+        "A Very Long Initial Title That Expands Moov Before Shrink",
+    );
+    initial.set_data(
+        AtomIdent::freeform("com.apple.iTunes", "series"),
+        AtomData::Utf8("Long Series Name".to_string()),
+    );
+    mp4::write_tag(&target, &initial).expect("write long");
+    let original = fs::read(&target).expect("original");
+    let patch = surgical_plan_for_title(&target, "Tiny");
+    assert!(patch.final_len < original.len() as u64);
+
+    plant_interrupted_patch_for_test(&target, &patch);
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&target)
+        .expect("open shrunk");
+    file.set_len(original.len() as u64)
+        .expect("simulate interrupted rollback zero-extension");
+    drop(file);
+
+    assert_eq!(
+        recover_if_present(&target).expect("recover interrupted rollback"),
+        RecoveryOutcome::RolledBack
+    );
+    assert!(!journal_path_for(&target).expect("jpath").exists());
+    assert_eq!(fs::read(&target).expect("restored"), original);
+}
+
+#[test]
+fn journal_wire_format_v1_fixture_round_trips_byte_for_byte() {
+    let anchor = JournalAnchor {
+        offset: 0,
+        len: 4,
+        sha256: [0x11; 32],
+    };
+    let extent = JournalExtent {
+        offset: 4,
+        pre_bytes: vec![0xAA, 0xBB],
+        post_bytes: vec![0xCC],
+    };
+    let encoded = encode_journal(6, 5, &[anchor], &[extent]).expect("encode");
+    let mut expected = Vec::new();
+    expected.extend_from_slice(b"ABBJRN01");
+    expected.extend_from_slice(&6u64.to_be_bytes());
+    expected.extend_from_slice(&5u64.to_be_bytes());
+    expected.extend_from_slice(&1u32.to_be_bytes());
+    expected.extend_from_slice(&0u64.to_be_bytes());
+    expected.extend_from_slice(&4u32.to_be_bytes());
+    expected.extend_from_slice(&[0x11; 32]);
+    expected.extend_from_slice(&1u32.to_be_bytes());
+    expected.extend_from_slice(&4u64.to_be_bytes());
+    expected.extend_from_slice(&2u32.to_be_bytes());
+    expected.extend_from_slice(&[0xAA, 0xBB]);
+    expected.extend_from_slice(&1u32.to_be_bytes());
+    expected.extend_from_slice(&[0xCC]);
+    let checksum: [u8; 32] = Sha256::digest(&expected).into();
+    expected.extend_from_slice(&checksum);
+    assert_eq!(encoded, expected);
+    let parsed = parse_and_verify_journal(&encoded).expect("parse v1 fixture");
+    assert_eq!(parsed.original_file_len, 6);
+    assert_eq!(parsed.target_file_len, 5);
+    assert_eq!(parsed.anchors.len(), 1);
+    assert_eq!(parsed.extents.len(), 1);
+    assert_eq!(parsed.extents[0].pre_bytes, vec![0xAA, 0xBB]);
+    assert_eq!(parsed.extents[0].post_bytes, vec![0xCC]);
+}
+
+#[cfg(unix)]
+#[test]
+fn recover_repairs_multi_link_damaged_inode_and_sets_aside_foreign_multi_link_journal() {
+    let dir = TempDir::new().expect("temp dir");
+    let target = dir.path().join("book.m4b");
+    let sibling = dir.path().join("sibling.m4b");
+    fs::copy(UNTAGGED_M4B, &target).expect("copy");
+    let original_bytes = fs::read(&target).expect("read original");
+    let patch = surgical_plan_for_title(&target, "Interrupted");
+    plant_interrupted_patch_for_test(&target, &patch);
+    let jpath = journal_path_for(&target).expect("jpath");
+
+    fs::hard_link(&target, &sibling).expect("create hard link");
+
+    assert_eq!(
+        recover_if_present(&target).expect("multi-link damaged inode recovers"),
+        RecoveryOutcome::RolledBack
+    );
+    assert!(!jpath.exists(), "journal removed after rollback");
+    assert_eq!(fs::read(&target).expect("target"), original_bytes);
+    assert_eq!(fs::read(&sibling).expect("sibling"), original_bytes);
+
+    let foreign = dir.path().join("foreign.m4b");
+    let foreign_sibling = dir.path().join("foreign-sibling.m4b");
+    fs::copy(UNTAGGED_M4B, &foreign).expect("copy foreign");
+    let foreign_patch = surgical_plan_for_title(&foreign, "Stale");
+    plant_interrupted_patch_for_test(&foreign, &foreign_patch);
+    let replacement = dir.path().join("replacement.m4b");
+    fs::copy(UNTAGGED_M4B, &replacement).expect("copy replacement");
+    let mut replacement_bytes = fs::read(&replacement).expect("read replacement");
+    replacement_bytes[0] ^= 0xFF;
+    fs::write(&replacement, &replacement_bytes).expect("modify replacement");
+    fs::remove_file(&foreign).expect("remove original foreign");
+    fs::hard_link(&replacement, &foreign).expect("link replacement");
+    fs::hard_link(&replacement, &foreign_sibling).expect("second hard link");
+
+    assert_eq!(
+        recover_if_present(&foreign).expect("unmatched multi-link sets journal aside"),
+        RecoveryOutcome::SetAside
+    );
+    assert_eq!(fs::read(&foreign).expect("foreign"), replacement_bytes);
+    assert_eq!(
+        fs::read(&foreign_sibling).expect("foreign sibling"),
+        replacement_bytes
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn recover_discards_corrupt_journal_for_readonly_target_and_refuses_readonly_rollback() {
+    let dir = TempDir::new().expect("temp dir");
+    let target = dir.path().join("readonly.m4b");
+    fs::copy(UNTAGGED_M4B, &target).expect("copy");
+    let jpath = journal_path_for(&target).expect("jpath");
+    fs::write(&jpath, b"corrupt-journal-bytes").expect("write corrupt journal");
+
+    let outcome = recover_with_readonly_target(
+        &target,
+        &jpath,
+        io::Error::new(io::ErrorKind::PermissionDenied, "read-only file"),
+    )
+    .expect("corrupt journal discarded on readonly target");
+    assert_eq!(outcome, RecoveryOutcome::DiscardedCorrupt);
+    assert!(!jpath.exists(), "corrupt journal removed");
+    let metadata = crate::metadata::read_metadata(&target).expect("read metadata succeeds");
+    assert!(metadata.title.is_none());
+
+    let patch = surgical_plan_for_title(&target, "NeedsRollback");
+    plant_interrupted_patch_for_test(&target, &patch);
+    let err = recover_with_readonly_target(
+        &target,
+        &jpath,
+        io::Error::new(io::ErrorKind::PermissionDenied, "read-only file"),
+    )
+    .expect_err(
+        "interrupted write on readonly target must still fail instead of skipping rollback",
+    );
+    assert!(
+        matches!(err, MediaError::Io(ref io_err) if io_err.kind() == io::ErrorKind::PermissionDenied)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn sync_parent_dir_strict_ignores_permission_denied_on_open_and_propagates_io_errors() {
+    assert!(sync_dir_strict_from_open(Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "non-listable directory",
+    )))
+    .is_ok());
+
+    let io_err = sync_dir_strict_from_open(Err(io::Error::from_raw_os_error(
+        rustix::io::Errno::IO.raw_os_error(),
+    )))
+    .expect_err("genuine EIO on parent directory open must propagate");
+    assert!(matches!(io_err, MediaError::Io(_)));
+}

@@ -49,10 +49,4 @@ pub(super) const EXEMPTIONS: &[Exemption] = &[
         ceiling: 34,
         reason: "CUE command parsing",
     },
-    Exemption {
-        path: "crates/abb-output-artifact-core/src/lib.rs",
-        function: "render_custom_template",
-        ceiling: 22,
-        reason: "Naming template placeholder parsing",
-    },
 ];

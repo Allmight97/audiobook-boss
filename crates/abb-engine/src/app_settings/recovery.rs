@@ -2,7 +2,7 @@ use super::runtime::{not_kept, not_read};
 use super::storage::{self, LoadIssue};
 use super::{AppSettings, SettingsRecovery, SettingsUnit};
 
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) enum SaveSource {
     #[default]
     Session,
@@ -10,7 +10,7 @@ pub(super) enum SaveSource {
     Reset,
 }
 
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct Edits {
     units: Vec<SettingsUnit>,
     defaults: DefaultEdits,
@@ -18,7 +18,7 @@ pub(super) struct Edits {
 
 macro_rules! default_edits {
     ($($name:ident => $($field:ident).+),+ $(,)?) => {
-        #[derive(Clone, Default)]
+        #[derive(Debug, Clone, Default)]
         struct DefaultEdits { $($name: bool),+ }
 
         impl DefaultEdits {
@@ -84,13 +84,7 @@ impl SaveSource {
             }
             Self::Recover(edits) => {
                 let (saved, found) = reload(dir)?;
-                let merged = saved.changed(|s| {
-                    edits.apply(s, &live);
-                    if s.encoder_defaults.clone().validate().is_err() {
-                        s.encoder_defaults.clone_from(&live.encoder_defaults);
-                    }
-                })?;
-                Ok((merged, found))
+                Ok((edits.merged(&saved, &live)?, found))
             }
         }
     }
@@ -109,6 +103,19 @@ fn reload(dir: &std::path::Path) -> crate::Result<(AppSettings, Option<SettingsR
 }
 
 impl Edits {
+    pub(super) fn merged(
+        &self,
+        saved: &AppSettings,
+        live: &AppSettings,
+    ) -> crate::Result<AppSettings> {
+        saved.changed(|s| {
+            self.apply(s, live);
+            if s.encoder_defaults.clone().validate().is_err() {
+                s.encoder_defaults.clone_from(&live.encoder_defaults);
+            }
+        })
+    }
+
     fn apply(&self, saved: &mut AppSettings, live: &AppSettings) {
         for unit in &self.units {
             match unit {

@@ -711,3 +711,31 @@ async fn keep_location_writes_the_latest_offered_tags_to_the_original_export_pat
     );
     assert_eq!(desk.engine.shutdown().await, ShutdownOutcome::Settled);
 }
+
+#[tokio::test]
+async fn quitting_asks_about_an_edit_until_an_export_carries_it() {
+    let desk = Desk::new();
+    let book = desk
+        .audiobook(&desk.root.path().join("library/alpha.m4b"), 1.0)
+        .await;
+    desk.import(&book).await;
+    let type_genre = |value: &str| SessionIntent::SetField {
+        binding: desk.metadata().binding,
+        field: MetadataField::Genre,
+        value: value.to_string(),
+    };
+    desk.send(type_genre("Mystery")).await;
+
+    let unsaved = desk.engine.running_work();
+    assert_eq!((unsaved.exports, unsaved.edited_titles), (0, 1));
+    assert_ne!(unsaved.consent, RunningWork::default().consent);
+
+    desk.export_and_finish().await;
+    desk.wait_until("the exported edit no longer counts", |desk| {
+        desk.engine.running_work() == RunningWork::default()
+    })
+    .await;
+
+    desk.send(type_genre("History")).await;
+    assert_eq!(desk.engine.running_work().edited_titles, 1);
+}

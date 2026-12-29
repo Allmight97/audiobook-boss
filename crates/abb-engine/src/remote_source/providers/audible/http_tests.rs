@@ -287,3 +287,41 @@ async fn a_request_outside_the_api_base_fails_instead_of_signing_the_full_url() 
     );
     assert!(server.finished().await.is_empty());
 }
+
+fn redirect_to(target: &str) -> Reply {
+    Reply::bytes(format!(
+        "HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    ))
+}
+
+#[tokio::test]
+async fn a_signed_request_never_follows_a_redirect_to_another_site() {
+    let elsewhere = StubServer::start_routed(|_, _| Reply::json("200 OK", "{}")).await;
+    let (api, server) = stub_http(vec![redirect_to(&elsewhere.url())]).await;
+
+    let result = super::super::load_all_library_titles(&api).await;
+    server.finished().await;
+
+    assert!(
+        matches!(result, Err(AudibleRequestError::Failed(_))),
+        "{result:?}"
+    );
+    assert_eq!(elsewhere.connections(), 0);
+}
+
+#[tokio::test]
+async fn a_redirect_within_the_same_site_is_followed() {
+    let (api, server) = stub_http(vec![
+        redirect_to("/1.0/moved"),
+        Reply::json("200 OK", &library_page(0, 2)),
+    ])
+    .await;
+
+    let titles = super::super::load_all_library_titles(&api)
+        .await
+        .expect("library");
+    let requests = server.finished().await;
+
+    assert_eq!(titles.len(), 2);
+    assert_eq!(requests[1].path_and_query, "/1.0/moved");
+}

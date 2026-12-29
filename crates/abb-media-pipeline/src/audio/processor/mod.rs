@@ -9,6 +9,7 @@ use crate::metadata::{
     CoverArtPassthroughPolicy, PassthroughSource,
 };
 
+mod cut_short;
 mod decoder;
 mod encoder;
 mod engine;
@@ -256,7 +257,7 @@ fn process_audiobook_with_context(
         passthrough.chapters.clear();
     }
 
-    let merged_output = engine::encode(
+    let (merged_output, cut_short) = engine::encode(
         &context,
         &target,
         &workspace,
@@ -278,6 +279,7 @@ fn process_audiobook_with_context(
         warnings: passthrough_warnings
             .into_iter()
             .chain(cover_warning)
+            .chain(cut_short)
             .collect(),
     })
 }

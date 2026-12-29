@@ -92,13 +92,22 @@ impl WorkRuntime {
         }
         let titles =
             preflight_title_outputs(&request.payload, request.metadata.as_ref(), &inspected)?;
+        let raw_sources = collect_raw_source_paths(&request.payload);
+        let sources = self
+            .inner
+            .tasks
+            .spawn_blocking(move || canonicalize_source_paths(raw_sources))
+            .await
+            .map_err(|error| {
+                AppError::General(format!("Source path preparation failed: {error}"))
+            })?;
         let (accepted, update) = self.inner.tasks.admit(|| {
             self.register_processing_operation(
                 host.clone(),
                 registry,
                 roots,
                 request,
-                (titles, inspected),
+                (titles, inspected, sources),
                 on_finished,
             )
         })??;
@@ -113,10 +122,10 @@ impl WorkRuntime {
         registry: crate::ManagedJobRegistry,
         roots: ProcessingRoots,
         request: SubmitProcessingOperationRequest,
-        planned: (Vec<Arc<TitleOutput>>, ExportPlan),
+        planned: (Vec<Arc<TitleOutput>>, ExportPlan, Vec<Vec<PathBuf>>),
         on_finished: Option<OnFinished>,
     ) -> Result<(WorkSubmissionAccepted, super::WorkOperationsUpdate)> {
-        let (titles, inspected) = planned;
+        let (titles, inspected, sources) = planned;
         let active_run = registry.hold_run();
         let operation_id = request.operation_id.clone();
         let sequence = self.inner.sequence.fetch_add(1, Ordering::SeqCst);
@@ -134,7 +143,7 @@ impl WorkRuntime {
         let title_cancels = cancel_tokens.titles();
         let live = Live {
             titles: cancel_tokens,
-            sources: title_source_paths(&request.payload),
+            sources,
         };
         let (snapshot, update) = {
             let mut ops = self.operations();
@@ -508,7 +517,7 @@ struct ExportEnd {
     on_finished: Option<OnFinished>,
 }
 
-fn title_source_paths(
+fn collect_raw_source_paths(
     payload: &abb_media_pipeline::processing::ProcessPayload,
 ) -> Vec<Vec<PathBuf>> {
     payload
@@ -518,10 +527,18 @@ fn title_source_paths(
             title
                 .sources
                 .iter()
-                .map(|source| {
-                    let path = PathBuf::from(&source.path);
-                    std::fs::canonicalize(&path).unwrap_or(path)
-                })
+                .map(|source| PathBuf::from(&source.path))
+                .collect()
+        })
+        .collect()
+}
+
+fn canonicalize_source_paths(raw: Vec<Vec<PathBuf>>) -> Vec<Vec<PathBuf>> {
+    raw.into_iter()
+        .map(|paths| {
+            paths
+                .into_iter()
+                .map(|path| std::fs::canonicalize(&path).unwrap_or(path))
                 .collect()
         })
         .collect()

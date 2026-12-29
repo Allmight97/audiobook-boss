@@ -105,6 +105,7 @@ fn build_runtime(
             handoff: OnceLock::new(),
             indexer_turn: Arc::default(),
             sent_releases: Mutex::default(),
+            sign_in_writes: Mutex::default(),
         }),
     }
 }

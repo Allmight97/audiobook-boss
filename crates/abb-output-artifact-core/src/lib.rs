@@ -1,6 +1,8 @@
 #![deny(unsafe_code)]
 
-use abb_metadata_core::{publication_year_from_date, validate_series_part, NamingMetadata};
+use abb_metadata_core::{
+    publication_year_from_date, validate_series_part, MetadataCoreError, NamingMetadata,
+};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
@@ -475,6 +477,16 @@ fn build_abs_title(
     }
 }
 
+fn naming_part(raw: Option<&str>) -> Result<Option<String>> {
+    let Some(part) = raw.map(str::trim).filter(|part| !part.is_empty()) else {
+        return Ok(None);
+    };
+    validate_series_part(part).map_err(|MetadataCoreError::InvalidInput(message)| {
+        OutputArtifactCoreError::InvalidInput(message)
+    })?;
+    Ok(Some(sanitize_component(part)))
+}
+
 fn collect_naming_values(
     metadata: Option<&NamingMetadata>,
     source_path: Option<&Path>,
@@ -505,31 +517,9 @@ fn collect_naming_values(
     }
 
     let series = series_raw.map(sanitize_component);
-    let series_part = if let Some(series_part_raw) = series_part_raw {
-        let trimmed = series_part_raw.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            validate_series_part(trimmed)
-                .map_err(|error| OutputArtifactCoreError::InvalidInput(error.to_string()))?;
-            Some(sanitize_component(trimmed))
-        }
-    } else {
-        None
-    };
+    let series_part = naming_part(series_part_raw)?;
     let subseries = subseries_raw.map(sanitize_component);
-    let subseries_part = if let Some(subseries_part_raw) = subseries_part_raw {
-        let trimmed = subseries_part_raw.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            validate_series_part(trimmed)
-                .map_err(|error| OutputArtifactCoreError::InvalidInput(error.to_string()))?;
-            Some(sanitize_component(trimmed))
-        }
-    } else {
-        None
-    };
+    let subseries_part = naming_part(subseries_part_raw)?;
     let year = metadata.and_then(|value| publication_year_from_date(value.date()));
 
     Ok(NamingValues {
@@ -545,74 +535,21 @@ fn collect_naming_values(
 
 fn render_custom_template(template: &str, values: &NamingValues) -> Result<String> {
     let mut rendered = String::new();
-    let mut chars = template.chars().peekable();
-    let mut just_rendered_placeholder = false;
-    let mut last_placeholder_was_empty = false;
-
-    while let Some(ch) = chars.next() {
-        if ch != '{' {
-            if (ch == '/' || ch == '\\') && just_rendered_placeholder && last_placeholder_was_empty
-            {
-                just_rendered_placeholder = false;
-                last_placeholder_was_empty = false;
-                continue;
-            }
-
-            rendered.push(ch);
-            just_rendered_placeholder = false;
-            last_placeholder_was_empty = false;
-            continue;
-        }
-
-        let mut token = String::new();
-        let mut closed = false;
-        for c in chars.by_ref() {
-            if c == '}' {
-                closed = true;
-                break;
-            }
-            token.push(c);
-        }
-
-        if !closed {
-            return Err(OutputArtifactCoreError::InvalidInput(
+    let mut rest = template;
+    let mut after_empty = false;
+    while let Some((literal, tail)) = rest.split_once('{') {
+        rendered.push_str(literal_after_placeholder(literal, after_empty));
+        let (token, tail) = tail.split_once('}').ok_or_else(|| {
+            OutputArtifactCoreError::InvalidInput(
                 "Custom template contains an unclosed token '{...}'".to_string(),
-            ));
-        }
-
-        if token.trim().is_empty() {
-            return Err(OutputArtifactCoreError::InvalidInput(
-                "Custom template contains an empty token '{}'".to_string(),
-            ));
-        }
-
-        if token.contains('{') {
-            return Err(OutputArtifactCoreError::InvalidInput(format!(
-                "Custom template token '{token}' is invalid"
-            )));
-        }
-
-        let replacement = match token.as_str() {
-            "author" => values.author.clone(),
-            "title" => values.title.clone(),
-            "series" => values.series.clone().unwrap_or_default(),
-            "seriesPart" => values.series_part.clone().unwrap_or_default(),
-            "subseries" => values.subseries.clone().unwrap_or_default(),
-            "subseriesPart" => values.subseries_part.clone().unwrap_or_default(),
-            "year" => values.year.map(|y| y.to_string()).unwrap_or_default(),
-            _ => {
-                return Err(OutputArtifactCoreError::InvalidInput(format!(
-                    "Unknown template token '{{{token}}}'. Allowed tokens: {{author}},{{title}},{{series}},{{seriesPart}},{{subseries}},{{subseriesPart}},{{year}}"
-                )));
-            }
-        };
-        let was_empty = replacement.is_empty();
-        if !was_empty {
-            rendered.push_str(&replacement);
-        }
-        just_rendered_placeholder = true;
-        last_placeholder_was_empty = was_empty;
+            )
+        })?;
+        let value = template_value(token, values)?;
+        rendered.push_str(&value);
+        after_empty = value.is_empty();
+        rest = tail;
     }
+    rendered.push_str(literal_after_placeholder(rest, after_empty));
 
     let trimmed = rendered.trim();
     if trimmed.is_empty() {
@@ -621,6 +558,44 @@ fn render_custom_template(template: &str, values: &NamingValues) -> Result<Strin
         ));
     }
     Ok(trimmed.to_string())
+}
+
+fn literal_after_placeholder(literal: &str, placeholder_was_empty: bool) -> &str {
+    if placeholder_was_empty {
+        literal.strip_prefix(['/', '\\']).unwrap_or(literal)
+    } else {
+        literal
+    }
+}
+
+fn template_value<'a>(token: &str, values: &'a NamingValues) -> Result<Cow<'a, str>> {
+    let text = |value: &'a Option<String>| Cow::from(value.as_deref().unwrap_or_default());
+    match token {
+        "author" => Ok(Cow::from(&values.author)),
+        "title" => Ok(Cow::from(&values.title)),
+        "series" => Ok(text(&values.series)),
+        "seriesPart" => Ok(text(&values.series_part)),
+        "subseries" => Ok(text(&values.subseries)),
+        "subseriesPart" => Ok(text(&values.subseries_part)),
+        "year" => Ok(values
+            .year
+            .map(|year| year.to_string())
+            .unwrap_or_default()
+            .into()),
+        _ => Err(invalid_token(token)),
+    }
+}
+
+fn invalid_token(token: &str) -> OutputArtifactCoreError {
+    OutputArtifactCoreError::InvalidInput(if token.trim().is_empty() {
+        "Custom template contains an empty token '{}'".to_string()
+    } else if token.contains('{') {
+        format!("Custom template token '{token}' is invalid")
+    } else {
+        format!(
+            "Unknown template token '{{{token}}}'. Allowed tokens: {{author}},{{title}},{{series}},{{seriesPart}},{{subseries}},{{subseriesPart}},{{year}}"
+        )
+    })
 }
 
 fn sanitize_template_relative_path(rendered: &str, extension: &str) -> Result<PathBuf> {
@@ -658,14 +633,6 @@ fn sanitize_template_relative_path(rendered: &str, extension: &str) -> Result<Pa
         return Err(OutputArtifactCoreError::InvalidInput(
             "Custom template resolved to an empty output path".to_string(),
         ));
-    }
-
-    for segment in &segments {
-        if segment == "." || segment == ".." {
-            return Err(OutputArtifactCoreError::FileValidation(
-                "Custom template path traversal is not allowed".to_string(),
-            ));
-        }
     }
 
     if let Some(last) = segments.last_mut() {

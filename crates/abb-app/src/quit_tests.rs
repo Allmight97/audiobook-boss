@@ -38,6 +38,30 @@ fn quitting_asks_first_when_it_would_stop_downloads_or_exports() {
     assert!(prompt.message.contains("1 file"), "{}", prompt.message);
 }
 
+#[test]
+fn quitting_says_which_metadata_edits_it_would_discard() {
+    let edited = |edited_titles, exports| abb_engine::RunningWork {
+        edited_titles,
+        exports,
+        ..Default::default()
+    };
+    let alone = quit_prompt(&edited(1, 0));
+    assert_eq!(alone.title, "Metadata edits aren't saved");
+    assert_eq!(
+        alone.message,
+        "1 title has metadata edits that aren't saved. Quitting discards them."
+    );
+    let beside_an_export = quit_prompt(&edited(2, 1));
+    assert_eq!(beside_an_export.title, "Exports are still running");
+    assert!(
+        beside_an_export
+            .message
+            .ends_with(" 2 titles have metadata edits that aren't saved. Quitting discards them."),
+        "{}",
+        beside_an_export.message
+    );
+}
+
 fn exports_running(exports: usize, acquisitions: usize) -> abb_engine::RunningWork {
     abb_engine::RunningWork {
         exports,

@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::time::Duration;
 
 use abb_engine::app_settings::SettingsSnapshot;
@@ -41,14 +42,14 @@ revisioned!(
 
 pub struct Part<T> {
     pub revision: u64,
-    pub value: T,
+    pub value: Rc<T>,
 }
 
 impl<T: Revisioned> Part<T> {
     pub fn new(value: T) -> Self {
         Self {
             revision: value.revision(),
-            value,
+            value: Rc::new(value),
         }
     }
 
@@ -57,7 +58,7 @@ impl<T: Revisioned> Part<T> {
             return false;
         }
         self.revision = next.revision();
-        self.value = next;
+        self.value = Rc::new(next);
         true
     }
 }

@@ -44,3 +44,26 @@ fn registration_reply_without_signing_key_is_refused() {
 
     assert!(registration_from_reply(&reply, "serial").is_err());
 }
+
+#[tokio::test]
+async fn a_registration_redirected_to_another_site_sends_nothing_there() {
+    use crate::remote_source::test_support::{Reply, StubServer};
+    let elsewhere = StubServer::start_routed(|_, _| Reply::json("200 OK", "{}")).await;
+    let server = StubServer::start(vec![Reply::bytes(format!(
+        "HTTP/1.1 307 Moved\r\nLocation: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        elsewhere.url()
+    ))])
+    .await;
+
+    let reply = registration_client()
+        .expect("client")
+        .post(server.url())
+        .json(&registration_request_body("code", "verifier", "com", "S"))
+        .send()
+        .await
+        .expect("the redirect itself is the reply");
+    server.finished().await;
+
+    assert_eq!(reply.status().as_u16(), 307);
+    assert_eq!(elsewhere.connections(), 0);
+}

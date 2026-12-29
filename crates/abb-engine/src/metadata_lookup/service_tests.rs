@@ -265,4 +265,46 @@ mod through_providers {
             [MetadataLookupDiagnosticKind::AudnexusDetailUnavailableAudibleOnlyResult]
         );
     }
+
+    #[tokio::test]
+    async fn failed_lookups_log_neither_the_search_text_nor_the_asin() {
+        abb_test_fixtures::log_capture::install();
+        let closed = format!(
+            "http://{}",
+            crate::remote_source::test_support::unused_address().await
+        );
+        let unreachable = ProviderEndpoints::at(closed.clone(), closed.clone(), closed);
+        let (_broken_server, broken) = stubbed(|_| (OK, "not json")).await;
+        let (_bare_server, unenriched) = stubbed(|path| {
+            if path.starts_with("/books/") {
+                (OK, "not json")
+            } else {
+                healthy(path)
+            }
+        })
+        .await;
+
+        for endpoints in [&unreachable, &broken, &unenriched] {
+            for query in ["Quillfeather Private", "B0PRIVATE1"] {
+                let outcome = search_providers(endpoints, query.to_string(), None, None).await;
+                if let Ok(response) = outcome {
+                    assert!(!response.diagnostics.is_empty(), "{response:?}");
+                }
+            }
+        }
+
+        let records = abb_test_fixtures::log_capture::records();
+        assert!(
+            records
+                .iter()
+                .any(|record| record.contains("ASIN lookup failed")),
+            "{records:?}"
+        );
+        for private in ["Quillfeather", "B0PRIVATE1", "/books/", "/search.json"] {
+            assert!(
+                !records.iter().any(|record| record.contains(private)),
+                "{private}: {records:?}"
+            );
+        }
+    }
 }

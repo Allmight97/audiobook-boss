@@ -156,6 +156,10 @@ impl AudioDecoder {
         self.bit_rate
     }
 
+    pub(super) fn decoded_seconds(&self) -> f64 {
+        self.stats.emitted_samples as f64 / f64::from(self.rate().max(1))
+    }
+
     pub(crate) fn profile(&self) -> i32 {
         match &self.backend {
             Backend::Ffmpeg(decoder) => decoder.profile(),
@@ -219,8 +223,7 @@ impl Drop for AudioDecoder {
             return;
         };
         let stats = &self.stats;
-        let rate = f64::from(self.rate().max(1));
-        let audio_seconds = stats.emitted_samples as f64 / rate;
+        let audio_seconds = self.decoded_seconds();
         let decode_seconds = stats.decode_time.as_secs_f64();
         let speed = if decode_seconds > 0.0 {
             audio_seconds / decode_seconds

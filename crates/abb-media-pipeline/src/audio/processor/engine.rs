@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use super::cut_short::SourceRead;
 use super::encoder::EncoderSession;
 use super::frame_pipeline::{flush_accumulator_tail, process_input_packets, FramePipelineCtx};
 use super::preview_state::PreviewState;
@@ -32,7 +33,7 @@ pub(super) fn encode(
     total_duration: f64,
     metadata: Option<&AudiobookMetadata>,
     passthrough: Option<&PassthroughMetadata>,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, Vec<String>)> {
     let settings = &target.settings;
     let temp_output = workspace
         .dir()
@@ -45,7 +46,7 @@ pub(super) fn encode(
         crate::diagnostics::artifact_id(&temp_output),
         settings.encoder_type
     );
-    crate::diagnostics::stage("encode_mux", &temp_output, || {
+    let cut_short = crate::diagnostics::stage("encode_mux", &temp_output, || {
         let mut diagnostics = encoding_log_enabled().then(|| EncodingRunDiagnostics {
             timing: super::run_diagnostics::RunTiming::start(),
             opened_encoder: None,
@@ -94,7 +95,7 @@ pub(super) fn encode(
     if context.is_cancelled() {
         return Err(MediaError::cancelled());
     }
-    Ok(temp_output)
+    Ok((temp_output, cut_short))
 }
 
 fn encode_mux(
@@ -103,7 +104,7 @@ fn encode_mux(
     files: &[AudioFile],
     total_duration: f64,
     mut diagnostics: Option<&mut EncodingRunDiagnostics>,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     if let Some(diagnostics) = diagnostics.as_deref_mut() {
         diagnostics.opened_encoder = Some(encoder.name().to_owned());
         diagnostics.opened_rate = Some(encoder.rate());
@@ -118,11 +119,11 @@ fn encode_mux(
             .as_deref_mut()
             .map(|value| &mut value.input_facts),
     )
-    .and_then(|()| {
+    .and_then(|cut_short| {
         if context.is_cancelled() {
             return Err(MediaError::cancelled());
         }
-        encoder.finish()
+        encoder.finish().map(|()| cut_short)
     });
     if let Some(diagnostics) = diagnostics {
         diagnostics.encoder_details = Some(encoder.diagnostics());
@@ -136,7 +137,7 @@ fn decode_inputs(
     files: &[AudioFile],
     total_duration: f64,
     mut input_facts: Option<&mut Vec<String>>,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     let emitter = context.new_emitter();
     let mut running_pts: i64 = 0;
     let mut last_emit = std::time::Instant::now();
@@ -175,6 +176,7 @@ fn decode_inputs(
         encoder.format(),
     )?;
 
+    let mut cut_short = Vec::new();
     for (index, file) in files.iter().enumerate() {
         ctx.current_file_name = file
             .path
@@ -185,7 +187,7 @@ fn decode_inputs(
         let probed = file
             .probed()
             .ok_or_else(|| MediaError::InvalidInput("Every title source must be valid.".into()))?;
-        decode_input(
+        let read = decode_input(
             (&file.path, probed.selected_decoder),
             encoder,
             index,
@@ -193,9 +195,17 @@ fn decode_inputs(
             &mut accumulator,
             input_facts.as_deref_mut(),
         )?;
+        if !context.is_preview() {
+            cut_short.extend(read.cut_short_warning(
+                &file.path,
+                probed.duration,
+                index + 1 < file_count,
+            ));
+        }
     }
 
-    flush_accumulator_tail(encoder, &mut ctx, &mut accumulator)
+    flush_accumulator_tail(encoder, &mut ctx, &mut accumulator)?;
+    Ok(cut_short)
 }
 
 fn decode_input(
@@ -205,7 +215,7 @@ fn decode_input(
     ctx: &mut FramePipelineCtx,
     accumulator: &mut SampleAccumulator,
     input_facts: Option<&mut Vec<String>>,
-) -> Result<()> {
+) -> Result<SourceRead> {
     let input_label = sanitize_path_for_display(input_path);
     if ctx.context.is_cancelled() {
         log::warn!(
@@ -253,7 +263,11 @@ fn decode_input(
         decode_window,
         ctx,
         accumulator,
-    )
+    )?;
+    Ok(SourceRead {
+        seconds: decoder.decoded_seconds(),
+        length_estimated: ictx.duration_is_estimated(),
+    })
 }
 
 #[expect(
@@ -267,12 +281,12 @@ fn format_in_process_run(
     temp_output: &Path,
     files: &[AudioFile],
     diagnostics: &EncodingRunDiagnostics,
-    result: &Result<()>,
+    result: &Result<Vec<String>>,
 ) -> String {
     use std::fmt::Write as _;
 
     let status = match result {
-        Ok(()) => "success",
+        Ok(_) => "success",
         Err(MediaError::Cancellation(_)) => "cancelled",
         Err(_) => "failed",
     };

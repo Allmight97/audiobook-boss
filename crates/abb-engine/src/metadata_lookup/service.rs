@@ -79,11 +79,7 @@ async fn search_providers(
                 });
             }
             Err(e) => {
-                log::warn!(
-                    "ASIN lookup failed for {}: {}. Continuing with text search.",
-                    asin,
-                    e
-                );
+                log::warn!("ASIN lookup failed: {e}. Continuing with text search.");
                 diagnostics.push(asin_text_search_diagnostic());
             }
         }
@@ -258,7 +254,7 @@ async fn fetch_audnexus_with_audible(
             match fetch_audnexus_book(&client, &endpoints, &item.asin, &region).await {
                 Ok(result) => (result, false),
                 Err(err) => {
-                    log::warn!("Audnexus lookup failed for {}: {}", item.asin, err);
+                    log::warn!("Audnexus lookup failed for a search result: {err}");
                     (map_audible_item(item), true)
                 }
             }

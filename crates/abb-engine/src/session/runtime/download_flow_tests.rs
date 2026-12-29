@@ -149,6 +149,7 @@ async fn a_download_that_finishes_while_the_list_is_locked_is_imported_once_it_u
 
 #[tokio::test]
 async fn a_partial_acquisition_admits_only_complete_valid_titles_with_their_companions() {
+    abb_test_fixtures::log_capture::install();
     let rig = rig();
     let staging = tempfile::TempDir::new().expect("staging");
     let good_audio = staged_wav(staging.path(), "good-book");
@@ -193,6 +194,17 @@ async fn a_partial_acquisition_admits_only_complete_valid_titles_with_their_comp
         outcome.diagnostics[0].message.contains("title-bad"),
         "{:?}",
         outcome.diagnostics[0]
+    );
+    let refusals: Vec<String> = abb_test_fixtures::log_capture::records()
+        .into_iter()
+        .filter(|record| record.contains("Refused incomplete Audible title"))
+        .collect();
+    assert!(!refusals.is_empty());
+    assert!(
+        refusals
+            .iter()
+            .all(|record| !record.contains("title-bad") && !record.contains("bad-book")),
+        "{refusals:?}"
     );
     let titles = rig.session.snapshot().titles.expect("titles");
     assert_eq!(titles.titles.len(), 1);

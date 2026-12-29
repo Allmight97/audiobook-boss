@@ -10,10 +10,15 @@ pub(crate) struct EditStamp {
     pub(crate) output: u64,
 }
 
+#[derive(Clone)]
 pub(crate) struct LatestEdit(pub(crate) Arc<AtomicU64>, pub(crate) u64);
 
 impl LatestEdit {
     pub(crate) fn is_current(&self) -> bool {
         self.0.load(Ordering::SeqCst) == self.1
+    }
+
+    pub(super) fn same_edit(&self, other: &Self) -> bool {
+        self.1 == other.1
     }
 }

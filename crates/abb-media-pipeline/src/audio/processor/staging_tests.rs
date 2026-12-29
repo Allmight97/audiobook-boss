@@ -57,6 +57,32 @@ fn cleanup_refuses_symlink_session() {
 
 #[cfg(unix)]
 #[test]
+fn startup_clears_every_abandoned_session_past_entries_that_are_not_sessions() {
+    let cache = TempDir::new().expect("cache");
+    let kept = cache.path().join("elsewhere");
+    std::fs::create_dir(&kept).expect("link target");
+    let workspace_root = cache.path().join("sessions");
+    for index in 0..8 {
+        create_processing_workspace_dir(Uuid::from_u128(index), &workspace_root).expect("session");
+        std::fs::write(workspace_root.join(format!(".DS_Store{index}")), b"finder")
+            .expect("stray file");
+    }
+    std::os::unix::fs::symlink(&kept, workspace_root.join("link")).expect("stray link");
+
+    cleanup_abandoned_processing_sessions(&workspace_root).expect("sweep");
+
+    let left = abb_test_fixtures::fs_listing::names_in(&workspace_root);
+    assert_eq!(left.len(), 9, "{left:?}");
+    assert!(
+        left.iter()
+            .all(|name| name.starts_with(".DS_Store") || name == "link"),
+        "{left:?}"
+    );
+    assert!(kept.exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn startup_refuses_a_symlinked_workspace_root() {
     let cache = TempDir::new().expect("cache");
     let target = cache.path().join("elsewhere");

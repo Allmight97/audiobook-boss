@@ -69,6 +69,12 @@ impl TagCache {
         })
     }
 
+    pub(crate) fn awaits(&self, ticket: &ReadTicket) -> bool {
+        self.entries
+            .get(&ticket.path)
+            .is_some_and(|entry| entry.read_state == SourceReadState::Reading(ticket.token))
+    }
+
     pub(crate) fn complete_read(
         &mut self,
         ticket: &ReadTicket,
@@ -149,15 +155,20 @@ impl TagCache {
         }
     }
 
-    pub(crate) fn stage(&mut self, path: &Path, patch: &MetadataIntentPatch) {
+    pub(crate) fn is_changed_by(&self, path: &Path, patch: &MetadataIntentPatch) -> bool {
         if !patch.is_actionable() {
-            return;
+            return false;
         }
-        if self.has_source_read(path) {
-            let current = self.effective(path).unwrap_or_default();
-            if patch.overlay(&current) == current {
-                return;
-            }
+        if !self.has_source_read(path) {
+            return true;
+        }
+        let current = self.effective(path).unwrap_or_default();
+        patch.overlay(&current) != current
+    }
+
+    pub(crate) fn stage(&mut self, path: &Path, patch: &MetadataIntentPatch) {
+        if !self.is_changed_by(path, patch) {
+            return;
         }
         self.next_revision += 1;
         let entry = self.entries.entry(path.to_path_buf()).or_default();

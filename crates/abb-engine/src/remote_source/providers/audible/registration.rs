@@ -42,6 +42,7 @@ fn registration_client() -> Result<reqwest::Client> {
     CLIENT
         .get_or_init(|| {
             reqwest::Client::builder()
+                .redirect(super::http::same_site_redirects())
                 .connect_timeout(Duration::from_secs(15))
                 .timeout(Duration::from_secs(60))
                 .build()

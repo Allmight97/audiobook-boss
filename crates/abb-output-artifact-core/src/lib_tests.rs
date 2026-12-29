@@ -228,6 +228,111 @@ fn custom_template_skips_empty_series_segment() {
     assert_eq!(path, Path::new("/out/Dune.m4b"));
 }
 
+fn custom_path(template: &str, metadata: &NamingMetadata) -> Result<PathBuf> {
+    build_output_path_preview(
+        Path::new("/out"),
+        Some(metadata),
+        OutputNamingConfig {
+            preset: NamingPreset::CustomTemplate,
+            include_year: false,
+            custom_template: Some(template.to_string()),
+        },
+        None,
+        "m4b",
+    )
+}
+
+#[test]
+fn a_dots_only_template_segment_is_refused_or_becomes_a_plain_name() {
+    let metadata = sample_naming_metadata();
+    for template in ["./{title}", "../{title}", "{author}/../{title}", ".", ".."] {
+        let error = custom_path(template, &metadata).expect_err(template);
+        assert!(error.to_string().contains("path traversal"), "{template}");
+    }
+    for (template, expected) in [
+        ("{author}/./{title}", "/out/Frank Herbert/_/Dune.m4b"),
+        ("{author}/ . /{title}", "/out/Frank Herbert/_/Dune.m4b"),
+        ("{author}/ .. /{title}", "/out/Frank Herbert/_/Dune.m4b"),
+        (r"{author}\.\{title}", "/out/Frank Herbert/_/Dune.m4b"),
+        (r"{author}\..\{title}", "/out/Frank Herbert/_/Dune.m4b"),
+        (r"..\{title}", "/out/_/Dune.m4b"),
+        (r"{author}\..", "/out/Frank Herbert/_.m4b"),
+    ] {
+        assert_eq!(
+            custom_path(template, &metadata).expect(template),
+            Path::new(expected),
+            "{template}"
+        );
+    }
+}
+
+#[test]
+fn an_empty_placeholder_drops_only_the_one_separator_right_after_it() {
+    let metadata = NamingMetadata::from_metadata(&AudiobookMetadata {
+        title: Some("Dune".to_string()),
+        ..Default::default()
+    });
+    let values = collect_naming_values(Some(&metadata), None).expect("values");
+    for (template, expected) in [
+        ("{series}/{title}", "Dune"),
+        (r"{series}\{title}", "Dune"),
+        ("{series}//{title}", "/Dune"),
+        ("{series}{subseries}/{title}", "Dune"),
+        ("{series}{title}/x", "Dune/x"),
+        ("{title}{series}/x", "Dunex"),
+        ("{series} /{title}", "/Dune"),
+        ("{series}-/{title}", "-/Dune"),
+        ("é{series}/é}", "éé}"),
+    ] {
+        assert_eq!(
+            render_custom_template(template, &values).expect(template),
+            expected,
+            "{template}"
+        );
+    }
+}
+
+#[test]
+fn a_malformed_template_names_its_first_mistake() {
+    let metadata = sample_naming_metadata();
+    for (template, expected) in [
+        ("{title", "Invalid input: Custom template contains an unclosed token '{...}'"),
+        ("{", "Invalid input: Custom template contains an unclosed token '{...}'"),
+        ("{}", "Invalid input: Custom template contains an empty token '{}'"),
+        ("{ }", "Invalid input: Custom template contains an empty token '{}'"),
+        ("{a{title}", "Invalid input: Custom template token 'a{title' is invalid"),
+        (
+            "{nope}{title",
+            "Invalid input: Unknown template token '{nope}'. Allowed tokens: {author},{title},{series},{seriesPart},{subseries},{subseriesPart},{year}",
+        ),
+        ("  ", "Invalid input: Custom template resolved to an empty output path"),
+    ] {
+        assert_eq!(
+            custom_path(template, &metadata).expect_err(template).to_string(),
+            expected,
+            "{template}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_series_part_says_invalid_input_once() {
+    for (series_part, subseries_part) in [("1/2", "1"), ("1", "1/2")] {
+        let metadata = NamingMetadata::from_metadata(&AudiobookMetadata {
+            title: Some("Dune".to_string()),
+            series: Some("Dune Saga".to_string()),
+            series_part: Some(series_part.to_string()),
+            subseries: Some("Discovery".to_string()),
+            subseries_part: Some(subseries_part.to_string()),
+            ..Default::default()
+        });
+        let error = custom_path("{title}", &metadata).expect_err("a slash is refused");
+        let refusal = validate_series_part("1/2").expect_err("a slash is refused");
+        assert_eq!(error.to_string(), refusal.to_string());
+        assert_eq!(error.to_string().matches("Invalid input:").count(), 1);
+    }
+}
+
 const ALL_KINDS: [OutputCollisionKind; 5] = [
     OutputCollisionKind::ExistingFile,
     OutputCollisionKind::BatchDuplicate,

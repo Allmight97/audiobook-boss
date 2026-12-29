@@ -12,7 +12,7 @@ use crate::host::{EventSink, Host};
 use crate::quit_press::{QuitPress, QuitPresses, QUIT_PRESS_WINDOW};
 use crate::remote_source::{RemoteSourceConfig, RemoteSourceRuntime};
 use crate::session::{
-    Session, SessionDeps, SessionIntent, SessionReply, SessionRun, SessionUpdate,
+    Session, SessionDeps, SessionIntent, SessionReply, SessionRun, SessionUpdate, UnsavedEdits,
 };
 use crate::work_runtime::{OperationId, OperationSnapshot, WorkOperationsSnapshot, WorkRuntime};
 use crate::{AppError, Result};
@@ -73,6 +73,7 @@ pub struct RunningWork {
     pub exports: usize,
     pub waiting_writes: usize,
     pub acquisitions: usize,
+    pub edited_titles: usize,
     pub consent: QuitConsent,
 }
 
@@ -91,6 +92,7 @@ enum StoppedWork {
     Export(String),
     WaitingWrite(PathBuf),
     Acquisition(String),
+    Edits(UnsavedEdits),
 }
 
 pub struct EngineSettingsRun {
@@ -217,16 +219,19 @@ impl Engine {
         );
         let waiting_writes = self.inner.session.waiting_write_paths();
         let acquisitions = self.inner.remote_source.running_acquisitions();
+        let edits = self.inner.session.edits_lost_by_quitting();
         RunningWork {
             exports: exports.len(),
             waiting_writes: waiting_writes.len(),
             acquisitions: acquisitions.len(),
+            edited_titles: edits.len(),
             consent: QuitConsent(
                 exports
                     .into_iter()
                     .map(StoppedWork::Export)
                     .chain(waiting_writes.into_iter().map(StoppedWork::WaitingWrite))
                     .chain(acquisitions.into_iter().map(StoppedWork::Acquisition))
+                    .chain(edits.into_iter().map(StoppedWork::Edits))
                     .collect(),
             ),
         }

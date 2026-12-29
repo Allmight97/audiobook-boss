@@ -45,7 +45,7 @@ pub(in crate::metadata_lookup) async fn fetch_audnexus_book(
     url.query_pairs_mut().append_pair("region", region);
 
     let response = client.get(url).send().await.map_err(|e| {
-        log::warn!("Audnexus request failed: {}", e);
+        log::warn!("Audnexus request failed: {}", e.without_url());
         AppError::General("Audnexus request failed".to_string())
     })?;
 
@@ -54,7 +54,7 @@ pub(in crate::metadata_lookup) async fn fetch_audnexus_book(
     }
 
     let payload: AudnexusBook = response.json().await.map_err(|e| {
-        log::warn!("Audnexus response parse failed: {}", e);
+        log::warn!("Audnexus response parse failed: {}", e.without_url());
         AppError::General("Audnexus response parse failed".to_string())
     })?;
 

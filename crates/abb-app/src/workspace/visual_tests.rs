@@ -711,7 +711,7 @@ fn settings_recovery_keeps_retry_inside_the_notice() {
                 continue;
             }
             let offer = |rig: &Rig, cx: &mut gpui::App| {
-                let mut snapshot = rig.link.settings.read(cx).value.clone();
+                let mut snapshot = (*rig.link.settings.read(cx).value).clone();
                 snapshot.revision = u64::MAX;
                 snapshot.status = status.clone();
                 crate::store::offer(&rig.link.settings, snapshot, cx);

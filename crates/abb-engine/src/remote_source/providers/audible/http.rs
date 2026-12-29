@@ -60,11 +60,24 @@ fn build_client(redirect: Policy) -> Result<reqwest::Client> {
         .map_err(|_| provider_private_failure("download client"))
 }
 
+pub(super) fn same_site_redirects() -> Policy {
+    Policy::custom(|attempt| {
+        let asked = attempt.previous().first().map(reqwest::Url::origin);
+        if asked != Some(attempt.url().origin())
+            || attempt.previous().len() > super::MAX_DOWNLOAD_REDIRECTS
+        {
+            return attempt.stop();
+        }
+        attempt.follow()
+    })
+}
+
 fn shared_api_client() -> Result<reqwest::Client> {
     static SHARED: OnceLock<std::result::Result<reqwest::Client, ()>> = OnceLock::new();
     SHARED
         .get_or_init(|| {
             reqwest::Client::builder()
+                .redirect(same_site_redirects())
                 .connect_timeout(CONNECT_TIMEOUT)
                 .default_headers(api_default_headers())
                 .build()

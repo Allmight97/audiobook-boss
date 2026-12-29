@@ -231,12 +231,18 @@ fn record_title_outcome(
                 return Err(error.into_app_error());
             }
             let diagnostic = error.into_diagnostic(Some(title_id.to_string()));
+            let names_the_file = diagnostic.kind == RemoteAcquisitionFailureKind::ValidationFailed;
+            let logged = if names_the_file {
+                "The downloaded audio could not be read."
+            } else {
+                &diagnostic.message
+            };
             log::warn!(
                 "remote_source audible stage=title_acquisition job_id={} title_ref={} kind={:?} action=failed message={}",
                 job_id,
                 title_ref(title_id),
                 diagnostic.kind,
-                diagnostic.message
+                logged
             );
             outcome.diagnostics.push(diagnostic);
         }

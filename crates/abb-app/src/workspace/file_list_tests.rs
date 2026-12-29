@@ -184,7 +184,7 @@ fn large_local_lists_virtualize_cover_requests_below_cache_cap(cx: &mut TestAppC
     let reply = rig.import(&[seed]);
     cx.update(|_, cx| rig.link.apply_reply(reply, cx));
 
-    let mut titles = cx.read(|cx| rig.link.parts.titles.read(cx).value.clone());
+    let mut titles = cx.read(|cx| (*rig.link.parts.titles.read(cx).value).clone());
     let template = titles.titles[0].clone();
     let total = MAX_COVERS + 32;
     titles.titles = (0..total)

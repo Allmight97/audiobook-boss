@@ -189,6 +189,7 @@ fn subseries_warning(warning: &SubseriesPartWarning) -> String {
 fn status_text(status: &MetadataStatus) -> String {
     match status {
         MetadataStatus::DraftInvalid { message } => message.clone(),
+        MetadataStatus::SelectionTakesNoEdits => "ABB can't read the selected audio, so it can't take edits. Text typed here isn't kept.".into(),
         MetadataStatus::SaveAlreadyInProgress => "Save already in progress...".into(),
         MetadataStatus::PreparingSave => "Preparing metadata save...".into(),
         MetadataStatus::SaveInvalid => "Fix metadata validation errors before saving.".into(),

@@ -116,7 +116,7 @@ fn an_active_operation_shows_its_progress_and_cancel(cx: &mut TestAppContext) {
 fn a_failed_settings_save_offers_retry_until_settings_open(cx: &mut TestAppContext) {
     let rig = rig(cx);
     let (view, mut cx) = open_workspace(&rig, cx);
-    let mut snapshot = cx.read(|cx| rig.link.settings.read(cx).value.clone());
+    let mut snapshot = cx.read(|cx| (*rig.link.settings.read(cx).value).clone());
     snapshot.revision = u64::MAX;
     snapshot.status = abb_engine::app_settings::SettingsStatus::SaveFailed(AppErrorEnvelope::from(
         AppError::General("The disk is full.".into()),
@@ -240,7 +240,7 @@ fn restart_prompt_opens_modal_with_restart_and_keep_actions(cx: &mut TestAppCont
 
     let rig = rig(cx);
     let (_view, mut cx) = open_workspace(&rig, cx);
-    let mut output = cx.read(|cx| rig.link.parts.output.read(cx).value.clone());
+    let mut output = cx.read(|cx| (*rig.link.parts.output.read(cx).value).clone());
     output.revision += 1;
     output.restart_prompt = Some(RestartOffer {
         title_id: "t1".into(),

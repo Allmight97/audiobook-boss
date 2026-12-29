@@ -268,7 +268,7 @@ fn dump_loaded_and_modals(dir: &Path, theme_name: &str, theme: &'static Theme) {
     Theme::with_override(theme, || {
         let mut output = restart
             .cx
-            .update(|cx| restart.rig.link.parts.output.read(cx).value.clone());
+            .update(|cx| (*restart.rig.link.parts.output.read(cx).value).clone());
         output.revision += 1;
         output.restart_prompt = Some(RestartOffer {
             title_id: "t1".into(),
@@ -292,7 +292,7 @@ fn populate_lookup_results(loaded: &mut VisualHarness, theme: &'static Theme) {
     Theme::with_override(theme, || {
         let mut lookup = loaded
             .cx
-            .update(|cx| loaded.rig.link.parts.lookup.read(cx).value.clone());
+            .update(|cx| (*loaded.rig.link.parts.lookup.read(cx).value).clone());
         lookup.revision += 1;
         lookup.title_query = "Lux: A Texas Reckoners Novel".into();
         lookup.author_query = "Brandon Sanderson, Steven Michael Bohls".into();

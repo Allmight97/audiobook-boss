@@ -458,12 +458,14 @@ impl RemoteSourceRuntime {
     }
 
     pub(super) async fn refresh_ui_library(&self, request: u64) -> Result<RemoteUiResult> {
+        let mut used = None;
         let result = async {
             let auth = self
                 .vault_blocking(|runtime| {
                     super::super::AudibleProvider::stored_auth(runtime.inner.vault.as_ref())
                 })
                 .await?;
+            used = Some(auth.clone());
             self.inner
                 .tasks
                 .until_closing(async {
@@ -475,8 +477,8 @@ impl RemoteSourceRuntime {
         if !self.ui().is_current_library_request(request) {
             return Ok(RemoteUiResult::Superseded);
         }
-        if matches!(result, Err(AudibleRequestError::AuthRejected)) {
-            if let Err(persist_error) = self.persist_audible_sign_in_rejection().await {
+        if let (Err(AudibleRequestError::AuthRejected), Some(refused)) = (&result, used) {
+            if let Err(persist_error) = self.persist_audible_sign_in_rejection(refused).await {
                 let message = format!(
                     "{SIGN_IN_REJECTED_MESSAGE} Also could not save that status: {persist_error}"
                 );

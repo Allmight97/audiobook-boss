@@ -172,6 +172,13 @@ impl AppSettings {
         }
     }
 
+    pub(super) fn startup_defaults(&self) -> PinnedDefaults {
+        match (&self.startup_behavior, &self.pinned_defaults) {
+            (StartupBehavior::PinnedDefaults, Some(pinned)) => pinned.clone(),
+            _ => self.launch(),
+        }
+    }
+
     pub(super) fn set_launch(&mut self, launch: PinnedDefaults) {
         let PinnedDefaults {
             max_concurrent_jobs,
