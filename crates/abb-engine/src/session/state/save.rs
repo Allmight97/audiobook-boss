@@ -47,10 +47,14 @@ impl SessionState {
             self.status = Some(MetadataStatus::SaveAlreadyInProgress);
             return None;
         }
-        if let StageOutcome::Invalid(_) = self.stage_bound_form() {
-            self.status = Some(MetadataStatus::SaveInvalid);
-            return None;
-        }
+        let stranded = match self.stage_bound_form() {
+            StageOutcome::Staged => false,
+            StageOutcome::NoTarget => true,
+            StageOutcome::Invalid(_) => {
+                self.status = Some(MetadataStatus::SaveInvalid);
+                return None;
+            }
+        };
 
         let titles = self.working_set.titles();
         let grouped = titles.iter().any(Title::is_grouped);
@@ -69,7 +73,9 @@ impl SessionState {
             .collect();
         let outputs = self.output_edits(None);
         if items.is_empty() && outputs.is_empty() {
-            self.status = Some(if grouped {
+            self.status = Some(if stranded {
+                MetadataStatus::SelectionTakesNoEdits
+            } else if grouped {
                 MetadataStatus::GroupedEditsKept
             } else {
                 MetadataStatus::NoPendingChanges

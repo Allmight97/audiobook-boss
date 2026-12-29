@@ -584,12 +584,12 @@ impl Session {
     }
 
     async fn complete_reads(&self, bound: Bound) {
-        if bound.reads.is_empty() {
-            return;
+        let Bound { binding, mut reads } = bound;
+        while !reads.is_empty() {
+            self.publish();
+            let finished = read_all(reads).await;
+            reads = self.transition(|state| state.finish_reads(binding, finished));
         }
-        self.publish();
-        let reads = read_all(bound.reads).await;
-        self.transition(|state| state.finish_reads(bound.binding, reads));
     }
 
     fn sources_released(&self) {

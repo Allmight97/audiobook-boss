@@ -320,3 +320,134 @@ fn reordering_the_selected_titles_keeps_the_form_bound_to_them() {
     assert_eq!(on_disk(&desk, "alpha").as_deref(), Some("Mystery"));
     assert_eq!(on_disk(&desk, "beta").as_deref(), Some("Mystery"));
 }
+
+fn unreadable_beside_alpha(selected: &[usize]) -> Desk {
+    let mut desk = Desk::open(&[("alpha", Some(alpha_tags()))], &[]);
+    desk.state
+        .working_set
+        .append_analyzed(vec![audio_file("broken", false)], &audio_request());
+    desk.select(selected).expect("select");
+    desk
+}
+
+#[test]
+fn an_edit_no_selected_title_can_take_is_refused_in_words() {
+    let edits: [fn(&mut Desk); 2] = [
+        |desk| desk.type_into(MetadataField::Genre, "Mystery"),
+        |desk| desk.act(MetadataField::Genre, FieldAction::Blank),
+    ];
+    for edit in edits {
+        let mut desk = unreadable_beside_alpha(&[1]);
+        edit(&mut desk);
+        assert_eq!(
+            desk.metadata().status,
+            Some(MetadataStatus::SelectionTakesNoEdits)
+        );
+
+        assert!(desk.save(&[]).is_none());
+        assert_eq!(
+            desk.metadata().status,
+            Some(MetadataStatus::SelectionTakesNoEdits)
+        );
+        assert!(desk.written.is_empty());
+
+        let mut mixed = unreadable_beside_alpha(&[0, 1]);
+        edit(&mut mixed);
+        assert_eq!(mixed.metadata().status, None);
+    }
+}
+
+#[test]
+fn tags_whose_read_a_save_overtook_are_read_again() {
+    let mut desk = Desk::open(&[], &[]);
+    desk.disk.insert(path("alpha"), alpha_tags());
+    desk.state
+        .working_set
+        .append_analyzed(vec![audio_file("alpha", true)], &audio_request());
+    let overtaken = desk.state.rebind();
+    assert_eq!(overtaken.len(), 1);
+    desk.type_into(MetadataField::Genre, "Mystery");
+    desk.save(&[]);
+
+    let binding = desk.state.binding;
+    let late = overtaken
+        .into_iter()
+        .map(|ticket| (ticket, Ok(alpha_tags())))
+        .collect();
+    desk.reads = desk.state.finish_reads(binding, late);
+    assert_eq!(desk.reads.len(), 1, "the overtaken file is read once more");
+    desk.finish_reads();
+
+    assert_eq!(desk.field(MetadataField::Title).value, "Alpha");
+    assert_eq!(desk.field(MetadataField::Genre).value, "Mystery");
+}
+
+#[test]
+fn an_overtaken_read_is_dropped_once_the_selection_moved_on() {
+    let mut desk = Desk::open(&[("beta", Some(beta_tags()))], &[]);
+    desk.state
+        .working_set
+        .append_analyzed(vec![audio_file("alpha", true)], &audio_request());
+    desk.state.working_set.select_file(1, ONE);
+    let overtaken = desk.state.rebind();
+    let binding = desk.state.binding;
+    desk.type_into(MetadataField::Genre, "Mystery");
+    desk.save(&[]);
+    desk.select(&[0]).expect("select beta");
+
+    let late = overtaken
+        .into_iter()
+        .map(|ticket| (ticket, Ok(alpha_tags())))
+        .collect();
+    assert!(desk.state.finish_reads(binding, late).is_empty());
+}
+
+#[test]
+fn quitting_loses_typed_and_kept_edits_until_they_are_saved() {
+    let lost = |desk: &Desk| desk.state.edits_lost_by_quitting().len();
+    let mut desk = two_books();
+    assert_eq!(lost(&desk), 0);
+
+    desk.type_into(MetadataField::Genre, "Mystery");
+    assert_eq!(lost(&desk), 2, "typed text is not staged yet");
+    let typed = desk.state.edits_lost_by_quitting();
+    desk.select(&[0]).expect("select alpha");
+    assert_eq!(lost(&desk), 2, "kept edits count for unselected titles");
+    assert_ne!(desk.state.edits_lost_by_quitting(), typed);
+
+    desk.select(&[0, 1]).expect("select both");
+    desk.save(&["beta"]);
+    assert_eq!(lost(&desk), 1, "a failed save is still unsaved");
+    desk.save(&[]);
+    assert_eq!(lost(&desk), 0);
+}
+
+#[test]
+fn a_grouped_title_with_edits_counts_once_when_quitting() {
+    let mut desk = two_books();
+    desk.type_into(MetadataField::Genre, "Mystery");
+    desk.change(|set| {
+        set.group_selected();
+    })
+    .expect("group");
+
+    assert_eq!(desk.state.edits_lost_by_quitting().len(), 1);
+}
+
+#[test]
+fn an_accepted_save_is_not_an_unsaved_edit() {
+    let mut desk = two_books();
+    let in_use = HashSet::from([path("alpha"), path("beta")]);
+    desk.type_into(MetadataField::Genre, "Mystery");
+    desk.save_during(&in_use, &[], &[]);
+    assert!(desk.state.edits_lost_by_quitting().is_empty());
+
+    let taken = desk.begin_deferred(&HashSet::new());
+    assert_eq!(taken.len(), 2);
+    assert!(
+        desk.state.edits_lost_by_quitting().is_empty(),
+        "edits being written now are not lost"
+    );
+    desk.end_deferred(taken, &["beta"]);
+    assert_eq!(desk.state.edits_lost_by_quitting().len(), 1);
+}

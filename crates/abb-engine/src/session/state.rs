@@ -20,8 +20,8 @@ mod import;
 mod lookup;
 mod removal;
 pub(crate) use import::{ImportRun, Landing};
-pub(crate) use removal::Removal;
 pub use removal::RemovalReview;
+pub(crate) use removal::{Removal, UnsavedEdits};
 mod save;
 mod snapshots;
 mod submitting;
@@ -43,6 +43,7 @@ pub enum MetadataStatus {
     DraftInvalid {
         message: String,
     },
+    SelectionTakesNoEdits,
     SaveAlreadyInProgress,
     PreparingSave,
     SaveInvalid,

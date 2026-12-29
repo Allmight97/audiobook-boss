@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::super::metadata_form::{FieldAction, MetadataField, MetadataForm};
 use super::super::tag_cache::ReadTicket;
@@ -58,6 +58,20 @@ impl SessionState {
         }
         self.form.reset_dirty();
         StageOutcome::Staged
+    }
+
+    pub(super) fn is_typed_into(&self, path: &Path) -> bool {
+        self.form.has_dirty_fields()
+            && self
+                .bound
+                .iter()
+                .any(|title| title.editable && title.path == path)
+            && self.tags.is_changed_by(path, &self.form.compose_intent())
+    }
+
+    fn status_after_edit(&self) -> Option<MetadataStatus> {
+        let refused = !self.bound.is_empty() && !self.bound.iter().any(|title| title.editable);
+        refused.then_some(MetadataStatus::SelectionTakesNoEdits)
     }
 
     pub(crate) fn gate(&mut self) -> Result<(), GateBlock> {
@@ -139,7 +153,7 @@ impl SessionState {
         }
     }
 
-    fn label_of(&self, path: &std::path::Path) -> String {
+    fn label_of(&self, path: &Path) -> String {
         self.working_set
             .titles()
             .iter()
@@ -152,10 +166,15 @@ impl SessionState {
         &mut self,
         binding: u64,
         reads: Vec<(ReadTicket, Result<AudiobookMetadata, AppError>)>,
-    ) {
+    ) -> Vec<ReadTicket> {
         let cover_path = self.cover_read_target();
         let mut failed = Vec::new();
+        let mut overtaken = Vec::new();
         for (ticket, result) in reads {
+            if !self.tags.awaits(&ticket) {
+                overtaken.push(ticket.path);
+                continue;
+            }
             match result {
                 Ok(metadata) => {
                     self.tags.complete_read(&ticket, metadata);
@@ -187,10 +206,22 @@ impl SessionState {
                 more: rest.len(),
             });
         }
-        if binding == self.binding {
-            let fresh = self.form_from_known_tags();
-            self.form.rehydrate(fresh);
+        if binding != self.binding {
+            return Vec::new();
         }
+        let fresh = self.form_from_known_tags();
+        self.form.rehydrate(fresh);
+        overtaken
+            .iter()
+            .filter(|path| {
+                cover_path.as_ref() == Some(path)
+                    || self
+                        .bound
+                        .iter()
+                        .any(|title| title.editable && title.path == **path)
+            })
+            .filter_map(|path| self.tags.begin_read(path))
+            .collect()
     }
 
     pub(super) fn reset_metadata(&mut self) {
@@ -213,7 +244,7 @@ impl SessionState {
             return false;
         }
         self.form.set_value(field, value);
-        self.status = None;
+        self.status = self.status_after_edit();
         true
     }
 
@@ -227,7 +258,7 @@ impl SessionState {
             return false;
         }
         self.form.set_action(field, action);
-        self.status = None;
+        self.status = self.status_after_edit();
         true
     }
 

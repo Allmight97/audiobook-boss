@@ -147,6 +147,16 @@ impl TitleOutput {
         self.lock().update.clone()
     }
 
+    pub fn is_published_with(&self, intent: &MetadataIntentPatch) -> bool {
+        let Ok((tags, _)) = self.plan.tags(Some(intent)) else {
+            return false;
+        };
+        let state = self.lock();
+        matches!(state.phase, Phase::Published { .. })
+            && state.wanted.is_none()
+            && state.carried == tags
+    }
+
     pub fn update(&self, revision: u64, intent: &MetadataIntentPatch) -> Result<UpdateReply> {
         let (tags, location) = self.plan.tags(Some(intent))?;
         let mut state = self.lock();

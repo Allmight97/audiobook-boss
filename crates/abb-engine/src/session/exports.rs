@@ -126,6 +126,14 @@ impl Exports {
             .collect()
     }
 
+    pub(crate) fn published_with(&self, title_id: &str, pending: &MetadataIntentPatch) -> bool {
+        self.links.get(title_id).is_some_and(|link| {
+            let mut intent = link.acknowledged.clone();
+            intent.merge(pending);
+            link.title.is_published_with(&intent)
+        })
+    }
+
     pub(crate) fn offer(
         &mut self,
         edit: &OutputEdit,

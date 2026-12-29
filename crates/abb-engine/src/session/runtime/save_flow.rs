@@ -5,7 +5,7 @@ use super::{blocking, Rest, Session};
 use crate::metadata_save::save_metadata_batch;
 use crate::session::exports::{OutputEdit, OutputEdits};
 use crate::session::intent::SessionOutcome;
-use crate::session::state::{SaveItem, SavePlan, WriteBatch, WriteOutcome};
+use crate::session::state::{SaveItem, SavePlan, UnsavedEdits, WriteBatch, WriteOutcome};
 use crate::Result;
 impl Session {
     async fn write(&self, items: &[SaveItem]) -> Result<WriteBatch> {
@@ -122,6 +122,10 @@ impl Session {
     pub(super) async fn catch_up_outputs(&self, title_ids: &[String]) {
         let edits = self.transition(|state| state.output_edits(Some(title_ids)));
         self.update_outputs(edits).await;
+    }
+
+    pub(crate) fn edits_lost_by_quitting(&self) -> Vec<UnsavedEdits> {
+        self.lock().edits_lost_by_quitting()
     }
 
     pub(crate) fn waiting_write_paths(&self) -> Vec<PathBuf> {

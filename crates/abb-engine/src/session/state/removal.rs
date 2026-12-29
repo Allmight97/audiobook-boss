@@ -1,3 +1,4 @@
+use super::super::title::Title;
 use super::{GateBlock, SessionState};
 use std::collections::HashSet;
 
@@ -30,7 +31,47 @@ impl RemovalReview {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct UnsavedEdits {
+    title_id: String,
+    revisions: Vec<u64>,
+    typed: bool,
+}
+
 impl SessionState {
+    fn unsaved_revisions(&self, title: &Title) -> Vec<u64> {
+        title
+            .source_paths()
+            .filter_map(|path| Some((path, self.tags.pending(path)?.revision)))
+            .filter(|(path, revision)| !self.writes.accepted(path, *revision))
+            .map(|(_, revision)| revision)
+            .collect()
+    }
+
+    pub(crate) fn edits_lost_by_quitting(&self) -> Vec<UnsavedEdits> {
+        let in_an_export = |title: &Title| {
+            self.tags
+                .pending(&title.anchor().path)
+                .is_some_and(|pending| self.exports.published_with(title.id(), &pending.patch))
+        };
+        self.working_set
+            .titles()
+            .iter()
+            .filter_map(|title| {
+                let typed = self.is_typed_into(&title.anchor().path);
+                let mut revisions = self.unsaved_revisions(title);
+                if !revisions.is_empty() && in_an_export(title) {
+                    revisions.clear();
+                }
+                (typed || !revisions.is_empty()).then(|| UnsavedEdits {
+                    title_id: title.id().to_string(),
+                    revisions,
+                    typed,
+                })
+            })
+            .collect()
+    }
+
     pub(crate) fn remove_titles(
         &mut self,
         request: Removal,
@@ -52,15 +93,9 @@ impl SessionState {
                 continue;
             }
             indices.push(index);
-            let before = edits.len();
-            for path in title.source_paths() {
-                if let Some(pending) = self.tags.pending(path) {
-                    if !self.writes.accepted(path, pending.revision) {
-                        edits.push(pending.revision);
-                    }
-                }
-            }
-            edited += usize::from(edits.len() > before);
+            let unsaved = self.unsaved_revisions(title);
+            edited += usize::from(!unsaved.is_empty());
+            edits.extend(unsaved);
         }
         let review = RemovalReview {
             request,

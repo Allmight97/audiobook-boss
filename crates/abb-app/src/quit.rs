@@ -181,6 +181,15 @@ fn downloads_text(running: &RunningWork) -> Option<String> {
     })
 }
 
+fn unsaved_edits_text(running: &RunningWork) -> Option<String> {
+    (running.edited_titles > 0).then(|| {
+        format!(
+            "{} metadata edits that aren't saved. Quitting discards them.",
+            plural(running.edited_titles, "title has", "titles have")
+        )
+    })
+}
+
 pub fn quit_prompt(running: &RunningWork) -> QuitPrompt {
     let waiting = (running.exports == 0 && running.waiting_writes > 0).then(|| {
         format!(
@@ -188,23 +197,27 @@ pub fn quit_prompt(running: &RunningWork) -> QuitPrompt {
             plural(running.waiting_writes, "file", "files")
         )
     });
-    match (exports_text(running).or(waiting), downloads_text(running)) {
-        (Some(work), None) if running.exports > 0 => QuitPrompt {
-            title: "Exports are still running",
-            message: work,
-        },
-        (Some(work), None) => QuitPrompt {
-            title: "Saves are still waiting",
-            message: work,
-        },
-        (Some(work), Some(downloads)) => QuitPrompt {
-            title: "Work is still running",
-            message: format!("{work} {downloads}"),
-        },
-        (None, downloads) => QuitPrompt {
-            title: "Downloads are still running",
-            message: downloads.unwrap_or_default(),
-        },
+    let work = [
+        ("Exports are still running", exports_text(running)),
+        ("Saves are still waiting", waiting),
+        ("Downloads are still running", downloads_text(running)),
+    ];
+    let edits = ("Metadata edits aren't saved", unsaved_edits_text(running));
+    let running_kinds = work.iter().filter(|(_, text)| text.is_some()).count();
+    let reasons: Vec<(&'static str, String)> = work
+        .into_iter()
+        .chain([edits])
+        .filter_map(|(title, text)| Some((title, text?)))
+        .collect();
+    let title = if running_kinds > 1 {
+        "Work is still running"
+    } else {
+        reasons.first().map_or("Quit ABB?", |(title, _)| title)
+    };
+    let texts: Vec<String> = reasons.into_iter().map(|(_, text)| text).collect();
+    QuitPrompt {
+        title,
+        message: texts.join(" "),
     }
 }
 
