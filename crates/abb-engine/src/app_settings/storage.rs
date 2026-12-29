@@ -56,13 +56,23 @@ pub(super) fn load(config_dir: &Path) -> Loaded {
     match toml::from_str::<toml::Table>(&content) {
         Ok(table) => recover(&table),
         Err(error) => {
-            log::warn!("App settings file is unusable; using defaults: {error}");
+            log::warn!(
+                "App settings file is unusable; using defaults: not valid TOML at {}",
+                place_of(&error, &content)
+            );
             Loaded {
                 settings: AppSettings::default(),
                 reset: Vec::new(),
                 issue: Some(LoadIssue::CorruptSetAside(set_aside(config_dir))),
             }
         }
+    }
+}
+
+fn place_of(error: &toml::de::Error, content: &str) -> String {
+    match error.span().and_then(|span| content.get(..span.start)) {
+        Some(before) => format!("line {}", before.matches('\n').count() + 1),
+        None => "an unknown line".to_string(),
     }
 }
 
@@ -124,8 +134,8 @@ impl Loading<'_> {
         unit: SettingsUnit,
         convert: impl FnOnce(S) -> std::result::Result<T, String>,
     ) -> Option<T> {
-        read(self.table, unit.path(), convert).unwrap_or_else(|error| {
-            log::warn!("Saved setting {unit:?} is not usable; using its default: {error}");
+        read(self.table, unit.path(), convert).unwrap_or_else(|fault| {
+            log::warn!("Saved setting {unit:?} is not usable; using its default: {fault}");
             self.reset.push(unit);
             None
         })
@@ -136,7 +146,7 @@ fn read<S: DeserializeOwned, T>(
     table: &toml::Table,
     path: &[&str],
     convert: impl FnOnce(S) -> std::result::Result<T, String>,
-) -> std::result::Result<Option<T>, String> {
+) -> std::result::Result<Option<T>, &'static str> {
     let Some((key, sections)) = path.split_last() else {
         return Ok(None);
     };
@@ -145,7 +155,7 @@ fn read<S: DeserializeOwned, T>(
         match current.get(*section) {
             None => return Ok(None),
             Some(toml::Value::Table(inner)) => current = inner,
-            Some(_) => return Err(format!("[{section}] is not a section")),
+            Some(_) => return Err("its section is a plain value"),
         }
     }
     let Some(value) = current.get(*key) else {
@@ -154,8 +164,10 @@ fn read<S: DeserializeOwned, T>(
     let saved = value
         .clone()
         .try_into::<S>()
-        .map_err(|error| error.to_string())?;
-    convert(saved).map(Some)
+        .map_err(|_| "it is incomplete or has the wrong type")?;
+    convert(saved)
+        .map(Some)
+        .map_err(|_| "ABB does not accept its value")
 }
 
 pub(super) fn set_aside(config_dir: &Path) -> io::Result<Option<String>> {

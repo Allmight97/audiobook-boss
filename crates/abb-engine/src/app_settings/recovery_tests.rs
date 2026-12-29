@@ -236,3 +236,38 @@ async fn a_corrupt_original_kept_aside_survives_a_failed_replacement_save_and_re
     );
     assert_eq!(rig.on_disk().press_quit_twice, enabled);
 }
+
+#[tokio::test]
+async fn an_unusable_settings_file_is_logged_without_its_contents() {
+    abb_test_fixtures::log_capture::install();
+    for text in [
+        "schema_version = 1\n[output_defaults]\noutput_directory = \"/Users/quillfeather/Books\n",
+        "[output_defaults]\noutput_directory = [\"quillfeather\"]\n",
+        "output_defaults = \"quillfeather\"\nindexer = \"quillfeather\"\n",
+        "[indexer]\nbase_url = 5\nurl = \"quillfeather\"\nkeep_awake = \"quillfeather\"\n",
+    ] {
+        let root = TempDir::new().expect("tempdir");
+        let path = config_dir(&root).join("settings.toml");
+        std::fs::create_dir_all(config_dir(&root)).expect("config folder");
+        std::fs::write(&path, text).expect("settings file");
+        start_in(root).settings.snapshot().await;
+    }
+
+    let records = abb_test_fixtures::log_capture::records();
+    assert!(
+        records
+            .iter()
+            .any(|record| record.contains("not valid TOML at line 3")),
+        "{records:?}"
+    );
+    assert!(
+        records
+            .iter()
+            .any(|record| record.contains("is not usable; using its default")),
+        "{records:?}"
+    );
+    assert!(
+        !records.iter().any(|record| record.contains("quillfeather")),
+        "{records:?}"
+    );
+}

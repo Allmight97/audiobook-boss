@@ -63,7 +63,7 @@ pub(in crate::metadata_lookup) async fn fetch_audible_search(
         .append_pair("keywords", query);
 
     let response = client.get(url).send().await.map_err(|e| {
-        log::warn!("Audible search request failed: {}", e);
+        log::warn!("Audible search request failed: {}", e.without_url());
         AppError::General("Audible search request failed".to_string())
     })?;
 
@@ -74,7 +74,7 @@ pub(in crate::metadata_lookup) async fn fetch_audible_search(
     }
 
     let payload: AudibleSearchResponse = response.json().await.map_err(|e| {
-        log::warn!("Audible response parse failed: {}", e);
+        log::warn!("Audible response parse failed: {}", e.without_url());
         AppError::General("Audible response parse failed".to_string())
     })?;
 

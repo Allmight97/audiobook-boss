@@ -63,7 +63,7 @@ pub(in crate::metadata_lookup) async fn fetch_openlibrary_search(
         .send()
         .await
         .map_err(|e| {
-            log::warn!("OpenLibrary request failed: {}", e);
+            log::warn!("OpenLibrary request failed: {}", e.without_url());
             AppError::General("OpenLibrary request failed".to_string())
         })?;
 
@@ -73,7 +73,7 @@ pub(in crate::metadata_lookup) async fn fetch_openlibrary_search(
     }
 
     let search_result: OpenLibrarySearchResponse = response.json().await.map_err(|e| {
-        log::warn!("OpenLibrary response parse failed: {}", e);
+        log::warn!("OpenLibrary response parse failed: {}", e.without_url());
         AppError::General("OpenLibrary response parse failed".to_string())
     })?;
 

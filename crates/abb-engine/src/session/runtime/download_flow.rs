@@ -126,7 +126,11 @@ impl Session {
                         admitted_analyzed.extend(analyzed);
                     }
                     Err(error) => {
-                        log::warn!("Refused incomplete Audible title {title_id}: {error}");
+                        log::warn!(
+                            "Refused incomplete Audible title: title_ref={} parts={}",
+                            abb_audible_core::title_ref(&title_id),
+                            paths.len()
+                        );
                         refused_titles.push((title_id, paths, error));
                     }
                 }

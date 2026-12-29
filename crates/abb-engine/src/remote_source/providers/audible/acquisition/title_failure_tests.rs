@@ -82,13 +82,32 @@ async fn start_acquiring(runtime: &crate::remote_source::RemoteSourceRuntime, ti
         .expect("acquisition accepted");
 }
 
+async fn until_the_job_ends_by_itself(runtime: &crate::remote_source::RemoteSourceRuntime) {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while !runtime
+            .inner
+            .lifecycle
+            .jobs
+            .lock()
+            .expect("jobs")
+            .values()
+            .any(|job| job.state.is_done())
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the job ends by itself");
+}
+
 async fn until_the_job_has_ended(runtime: &crate::remote_source::RemoteSourceRuntime) {
     runtime.inner.tasks.close();
     runtime.inner.tasks.wait().await;
 }
 
 #[tokio::test]
-async fn a_title_that_fails_validation_ends_the_job_with_its_reason_in_the_status_line() {
+async fn a_title_that_fails_validation_names_its_file_on_screen_but_not_in_the_log() {
+    abb_test_fixtures::log_capture::install();
     let root = tempfile::TempDir::new().expect("temp root");
     let (settings, _, _) = crate::app_settings::SettingsRuntime::start(
         root.path().join("config"),
@@ -96,6 +115,7 @@ async fn a_title_that_fails_validation_ends_the_job_with_its_reason_in_the_statu
     );
     let runtime = test_runtime_acquiring(&root, settings, acquire_unreadable_titles(1, None));
     start_acquiring(&runtime, 1).await;
+    until_the_job_ends_by_itself(&runtime).await;
     until_the_job_has_ended(&runtime).await;
 
     let job = published_job(&runtime);
@@ -103,6 +123,16 @@ async fn a_title_that_fails_validation_ends_the_job_with_its_reason_in_the_statu
     assert!(!reason.is_empty());
     let line = runtime.ui_snapshot().audible_message;
     assert!(line.contains(&reason), "{line:?} should carry {reason:?}");
+    assert!(reason.contains("B00.m4b"), "{reason:?}");
+    let failures: Vec<String> = abb_test_fixtures::log_capture::records()
+        .into_iter()
+        .filter(|record| record.contains("stage=title_acquisition"))
+        .collect();
+    assert!(!failures.is_empty());
+    assert!(
+        failures.iter().all(|record| !record.contains(".m4b")),
+        "{failures:?}"
+    );
 }
 
 #[tokio::test]
