@@ -1,0 +1,67 @@
+/// Saves with the calls the Rust code made and reads with ABB's, then the other way round, under a
+/// service name no app uses.
+namespace abb.keyring_check
+
+const SERVICE: str = "com.audiobook-boss.keyring-check"
+const KEY: str = "indexer.api_key:http://check.test/é"
+
+/// What the `apple-native-keyring-store` crate calls. No keychain named means the login one.
+@target(os: "macos")
+extern service OldCalls {
+    fn allow_questions(yes: bool) -> i32 = "SecKeychainSetUserInteractionAllowed"
+    fn add(chain: Option<std.ffi.Ptr<u8>>, service_len: u32, @ptr service: [u8], key_len: u32, @ptr key: [u8], secret_len: u32, @ptr secret: [u8], item: Option<std.ffi.Ptr<u8>>) -> i32 = "SecKeychainAddGenericPassword"
+    fn find(chain: Option<std.ffi.Ptr<u8>>, service_len: u32, @ptr service: [u8], key_len: u32, @ptr key: [u8], mut secret_len: u32, secret: Option<std.ffi.Ptr<u8>>, item: Option<std.ffi.Ptr<u8>>) -> i32 = "SecKeychainFindGenericPassword"
+}
+
+fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
+fn read() -> Option<str> needs { abb.remote.Vault } fails { abb.core.AppError } {
+    let .Some(found) = abb.remote.Vault.get(KEY)? else { return .None }
+    let text = found.with_bytes({ b => std.text.from_utf8_lossy(b) })
+    found.wipe()
+    .Some(text)
+}
+
+/// The length of the secret as the old calls see it, or their error code.
+fn old_length() -> Result<u32, i32> needs { OldCalls } {
+    let len: u32 = 0
+    let status = OldCalls.find(.None, SERVICE.len().to_u32(), std.bytes.of_str(SERVICE), KEY.len().to_u32(), std.bytes.of_str(KEY), mut len, .None, .None)
+    if status == 0 { .Ok(len) } else { .Err(status) }
+}
+
+fn run() needs { OldCalls, abb.remote.Vault, std.sys.Stdio } fails { abb.core.AppError } {
+    abb.remote.Vault.delete(KEY)?
+    say("nothing saved: ${read()?}")
+    let old = "saved by the Rust calls"
+    let status = OldCalls.add(.None, SERVICE.len().to_u32(), std.bytes.of_str(SERVICE), KEY.len().to_u32(), std.bytes.of_str(KEY), old.len().to_u32(), std.bytes.of_str(old), .None)
+    say("old calls save: $status")
+    say("ABB reads: ${read()?}")
+    abb.remote.Vault.set(KEY, std.bytes.of_str("replaced by ABB"))?
+    say("ABB replaces it and reads: ${read()?}")
+    say("old calls find ${old_length()} bytes, expected ${"replaced by ABB".len()}")
+    abb.remote.Vault.delete(KEY)?
+    abb.remote.Vault.delete(KEY)?
+    say("removed twice: ${read()?}, old calls find ${old_length()}")
+    abb.remote.Vault.set(KEY, std.bytes.of_str("new from ABB"))?
+    say("ABB saves a new one: ${read()?}, old calls find ${old_length()} bytes")
+    abb.remote.Vault.delete(KEY)?
+    say("survives a restart: ${abb.remote.Vault.survives_restart()}")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, OldCalls, abb.remote.Bridge, abb.keyring.Natives } {
+        if !(std.os.target() is .MacOs) {
+            say("This check needs a Mac.")
+            return 1
+        }
+        // A refusal then comes back as an error instead of a question on the screen.
+        let _ = OldCalls.allow_questions(false)
+        provide { abb.remote.Vault.Keyring(SERVICE.clone()) } {
+            run() catch { e => {
+                say(e.message())
+                return 1
+            } }
+        }
+        0
+    }
+}

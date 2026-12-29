@@ -47,7 +47,7 @@ fn run() -> u8 needs { Rig, abb.mac.Desktop, std.sys.Stdio, std.os.Libc } {
     let items = Rig.items(menu)
     for i in 0..Rig.count(items) {
         let item = Rig.at(items, i)
-        let action = if Rig.action(item) is .Some(s) { Rig.sel_name(s) } else { Option.None }
+        let action: Option<str> = if Rig.action(item) is .Some(s) { Rig.sel_name(s) } else { .None }
         say("menu $i: ${Rig.utf8(Rig.title(item))}, action $action, has target ${Rig.target(item).is_some()}")
     }
     say("services menu: ${Rig.services(app()).is_some()}")

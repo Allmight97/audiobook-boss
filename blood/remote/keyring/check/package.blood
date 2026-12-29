@@ -1,0 +1,14 @@
+/// `abb.keyring_check`: shows on a Mac that entries saved by the Rust Keychain code still read.
+Package {
+    name: "abb.keyring_check"
+    entry: "abb.keyring_check.main"
+    deps: [
+        Dep { name: "abb.core", caps: [] }
+        Dep { name: "abb.remote", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.keyring", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["SecKeychain*"]
+        macos: Link { frameworks: ["Security"] }
+    }
+}
