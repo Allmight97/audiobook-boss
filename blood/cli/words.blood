@@ -1,28 +1,11 @@
 /// The session and the export in text, line for line as `abb-dev` prints them.
 namespace abb.cli
 
-/// A variant's own name, from the `Type.Variant` that a derived `Show` gives.
-fn word<T: std.Show>(value: T) -> str {
-    let shown = "$value"
-    shown[(shown.find(".") ?? 0) + 1..].clone()
-}
-
-fn child_word(status: abb.contract.ChildJobStatus) -> str {
-    match status {
-        .Queued { position, of, .. } => "Queued $position/$of"
-        .Running { .. } => "Running"
-        .Completed { .. } => "Completed"
-        .Skipped(_) => "Skipped"
-        .Cancelled(_) => "Cancelled"
-        .Failed(_) => "Failed"
-    }
-}
-
 fn state_word(state: abb.contract.OperationState) -> str {
     match state {
         .Accepted => "Accepted"
-        .Active { status, .. } => word(status)
-        .Finished { status, .. } => word(status)
+        .Active { status, .. } => abb.terminal.word(status)
+        .Finished { status, .. } => abb.terminal.word(status)
     }
 }
 
@@ -33,14 +16,14 @@ fn session_text(session: abb.contract.SessionUpdate) -> str {
     for title in titles.titles {
         out.push("  ${title.anchor.path}${if title.anchor.status is .Ready(_) { "" } else { "  [invalid]" }}\n")
     }
-    if titles.notice is .Some(notice) { out.push("Import notice: ${word(notice)}\n") }
+    if titles.notice is .Some(notice) { out.push("Import notice: ${abb.terminal.word(notice)}\n") }
     let .Some(metadata) = session.metadata else { return out }
-    out.push("Form (${word(metadata.form.mode)}):\n")
+    out.push("Form (${abb.terminal.word(metadata.form.mode)}):\n")
     for field in metadata.form.fields {
-        out.push("  ${word(field.field)}: ${if field.mixed { "(mixed)" } else { field.value }}${if field.dirty { "  *" } else { "" }}\n")
+        out.push("  ${abb.terminal.word(field.field)}: ${if field.mixed { "(mixed)" } else { field.value }}${if field.dirty { "  *" } else { "" }}\n")
     }
     if metadata.form.validation_message is .Some(problem) { out.push("Problem: $problem\n") }
-    if metadata.status is .Some(status) { out.push("Status: ${word(status)}\n") }
+    if metadata.status is .Some(status) { out.push("Status: ${abb.terminal.word(status)}\n") }
     out.push("Pending edits: ${metadata.has_pending_edits}\n")
     out
 }
@@ -55,7 +38,7 @@ layer TagReader.Files: TagReader needs { std.sys.Fs, std.sys.Clock, std.Log, abb
 fn export_text(operation: abb.contract.OperationSnapshot) -> str needs { TagReader } {
     let out = "Export: ${state_word(operation.state)}\n"
     for child in operation.children {
-        out.push("  ${child.label}: ${child_word(child.status)}\n")
+        out.push("  ${child.label}: ${abb.terminal.child_word(child.status)}\n")
         if child.supplemental_warning is .Some(warning) { out.push("    warning: $warning\n") }
         for warning in child.warnings { out.push("    warning: $warning\n") }
         if child.status is .Completed { output_path: .Some(path), .. } {

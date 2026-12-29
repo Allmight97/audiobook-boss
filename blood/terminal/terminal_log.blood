@@ -1,5 +1,5 @@
 /// Log lines on standard error, as many as `RUST_LOG` asks for.
-namespace abb.cli
+namespace abb.terminal
 
 /// The least severe level to print; `.None` prints nothing. Unknown words mean warnings.
 pub fn wanted_level(setting: str) -> Option<std.log.Level> {

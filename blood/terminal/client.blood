@@ -1,16 +1,16 @@
 /// Asks the engine one thing at a time and waits for the answer, as a terminal program can.
-namespace abb.cli
+namespace abb.terminal
 
 pub struct Client {
     priv last_ticket: u64 = 0
     /// The newest report of every export and save, by id.
-    priv operations: Map<str, abb.contract.OperationSnapshot> = Map.new()
+    operations: Map<str, abb.contract.OperationSnapshot> = Map.new()
     /// The last line printed for each title at work.
     priv printed: Map<str, str> = Map.new()
 }
 
 const READABLE: i16 = 1
-const PATIENCE_MS: i32 = 1000
+pub const PATIENCE_MS: i32 = 1000
 
 pub fn new_client() -> Client { Client {} }
 
@@ -66,14 +66,14 @@ fn wait_for_event() -> abb.contract.EngineEvent needs { abb.contract.Engine, std
 }
 
 /// The next event, or nothing when none came in time.
-fn event_within(wait_ms: i32) -> Option<abb.contract.EngineEvent> needs { abb.contract.Engine, std.os.Libc } {
+pub fn event_within(wait_ms: i32) -> Option<abb.contract.EngineEvent> needs { abb.contract.Engine, std.os.Libc } {
     if abb.contract.Engine.next_event() is .Some(event) { return .Some(event) }
     if abb.contract.Engine.wake_fd() is .Some(fd) { let _ = std.os.term_poll(fd, READABLE, wait_ms) }
     abb.contract.Engine.next_event()
 }
 
 /// Keeps the newest report of each export, and prints a title's line when it changes.
-fn Client.note(mut c: Client, event: abb.contract.EngineEvent) needs { std.sys.Stdio } {
+pub fn Client.note(mut c: Client, event: abb.contract.EngineEvent) needs { std.sys.Stdio } {
     let .WorkOperations(update) = event else { return }
     let .Some(operation) = update.changed else { return }
     let id = operation.operation_id.id

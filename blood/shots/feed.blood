@@ -13,7 +13,8 @@ pub fn feed(mut app: abb.app.App, mut w: ui.Scene<abb.app.Msg>, ev: ui.Input) ne
             .On { msg } => {
                 let cmds = ui.dispatch_prepare(mut w)
                 abb.app.update(mut app, move msg, mut cmds)
-                ui.dispatch_commit(mut w, move cmds)
+                ui.dispatch_enqueue(mut w, move cmds)
+                ui.start_refresh_draft(mut w)
                 pump = .Draw
             }
         }

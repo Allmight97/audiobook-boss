@@ -5,6 +5,7 @@ Package {
     deps: [
         Dep { name: "abb.core", caps: [] }
         Dep { name: "abb.contract", caps: [] }
+        Dep { name: "abb.terminal", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random], allow_ffi: true }
         Dep { name: "abb.media", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
         Dep { name: "abb.files", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler], allow_ffi: true }
         Dep { name: "abb.jobs", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random], allow_ffi: true }

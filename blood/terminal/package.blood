@@ -1,0 +1,12 @@
+/// `abb.terminal`: what ABB's terminal programs share: asking the engine and waiting, and log lines.
+Package {
+    name: "abb.terminal"
+    deps: [
+        Dep { name: "abb.contract", caps: [] }
+        Dep { name: "abb.media", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.files", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "abb.jobs", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random], allow_ffi: true }
+        Dep { name: "abb.remote", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+    ]
+    caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random]
+}

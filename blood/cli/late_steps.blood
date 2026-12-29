@@ -7,7 +7,7 @@ const POLL_MS: i32 = 10
 
 fn LateStep.shown(step: LateStep) -> str {
     match step {
-        .Set(edit) => "--during-export-set ${word(edit.field)}=${edit.value}"
+        .Set(edit) => "--during-export-set ${abb.terminal.word(edit.field)}=${edit.value}"
         .Reimport => "--during-export-reimport"
     }
 }
@@ -16,42 +16,42 @@ fn is_reading(operation: abb.contract.OperationSnapshot) -> bool {
     !(operation.state is .Finished { .. }) && operation.children.any({ child => child.status is .Running { .. } })
 }
 
-fn Client.run_late_steps(mut c: Client, id: str, o: Options) needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { RunFailure } {
+fn run_late_steps(mut c: abb.terminal.Client, id: str, o: Options) needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { RunFailure } {
     if o.late_steps.is_empty() { return }
-    c.await_reading(id)?
+    await_reading(mut c, id)?
     for step in o.late_steps {
         let listed = abb.contract.Engine.list_work_operations()
         let .Some(now) = listed.operations.find({ op => op.operation_id.id == id }) else { fail stop("the export is no longer listed") }
         if !is_reading(now) { fail stop("the export had finished before ${step.shown()}; use a longer input") }
         match step {
-            .Set(edit) => c.set_and_save(step, edit)?
+            .Set(edit) => set_and_save(mut c, step, edit)?
             .Reimport => {
-                c.send("ClearAll", .ClearAll)?
-                c.send("Import", .Import { paths: o.paths.clone() })?
-                c.send("SelectAll", .SelectAll)?
+                send(mut c, "ClearAll", .ClearAll)?
+                send(mut c, "Import", .Import { paths: o.paths.clone() })?
+                send(mut c, "SelectAll", .SelectAll)?
             }
         }
         std.sys.Stdio.eprintln("During export: ${step.shown()}")
     }
 }
 
-fn Client.await_reading(mut c: Client, id: str) needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { RunFailure } {
+fn await_reading(mut c: abb.terminal.Client, id: str) needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { RunFailure } {
     let until = std.sys.Clock.now() + START_LIMIT_NS
     while std.sys.Clock.now() < until {
         if c.operations.get_view(id) is .Some(operation) {
             if is_reading(operation) { return }
             if operation.state is .Finished { .. } { fail stop("the export finished before it was seen reading; use a longer input") }
         }
-        if event_within(POLL_MS) is .Some(event) { c.note(event) }
+        if abb.terminal.event_within(POLL_MS) is .Some(event) { c.note(event) }
     }
     fail stop("the export never started reading")
 }
 
-fn Client.set_and_save(mut c: Client, step: LateStep, edit: Edit) needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio } fails { RunFailure } {
-    c.set_field(edit)?
-    c.send("Save", .Save)?
+fn set_and_save(mut c: abb.terminal.Client, step: LateStep, edit: Edit) needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio } fails { RunFailure } {
+    set_field(mut c, edit)?
+    send(mut c, "Save", .Save)?
     let status = save_status()
-    let .Some(.SaveComplete { waiting, .. }) = status else { fail stop("the Save did not report its result: ${if status is .Some(s) { word(s) } else { "nothing" }}") }
+    let .Some(.SaveComplete { waiting, .. }) = status else { fail stop("the Save did not report its result: ${if status is .Some(s) { abb.terminal.word(s) } else { "nothing" }}") }
     if waiting == 0 { fail stop("the Save at ${step.shown()} did not wait for the export; use a longer input") }
 }
 
@@ -62,12 +62,12 @@ fn save_status() -> Option<abb.contract.MetadataStatus> needs { abb.contract.Eng
 
 /// Waits for the saves that waited for the export. The engine says `DeferredWritesFinished` once
 /// none is left.
-fn Client.await_landed(mut c: Client, steps: Vec<LateStep>) needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { RunFailure } {
+fn await_landed(mut c: abb.terminal.Client, steps: Vec<LateStep>) needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { RunFailure } {
     if !steps.any({ step => step is .Set(_) }) { return }
     let until = std.sys.Clock.now() + LAND_LIMIT_NS
     while !(save_status() is .Some(.DeferredWritesFinished { .. })) {
         if std.sys.Clock.now() > until { fail stop("waiting writes did not land") }
-        if event_within(POLL_MS) is .Some(event) { c.note(event) }
+        if abb.terminal.event_within(POLL_MS) is .Some(event) { c.note(event) }
     }
     if save_problem(abb.contract.Engine.session_snapshot()) is .Some(problem) { fail stop(problem) }
 }

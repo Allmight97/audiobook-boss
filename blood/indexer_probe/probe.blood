@@ -7,7 +7,7 @@ priv struct Stopped { step: str, reason: str }
 
 /// Tests, saves, searches `searches` times and sends the first release found to the indexer at
 /// `address`. The key is made up.
-fn run_steps(mut c: abb.cli.Client, address: str, searches: u64) needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { Stopped, std.sys.IoError } {
+fn run_steps(mut c: abb.terminal.Client, address: str, searches: u64) needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { Stopped, std.sys.IoError } {
     let _ = timed(mut c, "lane", .SelectLane { lane: .Indexer })?
     let _ = timed(mut c, "edit", .EditConnection { base_url: .Some(address.clone()), category_ids: .None, api_key: .Some("0123456789abcdef0123456789abcdef") })?
     let test_ms = timed(mut c, "test", .TestConnection)?
@@ -28,7 +28,7 @@ fn run_steps(mut c: abb.cli.Client, address: str, searches: u64) needs { abb.con
 }
 
 /// How long the engine took to answer, in milliseconds with two decimals.
-fn timed(mut c: abb.cli.Client, step: str, move intent: abb.contract.RemoteUiIntent) -> str needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { Stopped } {
+fn timed(mut c: abb.terminal.Client, step: str, move intent: abb.contract.RemoteUiIntent) -> str needs { abb.contract.Engine, std.os.Libc, std.sys.Stdio, std.sys.Clock } fails { Stopped } {
     let started = std.sys.Clock.now()
     let outcome = c.ask(.Remote { intent: move intent })
     let ns = std.sys.Clock.now() - started

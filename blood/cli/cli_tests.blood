@@ -172,7 +172,7 @@ test "a preview succeeds only when it rendered" {
         for (terminal_class, status, ended) in [(abb.contract.RunTerminalClass.Success, abb.contract.ProcessResultStatus.Success, Result<(), RunFailure>.Ok(())), (.Failed, .Failed, .Err(stop("the preview ended Failed")))] {
             let result = abb.contract.ProcessCommandResult { terminal_class, results: [abb.contract.ProcessResultEntry { status, output_path: .Some("/p.m4b") }] }
             let (got, printed) = run_with(Desk { session: imported(), submissions: [.PreviewFinished { result }] }, ["a", "--preview"])?
-            assert got == ended && printed.starts_with("Preview 0: ${word(status)} /p.m4b\n")
+            assert got == ended && printed.starts_with("Preview 0: ${abb.terminal.word(status)} /p.m4b\n")
         }
     }
 }

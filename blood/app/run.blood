@@ -22,8 +22,8 @@ pub fn fit_window(screen_w: f32, screen_h: f32) -> Option<(f32, f32)> {
 priv fn shell(s: App, mut sh: ui.app.Shell<ui.app.Main, Msg>, title: str, size: (f32, f32), wakes: [i32]) {
     sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec {
         kind: .Standard {
-            initial_size: ui.app.Size.new(size.0, size.1)
-            min: .Some(ui.app.Size.new(std.num.min<f32>(size.0, MIN_WIDTH), std.num.min<f32>(size.1, MIN_HEIGHT)))
+            initial_size: ui.Size.new(size.0, size.1)
+            min: .Some(ui.Size.new(std.num.min<f32>(size.0, MIN_WIDTH), std.num.min<f32>(size.1, MIN_HEIGHT)))
             close: .Ask
         }
         theme: if s.look.dark { .Dark } else { .Light }
@@ -136,7 +136,7 @@ pub fn run_failure(title: str, message: str) -> u8 needs { abb.mac.Desktop, ui.W
     while r.next(
         mut nothing,
         { _s, mut sh =>
-            sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size.new(480.0, 190.0) }, theme: if look.dark { .Dark } else { .Light } })
+            sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size.new(480.0, 190.0) }, theme: if look.dark { .Dark } else { .Light } })
         },
         { _w, _s, mut v => draw_failure(mut v, palette(look), title, message) },
         { mut _s, move msg, mut cmds => match msg { .Quit => cmds.quit() } },

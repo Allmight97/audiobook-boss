@@ -4,7 +4,7 @@ namespace abb.cli
 const APP_IDENTIFIER: str = "com.audiobook-boss.devtool"
 
 pub fn main() -> u8 needs { std.sys.Env } {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, std.Log.Null, std.Log.Terminal(wanted_level(std.sys.Env.var("RUST_LOG") ?? "warn")), Natives } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, std.Log.Null, std.Log.Terminal(abb.terminal.wanted_level(std.sys.Env.var("RUST_LOG") ?? "warn")), abb.terminal.Natives } {
         let args = std.os.args()
         if args.any({ arg => arg == "--help" || arg == "-h" }) {
             if (try std.sys.Stdio.write_out(USAGE)).is_err() { return 1 }
@@ -26,7 +26,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
 }
 
 /// What went wrong, if anything did.
-fn run_in(state_dir: str, o: Options) -> Option<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, std.os.Libc, std.Log, Natives } {
+fn run_in(state_dir: str, o: Options) -> Option<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, std.os.Libc, std.Log, abb.terminal.Natives } {
     let config = abb.engine.EngineConfig { cache_dir: std.path.join(state_dir, "cache"), config_dir: std.path.join(state_dir, "config"), app_identifier: APP_IDENTIFIER }
     let result: Option<str> = .None
     provide { abb.jobs.JobSlots.Live(abb.jobs.default_limit()) } {

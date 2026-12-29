@@ -138,13 +138,13 @@ fn made_m4b(core: Core, root: str, source: str) -> str needs { Play } fails { ab
     made
 }
 
-layer abb.jobs.SleepHold.Refused: abb.jobs.SleepHold {
+layer abb.jobs.SleepHold.Denied: abb.jobs.SleepHold {
     fn take() fails { abb.core.AppError } { fail abb.core.failed("no") }
     fn let_go() {}
 }
 
 test "only work that lasts asks the computer to stay awake" {
-    provide { Machine, abb.jobs.JobSlots.Live(2) } { provide { abb.jobs.SleepHold.Refused } { provide { abb.jobs.KeepAwake.Live } {
+    provide { Machine, abb.jobs.JobSlots.Live(2) } { provide { abb.jobs.SleepHold.Denied } { provide { abb.jobs.KeepAwake.Live } {
         trial() { core, root => try {
             abb.jobs.KeepAwake.set_enabled(true)
             core.import_one(book("$root/library/alpha.wav")?)

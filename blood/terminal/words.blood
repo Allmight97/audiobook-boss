@@ -1,0 +1,19 @@
+/// States as `abb-dev` prints them.
+namespace abb.terminal
+
+/// A variant's own name, from the `Type.Variant` that a derived `Show` gives.
+pub fn word<T: std.Show>(value: T) -> str {
+    let shown = "$value"
+    shown[(shown.find(".") ?? 0) + 1..].clone()
+}
+
+pub fn child_word(status: abb.contract.ChildJobStatus) -> str {
+    match status {
+        .Queued { position, of, .. } => "Queued $position/$of"
+        .Running { .. } => "Running"
+        .Completed { .. } => "Completed"
+        .Skipped(_) => "Skipped"
+        .Cancelled(_) => "Cancelled"
+        .Failed(_) => "Failed"
+    }
+}

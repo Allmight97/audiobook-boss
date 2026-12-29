@@ -10,5 +10,8 @@ Package {
         Dep { name: "abb.work", caps: [] }
         Dep { name: "abb.jobs", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random], allow_ffi: true }
     ]
+    test_deps: [
+        Dep { name: "abb.pictures", caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler], allow_ffi: true }
+    ]
     caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler, .Process, .Random]
 }
