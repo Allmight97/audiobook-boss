@@ -56,16 +56,29 @@ pub(crate) fn cleanup_abandoned_processing_sessions(workspace_root: &Path) -> Re
     owned_root(workspace_root).ensure_root_not_symlink()?;
 
     for entry in std::fs::read_dir(workspace_root)? {
-        let path = entry?.path();
+        let entry = entry?;
+        let path = entry.path();
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            log::info!(
+                "media_cleanup reason=startup_sweep status=skipped cause=not_a_session_folder artifact={}",
+                crate::diagnostics::artifact_id(&path)
+            );
+            continue;
+        }
         log::info!(
             "media_cleanup reason=startup_sweep pid={} session_dir={:?} artifact={}",
             std::process::id(),
             sanitize_path_for_display(&path),
             crate::diagnostics::artifact_id(&path)
         );
-        crate::diagnostics::stage("startup_cleanup", &path, || {
+        if let Err(error) = crate::diagnostics::stage("startup_cleanup", &path, || {
             purge_processing_session(workspace_root, &path)
-        })?;
+        }) {
+            log::warn!(
+                "media_cleanup reason=startup_sweep status=left_in_place artifact={} error={error}",
+                crate::diagnostics::artifact_id(&path)
+            );
+        }
     }
 
     Ok(())
