@@ -1,0 +1,134 @@
+/// What AppKit tells ABB. AppKit calls the `@c_fn`s below, which can hold nothing of ours, so the
+/// waiting events live in the main thread's own dictionary, beside the pipe that wakes the window.
+namespace abb.mac
+
+const EVENTS: str = "com.audiobook-boss.events"
+const WAKE: str = "com.audiobook-boss.wake"
+const WAKE_READER: str = "com.audiobook-boss.wake.reader"
+
+fn store() -> Obj needs { Cocoa } { Cocoa.thread_dictionary(Cocoa.main_thread(Cocoa.thread())) }
+
+fn stored(name: str) -> Option<Obj> needs { Cocoa } {
+    if text(name) is .Some(key) { Cocoa.lookup(store(), key) } else { .None }
+}
+
+fn keep(name: str, value: Obj) needs { Cocoa } {
+    if text(name) is .Some(key) { Cocoa.put(store(), value, key) }
+}
+
+fn stored_fd(name: str) -> i32 needs { Cocoa } {
+    if stored(name) is .Some(n) { Cocoa.int(n) } else { -1 }
+}
+
+fn bytes_of(event: Obj, most: u64) -> Vec<u8> needs { Cocoa } {
+    let out: Vec<u8> = Vec.filled(std.num.min(Cocoa.length(event), most), 0u8)
+    Cocoa.copy_data(event, mut out.items.slice_mut(0, out.len()))
+    out
+}
+
+/// The pointer reports many positions a second and only the newest one matters.
+fn post(event: Event) needs { Cocoa } {
+    let .Some(waiting) = stored(EVENTS) else { return }
+    let now = Cocoa.data_of(Cocoa.data(), event_bytes(event))
+    if event is .DragOver { .. } && Cocoa.last(waiting) is .Some(last) && bytes_of(last, 1)[0] == DRAG_OVER {
+        Cocoa.replace_at(waiting, Cocoa.count(waiting) - 1, now)
+    } else {
+        Cocoa.push(waiting, now)
+    }
+    // A full pipe already wakes the window.
+    let _ = Cocoa.write(stored_fd(WAKE), [1u8])
+}
+
+fn take() -> Option<Event> needs { Cocoa } {
+    let fd = stored_fd(WAKE_READER)
+    let drain: Vec<u8> = Vec.filled(64, 0u8)
+    while fd >= 0 && Cocoa.read(fd, mut drain.items.slice_mut(0, 64)) > 0 {}
+    let .Some(waiting) = stored(EVENTS) else { return .None }
+    let .Some(oldest) = Cocoa.first(waiting) else { return .None }
+    let bytes = bytes_of(oldest, std.u64.MAX)
+    Cocoa.remove_at(waiting, 0)
+    read_event(bytes)
+}
+
+fn paths_of(urls: Obj) -> Vec<str> needs { Cocoa } {
+    let out: Vec<str> = []
+    for i in 0..Cocoa.count(urls) {
+        let url = Cocoa.at(urls, i)
+        if Cocoa.is_file(url) && Cocoa.file_path(url) is .Some(path) { out.push(path.clone()) }
+    }
+    out
+}
+
+/// Where the pointer is, from the top left of the window's content.
+fn place_of(drag: Obj) -> (f32, f32) needs { Cocoa } {
+    let .Some(window) = Cocoa.drag_window(drag) else { return (0.0, 0.0) }
+    let root = Cocoa.content(window)
+    let p = Cocoa.from_window(root, Cocoa.drag_point(drag), .None)
+    let y = if Cocoa.is_flipped(root) { p.y } else { Cocoa.bounds(root).size.height - p.y }
+    (p.x.to_f32(), y.to_f32())
+}
+
+fn url_classes() -> Obj needs { Cocoa } { Cocoa.list_of_class(Cocoa.array(), Cocoa.url()) }
+
+fn files_only() -> Obj needs { Cocoa } {
+    Cocoa.pair(Cocoa.dictionary(), Cocoa.number_of_bool(Cocoa.number(), true), named(Cocoa.files_only_key()))
+}
+
+const DRAG_REFUSED: u64 = 0
+const DRAG_COPIES: u64 = 1
+
+@target(os: "macos")
+@c_fn("abb_mac_drag_over")
+pub fn drag_over(_this: std.ffi.Ptr<u8>, _cmd: Sel, drag: Obj) -> u64 {
+    provide { Cocoa } {
+        if !Cocoa.can_read(Cocoa.pasteboard(drag), url_classes(), files_only()) { return DRAG_REFUSED }
+        let (x, y) = place_of(drag)
+        post(.DragOver { x, y })
+        DRAG_COPIES
+    }
+}
+
+@target(os: "macos")
+@c_fn("abb_mac_drag_left")
+pub fn drag_left(_this: std.ffi.Ptr<u8>, _cmd: Sel, _drag: Option<Obj>) {
+    provide { Cocoa } { post(.DragLeft) }
+}
+
+@target(os: "macos")
+@c_fn("abb_mac_dropped")
+pub fn dropped(_this: std.ffi.Ptr<u8>, _cmd: Sel, drag: Obj) -> bool {
+    provide { Cocoa } {
+        let .Some(urls) = Cocoa.read_all(Cocoa.pasteboard(drag), url_classes(), files_only()) else { return false }
+        if Cocoa.count(urls) == 0 { return false }
+        let (x, y) = place_of(drag)
+        post(.Dropped { x, y, paths: paths_of(urls) })
+        true
+    }
+}
+
+@target(os: "macos")
+@c_fn("abb_mac_open_urls")
+pub fn open_urls(_this: std.ffi.Ptr<u8>, _cmd: Sel, _app: Obj, urls: Obj) {
+    provide { Cocoa } {
+        let paths = paths_of(urls)
+        if !paths.is_empty() { post(.Opened { paths }) }
+    }
+}
+
+@target(os: "macos")
+@c_fn("abb_mac_appearance_changed")
+pub fn appearance_changed(_this: std.ffi.Ptr<u8>, _cmd: Sel, _path: Option<Obj>, _of: Option<Obj>, _change: Option<Obj>, _context: Option<std.ffi.Ptr<u8>>) {
+    provide { Cocoa } { post(.LookChanged) }
+}
+
+@target(os: "macos")
+@c_fn("abb_mac_options_changed")
+pub fn options_changed(_this: std.ffi.Ptr<u8>, _cmd: Sel, _note: Option<Obj>) {
+    provide { Cocoa } { post(.LookChanged) }
+}
+
+@target(os: "macos")
+@c_fn("abb_mac_quit_chosen")
+pub fn quit_chosen(_this: std.ffi.Ptr<u8>, _cmd: Sel, _sender: Option<Obj>) {
+    provide { Cocoa } { post(.QuitChosen) }
+}

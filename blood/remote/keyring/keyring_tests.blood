@@ -1,0 +1,39 @@
+namespace abb.keyring
+
+priv const SERVICE: str = "com.audiobook-boss.test.remote-source"
+
+priv fn kept(key: str, service: str = SERVICE) -> Option<str> needs { ui.desktop.CredentialHost } fails { abb.core.AppError } {
+    let .Some(found) = keychain_get(service, key)? else { return .None }
+    let text = found.with_bytes({ b => std.text.from_utf8_lossy(b) })
+    found.wipe()
+    .Some(text)
+}
+
+test "a secret is kept, replaced and removed, and removing nothing is no fault" {
+    provide { ui.desktop.CredentialHost.Memory } {
+        assert kept("k")? is .None
+        keychain_set(SERVICE, "k", std.bytes.of_str("one"))?
+        keychain_set(SERVICE, "k", std.bytes.of_str("two"))?
+        assert kept("k")? == .Some("two")
+        assert kept("k", "$SERVICE.other")? is .None
+        keychain_delete(SERVICE, "k")?
+        keychain_delete(SERVICE, "k")?
+        assert ui.desktop.MemoryCredentialCtrl.count() == 0
+    }
+}
+
+test "a refusal names the step and never the secret" {
+    provide { ui.desktop.CredentialHost.Memory } {
+        ui.desktop.MemoryCredentialCtrl.set_next_error(.Some(.AccessDenied))
+        let .Err(read) = try kept("k") else { assert false; return }
+        assert read.code is .SecureStorageFailed && read.reason == "Failed to read provider secret from secure storage: the Keychain is locked or refused ABB"
+        ui.desktop.MemoryCredentialCtrl.set_next_error(.Some(.Failed))
+        let .Err(write) = try keychain_set(SERVICE, "k", std.bytes.of_str("hush")) else { assert false; return }
+        assert write.reason == "Failed to write provider secret to secure storage: the Keychain reported a fault"
+        ui.desktop.MemoryCredentialCtrl.set_next_error(.Some(.AccessDenied))
+        assert (try keychain_delete(SERVICE, "k")).is_err()
+        let long = std.text.repeat("a", 300)
+        let .Err(e) = try keychain_set(SERVICE, long, std.bytes.of_str("hush")) else { assert false; return }
+        assert e.reason == "Failed to write provider secret to secure storage: its name is longer than 256 bytes"
+    }
+}

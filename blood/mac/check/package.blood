@@ -1,0 +1,11 @@
+/// `abb.mac_check`: plays AppKit's part to `abb.mac` and prints what it reports, on a Mac, with no
+/// window shown and without taking focus.
+Package {
+    name: "abb.mac_check"
+    entry: "abb.mac_check.main"
+    deps: [Dep { name: "abb.mac", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["*"]
+        macos: Link { frameworks: ["AppKit", "Foundation"] }
+    }
+}

@@ -16,17 +16,14 @@ aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-
 bytes = "1.12.1"
 cbc = "0.2.1"
 getrandom = "0.4.3"
-keyring-core = "1.1.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "stream"] }
 rustls-pki-types = "1.16.0"
 tokio = { version = "1.54.2", features = ["net", "rt", "rt-multi-thread", "sync", "time"] }
 url = "2.5.9"
 zeroize = "1.9.2"
 
-[target.'cfg(target_os = "macos")'.dependencies]
-apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
-
 [target.'cfg(target_os = "linux")'.dependencies]
+keyring-core = "1.1.0"
 linux-keyutils-keyring-store = "1.0.0"
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-async-io-crypto-rust"] }
 

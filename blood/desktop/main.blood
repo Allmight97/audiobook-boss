@@ -5,7 +5,7 @@ namespace abb.desktop
 const APP_IDENTIFIER: str = "com.audiobook-boss.blood"
 const NAME: str = "ABB Blood"
 
-priv bundle Machine = { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, std.os.Libc, std.Log, abb.media.Av, abb.files.VolumeSys, abb.jobs.MacCores, abb.remote.Bridge }
+priv bundle Machine = { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, std.os.Libc, std.Log, abb.media.Av, abb.files.VolumeSys, abb.jobs.MacCores, abb.remote.Bridge, abb.keyring.Natives }
 priv bundle Screen = { abb.mac.Desktop, ui.desktop.Host, ui.WindowHost }
 
 pub fn main() -> u8 {
@@ -13,7 +13,7 @@ pub fn main() -> u8 {
         let found = places(std.os.macos(), [std.sys.Env.var(name) ?? "" for name in ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"]])
         let .Some(at) = found else { return abb.app.run_failure("ABB could not start", "ABB found no home folder for its settings.") }
         start_log(at.log_dir)
-        provide { std.tasks.PoolTasks, std.Log.Null, std.Log.File(std.path.join(at.log_dir, CURRENT_LOG)), abb.media.Av, abb.files.VolumeSys, abb.jobs.MacCores, abb.remote.Bridge } { run(at) }
+        provide { std.tasks.PoolTasks, std.Log.Null, std.Log.File(std.path.join(at.log_dir, CURRENT_LOG)), abb.media.Av, abb.files.VolumeSys, abb.jobs.MacCores, abb.remote.Bridge, abb.keyring.Natives } { run(at) }
     }
 }
 

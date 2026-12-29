@@ -3,7 +3,7 @@
 namespace abb.indexer_probe
 
 pub fn main() -> u8 needs { std.sys.Env } {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, std.Log.Null, std.Log.Terminal(abb.terminal.wanted_level(std.sys.Env.var("RUST_LOG") ?? "off")), abb.terminal.Natives } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, std.Log.Null, std.Log.Terminal(abb.terminal.wanted_level(std.sys.Env.var("RUST_LOG") ?? "off")), abb.terminal.Natives, abb.keyring.Natives } {
         let args = std.os.args()
         let searches: Option<u64> = if args.len() == 2 { (try std.num.parse_u64(args[1])).ok() } else { .None }
         let .Some(count) = searches else {
@@ -21,7 +21,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
     }
 }
 
-fn probe(dir: str, address: str, searches: u64) -> Option<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, std.os.Libc, std.Log, abb.terminal.Natives } {
+fn probe(dir: str, address: str, searches: u64) -> Option<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, std.os.Libc, std.Log, abb.terminal.Natives, abb.keyring.Natives } {
     let config = abb.engine.EngineConfig { cache_dir: std.path.join(dir, "cache"), config_dir: std.path.join(dir, "config"), app_identifier: "com.audiobook-boss.indexer-probe" }
     let result: Option<str> = .None
     provide { abb.jobs.JobSlots.Live(abb.jobs.default_limit()) } {

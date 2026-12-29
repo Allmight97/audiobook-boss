@@ -1,0 +1,125 @@
+/// Installing ABB's additions on the app and window that BloodUI made.
+namespace abb.mac
+
+const FULL_SIZE_CONTENT: u64 = 32768
+const TITLE_SHOWN: i64 = 0
+const SET_FD_FLAGS: i32 = 2
+const SET_STATUS_FLAGS: i32 = 4
+const CLOSE_ON_EXEC: i32 = 1
+const NONBLOCKING: i32 = 4
+
+/// The descriptor that becomes readable when an event waits.
+fn start_events() -> Option<i32> needs { Cocoa } {
+    if stored(EVENTS).is_some() { return .Some(stored_fd(WAKE_READER)) }
+    // BloodUI installs this class as the app delegate and starts the app while opening its window.
+    // The method must already be there, or files that launched the app are lost.
+    let .Some(delegate) = Cocoa.find_class(c"UiAppDelegate") else { return .None }
+    if !Cocoa.teach_open(delegate, Cocoa.sel(c"application:openURLs:"), Cocoa.open_urls_code(), c"v@:@@") { return .None }
+    let ends = PipeEnds {}
+    if Cocoa.pipe(mut ends) != 0 { return .None }
+    for fd in [ends.read, ends.write] {
+        let _ = Cocoa.fcntl(fd, SET_FD_FLAGS, CLOSE_ON_EXEC)
+        let _ = Cocoa.fcntl(fd, SET_STATUS_FLAGS, NONBLOCKING)
+    }
+    keep(WAKE_READER, Cocoa.number_of(Cocoa.number(), ends.read))
+    keep(WAKE, Cocoa.number_of(Cocoa.number(), ends.write))
+    keep(EVENTS, Cocoa.new_list(Cocoa.array()))
+    .Some(ends.read)
+}
+
+/// The object that hears about the system's look and the Quit item. It lives as long as the app.
+fn new_watch() -> Option<Obj> needs { Cocoa } {
+    // Nothing when the class is there already, so a second call changes nothing.
+    let .Some(c) = Cocoa.begin_class(Cocoa.object(), c"AbbFactsWatch", 0) else { return .None }
+    Cocoa.finish_class(c)
+    let taught = Cocoa.teach_change(c, Cocoa.sel(c"observeValueForKeyPath:ofObject:change:context:"), Cocoa.appearance_changed_code(), c"v@:@@@^v")
+        && Cocoa.teach_tell(c, Cocoa.sel(c"optionsChanged:"), Cocoa.options_changed_code(), c"v@:@")
+        && Cocoa.teach_tell(c, Cocoa.sel(c"quitChosen:"), Cocoa.quit_chosen_code(), c"v@:@")
+    if taught { .Some(Cocoa.new(c)) } else { .None }
+}
+
+fn attach_all(name: str) -> bool needs { Cocoa } {
+    let app = Cocoa.app(Cocoa.application())
+    let .Some(title) = text(name) else { return false }
+    let .Some(watch) = new_watch() else { return false }
+    if text("effectiveAppearance") is .Some(key) { Cocoa.observe_key(app, watch, key, 0, .None) }
+    let center = Cocoa.notifications(Cocoa.shared_workspace(Cocoa.workspace()))
+    Cocoa.observe(center, watch, Cocoa.sel(c"optionsChanged:"), named(Cocoa.options_changed_name()), .None)
+    let window = Cocoa.first(Cocoa.windows(app))
+    if window is .Some(window) { plain_title_bar(window, title) }
+    let menu = attach_menu(app, name, watch)
+    let drops = if window is .Some(window) { attach_drops(window) } else { false }
+    menu && drops
+}
+
+/// AppKit passes a window's drag messages on to its delegate.
+fn attach_drops(window: Obj) -> bool needs { Cocoa } {
+    let .Some(delegate) = Cocoa.delegate(window) else { return false }
+    let c = Cocoa.class_of(delegate)
+    let taught = Cocoa.teach_drag(c, Cocoa.sel(c"draggingEntered:"), Cocoa.drag_over_code(), c"Q@:@")
+        && Cocoa.teach_drag(c, Cocoa.sel(c"draggingUpdated:"), Cocoa.drag_over_code(), c"Q@:@")
+        && Cocoa.teach_tell(c, Cocoa.sel(c"draggingExited:"), Cocoa.drag_left_code(), c"v@:@")
+        && Cocoa.teach_drop(c, Cocoa.sel(c"performDragOperation:"), Cocoa.dropped_code(), c"B@:@")
+    if !taught { return false }
+    // AppKit may remember which methods a delegate had when it was set.
+    Cocoa.set_delegate(window, .None)
+    Cocoa.set_delegate(window, .Some(delegate))
+    Cocoa.accept_drags(window, Cocoa.list_of(Cocoa.array(), named(Cocoa.file_url_type())))
+    true
+}
+
+/// BloodUI draws under a clear title bar, which puts the window buttons over ABB's left panel.
+fn plain_title_bar(window: Obj, title: Obj) needs { Cocoa } {
+    let style = Cocoa.style(window)
+    if style & FULL_SIZE_CONTENT == 0 { return }
+    let size = Cocoa.frame(Cocoa.content(window)).size
+    Cocoa.set_style(window, style & ~FULL_SIZE_CONTENT)
+    Cocoa.set_clear_title_bar(window, false)
+    Cocoa.set_title_hidden(window, TITLE_SHOWN)
+    Cocoa.set_title(window, title)
+    Cocoa.set_content_size(window, size)
+    Cocoa.center(window)
+}
+
+fn attach_menu(app: Obj, name: str, watch: Obj) -> bool needs { Cocoa } {
+    let .Some(bar) = Cocoa.main_menu(app) else { return false }
+    let .Some(own) = Cocoa.first(Cocoa.items(bar)) else { return false }
+    let .Some(menu) = Cocoa.submenu(own) else { return false }
+    let (.Some(about), .Some(services), .Some(no_key), .Some(quit_key)) = (text("About $name"), text("Services"), text(""), text("q")) else { return false }
+    let about_item = Cocoa.insert_new(menu, about, .Some(Cocoa.sel(c"orderFrontStandardAboutPanel:")), no_key, 0)
+    Cocoa.set_target(about_item, app)
+    Cocoa.insert(menu, Cocoa.separator(Cocoa.menu_item()), 1)
+    let services_item = Cocoa.insert_new(menu, services, .None, no_key, 2)
+    let services_menu = Cocoa.new(Cocoa.menu())
+    Cocoa.set_title(services_menu, services)
+    Cocoa.set_submenu(services_item, services_menu)
+    Cocoa.set_services_menu(app, services_menu)
+    Cocoa.insert(menu, Cocoa.separator(Cocoa.menu_item()), 3)
+    // BloodUI reports Quit and the window's close button as the same event, and ABB asks for a
+    // second press only for Quit.
+    let .Some(quit) = Cocoa.last(Cocoa.items(menu)) else { return false }
+    if !Cocoa.same_text(Cocoa.key(quit), quit_key) { return false }
+    Cocoa.set_target(quit, watch)
+    Cocoa.set_action(quit, Cocoa.sel(c"quitChosen:"))
+    true
+}
+
+fn current_look() -> Look needs { Cocoa } {
+    let dark = named(Cocoa.dark_aqua())
+    let names = Cocoa.new_list(Cocoa.array())
+    Cocoa.push(names, named(Cocoa.aqua()))
+    Cocoa.push(names, dark)
+    let best = Cocoa.best_match(Cocoa.appearance(Cocoa.app(Cocoa.application())), names)
+    Look { dark: best is .Some(best) && Cocoa.same_text(best, dark), reduce_motion: Cocoa.reduce_motion(Cocoa.shared_workspace(Cocoa.workspace())) }
+}
+
+fn free_area() -> Option<(f32, f32)> needs { Cocoa } {
+    let .Some(screen) = Cocoa.main_screen(Cocoa.screen()) else { return .None }
+    let size = Cocoa.visible_frame(screen).size
+    .Some((size.width.to_f32(), size.height.to_f32()))
+}
+
+fn open_file(path: str) -> bool needs { Cocoa } {
+    let .Some(file) = text(path) else { return false }
+    Cocoa.open_url(Cocoa.shared_workspace(Cocoa.workspace()), Cocoa.file_url(Cocoa.url(), file))
+}

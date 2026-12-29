@@ -1,0 +1,176 @@
+/// The parts of AppKit and Foundation that ABB calls. Everything here runs on the main thread.
+namespace abb.mac
+
+/// An Objective-C object, borrowed: its owner is AppKit or the enclosing autorelease pool.
+@derive(Copy)
+@repr(transparent) struct Obj { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent) struct Class { priv raw: u64 }
+
+/// A method's name.
+@derive(Copy)
+@repr(transparent) struct Sel { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent) struct Pool { priv raw: u64 }
+
+@derive(Copy)
+@repr(C) struct CgPoint { x: f64, y: f64 }
+
+@derive(Copy)
+@repr(C) struct CgSize { width: f64, height: f64 }
+
+@derive(Copy)
+@repr(C) struct CgRect { origin: CgPoint, size: CgSize }
+
+@target(os: "macos")
+extern service Cocoa {
+    @objc_class("NSObject") fn object() -> Class
+    @objc_class("NSThread") fn thread() -> Class
+    @objc_class("NSString") fn string() -> Class
+    @objc_class("NSNumber") fn number() -> Class
+    @objc_class("NSData") fn data() -> Class
+    @objc_class("NSMutableArray") fn array() -> Class
+    @objc_class("NSDictionary") fn dictionary() -> Class
+    @objc_class("NSURL") fn url() -> Class
+    @objc_class("NSWorkspace") fn workspace() -> Class
+    @objc_class("NSApplication") fn application() -> Class
+    @objc("sharedApplication") fn app(c: Class) -> Obj
+    @objc_class("NSScreen") fn screen() -> Class
+    @objc_class("NSMenu") fn menu() -> Class
+    @objc_class("NSMenuItem") fn menu_item() -> Class
+
+    // AppKit's named strings are variables in C, so each op gives an address. See `named`.
+    @c_symbol("NSAppearanceNameAqua") fn aqua() -> std.ffi.Ptr<Obj>
+    @c_symbol("NSAppearanceNameDarkAqua") fn dark_aqua() -> std.ffi.Ptr<Obj>
+    @c_symbol("NSPasteboardTypeFileURL") fn file_url_type() -> std.ffi.Ptr<Obj>
+    @c_symbol("NSPasteboardURLReadingFileURLsOnlyKey") fn files_only_key() -> std.ffi.Ptr<Obj>
+    @c_symbol("NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification") fn options_changed_name() -> std.ffi.Ptr<Obj>
+
+    @objc("new") fn new(c: Class) -> Obj
+    @objc("class") fn class_of(o: Obj) -> Class
+    @objc("addObject:") fn push(list: Obj, item: Obj)
+    @objc("removeObjectAtIndex:") fn remove_at(list: Obj, at: u64)
+    @objc("replaceObjectAtIndex:withObject:") fn replace_at(list: Obj, at: u64, item: Obj)
+    @objc("count") fn count(list: Obj) -> u64
+    @objc("objectAtIndex:") fn at(list: Obj, at: u64) -> Obj
+    @objc("firstObject") fn first(list: Obj) -> Option<Obj>
+    @objc("lastObject") fn last(list: Obj) -> Option<Obj>
+    @objc("array") fn new_list(c: Class) -> Obj
+    @objc("arrayWithObject:") fn list_of(c: Class, item: Obj) -> Obj
+    @objc("arrayWithObjects:count:") fn list_from(c: Class, first: std.ffi.Ptr<Obj>, count: u64) -> Obj
+    @objc("arrayWithObject:") fn list_of_class(c: Class, item: Class) -> Obj
+    @objc("dictionaryWithObject:forKey:") fn pair(c: Class, value: Obj, key: Obj) -> Obj
+    @objc("objectForKey:") fn lookup(d: Obj, key: Obj) -> Option<Obj>
+    @objc("setObject:forKey:") fn put(d: Obj, value: Obj, key: Obj)
+    @objc("numberWithInt:") fn number_of(c: Class, n: i32) -> Obj
+    @objc("numberWithBool:") fn number_of_bool(c: Class, yes: bool) -> Obj
+    @objc("intValue") fn int(n: Obj) -> i32
+    @objc("dataWithBytes:length:") fn data_of(c: Class, bytes: [u8]) -> Obj
+    @objc("getBytes:length:") fn copy_data(d: Obj, mut out: [u8])
+    @objc("length") fn length(d: Obj) -> u64
+    @objc("stringWithUTF8String:") fn string_of(c: Class, text: std.ffi.CStr) -> Option<Obj>
+    @objc("isEqualToString:") fn same_text(a: Obj, b: Obj) -> bool
+    @objc("mainThread") fn main_thread(c: Class) -> Obj
+    @objc("threadDictionary") fn thread_dictionary(t: Obj) -> Obj
+
+    @objc("fileURLWithPath:") fn file_url(c: Class, path: Obj) -> Obj
+    @objc("isFileURL") fn is_file(u: Obj) -> bool
+    @objc("fileSystemRepresentation") fn file_path(u: Obj) -> Option<str>
+    @objc("sharedWorkspace") fn shared_workspace(c: Class) -> Obj
+    @objc("openURL:") fn open_url(w: Obj, u: Obj) -> bool
+    @objc("notificationCenter") fn notifications(w: Obj) -> Obj
+    @objc("accessibilityDisplayShouldReduceMotion") fn reduce_motion(w: Obj) -> bool
+    @objc("addObserver:selector:name:object:") fn observe(center: Obj, who: Obj, how: Sel, name: Obj, from: Option<Obj>)
+    @objc("addObserver:forKeyPath:options:context:") fn observe_key(o: Obj, who: Obj, path: Obj, options: u64, context: Option<std.ffi.Ptr<u8>>)
+    @objc("effectiveAppearance") fn appearance(app: Obj) -> Obj
+    @objc("bestMatchFromAppearancesWithNames:") fn best_match(a: Obj, names: Obj) -> Option<Obj>
+
+    @objc("windows") fn windows(app: Obj) -> Obj
+    @objc("delegate") fn delegate(w: Obj) -> Option<Obj>
+    @objc("setDelegate:") fn set_delegate(w: Obj, d: Option<Obj>)
+    @objc("registerForDraggedTypes:") fn accept_drags(w: Obj, types: Obj)
+    @objc("styleMask") fn style(w: Obj) -> u64
+    @objc("setStyleMask:") fn set_style(w: Obj, mask: u64)
+    @objc("setTitlebarAppearsTransparent:") fn set_clear_title_bar(w: Obj, yes: bool)
+    @objc("setTitleVisibility:") fn set_title_hidden(w: Obj, hidden: i64)
+    @objc("setTitle:") fn set_title(w: Obj, title: Obj)
+    @objc("setContentSize:") fn set_content_size(w: Obj, move size: CgSize)
+    @objc("center") fn center(w: Obj)
+    @objc("contentView") fn content(w: Obj) -> Obj
+    @objc("frame") fn frame(v: Obj) -> CgRect
+    @objc("bounds") fn bounds(v: Obj) -> CgRect
+    @objc("isFlipped") fn is_flipped(v: Obj) -> bool
+    @objc("convertPoint:fromView:") fn from_window(v: Obj, move p: CgPoint, view: Option<Obj>) -> CgPoint
+    @objc("mainScreen") fn main_screen(c: Class) -> Option<Obj>
+    @objc("visibleFrame") fn visible_frame(s: Obj) -> CgRect
+
+    @objc("draggingPasteboard") fn pasteboard(drag: Obj) -> Obj
+    @objc("draggingDestinationWindow") fn drag_window(drag: Obj) -> Option<Obj>
+    @objc("draggingLocation") fn drag_point(drag: Obj) -> CgPoint
+    @objc("canReadObjectForClasses:options:") fn can_read(board: Obj, classes: Obj, options: Obj) -> bool
+    @objc("readObjectsForClasses:options:") fn read_all(board: Obj, classes: Obj, options: Obj) -> Option<Obj>
+
+    @objc("mainMenu") fn main_menu(app: Obj) -> Option<Obj>
+    @objc("itemArray") fn items(m: Obj) -> Obj
+    @objc("submenu") fn submenu(i: Obj) -> Option<Obj>
+    @objc("setSubmenu:") fn set_submenu(i: Obj, m: Obj)
+    @objc("setServicesMenu:") fn set_services_menu(app: Obj, m: Obj)
+    @objc("separatorItem") fn separator(c: Class) -> Obj
+    @objc("insertItem:atIndex:") fn insert(m: Obj, i: Obj, at: i64)
+    @objc("insertItemWithTitle:action:keyEquivalent:atIndex:") fn insert_new(m: Obj, title: Obj, action: Option<Sel>, key: Obj, at: i64) -> Obj
+    @objc("keyEquivalent") fn key(i: Obj) -> Obj
+    @objc("setTarget:") fn set_target(i: Obj, who: Obj)
+    @objc("setAction:") fn set_action(i: Obj, how: Sel)
+
+    fn push_pool() -> Pool = "objc_autoreleasePoolPush"
+    fn pop_pool(pool: Pool) = "objc_autoreleasePoolPop"
+    fn sel(name: std.ffi.CStr) -> Sel = "sel_registerName"
+    fn find_class(name: std.ffi.CStr) -> Option<Class> = "objc_getClass"
+    fn begin_class(parent: Class, name: std.ffi.CStr, extra: u64) -> Option<Class> = "objc_allocateClassPair"
+    fn finish_class(c: Class) = "objc_registerClassPair"
+    // Each adds a method, unless the class has one of that name itself. `types` must be the
+    // signature of `code` in Objective-C's encoding.
+    fn teach_drag(c: Class, name: Sel, code: std.ffi.CFn<fn(std.ffi.Ptr<u8>, Sel, Obj) -> u64>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn teach_drop(c: Class, name: Sel, code: std.ffi.CFn<fn(std.ffi.Ptr<u8>, Sel, Obj) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn teach_tell(c: Class, name: Sel, code: std.ffi.CFn<fn(std.ffi.Ptr<u8>, Sel, Option<Obj>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn teach_open(c: Class, name: Sel, code: std.ffi.CFn<fn(std.ffi.Ptr<u8>, Sel, Obj, Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn teach_change(c: Class, name: Sel, code: std.ffi.CFn<fn(std.ffi.Ptr<u8>, Sel, Option<Obj>, Option<Obj>, Option<Obj>, Option<std.ffi.Ptr<u8>>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+
+    fn pipe(mut ends: PipeEnds) -> i32 = "pipe"
+    fn fcntl(fd: i32, command: i32, ...rest: i32) -> i32 = "fcntl"
+    fn write(fd: i32, bytes: [u8]) -> i64 = "write"
+    fn read(fd: i32, mut out: [u8]) -> i64 = "read"
+
+    @c_symbol("abb_mac_drag_over") fn drag_over_code() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Sel, Obj) -> u64>
+    @c_symbol("abb_mac_drag_left") fn drag_left_code() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Sel, Option<Obj>) -> ()>
+    @c_symbol("abb_mac_dropped") fn dropped_code() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Sel, Obj) -> bool>
+    @c_symbol("abb_mac_open_urls") fn open_urls_code() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Sel, Obj, Obj) -> ()>
+    @c_symbol("abb_mac_appearance_changed") fn appearance_changed_code() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Sel, Option<Obj>, Option<Obj>, Option<Obj>, Option<std.ffi.Ptr<u8>>) -> ()>
+    @c_symbol("abb_mac_options_changed") fn options_changed_code() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Sel, Option<Obj>) -> ()>
+    @c_symbol("abb_mac_quit_chosen") fn quit_chosen_code() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Sel, Option<Obj>) -> ()>
+}
+
+@derive(Copy)
+@repr(C)
+struct PipeEnds { read: i32 = -1, write: i32 = -1 }
+
+/// `None` when `s` holds a NUL byte, which no title, path or key of ours does.
+fn text(s: str) -> Option<Obj> needs { Cocoa } {
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(s) catch { std.Malformed { .. } => return .None }
+        Cocoa.string_of(Cocoa.string(), c)
+    }
+}
+
+/// The string AppKit keeps at `at`. Blood reads through an address only with `std.Unsafe`, which a
+/// library can't open, so an array that copies one object from there does the reading.
+fn named(at: std.ffi.Ptr<Obj>) -> Obj needs { Cocoa } { Cocoa.at(Cocoa.list_from(Cocoa.array(), at, 1), 0) }
+
+/// Runs `f` and then lets go of what AppKit handed out during it.
+fn pooled<R>(f: || -> R) -> R needs { Cocoa } {
+    let pool = Cocoa.push_pool()
+    defer Cocoa.pop_pool(pool)
+    f()
+}

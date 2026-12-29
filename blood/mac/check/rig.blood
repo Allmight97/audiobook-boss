@@ -1,0 +1,162 @@
+/// A hidden window, a menu and a drag, made as BloodUI and Finder would make them.
+namespace abb.mac_check
+
+@derive(Copy)
+@repr(transparent) struct Obj { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent) struct Class { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent) struct Sel { priv raw: u64 }
+
+@derive(Copy)
+@repr(C) struct Point { x: f64, y: f64 }
+
+@derive(Copy)
+@repr(C) struct Size { width: f64, height: f64 }
+
+@derive(Copy)
+@repr(C) struct Rect { origin: Point, size: Size }
+
+@target(os: "macos")
+extern service Rig {
+    @objc_class("NSObject") fn object() -> Class
+    @objc_class("NSApplication") fn application() -> Class
+    @objc_class("NSAppearance") fn appearance() -> Class
+    @objc_class("NSWindow") fn window() -> Class
+    @objc_class("NSMenu") fn menu() -> Class
+    @objc_class("NSString") fn string() -> Class
+    @objc_class("NSURL") fn url() -> Class
+    @objc_class("NSMutableArray") fn array() -> Class
+    @objc_class("NSPasteboard") fn pasteboard() -> Class
+    @objc_class("NSWorkspace") fn workspace() -> Class
+
+    @objc("sharedApplication") fn app(c: Class) -> Obj
+    @objc("setActivationPolicy:") fn set_policy(app: Obj, policy: i64) -> bool
+    @objc("isActive") fn is_active(app: Obj) -> bool
+    @objc("appearanceNamed:") fn appearance_named(c: Class, name: Obj) -> Option<Obj>
+    @objc("setAppearance:") fn set_appearance(app: Obj, look: Option<Obj>)
+    @objc("new") fn new(c: Class) -> Obj
+    @objc("alloc") fn alloc(c: Class) -> Obj
+    @objc("initWithContentRect:styleMask:backing:defer:") fn init_window(w: Obj, move r: Rect, style: u64, backing: u64, later: bool) -> Obj
+    @objc("setReleasedWhenClosed:") fn set_released(w: Obj, yes: bool)
+    @objc("isVisible") fn is_visible(w: Obj) -> bool
+    @objc("setDelegate:") fn set_delegate(w: Obj, d: Obj)
+    @objc("delegate") fn delegate(w: Obj) -> Option<Obj>
+    @objc("styleMask") fn style(w: Obj) -> u64
+    @objc("title") fn title(w: Obj) -> Obj
+    @objc("contentView") fn content(w: Obj) -> Obj
+    @objc("frame") fn frame(v: Obj) -> Rect
+    @objc("registerForDraggedTypes:") fn accept_drags(w: Obj, types: Obj)
+    @objc("windows") fn windows(app: Obj) -> Obj
+    @objc("firstObject") fn first(list: Obj) -> Obj
+    @objc("array") fn new_list(c: Class) -> Obj
+    @objc("addObject:") fn push(list: Obj, item: Obj)
+    @objc("count") fn count(list: Obj) -> u64
+    @objc("objectAtIndex:") fn at(list: Obj, at: u64) -> Obj
+
+    @objc("setMainMenu:") fn set_main_menu(app: Obj, m: Obj)
+    @objc("addItemWithTitle:action:keyEquivalent:") fn add_item(m: Obj, title: Obj, action: Option<Sel>, key: Obj) -> Obj
+    @objc("setSubmenu:") fn set_submenu(i: Obj, m: Obj)
+    @objc("itemArray") fn items(m: Obj) -> Obj
+    @objc("action") fn action(i: Obj) -> Option<Sel>
+    @objc("target") fn target(i: Obj) -> Option<Obj>
+    @objc("performActionForItemAtIndex:") fn choose(m: Obj, at: i64)
+    @objc("servicesMenu") fn services(app: Obj) -> Option<Obj>
+
+    @objc("stringWithUTF8String:") fn string_of(c: Class, text: std.ffi.CStr) -> Obj
+    @objc("UTF8String") fn utf8(s: Obj) -> Option<str>
+    @objc("fileURLWithPath:") fn file_url(c: Class, path: Obj) -> Obj
+    @objc("URLWithString:") fn web_url(c: Class, address: Obj) -> Obj
+    @objc("pasteboardWithName:") fn board_named(c: Class, name: Obj) -> Obj
+    @objc("clearContents") fn clear(b: Obj) -> i64
+    @objc("writeObjects:") fn fill(b: Obj, items: Obj) -> bool
+    @objc("sharedWorkspace") fn shared_workspace(c: Class) -> Obj
+    @objc("notificationCenter") fn notifications(w: Obj) -> Obj
+    @objc("postNotificationName:object:") fn announce(center: Obj, name: Obj, from: Option<Obj>)
+
+    // What AppKit sends.
+    @objc("application:openURLs:") fn send_open(delegate: Obj, app: Obj, urls: Obj)
+    @objc("draggingEntered:") fn send_entered(delegate: Obj, drag: Obj) -> u64
+    @objc("draggingUpdated:") fn send_updated(delegate: Obj, drag: Obj) -> u64
+    @objc("draggingExited:") fn send_exited(delegate: Obj, drag: Option<Obj>)
+    @objc("performDragOperation:") fn send_drop(delegate: Obj, drag: Obj) -> bool
+
+    fn sel(name: std.ffi.CStr) -> Sel = "sel_registerName"
+    fn sel_name(s: Sel) -> Option<str> = "sel_getName"
+    fn find_class(name: std.ffi.CStr) -> Option<Class> = "objc_getClass"
+    fn begin_class(parent: Class, name: std.ffi.CStr, extra: u64) -> Option<Class> = "objc_allocateClassPair"
+    fn finish_class(c: Class) = "objc_registerClassPair"
+    fn teach_object(c: Class, name: Sel, code: std.ffi.CFn<fn(std.ffi.Ptr<u8>, Sel) -> Obj>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn teach_point(c: Class, name: Sel, code: std.ffi.CFn<fn(std.ffi.Ptr<u8>, Sel) -> Point>, types: std.ffi.CStr) -> bool = "class_addMethod"
+
+    @c_symbol("abb_check_drag_board") fn drag_board_code() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Sel) -> Obj>
+    @c_symbol("abb_check_drag_window") fn drag_window_code() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Sel) -> Obj>
+    @c_symbol("abb_check_drag_point") fn drag_point_code() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Sel) -> Point>
+}
+
+fn text(s: str) -> Obj needs { Rig } {
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(s) catch { std.Malformed { .. } => c"" }
+        Rig.string_of(Rig.string(), c)
+    }
+}
+
+fn app() -> Obj needs { Rig } { Rig.app(Rig.application()) }
+
+/// A pasteboard of this check's own, so what the person has copied stays as it is.
+fn board() -> Obj needs { Rig } { Rig.board_named(Rig.pasteboard(), text("com.audiobook-boss.check")) }
+
+@target(os: "macos")
+@c_fn("abb_check_drag_board")
+pub fn drag_board(_this: std.ffi.Ptr<u8>, _cmd: Sel) -> Obj { provide { Rig } { board() } }
+
+@target(os: "macos")
+@c_fn("abb_check_drag_window")
+pub fn drag_window(_this: std.ffi.Ptr<u8>, _cmd: Sel) -> Obj { provide { Rig } { Rig.first(Rig.windows(app())) } }
+
+/// 30 points in and 40 up from the bottom left, as AppKit counts.
+@target(os: "macos")
+@c_fn("abb_check_drag_point")
+pub fn drag_point(_this: std.ffi.Ptr<u8>, _cmd: Sel) -> Point { Point { x: 30.0, y: 40.0 } }
+
+fn new_drag() -> Option<Obj> needs { Rig } {
+    let .Some(c) = Rig.begin_class(Rig.object(), c"AbbCheckDrag", 0) else { return .None }
+    Rig.finish_class(c)
+    let taught = Rig.teach_object(c, Rig.sel(c"draggingPasteboard"), Rig.drag_board_code(), c"@@:")
+        && Rig.teach_object(c, Rig.sel(c"draggingDestinationWindow"), Rig.drag_window_code(), c"@@:")
+        && Rig.teach_point(c, Rig.sel(c"draggingLocation"), Rig.drag_point_code(), c"{CGPoint=dd}@:")
+    if taught { .Some(Rig.new(c)) } else { .None }
+}
+
+/// An object of a new class, as BloodUI's delegates are.
+fn new_plain(name: std.ffi.CStr) -> Option<Obj> needs { Rig } {
+    if Rig.find_class(name) is .Some(c) { return .Some(Rig.new(c)) }
+    let .Some(c) = Rig.begin_class(Rig.object(), name, 0) else { return .None }
+    Rig.finish_class(c)
+    .Some(Rig.new(c))
+}
+
+const TITLED_CLOSABLE_SIZABLE: u64 = 11
+const FULL_SIZE_CONTENT: u64 = 32768
+const BUFFERED: u64 = 2
+
+/// Never ordered in, so it is not on any screen.
+fn hidden_window(delegate: Obj) -> Obj needs { Rig } {
+    let r = Rect { origin: Point { x: 100.0, y: 100.0 }, size: Size { width: 640.0, height: 480.0 } }
+    let w = Rig.init_window(Rig.alloc(Rig.window()), r, TITLED_CLOSABLE_SIZABLE | FULL_SIZE_CONTENT, BUFFERED, true)
+    Rig.set_released(w, false)
+    Rig.set_delegate(w, delegate)
+    w
+}
+
+fn app_menu() -> Obj needs { Rig } {
+    let bar = Rig.new(Rig.menu())
+    let menu = Rig.new(Rig.menu())
+    let _ = Rig.add_item(menu, text("Hide"), .Some(Rig.sel(c"hide:")), text("h"))
+    let _ = Rig.add_item(menu, text("Quit"), .Some(Rig.sel(c"cmdQuit:")), text("q"))
+    Rig.set_submenu(Rig.add_item(bar, text(""), .None, text("")), menu)
+    Rig.set_main_menu(app(), bar)
+    menu
+}

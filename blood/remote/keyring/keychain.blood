@@ -1,0 +1,48 @@
+/// BloodUI's Keychain calls for ABB's workers. Its own `CredentialHost.Live` can't be used from
+/// them, because it declares these calls for one thread; the Keychain itself takes calls from any.
+namespace abb.keyring
+
+@target(os: "macos")
+pub shareable extern service Keychain {
+    priv fn read(service: [u8], account: [u8], mut out: [u8], mut len: u64) -> i32 = "blood_ui_desktop_cred_get"
+    priv fn write(service: [u8], account: [u8], secret: [u8]) -> i32 = "blood_ui_desktop_cred_set"
+    priv fn remove(service: [u8], account: [u8]) -> i32 = "blood_ui_desktop_cred_delete"
+}
+
+layer SharedKeychain: ui.desktop.CredentialHost needs { Keychain } {
+    fn get(service_name: str, account: str) -> Vec<u8> fails { ui.desktop.CredentialError } {
+        ui.desktop.validate_credential_key(service_name, account)?
+        if !(std.os.target() is .MacOs) { fail .Unsupported }
+        let room: Vec<u8> = Vec.filled(ui.desktop.MAX_CREDENTIAL_SECRET_BYTES, 0)
+        defer room.zeroize()
+        let len: u64 = 0
+        done(Keychain.read(std.bytes.of_str(service_name), std.bytes.of_str(account), mut room.items.slice_mut(0, room.len()), mut len))?
+        if len > room.len() { fail .Failed }
+        std.slice.to_vec(room[0..len])
+    }
+
+    fn set(service_name: str, account: str, secret: [u8]) fails { ui.desktop.CredentialError } {
+        ui.desktop.validate_credential_key(service_name, account)?
+        ui.desktop.validate_credential_secret(secret)?
+        if !(std.os.target() is .MacOs) { fail .Unsupported }
+        done(Keychain.write(std.bytes.of_str(service_name), std.bytes.of_str(account), secret))?
+    }
+
+    fn delete(service_name: str, account: str) fails { ui.desktop.CredentialError } {
+        ui.desktop.validate_credential_key(service_name, account)?
+        if !(std.os.target() is .MacOs) { fail .Unsupported }
+        done(Keychain.remove(std.bytes.of_str(service_name), std.bytes.of_str(account)))?
+    }
+}
+
+/// The codes of `keychain_darwin.h`.
+priv fn done(code: i32) fails { ui.desktop.CredentialError } {
+    match code {
+        0 => {}
+        -1 => fail .NotFound
+        -2 => fail .AccessDenied
+        -3 => fail .InvalidKey
+        -4 => fail .InvalidSecret
+        _ => fail .Failed
+    }
+}

@@ -7,7 +7,6 @@ name = "abb-remote-bridge"
 version = "0.1.0"
 dependencies = [
  "aes",
- "apple-native-keyring-store",
  "aws-lc-rs",
  "bytes",
  "cbc",
@@ -33,17 +32,6 @@ dependencies = [
  "cipher",
  "cpubits",
  "cpufeatures",
-]
-
-[[package]]
-name = "apple-native-keyring-store"
-version = "1.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02e465454e78fda6f7cd9dab7eb47518ca28c59b1bc392ca865af61452741dd3"
-dependencies = [
- "keyring-core",
- "log",
- "security-framework",
 ]
 
 [[package]]

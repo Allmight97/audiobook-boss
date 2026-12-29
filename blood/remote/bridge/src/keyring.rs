@@ -23,13 +23,6 @@ fn failed(error: Error) -> Failure {
     (FAILED, error.to_string())
 }
 
-#[cfg(target_os = "macos")]
-fn open_store() -> Result<Store, Failure> {
-    let store = apple_native_keyring_store::keychain::Store::new().map_err(unavailable)?;
-    Ok(store)
-}
-
-#[cfg(target_os = "linux")]
 fn open_store() -> Result<Store, Failure> {
     if let Ok(store) = zbus_secret_service_keyring_store::Store::new() {
         return Ok(store);
@@ -78,7 +71,6 @@ fn set(service: &str, key: &str, value: &str) -> Result<(), Failure> {
 
 fn delete(service: &str, key: &str) -> Result<(), Failure> {
     delete_entry(&entry(service, key)?)?;
-    #[cfg(target_os = "linux")]
     if let Ok(left) =
         linux_keyutils_keyring_store::Store::new().and_then(|store| store.build(service, key, None))
     {

@@ -16,3 +16,12 @@ test "opened files carry no place, and damaged events are refused" {
     assert read_event([2u8, 0u8]) is .None
     assert read_event([9u8]) is .None
 }
+
+test "every event reads back as it was written" {
+    let paths: Vec<str> = ["/a b/Café.m4b", "/c"]
+    let events: Vec<Event> = [
+        .Opened { paths: paths.clone() }, .DragOver { x: 10.5, y: -3.0 }, .DragLeft,
+        .Dropped { x: 640.0, y: 0.25, paths }, .LookChanged, .QuitChosen,
+    ]
+    for event in events { assert read_event(event_bytes(event)) == .Some(event.clone()) }
+}

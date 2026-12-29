@@ -1,0 +1,12 @@
+/// `abb.keyring`: the system's own store for sign-ins and API keys. A package of its own because
+/// the Mac's comes with BloodUI.
+Package {
+    name: "abb.keyring"
+    deps: [
+        Dep { name: "abb.core", caps: [] }
+        Dep { name: "abb.remote", caps: [.Fs, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+    ]
+    caps: [.Fs, .Clock, .Scheduler]
+    ffi: Ffi { symbols: ["blood_ui_desktop_cred_*"] }
+}

@@ -1,0 +1,93 @@
+/// The steps, one line for each thing seen.
+namespace abb.mac_check
+
+/// Keeps the app out of the Dock and unable to become the active app.
+const PROHIBITED: i64 = 2
+const READABLE: i16 = 1
+
+fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
+fn report(step: str, fd: Option<i32>) needs { abb.mac.Desktop, std.sys.Stdio, std.os.Libc } {
+    if fd is .Some(fd) { say("$step: woken ${std.os.term_poll(fd, READABLE, 0)}") }
+    while abb.mac.Desktop.next() is .Some(event) { say("$step: $event") }
+}
+
+fn list_of(items: Vec<Obj>) -> Obj needs { Rig } {
+    let list = Rig.new_list(Rig.array())
+    for item in items { Rig.push(list, item) }
+    list
+}
+
+fn file(path: str) -> Obj needs { Rig } { Rig.file_url(Rig.url(), text(path)) }
+
+fn set_look(name: str) needs { Rig } { Rig.set_appearance(app(), Rig.appearance_named(Rig.appearance(), text(name))) }
+
+fn run() -> u8 needs { Rig, abb.mac.Desktop, std.sys.Stdio, std.os.Libc } {
+    let _ = Rig.set_policy(app(), PROHIBITED)
+    let (.Some(app_delegate), .Some(window_delegate), .Some(drag)) = (new_plain(c"UiAppDelegate"), new_plain(c"AbbCheckWindowDelegate"), new_drag()) else {
+        say("could not set up")
+        return 1
+    }
+    let fd = abb.mac.Desktop.prepare()
+    say("prepare: ${fd.is_some()}, again the same ${abb.mac.Desktop.prepare() == fd}")
+    say("screen: ${abb.mac.Desktop.screen()}")
+    report("nothing yet", fd)
+
+    let web = Rig.web_url(Rig.url(), text("https://example.com/a.m4b"))
+    Rig.send_open(app_delegate, app(), list_of([file("/tmp/a b/Café.m4b"), web, file("/tmp/c.mp3")]))
+    report("open", fd)
+    Rig.send_open(app_delegate, app(), list_of([web]))
+    report("open a web address", fd)
+
+    let menu = app_menu()
+    let window = hidden_window(window_delegate)
+    say("attach: ${abb.mac.Desktop.attach("ABB Check")}, again ${abb.mac.Desktop.attach("ABB Check")}")
+    let size = Rig.frame(Rig.content(window)).size
+    say("window: title ${Rig.utf8(Rig.title(window))}, style ${Rig.style(window)}, content ${size.width} x ${size.height}, delegate kept ${Rig.delegate(window).is_some()}")
+    let items = Rig.items(menu)
+    for i in 0..Rig.count(items) {
+        let item = Rig.at(items, i)
+        let action = if Rig.action(item) is .Some(s) { Rig.sel_name(s) } else { Option.None }
+        say("menu $i: ${Rig.utf8(Rig.title(item))}, action $action, has target ${Rig.target(item).is_some()}")
+    }
+    say("services menu: ${Rig.services(app()).is_some()}")
+    report("attached", fd)
+
+    let _ = Rig.clear(board())
+    let _ = Rig.fill(board(), list_of([web]))
+    say("drag a web address: ${Rig.send_entered(window_delegate, drag)}, drop ${Rig.send_drop(window_delegate, drag)}")
+    report("web drag", fd)
+    let _ = Rig.clear(board())
+    let _ = Rig.fill(board(), list_of([file("/tmp/a b/Café.m4b"), file("/tmp/c.mp3")]))
+    say("drag files: ${Rig.send_entered(window_delegate, drag)}, ${Rig.send_updated(window_delegate, drag)}, ${Rig.send_updated(window_delegate, drag)}")
+    report("three moves", fd)
+    Rig.send_exited(window_delegate, .Some(drag))
+    Rig.send_exited(window_delegate, .None)
+    say("drop: ${Rig.send_drop(window_delegate, drag)}")
+    report("left twice, then dropped", fd)
+    Rig.send_open(app_delegate, app(), list_of([file("/tmp/${std.text.repeat("long", 60)}/$i.m4b") for i in 0..1000]))
+    let many = abb.mac.Desktop.next()
+    say("a thousand files: ${if many is .Some(.Opened { paths }) { paths.len() } else { 0 }}")
+
+    for name in ["NSAppearanceNameDarkAqua", "NSAppearanceNameAqua"] {
+        set_look(name)
+        say("$name: ${abb.mac.Desktop.look()}")
+        report(name, fd)
+    }
+    Rig.announce(Rig.notifications(Rig.shared_workspace(Rig.workspace())), text("NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification"), .None)
+    report("options changed", fd)
+    Rig.choose(menu, (Rig.count(Rig.items(menu)) - 1).to_i64())
+    report("quit chosen", fd)
+    say("window visible ${Rig.is_visible(window)}, app active ${Rig.is_active(app())}")
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, Rig, abb.mac.Native, abb.mac.Live } {
+        if !(std.os.target() is .MacOs) {
+            say("This check needs a Mac.")
+            return 1
+        }
+        run()
+    }
+}

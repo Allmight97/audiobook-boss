@@ -1,0 +1,69 @@
+/// Sign-ins and API keys in the system's own store, under one service name per app.
+namespace abb.keyring
+
+/// The stores' own calls, which only a program's `main` can provide.
+pub bundle Natives = { abb.remote.SecretService, Keychain }
+
+/// The Mac's Keychain, or the secret service of a Linux desktop.
+pub layer abb.remote.Vault.Keyring(move service: str): abb.remote.Vault needs { abb.remote.Bridge, Natives } {
+    fn get(key: str) -> Option<std.crypto.Secret<std.bytes.Bytes>> fails { abb.core.AppError } {
+        if std.os.target() is .MacOs {
+            provide { SharedKeychain } { keychain_get(service, key)? }
+        } else {
+            provide { abb.remote.Vault.Desktop(service.clone()) } { abb.remote.Vault.get(key)? }
+        }
+    }
+
+    fn set(key: str, value: [u8]) fails { abb.core.AppError } {
+        if std.os.target() is .MacOs {
+            provide { SharedKeychain } { keychain_set(service, key, value)? }
+        } else {
+            provide { abb.remote.Vault.Desktop(service.clone()) } { abb.remote.Vault.set(key, value)? }
+        }
+    }
+
+    fn delete(key: str) fails { abb.core.AppError } {
+        if std.os.target() is .MacOs {
+            provide { SharedKeychain } { keychain_delete(service, key)? }
+        } else {
+            provide { abb.remote.Vault.Desktop(service.clone()) } { abb.remote.Vault.delete(key)? }
+        }
+    }
+
+    fn survives_restart() -> bool {
+        if std.os.target() is .MacOs { return true }
+        provide { abb.remote.Vault.Desktop(service.clone()) } { abb.remote.Vault.survives_restart() }
+    }
+}
+
+priv fn keychain_get(service: str, key: str) -> Option<std.crypto.Secret<std.bytes.Bytes>> needs { ui.desktop.CredentialHost } fails { abb.core.AppError } {
+    let found = ui.desktop.CredentialHost.get(service, key) catch {
+        ui.desktop.CredentialError.NotFound => return .None
+        e => fail refused("read provider secret from", e)
+    }
+    .Some(std.crypto.Secret.new(std.bytes.Bytes.from_vec(move found)))
+}
+
+priv fn keychain_set(service: str, key: str, value: [u8]) needs { ui.desktop.CredentialHost } fails { abb.core.AppError } {
+    ui.desktop.CredentialHost.set(service, key, value) catch { e => fail refused("write provider secret to", e) }
+}
+
+/// Succeeds when there was nothing to remove.
+priv fn keychain_delete(service: str, key: str) needs { ui.desktop.CredentialHost } fails { abb.core.AppError } {
+    ui.desktop.CredentialHost.delete(service, key) catch {
+        ui.desktop.CredentialError.NotFound => {}
+        e => fail refused("delete provider secret from", e)
+    }
+}
+
+priv fn refused(action: str, e: ui.desktop.CredentialError) -> abb.core.AppError {
+    let why = match e {
+        .AccessDenied => "the Keychain is locked or refused ABB"
+        .InvalidKey => "its name is longer than ${ui.desktop.MAX_CREDENTIAL_KEY_BYTES} bytes"
+        .InvalidSecret => "it is empty or longer than ${ui.desktop.MAX_CREDENTIAL_SECRET_BYTES} bytes"
+        .NotFound => "it is not there"
+        .Unsupported => "this system has no Keychain"
+        .Failed => "the Keychain reported a fault"
+    }
+    abb.remote.secure_storage_failed("Failed to $action secure storage: $why")
+}

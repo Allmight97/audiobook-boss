@@ -1,4 +1,4 @@
-/// What stays in Rust, in `bridge/`: HTTPS, RSA, AES, random bytes and the system's secret store.
+/// What stays in Rust, in `bridge/`: HTTPS, RSA, AES, random bytes and a Linux desktop's secret store.
 /// Blood's own are unaudited, and these carry a person's Amazon sign-in.
 namespace abb.remote
 
@@ -26,6 +26,11 @@ pub shareable extern service Bridge {
     fn http_error(h: HttpHandle) -> Option<Blob> = "abb_http_error"
     fn http_free(h: HttpHandle) = "abb_http_free"
     fn http_status_text(status: u32) -> Option<Blob> = "abb_http_status_text"
+}
+
+/// The secret store of a Linux desktop. The Mac's Keychain needs no Rust: see `abb.keyring`.
+@target(os: "linux")
+pub shareable extern service SecretService {
     fn secret_get(service: [u8], key: [u8], mut status: i32) -> Option<Blob> = "abb_secret_get"
     fn secret_set(service: [u8], key: [u8], value: [u8], mut status: i32) -> Option<Blob> = "abb_secret_set"
     fn secret_delete(service: [u8], key: [u8], mut status: i32) -> Option<Blob> = "abb_secret_delete"
