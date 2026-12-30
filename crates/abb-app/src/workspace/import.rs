@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use abb_engine::app_settings::AcquisitionLane;
 use abb_engine::audio::supported_audio_import_support_text;
+use abb_engine::remote_source::ProviderId;
 use abb_engine::session::SessionIntent;
 use gpui::{
     div, prelude::*, px, AnyElement, Context, ExternalPaths, IntoElement, PathPromptOptions,
@@ -20,11 +20,6 @@ const IMPORT_MENU: &str = "import-lanes";
 const ADD_OPTIONS: [(PickKind, &str, &str); 2] = [
     (PickKind::Folder, "Add Folder", "add-folder"),
     (PickKind::Files, "Add Files", "add-files"),
-];
-
-const IMPORT_LANES: [(AcquisitionLane, &str, &str); 2] = [
-    (AcquisitionLane::Audible, "Audible", "import-lane-audible"),
-    (AcquisitionLane::Indexer, "Indexer", "import-lane-indexer"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,11 +127,14 @@ pub fn remote_source_acquire(
     cx: &Context<WorkspaceView>,
 ) -> AnyElement {
     let unlocked = !scene.titles.order_locked;
-    let options = IMPORT_LANES
+    let options = ProviderId::ALL
         .into_iter()
-        .map(|(lane, label, selector)| SplitOption {
-            label,
-            selector,
+        .map(|lane| SplitOption {
+            label: lane.label(),
+            selector: match lane {
+                ProviderId::Audible => "import-lane-audible",
+                ProviderId::Indexer => "import-lane-indexer",
+            },
             on_pick: {
                 let pick = cx.listener(move |view, _: &(), window, cx| {
                     view.close_menus(cx);

@@ -49,7 +49,6 @@ dependencies = [
  "abb-media-pipeline",
  "abb-metadata-core",
  "abb-output-artifact-core",
- "abb-remote-source-core",
  "abb-test-fixtures",
  "aes",
  "apple-native-keyring-store",
@@ -140,10 +139,6 @@ dependencies = [
  "serde",
  "thiserror 2.0.24",
 ]
-
-[[package]]
-name = "abb-remote-source-core"
-version = "0.1.0"
 
 [[package]]
 name = "abb-test-fixtures"

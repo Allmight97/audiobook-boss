@@ -11,7 +11,6 @@ mod model;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use abb_engine::app_settings::AcquisitionLane;
 use abb_engine::remote_source::ProviderId;
 use gpui::{
     div, App, Context, Entity, FocusHandle, IntoElement, Render, SharedString, Subscription,
@@ -126,12 +125,7 @@ impl RemoteSourceModal {
         }
     }
 
-    pub fn open(
-        &mut self,
-        lane: Option<AcquisitionLane>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn open(&mut self, lane: Option<ProviderId>, window: &mut Window, cx: &mut Context<Self>) {
         let lane = lane.unwrap_or_else(|| {
             self.link
                 .settings
@@ -142,7 +136,7 @@ impl RemoteSourceModal {
         });
         self.modal.open(&self.focus, window, cx);
         self.open_menu = None;
-        self.select_lane(model::provider_from_lane(lane), cx);
+        self.select_lane(lane, cx);
         cx.notify();
     }
 

@@ -5,9 +5,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::app_settings::{
-    AcquisitionLane, AppSettings, ConcurrencyPreference, EncoderDefaults, IndexerConnection,
-    OutputDefaults, PinnedDefaults, SettingsUnit, StartupBehavior,
+    AppSettings, ConcurrencyPreference, EncoderDefaults, IndexerConnection, OutputDefaults,
+    PinnedDefaults, SettingsUnit, StartupBehavior,
 };
+use crate::remote_source::ProviderId;
 use crate::{AppError, Result};
 use abb_media_pipeline::audio::{
     AacDecoder, AudioIntent, AudiobookFormat, BitrateMode, ChannelConfig, EncoderSettings,
@@ -223,7 +224,7 @@ struct General {
     keep_awake_while_working: bool,
     press_quit_twice: bool,
     max_concurrent_jobs: AutoOr<usize>,
-    default_acquisition_lane: AcquisitionLane,
+    default_acquisition_lane: ProviderId,
     aac_decoder: AacDecoder,
 }
 

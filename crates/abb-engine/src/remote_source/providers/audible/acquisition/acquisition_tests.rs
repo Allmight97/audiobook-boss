@@ -240,7 +240,7 @@ async fn a_title_without_a_requested_pdf_keeps_its_validated_audio() {
 
 #[test]
 fn an_unlocking_title_is_shown_only_once_nothing_downloads() {
-    use abb_remote_source_core::acquisition_progress;
+    use crate::remote_source::progress::acquisition_progress;
     let shown = std::sync::Mutex::new(Vec::new());
     let screen = Screen::new(|progress: AcquisitionProgress| {
         shown.lock().expect("shown").push(progress.stage);

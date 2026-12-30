@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use abb_remote_source_core::{
+use crate::remote_source::progress::{
     acquisition_progress, acquisition_progress_for_current_title, AcquisitionProgress,
     AcquisitionStage,
 };

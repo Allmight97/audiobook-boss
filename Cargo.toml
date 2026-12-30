@@ -8,7 +8,6 @@ members = [
     "crates/abb-media-pipeline",
     "crates/abb-metadata-core",
     "crates/abb-output-artifact-core",
-    "crates/abb-remote-source-core",
     "crates/abb-test-fixtures",
     "crates/xtask",
     "vendor/faac-sys",

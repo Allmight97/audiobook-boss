@@ -1,4 +1,5 @@
 use super::*;
+use crate::remote_source::ProviderId;
 use abb_media_pipeline::audio::{
     AacDecoder, AudioIntent, AudiobookFormat, BitrateMode, ChannelConfig, EncoderSettings,
     EncoderType, FaacProfile, SampleRateConfig,
@@ -12,7 +13,7 @@ fn chosen_settings() -> AppSettings {
         keep_awake_while_working: false,
         press_quit_twice: true,
         max_concurrent_jobs: ConcurrencyPreference::Fixed(2),
-        default_acquisition_lane: AcquisitionLane::Indexer,
+        default_acquisition_lane: ProviderId::Indexer,
         aac_decoder: AacDecoder::Faad,
         indexer_connection: IndexerConnection {
             base_url: Some("https://prowlarr.example.com".to_string()),
@@ -89,7 +90,7 @@ fn remember_last_state_settings() -> AppSettings {
         keep_awake_while_working: true,
         press_quit_twice: true,
         max_concurrent_jobs: ConcurrencyPreference::Auto,
-        default_acquisition_lane: AcquisitionLane::Audible,
+        default_acquisition_lane: ProviderId::Audible,
         aac_decoder: AacDecoder::Auto,
         indexer_connection: IndexerConnection::default(),
         encoder_defaults: encoder(
@@ -119,7 +120,7 @@ fn apple_aac_and_opus_settings() -> AppSettings {
         keep_awake_while_working: true,
         press_quit_twice: true,
         max_concurrent_jobs: ConcurrencyPreference::Fixed(4),
-        default_acquisition_lane: AcquisitionLane::Audible,
+        default_acquisition_lane: ProviderId::Audible,
         aac_decoder: AacDecoder::Auto,
         indexer_connection: IndexerConnection::default(),
         encoder_defaults: encoder(
@@ -165,7 +166,7 @@ fn native_aac_settings() -> AppSettings {
         keep_awake_while_working: false,
         press_quit_twice: true,
         max_concurrent_jobs: ConcurrencyPreference::Fixed(1),
-        default_acquisition_lane: AcquisitionLane::Indexer,
+        default_acquisition_lane: ProviderId::Indexer,
         aac_decoder: AacDecoder::Auto,
         indexer_connection: IndexerConnection::default(),
         encoder_defaults: encoder(

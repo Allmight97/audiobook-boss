@@ -1,6 +1,6 @@
 use super::test_support::MemoryVault;
 use super::*;
-use abb_remote_source_core::{acquisition_progress, AcquisitionStage};
+use crate::remote_source::progress::{acquisition_progress, AcquisitionStage};
 use tempfile::TempDir;
 
 pub(crate) fn test_runtime(root: &TempDir) -> RemoteSourceRuntime {
@@ -64,11 +64,10 @@ fn offer_title(
         narrators: Vec::new(),
         cover: None,
         supplemental_pdf_available,
-        availability: RemoteTitleAvailability {
-            status: RemoteTitleAvailabilityStatus::Available,
-            acquirable,
-            label: "Available".into(),
-            detail: None,
+        availability: if acquirable {
+            RemoteTitleAvailability::Available
+        } else {
+            RemoteTitleAvailability::Revoked
         },
     }]);
 }

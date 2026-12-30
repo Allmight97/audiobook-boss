@@ -1,9 +1,7 @@
 use super::audible_lane::AudibleSignIn;
 use super::*;
 use crate::remote_source::test_support::{vault_gate, MemoryVault, Reply, StubServer};
-use crate::remote_source::types::{
-    release_key, RemoteTitleAvailability, RemoteTitleAvailabilityStatus,
-};
+use crate::remote_source::types::{release_key, RemoteTitleAvailability};
 
 fn title(id: &str, acquirable: bool, pdf: bool) -> RemoteTitle {
     RemoteTitle {
@@ -13,11 +11,10 @@ fn title(id: &str, acquirable: bool, pdf: bool) -> RemoteTitle {
         narrators: vec![],
         cover: None,
         supplemental_pdf_available: pdf,
-        availability: RemoteTitleAvailability {
-            status: RemoteTitleAvailabilityStatus::Available,
-            acquirable,
-            label: "Available".into(),
-            detail: None,
+        availability: if acquirable {
+            RemoteTitleAvailability::Available
+        } else {
+            RemoteTitleAvailability::Revoked
         },
     }
 }

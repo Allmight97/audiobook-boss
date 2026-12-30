@@ -21,7 +21,8 @@ mod work_card;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use abb_engine::app_settings::{AcquisitionLane, SettingsIntent, SettingsSnapshot};
+use abb_engine::app_settings::{SettingsIntent, SettingsSnapshot};
+use abb_engine::remote_source::ProviderId;
 use abb_engine::session::{
     AudioSnapshot, OutputSnapshot, SelectionModifiers, SelectionSnapshot, SessionIntent,
     TitlesSnapshot,
@@ -233,7 +234,7 @@ impl WorkspaceView {
 
     pub fn open_remote_source(
         &mut self,
-        lane: Option<AcquisitionLane>,
+        lane: Option<ProviderId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

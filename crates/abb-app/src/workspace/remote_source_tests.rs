@@ -1,11 +1,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use abb_engine::app_settings::AcquisitionLane;
 use abb_engine::remote_source::{
     ProviderId, RemoteAccountStatus, RemoteLibrarySnapshot, RemoteRelease, RemoteReleaseCategory,
     RemoteReleaseProtocol, RemoteSourceAccountState, RemoteTitle, RemoteTitleAvailability,
-    RemoteTitleAvailabilityStatus,
 };
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 
@@ -52,7 +50,7 @@ fn open_modal_window(
 
 fn open_lane(
     view: &Entity<RemoteSourceModal>,
-    lane: Option<AcquisitionLane>,
+    lane: Option<ProviderId>,
     rig: &Rig,
     cx: &mut VisualTestContext,
 ) {
@@ -67,7 +65,7 @@ async fn unconfigured_indexer_lane_shows_open_settings_and_fires_callback(cx: &m
     let rig = rig(cx);
     let (view, settings_opened, mut cx) = open_modal_window(&rig, cx);
 
-    open_lane(&view, Some(AcquisitionLane::Audible), &rig, &mut cx);
+    open_lane(&view, Some(ProviderId::Audible), &rig, &mut cx);
     assert!(shows(&mut cx, "remote-audible-connect"));
     assert!(shows(&mut cx, "dropdown-remote-source-provider"));
 
@@ -98,15 +96,10 @@ fn sample_title(
         narrators: vec![narrator.into()],
         cover: None,
         supplemental_pdf_available: pdf,
-        availability: RemoteTitleAvailability {
-            status: if ok {
-                RemoteTitleAvailabilityStatus::Available
-            } else {
-                RemoteTitleAvailabilityStatus::Revoked
-            },
-            acquirable: ok,
-            label: if ok { "Available" } else { "Unavailable" }.into(),
-            detail: None,
+        availability: if ok {
+            RemoteTitleAvailability::Available
+        } else {
+            RemoteTitleAvailability::Revoked
         },
     }
 }
@@ -251,7 +244,7 @@ async fn a_large_audible_library_renders_and_fetches_covers_only_for_visible_row
 ) {
     let rig = rig(cx);
     let (view, _, mut cx) = open_modal_window(&rig, cx);
-    open_lane(&view, Some(AcquisitionLane::Audible), &rig, &mut cx);
+    open_lane(&view, Some(ProviderId::Audible), &rig, &mut cx);
     cx.update(|_, cx| {
         let parts = &rig.link.parts;
         let mut remote = (*parts.remote.read(cx).value).clone();

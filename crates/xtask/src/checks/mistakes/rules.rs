@@ -87,7 +87,6 @@ const FORMAT_ONLY: &str = r#""(?:matroska|mov|mj2|3gp|3g2|adts|ipod)""#;
 const EXTENSION_LIKE: &str = r#""(?:mp4|m4a|mp3|wav|flac|ogg|webm|aac)""#;
 
 static PURE_IO: LazyLock<Regex> = LazyLock::new(|| regex(r"\b(?:std::(?:fs|net|process)|tokio)::"));
-static PROVIDER: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)audible|indexer|prowlarr"));
 static PROFILE_WRITE: LazyLock<Regex> = LazyLock::new(|| {
     regex(
         r#"(?:>>?|\btee(?:\s+-a)?)\s*"?(?:\$HOME|\$\{HOME\}|~)/\.(?:zshrc|zprofile|bashrc|bash_profile|profile)\b"#,
@@ -159,13 +158,6 @@ pub static RULES: &[Rule] = &[
         recorded: None,
         find: |line, _| first(&PURE_IO, &code_only(line)),
         message: "does I/O in a pure core. Fix: take the bytes, paths, or facts as input and let an engine-tier crate do the I/O.",
-    },
-    Rule {
-        applies: |file| pure_core(file) && file.starts_with("crates/abb-remote-source-core/"),
-        comment: Some("//"),
-        recorded: None,
-        find: |line, _| first(&PROVIDER, &code_only(line)),
-        message: "names a provider in the provider-neutral core. Fix: put provider rules in abb-audible-core or the engine provider module.",
     },
     Rule {
         applies: owned_shell,

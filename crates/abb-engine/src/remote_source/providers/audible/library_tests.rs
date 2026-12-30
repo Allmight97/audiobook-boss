@@ -3,7 +3,7 @@ use serde_json::json;
 
 #[test]
 fn library_items_map_to_their_availability() {
-    use RemoteTitleAvailabilityStatus::{Available, CatalogOnly, ProviderUnavailable, Revoked};
+    use RemoteTitleAvailability::{Available, CatalogOnly, ProviderUnavailable, Revoked};
     for (item, status, acquirable) in [
         (json!({}), Available, true),
         (
@@ -24,8 +24,8 @@ fn library_items_map_to_their_availability() {
         let titles = parse_library_titles(&json!({ "items": [listed] }));
 
         assert_eq!(titles.len(), 1, "{item}");
-        assert_eq!(titles[0].availability.status, status, "{item}");
-        assert_eq!(titles[0].availability.acquirable, acquirable, "{item}");
+        assert_eq!(titles[0].availability, status, "{item}");
+        assert_eq!(titles[0].availability.acquirable(), acquirable, "{item}");
     }
 }
 

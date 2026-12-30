@@ -209,7 +209,7 @@ fn only_a_refused_sign_in_during_acquisition_needs_auth() {
 
 #[test]
 fn a_download_tick_sends_only_the_acquisition_part() {
-    use abb_remote_source_core::{acquisition_progress, AcquisitionStage};
+    use crate::remote_source::progress::{acquisition_progress, AcquisitionStage};
     let root = tempfile::TempDir::new().expect("temp dir");
     let updates = std::sync::Arc::new(Updates::default());
     let runtime =
@@ -261,7 +261,7 @@ fn a_settling_job_frees_the_audible_lane_in_the_same_update() {
     assert!(ui.snapshot().busy);
     let running = crate::remote_source::job_state::tests::running(
         "job-1",
-        abb_remote_source_core::AcquisitionStage::Download,
+        crate::remote_source::progress::AcquisitionStage::Download,
     )
     .snapshot();
     let tick = ui.acquisition_changed(running);
@@ -303,7 +303,7 @@ async fn disconnect_is_refused_while_an_acquisition_is_accepted_or_unsettled_wit
         .set_acquisition(|acquisition| acquisition.acquiring = false);
     let running = crate::remote_source::job_state::tests::running(
         "job-1",
-        abb_remote_source_core::AcquisitionStage::Download,
+        crate::remote_source::progress::AcquisitionStage::Download,
     );
     runtime.ui().acquisition_changed(running.snapshot());
     let unsettled = runtime.ui_begin(RemoteUiIntent::Disconnect).finish().await;

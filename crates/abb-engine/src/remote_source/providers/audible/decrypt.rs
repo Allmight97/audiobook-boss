@@ -3,11 +3,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::remote_source::progress::{acquisition_progress, AcquisitionProgress, AcquisitionStage};
 use abb_audible_core::{
     demuxer_options, file_matches_decrypt_kind, title_ref, AudibleDecryptionMaterial, DecryptKind,
     DemuxerOption,
 };
-use abb_remote_source_core::{acquisition_progress, AcquisitionProgress, AcquisitionStage};
 use secrecy::ExposeSecret;
 use tokio::task::JoinHandle;
 

@@ -13,9 +13,9 @@ const READABILITY_PROBE_DECODER: audio::AacDecoder = audio::AacDecoder::Auto;
 pub(super) async fn validate_materialized_audio(
     materialized_path: &Path,
     ctx: TitleAcquisitionCtx<'_>,
-    progress: &mut impl FnMut(abb_remote_source_core::AcquisitionProgress),
+    progress: &mut impl FnMut(crate::remote_source::progress::AcquisitionProgress),
 ) -> Result<MaterializedSourceFile> {
-    use abb_remote_source_core::AcquisitionStage;
+    use crate::remote_source::progress::AcquisitionStage;
 
     let TitleAcquisitionCtx {
         title_id,

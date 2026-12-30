@@ -14,8 +14,8 @@ pub use runtime::{
 };
 pub(crate) use runtime::{SettingsRun, SettingsRuntime};
 pub use types::{
-    AcquisitionLane, AppSettings, ConcurrencyPreference, EncoderDefaults, IndexerConnection,
-    OutputDefaults, PinnedDefaults, SettingsRecovery, SettingsUnit, StartupBehavior,
+    AppSettings, ConcurrencyPreference, EncoderDefaults, IndexerConnection, OutputDefaults,
+    PinnedDefaults, SettingsRecovery, SettingsUnit, StartupBehavior,
 };
 
 #[cfg(test)]

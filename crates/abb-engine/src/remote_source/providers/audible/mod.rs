@@ -28,8 +28,7 @@ use library::parse_library_titles;
 
 use crate::remote_source::vault::{account_message, SecretVault};
 use crate::remote_source::{
-    ProviderId, RemoteAccountStatus, RemoteLibraryResponse, RemoteSourceAccountState,
-    RemoteSourceProviderCapabilities, RemoteTitle,
+    ProviderId, RemoteAccountStatus, RemoteLibraryResponse, RemoteSourceAccountState, RemoteTitle,
 };
 use crate::{AppError, Result};
 
@@ -60,13 +59,6 @@ pub(in crate::remote_source) struct PendingAudibleAuth {
 pub(in crate::remote_source) struct AudibleProvider;
 
 impl AudibleProvider {
-    pub(in crate::remote_source) fn capabilities() -> RemoteSourceProviderCapabilities {
-        RemoteSourceProviderCapabilities {
-            provider_id: ProviderId::Audible,
-            label: "Audible".to_string(),
-        }
-    }
-
     pub(in crate::remote_source) fn start_auth() -> Result<(String, PendingAudibleAuth)> {
         let code_verifier = new_code_verifier()?;
         let device_serial = registration::new_device_serial();
@@ -79,15 +71,14 @@ impl AudibleProvider {
         ))
     }
 
-    pub(in crate::remote_source) fn check_response_url(response_url: &str) -> Result<()> {
-        extract_audible_auth_code(response_url).map(|_| ())
+    pub(in crate::remote_source) fn authorization_code(response_url: &str) -> Result<String> {
+        extract_audible_auth_code(response_url)
     }
 
     pub(in crate::remote_source) async fn register_auth(
         pending: PendingAudibleAuth,
-        response_url: &str,
+        authorization_code: String,
     ) -> Result<Auth> {
-        let authorization_code = extract_audible_auth_code(response_url)?;
         let registration = registration::register_device(
             &authorization_code,
             &pending.code_verifier,
@@ -193,7 +184,7 @@ impl AudibleProvider {
         job_id: &str,
         job_dir: &std::path::Path,
         tasks: &crate::engine_tasks::EngineTasks,
-        progress: impl FnMut(abb_remote_source_core::AcquisitionProgress),
+        progress: impl FnMut(crate::remote_source::progress::AcquisitionProgress),
         is_cancelled: impl Fn() -> bool,
     ) -> Result<crate::remote_source::job_state::AcquisitionOutcome> {
         acquire(auth, work, job_id, job_dir, tasks, progress, is_cancelled).await

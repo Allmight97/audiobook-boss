@@ -15,6 +15,7 @@ use super::license_plan::LicensePlan;
 use super::materialization::materialize_protected_download;
 use crate::engine_tasks::EngineTasks;
 use crate::remote_source::job_state::{AcquisitionOutcome, TitlesOutcome};
+use crate::remote_source::progress::{AcquisitionProgress, AcquisitionStage};
 use crate::remote_source::scoped_output::ProvisionalCommittedFile;
 use crate::remote_source::staging;
 use crate::remote_source::types::AcquisitionWork;
@@ -24,7 +25,6 @@ use crate::remote_source::{
 };
 use crate::Result;
 use abb_audible_core::{title_ref, AudibleLicenseDecryptContext};
-use abb_remote_source_core::{AcquisitionProgress, AcquisitionStage};
 use tokio::sync::mpsc;
 
 pub(super) enum AcquiredTitle {

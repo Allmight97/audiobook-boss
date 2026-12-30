@@ -8,7 +8,7 @@ use crate::app_settings::IndexerConnection;
 use crate::remote_source::types::{
     ProviderId, RemoteAccountStatus, RemoteIndexerConnectionUpdate, RemoteRelease,
     RemoteReleaseGrabRequest, RemoteReleaseGrabResponse, RemoteReleaseSearchRequest,
-    RemoteReleaseSearchResponse, RemoteSourceAccountState, RemoteSourceProviderCapabilities,
+    RemoteReleaseSearchResponse, RemoteSourceAccountState,
 };
 use crate::remote_source::vault::{account_message, SecretVault};
 use crate::{AppError, Result};
@@ -24,13 +24,6 @@ pub(in crate::remote_source) use prowlarr::ReqwestProwlarrAdapter;
 pub(in crate::remote_source) struct IndexerProvider;
 
 impl IndexerProvider {
-    pub(in crate::remote_source) fn capabilities() -> RemoteSourceProviderCapabilities {
-        RemoteSourceProviderCapabilities {
-            provider_id: ProviderId::Indexer,
-            label: "Indexer".to_string(),
-        }
-    }
-
     pub(in crate::remote_source) fn account_state(
         connection: &IndexerConnection,
         vault: &dyn SecretVault,

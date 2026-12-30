@@ -1,4 +1,4 @@
-use abb_remote_source_core::{acquisition_progress, AcquisitionProgress, AcquisitionStage};
+use crate::remote_source::progress::{acquisition_progress, AcquisitionProgress, AcquisitionStage};
 
 use super::cancellation::remote_acquisition_cancelled;
 use super::types::{

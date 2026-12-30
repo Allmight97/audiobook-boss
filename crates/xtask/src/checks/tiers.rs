@@ -29,16 +29,34 @@ pub fn rules(cores: &[String]) -> Vec<Rule> {
         rule("abb-engine", &format!("{UI}|{FIXTURES}"), None),
         rule(
             "abb-media-pipeline",
-            &format!("abb-engine|abb-audible-core|abb-remote-source-core|{UI}|{KEYRING}|reqwest|secrecy|aws-lc-rs|{FIXTURES}"),
+            &format!(
+                "abb-engine|abb-audible-core|{UI}|{KEYRING}|reqwest|secrecy|aws-lc-rs|{FIXTURES}"
+            ),
             None,
         ),
         rule("abb-app", FIXTURES, None),
-        rule(FIXTURES, "abb-engine|abb-media-pipeline|abb-ffmpeg|abb-.*-core|abb-app", None),
+        rule(
+            FIXTURES,
+            "abb-engine|abb-media-pipeline|abb-ffmpeg|abb-.*-core|abb-app",
+            None,
+        ),
         rule("abb-engine", "ffmpeg-(?:sys-)?next", Some(CALL_FFMPEG)),
-        rule("abb-engine", "abb-ffmpeg", Some("reach media operations through abb_media_pipeline.")),
-        rule("abb-media-pipeline", "ffmpeg-(?:sys-)?next", Some(CALL_FFMPEG)),
+        rule(
+            "abb-engine",
+            "abb-ffmpeg",
+            Some("reach media operations through abb_media_pipeline."),
+        ),
+        rule(
+            "abb-media-pipeline",
+            "ffmpeg-(?:sys-)?next",
+            Some(CALL_FFMPEG),
+        ),
         rule("abb-app", "ffmpeg-(?:sys-)?next", Some(CALL_FFMPEG)),
-        rule("abb-app", "abb-media-pipeline", Some("reach media through abb_engine.")),
+        rule(
+            "abb-app",
+            "abb-media-pipeline",
+            Some("reach media through abb_engine."),
+        ),
         rule(
             "abb-ffmpeg",
             &format!("abb-engine|abb-media-pipeline|abb-.*-core|{FIXTURES}|abb-app|faac-sys"),

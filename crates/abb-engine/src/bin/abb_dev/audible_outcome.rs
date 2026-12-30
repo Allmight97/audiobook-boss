@@ -243,8 +243,8 @@ impl From<&RemoteTitle> for LibraryRow {
             title: title.title.clone(),
             authors: title.authors.clone(),
             narrators: title.narrators.clone(),
-            acquirable: title.availability.acquirable,
-            availability: title.availability.label.clone(),
+            acquirable: title.availability.acquirable(),
+            availability: title.availability.label().to_string(),
             pdf_available: title.supplemental_pdf_available,
         }
     }

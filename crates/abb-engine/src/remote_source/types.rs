@@ -1,20 +1,26 @@
 use std::path::PathBuf;
 
-pub use abb_remote_source_core::AcquisitionProgress;
-use abb_remote_source_core::{acquisition_progress, AcquisitionStage};
+use super::progress::{acquisition_progress, AcquisitionProgress, AcquisitionStage};
 
 const PDF_LOOKUP_MESSAGE: &str = "Looking up the title for its Supplemental PDF.";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub enum ProviderId {
+    #[default]
     Audible,
     Indexer,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemoteSourceProviderCapabilities {
-    pub provider_id: ProviderId,
-    pub label: String,
+impl ProviderId {
+    pub const ALL: [Self; 2] = [Self::Audible, Self::Indexer];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Audible => "Audible",
+            Self::Indexer => "Indexer",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,19 +60,41 @@ pub struct RemoteTitle {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RemoteTitleAvailabilityStatus {
+pub enum RemoteTitleAvailability {
     Available,
     CatalogOnly,
     Revoked,
     ProviderUnavailable,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemoteTitleAvailability {
-    pub status: RemoteTitleAvailabilityStatus,
-    pub acquirable: bool,
-    pub label: String,
-    pub detail: Option<String>,
+impl RemoteTitleAvailability {
+    pub fn acquirable(self) -> bool {
+        self == Self::Available
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Available => "Available",
+            Self::CatalogOnly => "Audible catalog title",
+            Self::Revoked => "Returned/refunded in Audible",
+            Self::ProviderUnavailable => "Unavailable from Audible",
+        }
+    }
+
+    pub fn detail(self) -> Option<&'static str> {
+        match self {
+            Self::Available => None,
+            Self::CatalogOnly => {
+                Some("Audible reports this title is not downloadable for this account.")
+            }
+            Self::Revoked => Some(
+                "Audible reports this title is no longer playable or downloadable for this account.",
+            ),
+            Self::ProviderUnavailable => Some(
+                "Audible reports this title is not playable or downloadable for this account.",
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

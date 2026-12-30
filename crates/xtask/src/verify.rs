@@ -27,7 +27,6 @@ const CORES: &[&str] = &[
     "abb-media-core",
     "abb-metadata-core",
     "abb-output-artifact-core",
-    "abb-remote-source-core",
 ];
 const RUST_TOOLS: &[&str] = &["rustc", "cargo", "clang", "mold"];
 const NATIVE_TOOLS: &[&str] = &["cc", "opus", "ffmpeg", "ffprobe", "sdk"];

@@ -6,11 +6,11 @@ use tokio::sync::oneshot;
 use super::core::{rejected, Call, Change, SettingsCore, View};
 use super::edit_stamp::TEMPLATE_PAUSE;
 use super::{
-    storage, AcquisitionLane, AppSettings, ConcurrencyPreference, EditStamp, EncoderDefaults,
-    IndexerConnection, LatestEdit, OutputDefaults, PinnedDefaults, SettingsRecovery,
-    StartupBehavior,
+    storage, AppSettings, ConcurrencyPreference, EditStamp, EncoderDefaults, IndexerConnection,
+    LatestEdit, OutputDefaults, PinnedDefaults, SettingsRecovery, StartupBehavior,
 };
 use crate::engine_tasks::EngineTasks;
+use crate::remote_source::ProviderId;
 use crate::ManagedJobRegistry;
 use crate::{AppError, AppErrorEnvelope};
 use abb_media_pipeline::audio::AacDecoder;
@@ -19,7 +19,7 @@ use abb_media_pipeline::processing::{JobRegistry, MaxConcurrentJobsCapabilities}
 
 #[derive(Debug, Clone)]
 pub enum SettingsIntent {
-    SetDefaultAcquisitionLane { lane: AcquisitionLane },
+    SetDefaultAcquisitionLane { lane: ProviderId },
     SetConcurrency { preference: ConcurrencyPreference },
     SetKeepAwake { enabled: bool },
     SetPressQuitTwice { enabled: bool },

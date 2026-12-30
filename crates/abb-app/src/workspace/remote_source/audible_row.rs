@@ -30,7 +30,7 @@ pub fn render_title_row(
     theme: &Theme,
     cx: &mut Context<RemoteSourceModal>,
 ) -> AnyElement {
-    let acquirable = title.availability.acquirable;
+    let acquirable = title.availability.acquirable();
     let cover = cover_thumb(
         &view.covers,
         title.cover.as_deref(),
@@ -41,8 +41,8 @@ pub fn render_title_row(
     );
     let title_id = title.title_id.clone();
     let availability = (!acquirable).then(|| {
-        let mut note = title.availability.label.clone();
-        if let Some(detail) = &title.availability.detail {
+        let mut note = title.availability.label().to_string();
+        if let Some(detail) = title.availability.detail() {
             note.push_str(" · ");
             note.push_str(detail);
         }

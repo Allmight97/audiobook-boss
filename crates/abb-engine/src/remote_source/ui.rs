@@ -143,7 +143,6 @@ pub struct RemoteLibrarySnapshot {
 pub struct RemoteUiSnapshot {
     pub revision: u64,
     pub lane: ProviderId,
-    pub providers: Vec<super::RemoteSourceProviderCapabilities>,
     pub account: Option<super::RemoteSourceAccountState>,
     pub account_status: RemoteDraftStatus,
     pub selected_title_ids: Vec<String>,
@@ -169,10 +168,6 @@ impl Default for UiState {
             snapshot: parts::Part::new(RemoteUiSnapshot {
                 revision: 0,
                 lane: ProviderId::Audible,
-                providers: vec![
-                    super::AudibleProvider::capabilities(),
-                    super::IndexerProvider::capabilities(),
-                ],
                 account: None,
                 account_status: RemoteDraftStatus::Idle,
                 selected_title_ids: Vec::new(),

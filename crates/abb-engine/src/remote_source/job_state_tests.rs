@@ -1,6 +1,6 @@
 use super::*;
+use crate::remote_source::progress::acquisition_progress_for_current_title;
 use crate::remote_source::HandoffRefusal;
-use abb_remote_source_core::acquisition_progress_for_current_title;
 
 fn done(ending: JobEnding) -> AcquisitionJobState {
     AcquisitionJobState::Done { ending }

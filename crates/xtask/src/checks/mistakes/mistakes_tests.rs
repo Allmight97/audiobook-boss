@@ -12,7 +12,7 @@ fn message(file: &str, text: &str) -> String {
 }
 
 #[test]
-fn keeps_pure_cores_free_of_io_and_provider_names() {
+fn keeps_pure_cores_free_of_io() {
     let core = "crates/abb-media-core/src/lib.rs";
     assert_eq!(
         lines(
@@ -26,12 +26,6 @@ fn keeps_pure_cores_free_of_io_and_provider_names() {
         "use std::fs::read;\n"
     )
     .is_empty());
-    assert!(message(
-        "crates/abb-remote-source-core/src/lib.rs",
-        "fn audible() {}\n"
-    )
-    .contains("provider"));
-    assert!(lines("crates/abb-audible-core/src/lib.rs", "fn audible() {}\n").is_empty());
 }
 
 #[test]

@@ -1,5 +1,3 @@
-#![deny(unsafe_code)]
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AcquisitionStage {
     License,
@@ -26,7 +24,7 @@ pub struct ItemPosition {
     pub total: u32,
 }
 
-pub fn acquisition_progress(
+pub(crate) fn acquisition_progress(
     stage: AcquisitionStage,
     fraction: Option<f32>,
     bytes_downloaded: Option<u64>,
@@ -55,7 +53,7 @@ pub fn acquisition_progress(
     }
 }
 
-pub fn acquisition_progress_for_current_title(
+pub(crate) fn acquisition_progress_for_current_title(
     mut progress: AcquisitionProgress,
     title_id: impl Into<String>,
     item_index: u32,
@@ -75,5 +73,5 @@ pub fn acquisition_progress_for_current_title(
 }
 
 #[cfg(test)]
-#[path = "lib_tests.rs"]
+#[path = "progress_tests.rs"]
 mod tests;

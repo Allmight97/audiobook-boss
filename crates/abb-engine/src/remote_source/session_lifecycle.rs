@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use abb_remote_source_core::AcquisitionProgress as CoreAcquisitionProgress;
+use crate::remote_source::progress::AcquisitionProgress as CoreAcquisitionProgress;
 use tokio::task::AbortHandle;
 
 use crate::engine_tasks::EngineTasks;

@@ -1,7 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
-use abb_engine::app_settings::AcquisitionLane;
 use abb_engine::remote_source::{
     ProviderId, RemoteAccountStatus, RemoteAcquisitionSnapshot, RemoteRelease, RemoteTitle,
     RemoteUiSnapshot,
@@ -31,13 +30,6 @@ pub struct TitleFilter<'a> {
     pub query: &'a str,
     pub supplemental_pdf_only: bool,
     pub hide_unavailable: bool,
-}
-
-pub fn provider_from_lane(lane: AcquisitionLane) -> ProviderId {
-    match lane {
-        AcquisitionLane::Audible => ProviderId::Audible,
-        AcquisitionLane::Indexer => ProviderId::Indexer,
-    }
 }
 
 pub fn is_connected(remote: &RemoteUiSnapshot) -> bool {
@@ -70,7 +62,7 @@ pub fn visible_title_indices(titles: &[RemoteTitle], filter: TitleFilter<'_>) ->
         .iter()
         .enumerate()
         .filter(|(_, title)| !filter.supplemental_pdf_only || title.supplemental_pdf_available)
-        .filter(|(_, title)| !filter.hide_unavailable || title.availability.acquirable)
+        .filter(|(_, title)| !filter.hide_unavailable || title.availability.acquirable())
         .filter(|(_, title)| normalized.is_empty() || title_matches_query(title, &normalized))
         .map(|(index, _)| index)
         .collect()

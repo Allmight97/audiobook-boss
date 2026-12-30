@@ -275,7 +275,7 @@ impl UiState {
     ) {
         let acquirable: BTreeSet<_> = titles
             .iter()
-            .filter(|title| title.availability.acquirable)
+            .filter(|title| title.availability.acquirable())
             .map(|title| title.title_id.as_str())
             .collect();
         self.snapshot
@@ -352,7 +352,7 @@ impl UiState {
             .library
             .titles
             .iter()
-            .any(|title| title.title_id == title_id && title.availability.acquirable)
+            .any(|title| title.title_id == title_id && title.availability.acquirable())
         {
             return Err(AppError::InvalidInput(NOT_ACQUIRABLE.into()));
         }
@@ -437,7 +437,7 @@ impl UiState {
         if !title.is_some_and(|title| title.supplemental_pdf_available) {
             return Err(AppError::InvalidInput(NO_PDF.into()));
         }
-        if !title.is_some_and(|title| title.availability.acquirable) {
+        if !title.is_some_and(|title| title.availability.acquirable()) {
             return Err(AppError::InvalidInput(NOT_ACQUIRABLE.into()));
         }
         if !output_folder_set {
@@ -506,8 +506,8 @@ impl RemoteSourceRuntime {
         path: Option<String>,
         pending: PendingAudibleAuth,
     ) -> Result<()> {
-        let (result, unused_sign_in) = match super::super::read_audible_response_url(path) {
-            Ok(response_url) => (self.complete_auth(pending, &response_url).await, None),
+        let (result, unused_sign_in) = match super::super::read_authorization_code(path) {
+            Ok(code) => (self.complete_auth(pending, code).await, None),
             Err(error) => (Err(error), Some(pending)),
         };
         let refresh = self.ui().auth_completed(&result, unused_sign_in);

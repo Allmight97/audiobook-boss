@@ -1,7 +1,7 @@
 use std::path::Path;
 
+use crate::remote_source::progress::{AcquisitionProgress, AcquisitionStage};
 use abb_audible_core::{title_ref, TitleNamingFacts};
-use abb_remote_source_core::{AcquisitionProgress, AcquisitionStage};
 
 use super::super::auth::Auth;
 use super::super::diagnostics::AudibleAcquisitionError;

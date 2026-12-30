@@ -1,8 +1,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use abb_engine::app_settings::{AcquisitionLane, StartupBehavior};
+use abb_engine::app_settings::StartupBehavior;
 use abb_engine::audio::AacDecoder;
+use abb_engine::remote_source::ProviderId;
 use abb_engine::{AppError, AppErrorEnvelope};
 use gpui::{
     div, point, prelude::*, px, size, AppContext, Context, Entity, Focusable, Modifiers, Pixels,
@@ -165,7 +166,7 @@ fn switching_aac_decoder_and_default_lane_updates_settings(cx: &mut TestAppConte
             .value
             .settings
             .default_acquisition_lane),
-        AcquisitionLane::Audible
+        ProviderId::Audible
     );
     click(&rig, &mut cx, "app-settings-default-lane-indexer");
     assert_eq!(
@@ -176,7 +177,7 @@ fn switching_aac_decoder_and_default_lane_updates_settings(cx: &mut TestAppConte
             .value
             .settings
             .default_acquisition_lane),
-        AcquisitionLane::Indexer
+        ProviderId::Indexer
     );
 }
 

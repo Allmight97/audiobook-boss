@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 mod cancellation;
 mod job_state;
+mod progress;
 mod providers;
 mod scoped_output;
 mod session_lifecycle;
@@ -175,12 +176,12 @@ impl RemoteSourceRuntime {
     pub(in crate::remote_source) async fn complete_auth(
         &self,
         pending: PendingAudibleAuth,
-        response_url: &str,
+        authorization_code: String,
     ) -> Result<RemoteAccountState> {
         let registration = async {
             tokio::time::timeout(
                 AUTH_REGISTRATION_TIMEOUT,
-                AudibleProvider::register_auth(pending, response_url),
+                AudibleProvider::register_auth(pending, authorization_code),
             )
             .await
             .map_err(|_| {
@@ -377,7 +378,7 @@ impl RemoteSourceRuntime {
     }
 }
 
-fn read_audible_response_url(path: Option<String>) -> Result<String> {
+fn read_authorization_code(path: Option<String>) -> Result<String> {
     let path = path
         .as_deref()
         .map(str::trim)
@@ -386,8 +387,7 @@ fn read_audible_response_url(path: Option<String>) -> Result<String> {
             AppError::InvalidInput("Paste the address Amazon opened after sign-in.".to_string())
         })?;
     let response_url = read_handoff_url(PathBuf::from(path))?;
-    AudibleProvider::check_response_url(&response_url)?;
-    Ok(response_url)
+    AudibleProvider::authorization_code(&response_url)
 }
 
 fn read_handoff_url(path: PathBuf) -> Result<String> {
@@ -418,6 +418,7 @@ fn direct_response_url_from_input(path: &Path) -> Option<String> {
     None
 }
 
+pub use progress::{AcquisitionProgress, AcquisitionStage, ItemPosition};
 pub use types::*;
 
 #[cfg(test)]

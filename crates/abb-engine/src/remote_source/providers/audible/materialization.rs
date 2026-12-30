@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use crate::remote_source::progress::{AcquisitionProgress, AcquisitionStage};
 use abb_audible_core::{title_ref, AudibleDecryptionMaterial};
-use abb_remote_source_core::{AcquisitionProgress, AcquisitionStage};
 
 use super::acquisition::{
     staged_materialized_path, title_progress, with_title_progress, TitleAcquisitionCtx,

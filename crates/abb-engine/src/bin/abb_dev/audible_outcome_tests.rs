@@ -1,8 +1,8 @@
 use super::*;
 use abb_engine::remote_source::{
-    AcquisitionJob, AcquisitionJobState, AcquisitionSnapshot, JobEnding,
+    AcquisitionJob, AcquisitionJobState, AcquisitionProgress, AcquisitionSnapshot,
+    AcquisitionStage, JobEnding,
 };
-use abb_remote_source_core::{acquisition_progress, AcquisitionStage};
 
 fn job(
     handoff: Option<AcquisitionHandoff>,
@@ -11,7 +11,15 @@ fn job(
     AcquisitionSnapshot {
         job: AcquisitionJob {
             job_id: "job".into(),
-            progress: acquisition_progress(AcquisitionStage::Download, Some(1.0), None, None),
+            progress: AcquisitionProgress {
+                stage: AcquisitionStage::Download,
+                percentage: 65.0,
+                message: "Downloading audiobook.".into(),
+                bytes_downloaded: None,
+                bytes_total: None,
+                current_title_id: None,
+                position: None,
+            },
             diagnostics,
         },
         state: AcquisitionJobState::Done {

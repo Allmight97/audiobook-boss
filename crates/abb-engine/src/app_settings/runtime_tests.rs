@@ -1,4 +1,5 @@
 use crate::app_settings::SettingsStatus;
+use crate::remote_source::ProviderId;
 use tempfile::TempDir;
 
 use super::*;
@@ -214,7 +215,7 @@ async fn a_value_this_release_refuses_resets_only_its_setting_until_the_next_cha
     assert!(snapshot.settings.keep_awake_while_working);
     assert_eq!(
         snapshot.settings.default_acquisition_lane,
-        AcquisitionLane::Audible
+        ProviderId::Audible
     );
     assert_eq!(
         snapshot.settings.encoder_defaults,
@@ -604,13 +605,13 @@ async fn choosing_a_default_source_changes_only_the_source_and_reaches_the_file(
 
     let reply = rig
         .send(SettingsIntent::SetDefaultAcquisitionLane {
-            lane: AcquisitionLane::Indexer,
+            lane: ProviderId::Indexer,
         })
         .await;
 
     assert_eq!(reply.outcome, SettingsOutcome::Applied);
     let saved = rig.on_disk();
-    assert_eq!(saved.default_acquisition_lane, AcquisitionLane::Indexer);
+    assert_eq!(saved.default_acquisition_lane, ProviderId::Indexer);
     assert_eq!(saved.output_defaults, output_in("/kept"));
 }
 

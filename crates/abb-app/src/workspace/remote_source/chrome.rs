@@ -1,5 +1,5 @@
 use abb_engine::remote_source::{ProviderId, RemoteUiIntent, RemoteUiSnapshot};
-use gpui::{div, prelude::*, px, AnyElement, Context, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Context};
 use gpui_base::FocusTrapElement;
 
 use super::{RemoteSourceModal, PROVIDER_MENU};
@@ -146,30 +146,10 @@ fn render_provider_dropdown(
     theme: &Theme,
     cx: &Context<RemoteSourceModal>,
 ) -> AnyElement {
-    let providers: Vec<(ProviderId, SharedString)> = if remote.providers.is_empty() {
-        vec![
-            (ProviderId::Audible, SharedString::from("Audible")),
-            (ProviderId::Indexer, SharedString::from("Indexer")),
-        ]
-    } else {
-        remote
-            .providers
-            .iter()
-            .map(|provider| {
-                (
-                    provider.provider_id,
-                    SharedString::from(provider.label.clone()),
-                )
-            })
-            .collect()
-    };
-    let selected = providers
-        .iter()
-        .position(|(provider_id, _)| *provider_id == remote.lane);
-    let options: Vec<SharedString> = providers.iter().map(|(_, label)| label.clone()).collect();
-    let ids: Vec<ProviderId> = providers.iter().map(|(id, _)| *id).collect();
+    let selected = ProviderId::ALL.iter().position(|lane| *lane == remote.lane);
+    let options = ProviderId::ALL.map(|lane| lane.label().into()).to_vec();
     let on_choose = cx.listener(move |view, index: &usize, _, cx| {
-        if let Some(&lane) = ids.get(*index) {
+        if let Some(&lane) = ProviderId::ALL.get(*index) {
             view.select_lane(lane, cx);
         }
     });

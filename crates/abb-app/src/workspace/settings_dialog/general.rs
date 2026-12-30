@@ -1,5 +1,6 @@
-use abb_engine::app_settings::{AcquisitionLane, SettingsIntent, SettingsSnapshot};
+use abb_engine::app_settings::{SettingsIntent, SettingsSnapshot};
 use abb_engine::audio::AacDecoder;
+use abb_engine::remote_source::ProviderId;
 use gpui::{div, prelude::*, px, AnyElement, Context};
 
 use super::{checkbox_option, radio_option, section, AppSettingsModal};
@@ -120,9 +121,9 @@ pub(super) fn import_lane(
     cx: &Context<AppSettingsModal>,
 ) -> AnyElement {
     let current = settings.settings.default_acquisition_lane;
-    let option = |id, label, lane| {
+    let option = |id, lane: ProviderId| {
         let intent = SettingsIntent::SetDefaultAcquisitionLane { lane };
-        radio_option(id, label, current == lane, false, intent, theme, cx)
+        radio_option(id, lane.label(), current == lane, false, intent, theme, cx)
     };
     section("Import")
         .child(muted(
@@ -137,13 +138,11 @@ pub(super) fn import_lane(
                 .gap(px(4.0))
                 .child(option(
                     "app-settings-default-lane-audible",
-                    "Audible",
-                    AcquisitionLane::Audible,
+                    ProviderId::Audible,
                 ))
                 .child(option(
                     "app-settings-default-lane-indexer",
-                    "Indexer",
-                    AcquisitionLane::Indexer,
+                    ProviderId::Indexer,
                 )),
         )
         .into_any_element()

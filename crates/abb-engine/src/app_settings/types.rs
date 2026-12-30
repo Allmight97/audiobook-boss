@@ -1,17 +1,10 @@
+use crate::remote_source::ProviderId;
 use crate::{AppError, Result};
 use abb_media_pipeline::audio::{
     validate_encoder_settings, validate_sample_rate_config, AacDecoder, AudioIntent,
     AudiobookFormat, EncoderSettings, SampleRateConfig,
 };
 use abb_media_pipeline::output_artifact::OutputNamingConfig;
-
-#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum AcquisitionLane {
-    #[default]
-    Audible,
-    Indexer,
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppSettings {
@@ -22,7 +15,7 @@ pub struct AppSettings {
     pub output_defaults: OutputDefaults,
     pub startup_behavior: StartupBehavior,
     pub pinned_defaults: Option<PinnedDefaults>,
-    pub default_acquisition_lane: AcquisitionLane,
+    pub default_acquisition_lane: ProviderId,
     pub aac_decoder: AacDecoder,
     pub indexer_connection: IndexerConnection,
 }
@@ -129,7 +122,7 @@ impl Default for AppSettings {
             output_defaults: OutputDefaults::default(),
             startup_behavior: StartupBehavior::default(),
             pinned_defaults: None,
-            default_acquisition_lane: AcquisitionLane::default(),
+            default_acquisition_lane: ProviderId::default(),
             aac_decoder: AacDecoder::default(),
             indexer_connection: IndexerConnection::default(),
         }
