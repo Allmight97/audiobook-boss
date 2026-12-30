@@ -1,4 +1,4 @@
-use super::boxes::{encode_box, encode_full_box, parse_child_slices, parse_child_slices_strict};
+use super::boxes::{all_children, encode_box, encode_full_box, readable_children, ChildSlice};
 use crate::errors::Result;
 use std::fmt;
 
@@ -196,11 +196,7 @@ impl Mp4Tag {
     }
 
     fn parse_ilst_with(ilst_content: &[u8], strict: bool) -> Result<Self> {
-        let slices = if strict {
-            parse_child_slices_strict(ilst_content)?
-        } else {
-            parse_child_slices(ilst_content)?
-        };
+        let slices = children(ilst_content, strict)?;
         let mut entries = Vec::new();
         for slice in slices {
             if &slice.fourcc == b"free" || &slice.fourcc == b"skip" {
@@ -409,11 +405,7 @@ fn parse_ilst_entry(
     if &fourcc == b"----" {
         return parse_freeform_entry(body, full_item, strict);
     }
-    let child_slices = if strict {
-        parse_child_slices_strict(body)?
-    } else {
-        parse_child_slices(body)?
-    };
+    let child_slices = children(body, strict)?;
     let mut data = Vec::new();
     for slice in child_slices {
         if &slice.fourcc == b"data" {
@@ -432,12 +424,16 @@ fn parse_ilst_entry(
     }))
 }
 
-fn parse_freeform_entry(body: &[u8], full_item: &[u8], strict: bool) -> Result<IlstEntry> {
-    let child_slices = if strict {
-        parse_child_slices_strict(body)?
+fn children(content: &[u8], strict: bool) -> Result<Vec<ChildSlice>> {
+    if strict {
+        all_children(content)
     } else {
-        parse_child_slices(body)?
-    };
+        Ok(readable_children(content))
+    }
+}
+
+fn parse_freeform_entry(body: &[u8], full_item: &[u8], strict: bool) -> Result<IlstEntry> {
+    let child_slices = children(body, strict)?;
     let mut mean: Option<String> = None;
     let mut name: Option<String> = None;
     let mut invalid_header = false;

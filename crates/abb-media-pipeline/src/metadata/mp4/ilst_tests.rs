@@ -9,7 +9,7 @@ fn a_utf16_atom_round_trips_and_keeps_its_type() {
     );
 
     let encoded = tag.encode_ilst();
-    let ilst_slices = parse_child_slices(&encoded).expect("parse wrapper");
+    let ilst_slices = readable_children(&encoded);
     let decoded = Mp4Tag::parse_ilst(ilst_slices[0].content(&encoded)).expect("parse ilst");
 
     assert_eq!(
@@ -43,8 +43,8 @@ fn round_trip_preserves_nameless_freeform_nonzero_version_data_and_non_data_chil
     let mut tag = Mp4Tag::parse_ilst_strict(&ilst_body).expect("strict parse");
     tag.set_fourcc_utf8(TITLE_ATOM, "Edited");
     let rebuilt = tag.encode_ilst();
-    let ilst_slices = parse_child_slices_strict(&rebuilt).expect("wrapper");
-    let children = parse_child_slices_strict(ilst_slices[0].content(&rebuilt)).expect("children");
+    let ilst_slices = all_children(&rebuilt).expect("wrapper");
+    let children = all_children(ilst_slices[0].content(&rebuilt)).expect("children");
     assert_eq!(children.len(), 3);
     let rebuilt_body = ilst_slices[0].content(&rebuilt);
     assert_eq!(

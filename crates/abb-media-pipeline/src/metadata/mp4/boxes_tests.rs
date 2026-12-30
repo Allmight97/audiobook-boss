@@ -37,22 +37,45 @@ fn scans_zero_sized_last_box_and_extended_64_bit_box() {
 }
 
 #[test]
-fn parse_child_slices_strict_rejects_zero_truncated_and_out_of_bounds_children() {
+fn a_malformed_child_ends_the_readable_children_and_refuses_all_of_them() {
     let valid = encode_box(*b"data", &[0, 0, 0, 1, 0, 0, 0, 0, b'o', b'k']);
+    let extended = |size: u64| [b"\0\0\0\x01free".as_slice(), &size.to_be_bytes()].concat();
+    let cases: [(Vec<u8>, &str); 7] = [
+        (b"\0\0\0\x0cab".to_vec(), "truncated child atom header"),
+        (b"\0\0\0\0bad ".to_vec(), "unexpected zero-sized child atom"),
+        (
+            b"\0\0\0\x01free\0\0\0\0".to_vec(),
+            "truncated 64-bit child atom header",
+        ),
+        (extended(15), "child atom extends past parent"),
+        (extended(u64::MAX), "child atom extends past parent"),
+        (b"\0\0\0\x07free".to_vec(), "child atom extends past parent"),
+        (
+            b"\0\0\0\x40\xa9cmtshort".to_vec(),
+            "child atom extends past parent",
+        ),
+    ];
+    for (malformed, problem) in cases {
+        let content = [valid.clone(), malformed].concat();
+        let readable = readable_children(&content);
+        assert_eq!(readable.len(), 1, "{problem}");
+        assert_eq!(readable[0].end, valid.len(), "{problem}");
+        let refused = all_children(&content).expect_err(problem).to_string();
+        assert!(refused.contains(problem), "{refused} lacks {problem}");
+    }
+}
 
-    let mut zero_sized = valid.clone();
-    zero_sized.extend_from_slice(&[0, 0, 0, 0, b'b', b'a', b'd', b' ']);
-    assert!(parse_child_slices_strict(&zero_sized).is_err());
-
-    let mut truncated_hdr = valid.clone();
-    truncated_hdr.extend_from_slice(&[0, 0, 0, 12, b'a', b'b']);
-    assert!(parse_child_slices_strict(&truncated_hdr).is_err());
-
-    let mut oversized = valid;
-    oversized.extend_from_slice(&64u32.to_be_bytes());
-    oversized.extend_from_slice(b"\xa9cmt");
-    oversized.extend_from_slice(b"short");
-    assert!(parse_child_slices_strict(&oversized).is_err());
+#[test]
+fn both_readers_agree_on_well_formed_children() {
+    let mut wide = b"\0\0\0\x01free".to_vec();
+    wide.extend_from_slice(&20u64.to_be_bytes());
+    wide.extend_from_slice(b"abcd");
+    let content = [encode_box(*b"data", b"ok"), wide, encode_box(*b"name", b"")].concat();
+    let children = readable_children(&content);
+    assert_eq!(children, all_children(&content).expect("well formed"));
+    assert_eq!(children.len(), 3);
+    assert_eq!(children[1].content(&content), b"abcd");
+    assert_eq!(all_children(&[]).expect("empty"), Vec::new());
 }
 
 #[test]

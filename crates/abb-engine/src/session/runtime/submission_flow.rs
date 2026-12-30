@@ -65,11 +65,14 @@ impl Session {
             PlanVerdict::Blocked(message) => {
                 self.end_submission(&draft, SubmissionStatus::Blocked { message })
             }
-            PlanVerdict::Review(outputs) if draft.payload.collision_policy.is_none() => {
-                self.hold_for_review(draft, outputs, public.choices)
+            verdict
+                if unreviewed
+                    || (matches!(verdict, PlanVerdict::Review)
+                        && draft.payload.collision_policy.is_none()) =>
+            {
+                self.hold_for_review(draft, collided, public.choices)
             }
-            _ if unreviewed => self.hold_for_review(draft, collided, public.choices),
-            PlanVerdict::Review(_) | PlanVerdict::Proceed => {
+            PlanVerdict::Review | PlanVerdict::Proceed => {
                 self.accept(
                     draft.approved(public.collision_policy, public.plan_signature),
                     plan,

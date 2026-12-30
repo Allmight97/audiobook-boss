@@ -184,123 +184,53 @@ pub(crate) fn read_box_bytes(file: &mut File, head: &BoxHeader) -> Result<Vec<u8
     Ok(data)
 }
 
-pub(crate) fn parse_child_slices(content: &[u8]) -> Result<Vec<ChildSlice>> {
-    let mut slices = Vec::new();
-    let mut pos = 0usize;
-    while pos.saturating_add(8) <= content.len() {
-        let size32 = u32::from_be_bytes([
-            content[pos],
-            content[pos + 1],
-            content[pos + 2],
-            content[pos + 3],
-        ]);
-        let fourcc = [
-            content[pos + 4],
-            content[pos + 5],
-            content[pos + 6],
-            content[pos + 7],
-        ];
-        let (size, header_len) = match size32 {
-            0 => break,
-            1 => {
-                if pos.saturating_add(16) > content.len() {
-                    break;
-                }
-                let size64 = u64::from_be_bytes([
-                    content[pos + 8],
-                    content[pos + 9],
-                    content[pos + 10],
-                    content[pos + 11],
-                    content[pos + 12],
-                    content[pos + 13],
-                    content[pos + 14],
-                    content[pos + 15],
-                ]);
-                let Ok(size) = usize::try_from(size64) else {
-                    break;
-                };
-                (size, 16usize)
-            }
-            other => (other as usize, 8usize),
-        };
-        if size < header_len || pos.saturating_add(size) > content.len() {
-            break;
+fn child_at(content: &[u8], start: usize) -> std::result::Result<ChildSlice, &'static str> {
+    let rest = &content[start..];
+    let Some((fixed, after)) = rest.split_first_chunk::<8>() else {
+        return Err("truncated child atom header");
+    };
+    let [a, b, c, d, fourcc @ ..] = *fixed;
+    let (size, header_len) = match u32::from_be_bytes([a, b, c, d]) {
+        0 => return Err("unexpected zero-sized child atom"),
+        1 => {
+            let Some(extended) = after.first_chunk::<8>() else {
+                return Err("truncated 64-bit child atom header");
+            };
+            let size = usize::try_from(u64::from_be_bytes(*extended));
+            (size.map_err(|_| "child atom size overflow")?, 16)
         }
-        slices.push(ChildSlice {
-            fourcc,
-            start: pos,
-            header_len,
-            end: pos + size,
-        });
-        pos += size;
+        size => (size as usize, 8),
+    };
+    if size < header_len || size > rest.len() {
+        return Err("child atom extends past parent");
     }
-    Ok(slices)
+    Ok(ChildSlice {
+        fourcc,
+        start,
+        header_len,
+        end: start + size,
+    })
 }
 
-pub(crate) fn parse_child_slices_strict(content: &[u8]) -> Result<Vec<ChildSlice>> {
+pub(crate) fn readable_children(content: &[u8]) -> Vec<ChildSlice> {
     let mut slices = Vec::new();
-    let mut pos = 0usize;
-    while pos < content.len() {
-        if content.len() - pos < 8 {
-            return Err(MediaError::FileValidation(
-                "Malformed MP4 container: truncated child atom header".to_string(),
-            ));
-        }
-        let size32 = u32::from_be_bytes([
-            content[pos],
-            content[pos + 1],
-            content[pos + 2],
-            content[pos + 3],
-        ]);
-        let fourcc = [
-            content[pos + 4],
-            content[pos + 5],
-            content[pos + 6],
-            content[pos + 7],
-        ];
-        let (size, header_len) = match size32 {
-            0 => {
-                return Err(MediaError::FileValidation(
-                    "Malformed MP4 container: unexpected zero-sized child atom".to_string(),
-                ));
-            }
-            1 => {
-                if pos.saturating_add(16) > content.len() {
-                    return Err(MediaError::FileValidation(
-                        "Malformed MP4 container: truncated 64-bit child atom header".to_string(),
-                    ));
-                }
-                let size64 = u64::from_be_bytes([
-                    content[pos + 8],
-                    content[pos + 9],
-                    content[pos + 10],
-                    content[pos + 11],
-                    content[pos + 12],
-                    content[pos + 13],
-                    content[pos + 14],
-                    content[pos + 15],
-                ]);
-                let size = usize::try_from(size64).map_err(|_| {
-                    MediaError::FileValidation(
-                        "Malformed MP4 container: child atom size overflow".to_string(),
-                    )
-                })?;
-                (size, 16usize)
-            }
-            other => (other as usize, 8usize),
-        };
-        if size < header_len || pos.checked_add(size).is_none_or(|end| end > content.len()) {
-            return Err(MediaError::FileValidation(
-                "Malformed MP4 container: child atom extends past parent".to_string(),
-            ));
-        }
-        slices.push(ChildSlice {
-            fourcc,
-            start: pos,
-            header_len,
-            end: pos + size,
-        });
-        pos += size;
+    let mut start = 0;
+    while let Ok(child) = child_at(content, start) {
+        start = child.end;
+        slices.push(child);
+    }
+    slices
+}
+
+pub(crate) fn all_children(content: &[u8]) -> Result<Vec<ChildSlice>> {
+    let mut slices = Vec::new();
+    let mut start = 0;
+    while start < content.len() {
+        let child = child_at(content, start).map_err(|problem| {
+            MediaError::FileValidation(format!("Malformed MP4 container: {problem}"))
+        })?;
+        start = child.end;
+        slices.push(child);
     }
     Ok(slices)
 }
@@ -387,10 +317,10 @@ pub(crate) fn default_meta_hdlr_box() -> Vec<u8> {
     )
 }
 
-pub(crate) fn is_fragmented_moov(moov_content: &[u8]) -> Result<bool> {
-    Ok(parse_child_slices(moov_content)?
+pub(crate) fn is_fragmented_moov(moov_content: &[u8]) -> bool {
+    readable_children(moov_content)
         .iter()
-        .any(|child| &child.fourcc == b"mvex"))
+        .any(|child| &child.fourcc == b"mvex")
 }
 
 pub(crate) fn encode_free_header(total_size: u64, force_64_bit: bool) -> Result<Vec<u8>> {

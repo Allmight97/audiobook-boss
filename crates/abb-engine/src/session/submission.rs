@@ -245,7 +245,7 @@ pub(crate) fn collisions(outputs: &[PlannedOutput]) -> Vec<String> {
 
 pub(crate) enum PlanVerdict {
     Proceed,
-    Review(Vec<PlannedOutput>),
+    Review,
     Blocked(String),
 }
 
@@ -268,13 +268,7 @@ pub(crate) fn plan_verdict(
     {
         PlanVerdict::Proceed
     } else {
-        PlanVerdict::Review(
-            plan.outputs
-                .iter()
-                .filter(|output| output.collision.is_some())
-                .cloned()
-                .collect(),
-        )
+        PlanVerdict::Review
     }
 }
 

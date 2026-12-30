@@ -1,6 +1,6 @@
 use super::boxes::{
     default_meta_hdlr_box, encode_box, encode_free_header, is_fragmented_moov, meta_header_len,
-    parse_child_slices, read_box_bytes, scan_top_level, scan_top_level_strict, BoxHeader,
+    read_box_bytes, readable_children, scan_top_level, scan_top_level_strict, BoxHeader,
     ChildSlice,
 };
 use super::ilst::Mp4Tag;
@@ -68,7 +68,7 @@ fn read_tag_with(path: &Path, strict: bool) -> Result<Mp4Tag> {
         ));
     };
     let moov_bytes = read_box_bytes(&mut file, moov)?;
-    let Some(ilst_bytes) = find_ilst_slice(&moov_bytes)? else {
+    let Some(ilst_bytes) = find_ilst_slice(&moov_bytes) else {
         return Ok(Mp4Tag::default());
     };
     if strict {
@@ -106,7 +106,7 @@ pub(crate) fn plan_mp4_patch_for_tag(path: &Path, tag: &Mp4Tag) -> Result<Surgic
 
 fn plan_moov_patch_with(
     path: &Path,
-    transform: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
+    transform: impl FnOnce(&[u8]) -> Vec<u8>,
 ) -> Result<SurgicalPatch> {
     let mut file = File::open(path)
         .map_err(|error| MediaError::General(format!("Failed to open MP4: {error}")))?;
@@ -120,7 +120,7 @@ fn plan_moov_patch_with(
         .ok_or_else(|| MediaError::General("MP4 file contains no moov atom".to_string()))?;
     let moov = boxes[moov_idx];
     let old_moov_content = read_box_bytes(&mut file, &moov)?;
-    let updated_content = transform(&old_moov_content)?;
+    let updated_content = transform(&old_moov_content);
     drop(file);
 
     if let Some(patch) = compute_surgical_patch(
@@ -134,7 +134,7 @@ fn plan_moov_patch_with(
     }
 
     let is_fragmented =
-        boxes.iter().any(|item| &item.fourcc == b"moof") || is_fragmented_moov(&old_moov_content)?;
+        boxes.iter().any(|item| &item.fourcc == b"moof") || is_fragmented_moov(&old_moov_content);
     if is_fragmented {
         return Err(MediaError::FileValidation(
             "Cannot save metadata that overflows available space in a fragmented MP4 without shifting fragment offsets"
@@ -257,7 +257,7 @@ fn try_relocate_moov_to_eof(
     mdat_ranges: Vec<(u64, u64)>,
 ) -> Result<Option<SurgicalPatch>> {
     let has_moof = boxes.iter().any(|item| &item.fourcc == b"moof");
-    if has_moof || is_fragmented_moov(old_moov_content)? {
+    if has_moof || is_fragmented_moov(old_moov_content) {
         return Ok(None);
     }
     let Some(last) = boxes.last() else {
@@ -345,51 +345,51 @@ pub(crate) fn layout_name(boxes: &[BoxHeader], moov_idx: usize) -> &'static str 
     }
 }
 
-fn find_ilst_slice(moov_content: &[u8]) -> Result<Option<&[u8]>> {
-    for udta in parse_child_slices(moov_content)? {
+fn find_ilst_slice(moov_content: &[u8]) -> Option<&[u8]> {
+    for udta in readable_children(moov_content) {
         if &udta.fourcc != b"udta" {
             continue;
         }
         let udta_body = udta.content(moov_content);
-        for meta in parse_child_slices(udta_body)? {
+        for meta in readable_children(udta_body) {
             if &meta.fourcc != b"meta" {
                 continue;
             }
             let meta_body = meta.content(udta_body);
             let skip = meta_header_len(meta_body);
-            for ilst in parse_child_slices(&meta_body[skip..])? {
+            for ilst in readable_children(&meta_body[skip..]) {
                 if &ilst.fourcc == b"ilst" {
-                    return Ok(Some(ilst.content(&meta_body[skip..])));
+                    return Some(ilst.content(&meta_body[skip..]));
                 }
             }
         }
     }
-    Ok(None)
+    None
 }
 
 fn udta_has_meta(moov_content: &[u8], udta: &ChildSlice) -> bool {
-    parse_child_slices(udta.content(moov_content))
-        .is_ok_and(|children| children.iter().any(|child| &child.fourcc == b"meta"))
+    readable_children(udta.content(moov_content))
+        .iter()
+        .any(|child| &child.fourcc == b"meta")
 }
 
 fn udta_has_ilst(moov_content: &[u8], udta: &ChildSlice) -> bool {
     let udta_body = udta.content(moov_content);
-    parse_child_slices(udta_body).is_ok_and(|children| {
-        children
-            .iter()
-            .any(|child| &child.fourcc == b"meta" && meta_has_ilst(udta_body, child))
-    })
+    readable_children(udta_body)
+        .iter()
+        .any(|child| &child.fourcc == b"meta" && meta_has_ilst(udta_body, child))
 }
 
 fn meta_has_ilst(udta_content: &[u8], meta: &ChildSlice) -> bool {
     let meta_body = meta.content(udta_content);
     let skip = meta_header_len(meta_body);
-    parse_child_slices(&meta_body[skip..])
-        .is_ok_and(|children| children.iter().any(|child| &child.fourcc == b"ilst"))
+    readable_children(&meta_body[skip..])
+        .iter()
+        .any(|child| &child.fourcc == b"ilst")
 }
 
-fn rebuild_moov_with_ilst(moov_content: &[u8], new_ilst_box: &[u8]) -> Result<Vec<u8>> {
-    let children = parse_child_slices(moov_content)?;
+fn rebuild_moov_with_ilst(moov_content: &[u8], new_ilst_box: &[u8]) -> Vec<u8> {
+    let children = readable_children(moov_content);
     let target_idx = children
         .iter()
         .enumerate()
@@ -408,15 +408,10 @@ fn rebuild_moov_with_ilst(moov_content: &[u8], new_ilst_box: &[u8]) -> Result<Ve
         })
         .map(|(idx, _)| idx);
     let new_udta = match target_idx {
-        Some(idx) => rebuild_udta_with_ilst(children[idx].content(moov_content), new_ilst_box)?,
+        Some(idx) => rebuild_udta_with_ilst(children[idx].content(moov_content), new_ilst_box),
         None => build_fresh_udta_with_ilst(new_ilst_box),
     };
-    Ok(replace_child_at_or_append(
-        moov_content,
-        &children,
-        target_idx,
-        &new_udta,
-    ))
+    replace_child_at_or_append(moov_content, &children, target_idx, &new_udta)
 }
 
 #[cfg(test)]
@@ -424,21 +419,21 @@ fn replace_udta_child(
     moov_content: &[u8],
     child_fourcc: [u8; 4],
     replacement_box: &[u8],
-) -> Result<Vec<u8>> {
-    let udta_body = parse_child_slices(moov_content)?
+) -> Vec<u8> {
+    let udta_body = readable_children(moov_content)
         .into_iter()
         .find(|child| &child.fourcc == b"udta")
         .map(|udta| udta.content(moov_content))
         .unwrap_or(&[]);
     let new_udta = encode_box(
         *b"udta",
-        &replace_or_append_child(udta_body, child_fourcc, replacement_box)?,
+        &replace_or_append_child(udta_body, child_fourcc, replacement_box),
     );
     replace_or_append_child(moov_content, *b"udta", &new_udta)
 }
 
-fn rebuild_udta_with_ilst(udta_content: &[u8], new_ilst_box: &[u8]) -> Result<Vec<u8>> {
-    let children = parse_child_slices(udta_content)?;
+fn rebuild_udta_with_ilst(udta_content: &[u8], new_ilst_box: &[u8]) -> Vec<u8> {
+    let children = readable_children(udta_content);
     let target_idx = children
         .iter()
         .enumerate()
@@ -451,21 +446,21 @@ fn rebuild_udta_with_ilst(udta_content: &[u8], new_ilst_box: &[u8]) -> Result<Ve
         })
         .map(|(idx, _)| idx);
     let new_meta = match target_idx {
-        Some(idx) => rebuild_meta_with_ilst(children[idx].content(udta_content), new_ilst_box)?,
+        Some(idx) => rebuild_meta_with_ilst(children[idx].content(udta_content), new_ilst_box),
         None => build_fresh_meta_with_ilst(new_ilst_box),
     };
-    Ok(encode_box(
+    encode_box(
         *b"udta",
         &replace_child_at_or_append(udta_content, &children, target_idx, &new_meta),
-    ))
+    )
 }
 
-fn rebuild_meta_with_ilst(meta_content: &[u8], new_ilst_box: &[u8]) -> Result<Vec<u8>> {
+fn rebuild_meta_with_ilst(meta_content: &[u8], new_ilst_box: &[u8]) -> Vec<u8> {
     let skip = meta_header_len(meta_content);
     let mut rebuilt = meta_content[..skip].to_vec();
-    let updated_children = replace_or_append_child(&meta_content[skip..], *b"ilst", new_ilst_box)?;
+    let updated_children = replace_or_append_child(&meta_content[skip..], *b"ilst", new_ilst_box);
     rebuilt.extend_from_slice(&updated_children);
-    Ok(encode_box(*b"meta", &rebuilt))
+    encode_box(*b"meta", &rebuilt)
 }
 
 fn build_fresh_meta_with_ilst(new_ilst_box: &[u8]) -> Vec<u8> {
@@ -511,17 +506,12 @@ fn replace_or_append_child(
     container_content: &[u8],
     target_fourcc: [u8; 4],
     replacement_box: &[u8],
-) -> Result<Vec<u8>> {
-    let children = parse_child_slices(container_content)?;
+) -> Vec<u8> {
+    let children = readable_children(container_content);
     let target_idx = children
         .iter()
         .position(|child| child.fourcc == target_fourcc);
-    Ok(replace_child_at_or_append(
-        container_content,
-        &children,
-        target_idx,
-        replacement_box,
-    ))
+    replace_child_at_or_append(container_content, &children, target_idx, replacement_box)
 }
 
 #[cfg(test)]

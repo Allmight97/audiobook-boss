@@ -37,18 +37,15 @@ fn read_stco_first_offset(path: &Path) -> u32 {
         .find(|item| &item.fourcc == b"moov")
         .expect("moov");
     let moov_body = read_box_bytes(&mut file, moov).expect("read moov");
-    let trak = parse_child_slices(&moov_body)
-        .expect("children")
+    let trak = readable_children(&moov_body)
         .into_iter()
         .find(|item| &item.fourcc == b"trak")
         .expect("trak");
-    let mdia = parse_child_slices(trak.content(&moov_body)).expect("mdia")[0];
-    let minf = parse_child_slices(mdia.content(trak.content(&moov_body))).expect("minf")[0];
-    let stbl =
-        parse_child_slices(minf.content(mdia.content(trak.content(&moov_body)))).expect("stbl")[0];
+    let mdia = readable_children(trak.content(&moov_body))[0];
+    let minf = readable_children(mdia.content(trak.content(&moov_body)))[0];
+    let stbl = readable_children(minf.content(mdia.content(trak.content(&moov_body))))[0];
     let stco =
-        parse_child_slices(stbl.content(minf.content(mdia.content(trak.content(&moov_body)))))
-            .expect("stco")[0];
+        readable_children(stbl.content(minf.content(mdia.content(trak.content(&moov_body)))))[0];
     let body = stco.content(stbl.content(minf.content(mdia.content(trak.content(&moov_body)))));
     u32::from_be_bytes([body[8], body[9], body[10], body[11]])
 }
@@ -219,7 +216,7 @@ fn replace_or_append_child_preserves_second_udta_and_inserts_before_quicktime_ze
     let first_udta = encode_box(*b"udta", &qt_udta_body);
     let mdat_off = (ftyp.len() + 8) as u32;
     let base_moov = make_stco_moov(mdat_off, "Initial", true);
-    let moov_children = parse_child_slices(&base_moov[8..]).expect("base moov children");
+    let moov_children = readable_children(&base_moov[8..]);
     let trak_only = &base_moov[8 + moov_children[0].start..8 + moov_children[0].end];
     let combined_moov = encode_box(*b"moov", &[trak_only, &first_udta, &second_udta].concat());
 
@@ -239,8 +236,7 @@ fn replace_or_append_child_preserves_second_udta_and_inserts_before_quicktime_ze
     let boxes = scan_top_level_strict(&mut file, file_len).expect("strict scan");
     let moov = boxes.iter().find(|b| &b.fourcc == b"moov").expect("moov");
     let moov_body = read_box_bytes(&mut file, moov).expect("moov body");
-    let udtas: Vec<_> = parse_child_slices(&moov_body)
-        .expect("moov children")
+    let udtas: Vec<_> = readable_children(&moov_body)
         .into_iter()
         .filter(|c| &c.fourcc == b"udta")
         .collect();
@@ -254,7 +250,7 @@ fn rebuild_moov_updates_second_udta_holding_ilst_without_duplicating_into_first_
     let mdat = encode_box(*b"mdat", b"MULTI-UDTA-AUDIO");
     let mdat_off = (ftyp.len() + 8) as u32;
     let base_moov = make_stco_moov(mdat_off, "Old", false);
-    let moov_children = parse_child_slices(&base_moov[8..]).expect("base moov children");
+    let moov_children = readable_children(&base_moov[8..]);
     let trak_only = &base_moov[8 + moov_children[0].start..8 + moov_children[0].end];
     let second_udta = &base_moov[8 + moov_children[1].start..8 + moov_children[1].end];
 
@@ -287,8 +283,7 @@ fn rebuild_moov_updates_second_udta_holding_ilst_without_duplicating_into_first_
     let boxes = scan_top_level_strict(&mut file, file_len).expect("scan");
     let moov = boxes.iter().find(|b| &b.fourcc == b"moov").expect("moov");
     let moov_body = read_box_bytes(&mut file, moov).expect("moov body");
-    let udtas: Vec<_> = parse_child_slices(&moov_body)
-        .expect("moov children")
+    let udtas: Vec<_> = readable_children(&moov_body)
         .into_iter()
         .filter(|c| &c.fourcc == b"udta")
         .collect();
@@ -296,15 +291,13 @@ fn rebuild_moov_updates_second_udta_holding_ilst_without_duplicating_into_first_
 
     let count_ilst = |udta: &ChildSlice| -> usize {
         let udta_body = udta.content(&moov_body);
-        parse_child_slices(udta_body)
-            .expect("udta children")
+        readable_children(udta_body)
             .into_iter()
             .filter(|c| &c.fourcc == b"meta")
             .map(|meta| {
                 let meta_body = meta.content(udta_body);
                 let skip = meta_header_len(meta_body);
-                parse_child_slices(&meta_body[skip..])
-                    .expect("meta children")
+                readable_children(&meta_body[skip..])
                     .into_iter()
                     .filter(|c| &c.fourcc == b"ilst")
                     .count()
