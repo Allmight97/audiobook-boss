@@ -14,12 +14,6 @@ pub(super) const EXEMPTIONS: &[Exemption] = &[
         reason: "Remote UI intent dispatch",
     },
     Exemption {
-        path: "crates/abb-engine/src/session/audio_choice.rs",
-        function: "apply",
-        ceiling: 25,
-        reason: "Audio edit dispatch and refusal checks",
-    },
-    Exemption {
         path: "crates/abb-engine/src/session/runtime.rs",
         function: "begin_rest",
         ceiling: 51,
