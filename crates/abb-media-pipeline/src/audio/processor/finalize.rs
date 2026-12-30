@@ -24,7 +24,7 @@ fn settle_published(
 ) -> PublishedOutput {
     let cancelled = is_cancelled();
     let cleanup_warning = workspace
-        .published(&path)
+        .remove()
         .err()
         .map(|error| cleanup_failure_warning(&error));
     PublishedOutput {

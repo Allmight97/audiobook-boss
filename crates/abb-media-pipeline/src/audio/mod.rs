@@ -2,7 +2,6 @@ use crate::errors::{MediaError, Result};
 use std::path::{Path, PathBuf};
 
 mod buffer;
-mod cleanup;
 mod constants;
 pub use constants::ALLOWED_IMAGE_EXTENSIONS;
 mod extensions;
