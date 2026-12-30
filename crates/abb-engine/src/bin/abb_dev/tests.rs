@@ -106,7 +106,6 @@ fn operation(
                 label: index.to_string(),
                 status: status.clone(),
                 progress: progress.clone(),
-                source_path: None,
                 input_index: None,
                 input_id: None,
                 source_input_ids: Vec::new(),

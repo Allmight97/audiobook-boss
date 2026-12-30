@@ -23,8 +23,6 @@ use abb_engine::{Engine, EngineConfig, EngineEvent, EventSink};
 mod audible;
 #[path = "abb_dev/audible_outcome.rs"]
 mod audible_outcome;
-#[path = "abb_dev/bench_metadata.rs"]
-mod bench_metadata;
 #[path = "abb_dev/during_export.rs"]
 mod during_export;
 #[path = "abb_dev/parity.rs"]
@@ -35,10 +33,9 @@ const USAGE: &str = "\
 Usage: abb-dev <file-or-folder>... [options]
        abb-dev audible <sign-in|library|acquire|save-pdf> --state-dir <dir> [options]
        abb-dev parity <record|check> <file>... --reference <json> [--bytes]
-       abb-dev bench-metadata [<file>...] [--runs <n>] [--target-dir <dir>]
 
-Imports audio into an engine session and prints the session. The audible,
-parity, and bench-metadata commands are listed after these options.
+Imports audio into an engine session and prints the session. The audible
+and parity commands are listed after these options.
 
 Options:
   --merge                 Join every imported file into one title.
@@ -738,12 +735,7 @@ impl From<&str> for AbbDevStatus {
 fn exit_code(status: AbbDevStatus) -> ExitCode {
     match status {
         AbbDevStatus::Help => {
-            print!(
-                "{USAGE}\n{}\n{}\n{}",
-                audible::USAGE,
-                parity::USAGE,
-                bench_metadata::USAGE
-            );
+            print!("{USAGE}\n{}\n{}", audible::USAGE, parity::USAGE);
             ExitCode::SUCCESS
         }
         AbbDevStatus::Success => ExitCode::SUCCESS,
@@ -773,7 +765,7 @@ async fn import_command(args: impl Iterator<Item = String>) -> AbbDevStatus {
     let state_dir = options
         .state_dir
         .clone()
-        .unwrap_or_else(|| std::env::temp_dir().join(format!("abb-dev-{}", std::process::id())));
+        .unwrap_or_else(|| std::env::temp_dir().join(format!("abb-dev-{}", uuid::Uuid::new_v4())));
     let status = run(options, state_dir.clone()).await;
     if temporary {
         #[expect(
@@ -803,11 +795,6 @@ async fn command(args: Vec<String>) -> AbbDevStatus {
             Ok(options) => {
                 parity::run(&options).map_or_else(AbbDevStatus::Failed, |()| AbbDevStatus::Success)
             }
-        },
-        Some("bench-metadata") => match bench_metadata::parse(args.skip(1)) {
-            Err(message) => AbbDevStatus::Usage(message, bench_metadata::USAGE),
-            Ok(options) => bench_metadata::run(&options)
-                .map_or_else(AbbDevStatus::Failed, |()| AbbDevStatus::Success),
         },
         _ => import_command(args).await,
     }
