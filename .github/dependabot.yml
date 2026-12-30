@@ -13,6 +13,8 @@ updates:
         update-types:
           - "patch"
           - "minor"
+    ignore:
+      - dependency-name: "accesskit_macos"
 
   - package-ecosystem: "github-actions"
     directory: "/"
