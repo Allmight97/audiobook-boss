@@ -4,6 +4,10 @@ All notable changes to AudioBook Boss™ will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- Updated the bundled FAAC and FAAD3 to release 3.1.2. A damaged or malicious AAC file could overflow memory when FAAD3 is the chosen AAC decoder (`GHSA-f8hp-7p4r-63r4`).
+
 ## [1.24.2] - 2026-12-29
 
 ### Changed

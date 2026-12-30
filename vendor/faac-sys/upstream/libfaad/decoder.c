@@ -202,7 +202,6 @@ static uint32_t element_slot(faad_decoder *dec, uint32_t type, uint32_t tag, uin
     (void)dec; (void)type; (void)tag; (void)occupied;
     return ch_idx;
 }
-#define SLOTS_BY_TAG(dec) 0
 #endif
 
 static bool downmix_mode_is_valid(enum faad_downmix_mode mode)
@@ -1176,8 +1175,10 @@ FAADAPI faad_status faad_decode_frame(faad_decoder *decoder,
             } else if (syntax_id == ID_SCE || syntax_id == ID_LFE) {
                 seq = seq << 2 | syntax_id;
                 uint32_t elem_ch = element_slot(decoder, syntax_id, bits_show(&bs, 4), ch_idx, occupied);
-                if (elem_ch >= MAX_CHANNELS
-                    || (SLOTS_BY_TAG(decoder) && (occupied & (1u << elem_ch)))) {
+                /* An in-band PCE can switch between tag and element order inside a
+                 * frame, so check for a taken slot in both modes: distinct slots are
+                 * what keeps ch_idx and coupling_targets within MAX_CHANNELS. */
+                if (elem_ch >= MAX_CHANNELS || (occupied & (1u << elem_ch))) {
                     decode_success = false; break;
                 }
                 occupied |= 1u << elem_ch;
@@ -1214,8 +1215,7 @@ FAADAPI faad_status faad_decode_frame(faad_decoder *decoder,
 #else
                 seq = seq << 2 | ID_CPE;
                 uint32_t elem_ch = element_slot(decoder, syntax_id, bits_show(&bs, 4), ch_idx, occupied);
-                if (elem_ch + 1 >= MAX_CHANNELS
-                    || (SLOTS_BY_TAG(decoder) && (occupied & (3u << elem_ch)))) {
+                if (elem_ch + 1 >= MAX_CHANNELS || (occupied & (3u << elem_ch))) {
                     decode_success = false; break;
                 }
                 occupied |= 3u << elem_ch;

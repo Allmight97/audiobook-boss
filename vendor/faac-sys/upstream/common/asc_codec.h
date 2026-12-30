@@ -285,7 +285,7 @@ typedef struct {
  */
 static inline uint32_t asc_codec_build(const AscBuildInfo *info, uint8_t *out, uint32_t out_cap)
 {
-    if (!info || !out || out_cap < 2) return 0;
+    if (!info || !out || out_cap < 2 || out_cap > UINT32_MAX / 8) return 0;
 
     memset(out, 0, out_cap);
     asc_bitwriter bw = { out, out_cap * 8, 0 };
@@ -324,6 +324,7 @@ static inline uint32_t asc_codec_build(const AscBuildInfo *info, uint8_t *out, u
         }
     }
 
+    if (bw.pos > bw.cap_bits) return 0;
     return (bw.pos + 7) / 8;
 }
 
