@@ -1,4 +1,4 @@
-use crate::errors::{AppErrorCategory, AppErrorEnvelope, MediaError, Result};
+use crate::errors::{AppErrorCode, AppErrorEnvelope, MediaError, Result};
 use crate::output_artifact::OutputFolderRecords;
 use crate::power::PowerManager;
 use crate::processing::plan::{
@@ -98,13 +98,12 @@ pub fn inspect_processing_plan(
 
 fn processing_request_rejected_record(error: &MediaError) -> Option<String> {
     let envelope = AppErrorEnvelope::from(error);
-    if envelope.category == AppErrorCategory::Cancellation {
+    if envelope.code == AppErrorCode::ProcessingCancelled {
         return None;
     }
     Some(format!(
-        "processing_request event=rejected code={} category={}",
+        "processing_request event=rejected code={}",
         envelope.code.log_label(),
-        envelope.category.log_label(),
     ))
 }
 

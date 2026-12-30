@@ -3,12 +3,13 @@ mod operations;
 mod operations_tests;
 mod runtime;
 mod snapshot;
-mod stage_table;
+mod stage;
 #[cfg(test)]
-mod stage_table_tests;
+mod stage_tests;
 mod state;
 #[cfg(test)]
 mod state_log_tail_tests;
+pub(crate) use operations::CancelTokens;
 pub(crate) use snapshot::new_processing_snapshot;
 pub(crate) use state::WorkRuntimeState;
 #[cfg(test)]

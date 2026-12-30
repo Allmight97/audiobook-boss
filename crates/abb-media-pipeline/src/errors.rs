@@ -2,18 +2,6 @@ use std::{fmt, path::Path};
 use thiserror::Error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AppErrorCategory {
-    Validation,
-    Conflict,
-    Cancellation,
-    Toolchain,
-    Processing,
-    Resource,
-    Io,
-    Internal,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppErrorCode {
     FileValidationFailed,
     InvalidInput,
@@ -31,9 +19,7 @@ pub enum AppErrorCode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppErrorEnvelope {
     pub code: AppErrorCode,
-    pub category: AppErrorCategory,
     pub message: String,
-    pub detail: Option<String>,
 }
 
 #[derive(Error, Debug)]
@@ -92,21 +78,6 @@ impl AppErrorCode {
     }
 }
 
-impl AppErrorCategory {
-    pub(crate) fn log_label(self) -> &'static str {
-        match self {
-            Self::Validation => "validation",
-            Self::Conflict => "conflict",
-            Self::Cancellation => "cancellation",
-            Self::Toolchain => "toolchain",
-            Self::Processing => "processing",
-            Self::Resource => "resource",
-            Self::Io => "io",
-            Self::Internal => "internal",
-        }
-    }
-}
-
 impl From<MediaError> for AppErrorEnvelope {
     fn from(error: MediaError) -> Self {
         Self::from(&error)
@@ -115,77 +86,20 @@ impl From<MediaError> for AppErrorEnvelope {
 
 impl From<&MediaError> for AppErrorEnvelope {
     fn from(error: &MediaError) -> Self {
-        match error {
-            MediaError::FileValidation(message) => Self::new(
-                AppErrorCode::FileValidationFailed,
-                AppErrorCategory::Validation,
-                format!("File validation failed: {message}"),
-                None,
-            ),
-            MediaError::InvalidInput(message) => Self::new(
-                AppErrorCode::InvalidInput,
-                AppErrorCategory::Validation,
-                format!("Invalid input: {message}"),
-                None,
-            ),
-            MediaError::Io(error) => Self::new(
-                AppErrorCode::IoError,
-                AppErrorCategory::Io,
-                format!("IO operation failed: {}", error),
-                Some(error.to_string()),
-            ),
-            MediaError::Ffmpeg(error) => Self::new(
-                AppErrorCode::FfmpegError,
-                AppErrorCategory::Toolchain,
-                format!("FFmpeg error: {}", error),
-                Some(error.to_string()),
-            ),
-            MediaError::TempDirectoryCreation(message) => Self::new(
-                AppErrorCode::TempDirectoryCreationFailed,
-                AppErrorCategory::Resource,
-                format!("Temporary directory creation failed: {message}"),
-                None,
-            ),
-            MediaError::ResourceCleanup(message) => Self::new(
-                AppErrorCode::ResourceCleanupFailed,
-                AppErrorCategory::Resource,
-                format!("Resource cleanup failed: {message}"),
-                None,
-            ),
-            MediaError::General(message) => Self::new(
-                AppErrorCode::InternalError,
-                AppErrorCategory::Internal,
-                format!("Operation failed: {message}"),
-                None,
-            ),
-            MediaError::ImageProcessing(message) => Self::new(
-                AppErrorCode::ImageProcessingError,
-                AppErrorCategory::Processing,
-                format!("Image processing error: {message}"),
-                None,
-            ),
-            MediaError::Cancellation(message) => Self::new(
-                AppErrorCode::ProcessingCancelled,
-                AppErrorCategory::Cancellation,
-                message.clone(),
-                None,
-            ),
-        }
-    }
-}
-
-impl AppErrorEnvelope {
-    pub fn new(
-        code: AppErrorCode,
-        category: AppErrorCategory,
-        message: impl Into<String>,
-        detail: Option<String>,
-    ) -> Self {
+        let code = match error {
+            MediaError::FileValidation(_) => AppErrorCode::FileValidationFailed,
+            MediaError::InvalidInput(_) => AppErrorCode::InvalidInput,
+            MediaError::Io(_) => AppErrorCode::IoError,
+            MediaError::Ffmpeg(_) => AppErrorCode::FfmpegError,
+            MediaError::TempDirectoryCreation(_) => AppErrorCode::TempDirectoryCreationFailed,
+            MediaError::ResourceCleanup(_) => AppErrorCode::ResourceCleanupFailed,
+            MediaError::General(_) => AppErrorCode::InternalError,
+            MediaError::ImageProcessing(_) => AppErrorCode::ImageProcessingError,
+            MediaError::Cancellation(_) => AppErrorCode::ProcessingCancelled,
+        };
         Self {
             code,
-            category,
-            message: message.into(),
-            detail,
+            message: error.to_string(),
         }
     }
 }

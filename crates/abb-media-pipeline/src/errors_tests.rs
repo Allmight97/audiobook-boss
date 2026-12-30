@@ -2,10 +2,10 @@ use super::*;
 use std::path::Path;
 
 #[test]
-fn a_cancellation_keeps_its_own_category() {
+fn a_cancellation_keeps_its_own_code() {
     let envelope: AppErrorEnvelope = MediaError::cancelled().into();
 
-    assert_eq!(envelope.category, AppErrorCategory::Cancellation);
+    assert_eq!(envelope.code, AppErrorCode::ProcessingCancelled);
 }
 
 #[test]

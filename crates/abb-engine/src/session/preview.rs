@@ -1,7 +1,7 @@
 use super::artwork::TitleArtwork;
 use super::submission::{Draft, SubmissionStatus};
 use crate::work_runtime::{
-    new_processing_snapshot, now_ms, OperationId, OperationSnapshot, WorkRuntimeState,
+    new_processing_snapshot, now_ms, CancelTokens, OperationId, OperationSnapshot, WorkRuntimeState,
 };
 use abb_media_pipeline::processing::{ProcessResultStatus, ProgressEvent};
 use tokio_util::sync::CancellationToken;
@@ -17,10 +17,7 @@ pub struct PreviewSnapshot {
 enum Run {
     #[default]
     Accepted,
-    Running {
-        cancel: CancellationToken,
-        titles: Vec<CancellationToken>,
-    },
+    Running(CancelTokens),
     Finished {
         started: bool,
         open: Option<String>,
@@ -31,7 +28,7 @@ impl Run {
     fn offers_artwork(&self) -> bool {
         match self {
             Self::Accepted => false,
-            Self::Running { .. } => true,
+            Self::Running(_) => true,
             Self::Finished { started, .. } => *started,
         }
     }
@@ -39,7 +36,7 @@ impl Run {
     fn open_path(&mut self) -> Option<&mut Option<String>> {
         match self {
             Self::Finished { open, .. } => Some(open),
-            Self::Accepted | Self::Running { .. } => None,
+            Self::Accepted | Self::Running(_) => None,
         }
     }
 }
@@ -116,28 +113,21 @@ impl Preview {
             .state
             .operation(id.as_str())
             .expect("registered preview");
-        let cancel = CancellationToken::new();
-        let titles: Vec<CancellationToken> = operation
-            .children
-            .iter()
-            .map(|_| cancel.child_token())
-            .collect();
+        let cancels = CancelTokens::per_title(operation.children.len());
         if operation.state.cancel_requested() {
-            cancel.cancel();
+            cancels.cancel_all();
         }
         for child in operation
             .children
             .iter()
             .filter(|child| child.status.cancel_requested())
         {
-            if let Some(token) = child.input_index.and_then(|index| titles.get(index)) {
-                token.cancel();
+            if let Some(index) = child.input_index {
+                cancels.cancel_title(index);
             }
         }
-        self.run = Run::Running {
-            cancel,
-            titles: titles.clone(),
-        };
+        let titles = cancels.titles();
+        self.run = Run::Running(cancels);
         titles
     }
 
@@ -164,13 +154,11 @@ impl Preview {
                 None
             }
         };
-        if let Run::Running { cancel, titles } = &self.run {
+        if let Run::Running(cancels) = &self.run {
             match (child, title) {
-                (None, _) => cancel.cancel(),
+                (None, _) => cancels.cancel_all(),
                 (Some(_), Some(index)) => {
-                    if let Some(token) = titles.get(index) {
-                        token.cancel();
-                    }
+                    cancels.cancel_title(index);
                 }
                 (Some(_), None) => {}
             }

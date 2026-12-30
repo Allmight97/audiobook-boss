@@ -4,7 +4,7 @@ use std::rc::Rc;
 use abb_engine::app_settings::{SettingsIntent, SettingsOutcome, SettingsReply};
 use abb_engine::session::{SessionIntent, SessionOutcome, SessionReply};
 use abb_engine::work_runtime::OperationId;
-use abb_engine::{AppErrorCategory, EngineEvent, QuitConsent, QuitPress, RunningWork};
+use abb_engine::{AppErrorCode, EngineEvent, QuitConsent, QuitPress, RunningWork};
 use gpui::{App, AppContext, Entity, Task};
 
 use crate::bridge::EngineBridge;
@@ -23,7 +23,7 @@ pub fn refusal_notice(outcome: &SessionOutcome) -> Option<String> {
             message: Some(message),
         } => Some(message.clone()),
         SessionOutcome::EditLost => Some(EDIT_LOST_NOTICE.to_string()),
-        SessionOutcome::Rejected { error } if error.category == AppErrorCategory::Cancellation => {
+        SessionOutcome::Rejected { error } if error.code == AppErrorCode::ProcessingCancelled => {
             None
         }
         SessionOutcome::Rejected { error } => Some(error.message.clone()),

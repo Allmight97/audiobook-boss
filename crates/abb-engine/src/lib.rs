@@ -60,7 +60,7 @@ pub mod session;
 pub mod work_runtime;
 
 pub use abb_media_pipeline::diagnostics::media_build_identity;
-pub use abb_media_pipeline::errors::{AppErrorCategory, AppErrorCode, AppErrorEnvelope};
+pub use abb_media_pipeline::errors::{AppErrorCode, AppErrorEnvelope};
 pub use engine::{
     Engine, EngineConfig, EngineSettingsRun, QuitConsent, RunningWork, ShutdownOutcome,
 };

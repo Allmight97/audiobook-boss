@@ -106,27 +106,27 @@ impl Operations {
     }
 }
 
-pub(super) struct CancelTokens {
+pub(crate) struct CancelTokens {
     parent: CancellationToken,
     titles: Vec<CancellationToken>,
 }
 
 impl CancelTokens {
-    pub(super) fn per_title(count: usize) -> Self {
+    pub(crate) fn per_title(count: usize) -> Self {
         let parent = CancellationToken::new();
         let titles = (0..count).map(|_| parent.child_token()).collect();
         Self { parent, titles }
     }
 
-    pub(super) fn titles(&self) -> Vec<CancellationToken> {
+    pub(crate) fn titles(&self) -> Vec<CancellationToken> {
         self.titles.clone()
     }
 
-    fn cancel_all(&self) {
+    pub(crate) fn cancel_all(&self) {
         self.parent.cancel();
     }
 
-    fn cancel_title(&self, index: usize) -> bool {
+    pub(crate) fn cancel_title(&self, index: usize) -> bool {
         self.titles
             .get(index)
             .map(CancellationToken::cancel)

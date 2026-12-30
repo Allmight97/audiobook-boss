@@ -64,12 +64,10 @@ pub(super) fn terminal_cancelled_result(
         input_index,
         status: ProcessResultStatus::Cancelled,
         message: message.clone(),
-        error: Some(AppErrorEnvelope::new(
-            crate::errors::AppErrorCode::ProcessingCancelled,
-            crate::errors::AppErrorCategory::Cancellation,
+        error: Some(AppErrorEnvelope {
+            code: crate::errors::AppErrorCode::ProcessingCancelled,
             message,
-            None,
-        )),
+        }),
         output_path: None,
         supplemental_warning: None,
         warnings: Vec::new(),

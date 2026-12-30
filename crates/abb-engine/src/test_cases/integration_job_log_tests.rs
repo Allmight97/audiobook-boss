@@ -116,9 +116,7 @@ async fn a_title_that_cannot_publish_writes_a_started_and_a_failed_record_with_i
         b"a book that arrived while the export ran"
     );
     assert_job_records(&operation, |elapsed| {
-        format!(
-            "status=failed elapsed_ms={elapsed} code=file_validation_failed category=validation"
-        )
+        format!("status=failed elapsed_ms={elapsed} code=file_validation_failed")
     });
     assert_no_workspace_or_temp_files(&desk, &folder);
     let job = value_of(&job_records(&operation)[0], "job_id=").to_string();

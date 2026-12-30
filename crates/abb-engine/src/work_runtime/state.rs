@@ -10,7 +10,7 @@ use abb_media_pipeline::processing::{
 };
 use std::collections::BTreeMap;
 
-use super::stage_table::{for_event, ChildStep, CANCELLING_STAGE};
+use super::stage::{ended_status, ChildStep, CANCELLING_STAGE};
 use super::tally::tally;
 use super::terminal::{terminal_message, work_status_from_summary};
 use super::terminalize::{apply_terminal_plan, ChildOutcome, TerminalPlan};
@@ -437,6 +437,7 @@ fn apply_progress(snapshot: &mut OperationSnapshot, event: &ProgressEvent, now_m
         return;
     }
 
+    let step = ChildStep::from(event.stage);
     let child_count = snapshot.children.len();
     let titles_cancellable = titles_cancel_individually(snapshot.kind);
     let mut matched_child = false;
@@ -451,12 +452,11 @@ fn apply_progress(snapshot: &mut OperationSnapshot, event: &ProgressEvent, now_m
         child_scoped_batch_event = child_count > 1;
         matched_child_job_id = Some(child.child_job_id.clone());
 
-        let row = for_event(event.stage);
         if let Some(job_id) = event.job_id.as_deref() {
             child.job_id = Some(job_id.to_string());
         }
-        child.status = match row.child {
-            ChildStep::Running => ChildJobStatus::Running {
+        child.status = match step {
+            ChildStep::Running(_) => ChildJobStatus::Running {
                 started_at_ms: child.status.started_at_ms().unwrap_or(now_ms),
                 cancel: if child.status.cancel_requested() {
                     TitleCancel::Requested
@@ -464,12 +464,13 @@ fn apply_progress(snapshot: &mut OperationSnapshot, event: &ProgressEvent, now_m
                     title_cancel_offer(titles_cancellable && event.job_id.is_some())
                 },
             },
-            ChildStep::Ended(ending) => ending.status(
+            ChildStep::Ended(result) => ended_status(
+                result,
                 child.status.ending(Some(now_ms), None),
                 child.status.output_path().map(str::to_string),
             ),
         };
-        child.progress.stage = row.stage;
+        child.progress.stage = step.stage();
         child.progress.percentage = finite_percentage(event.percentage);
         child.progress.message = event.message.clone();
         child.progress.eta_seconds = event.eta_seconds;
@@ -487,7 +488,7 @@ fn apply_progress(snapshot: &mut OperationSnapshot, event: &ProgressEvent, now_m
     snapshot.progress.stage = if child_scoped_batch_event {
         in_flight_stage(snapshot.progress.stage)
     } else {
-        for_event(event.stage).stage
+        step.stage()
     };
     snapshot.progress.percentage = if child_scoped_batch_event {
         aggregate_child_progress(&snapshot.children)
@@ -503,7 +504,7 @@ fn apply_progress(snapshot: &mut OperationSnapshot, event: &ProgressEvent, now_m
     push_operation_log(
         snapshot,
         &event.message,
-        Some(for_event(event.stage).stage),
+        Some(step.stage()),
         matched_child_job_id,
     );
 }

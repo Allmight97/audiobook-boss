@@ -1,6 +1,6 @@
 use std::{fmt, path::PathBuf};
 
-use abb_media_pipeline::errors::{AppErrorCategory, AppErrorCode, AppErrorEnvelope, MediaError};
+use abb_media_pipeline::errors::{AppErrorCode, AppErrorEnvelope, MediaError};
 
 #[derive(Debug)]
 pub enum AppError {
@@ -106,56 +106,21 @@ impl From<AppError> for AppErrorEnvelope {
 
 impl From<&AppError> for AppErrorEnvelope {
     fn from(error: &AppError) -> Self {
-        match error {
-            AppError::Media(media) => Self::from(media),
-            AppError::FileValidation(message) => Self::new(
-                AppErrorCode::FileValidationFailed,
-                AppErrorCategory::Validation,
-                format!("File validation failed: {message}"),
-                None,
-            ),
-            AppError::InvalidInput(message) => Self::new(
-                AppErrorCode::InvalidInput,
-                AppErrorCategory::Validation,
-                format!("Invalid input: {message}"),
-                None,
-            ),
-            AppError::StaleIntent(message) => Self::new(
-                AppErrorCode::StaleIntent,
-                AppErrorCategory::Conflict,
-                message.clone(),
-                None,
-            ),
-            AppError::Io(error) => Self::new(
-                AppErrorCode::IoError,
-                AppErrorCategory::Io,
-                format!("IO operation failed: {error}"),
-                Some(error.to_string()),
-            ),
-            AppError::SecureStorage(message) => Self::new(
-                AppErrorCode::SecureStorageFailed,
-                AppErrorCategory::Resource,
-                format!("Secure storage failed: {message}"),
-                None,
-            ),
-            AppError::General(message) => Self::new(
-                AppErrorCode::InternalError,
-                AppErrorCategory::Internal,
-                format!("Operation failed: {message}"),
-                None,
-            ),
-            AppError::Closing | AppError::AlreadyRunning(_) => Self::new(
-                AppErrorCode::InternalError,
-                AppErrorCategory::Internal,
-                error.to_string(),
-                None,
-            ),
-            AppError::Cancellation(message) => Self::new(
-                AppErrorCode::ProcessingCancelled,
-                AppErrorCategory::Cancellation,
-                message.clone(),
-                None,
-            ),
+        let code = match error {
+            AppError::Media(media) => return Self::from(media),
+            AppError::FileValidation(_) => AppErrorCode::FileValidationFailed,
+            AppError::InvalidInput(_) => AppErrorCode::InvalidInput,
+            AppError::StaleIntent(_) => AppErrorCode::StaleIntent,
+            AppError::Io(_) => AppErrorCode::IoError,
+            AppError::SecureStorage(_) => AppErrorCode::SecureStorageFailed,
+            AppError::General(_) | AppError::Closing | AppError::AlreadyRunning(_) => {
+                AppErrorCode::InternalError
+            }
+            AppError::Cancellation(_) => AppErrorCode::ProcessingCancelled,
+        };
+        Self {
+            code,
+            message: error.to_string(),
         }
     }
 }

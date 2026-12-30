@@ -447,8 +447,7 @@ async fn failed_output_validation_emits_started_and_failed_terminal_records() {
     assert!(
         terminal[0].contains("status=failed")
             && terminal[0].contains("elapsed_ms=")
-            && terminal[0].contains("code=invalid_input")
-            && terminal[0].contains("category=validation"),
+            && terminal[0].contains("code=invalid_input"),
         "unexpected terminal record: {}",
         terminal[0]
     );

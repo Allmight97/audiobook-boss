@@ -384,11 +384,7 @@ fn format_processing_job_record(
         record.push_str(&format!(" elapsed_ms={elapsed_ms}"));
     }
     if let ProcessingJobLogStatus::Failed(failure) = status {
-        record.push_str(&format!(
-            " code={} category={}",
-            failure.code.log_label(),
-            failure.category.log_label(),
-        ));
+        record.push_str(&format!(" code={}", failure.code.log_label(),));
     }
     record
 }
