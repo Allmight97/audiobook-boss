@@ -1,8 +1,10 @@
 use crate::app_settings::EncoderDefaults;
 use abb_media_pipeline::audio::{
-    AudioIntent, AudiobookFormat, BitrateMode, BitrateModeKind, ChannelConfig, CodecFamily,
-    EncoderConfigurationCapability, EncoderSettings, EncoderSettingsCapabilities, EncoderType,
-    FaacProfile, OutputAudio, SampleRateConfig, TitleAudioRequest, FORMATS,
+    allowed_bitrate_mode_kinds_for, default_bitrate_mode_for, encoder_bitrate_range,
+    encoder_sample_rates, validate_sample_rate_config, AudioIntent, AudiobookFormat, BitrateMode,
+    BitrateModeKind, ChannelConfig, CodecFamily, EncoderAvailability, EncoderSettings, EncoderType,
+    FaacProfile, OutputAudio, SampleRateConfig, TitleAudioRequest, ALL_ENCODER_TYPES, AUTO_ENCODER,
+    DEFAULT_FAAC_QUALITY, FAAC_QUALITY_PRESETS, FORMATS, NATIVE_SPEED_MAX,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -45,12 +47,6 @@ pub(crate) enum EditScope {
     Title,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct RateOffer {
-    by_any_encoder: bool,
-    by_this_encoder: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioChoice {
     pub format: AudiobookFormat,
@@ -58,7 +54,6 @@ pub struct AudioChoice {
     pub encoder: EncoderType,
     pub aac_bitrate_kbps: u16,
     pub opus_bitrate_kbps: u16,
-    pub saved_mode: BitrateMode,
     pub faac_profile: FaacProfile,
     pub faac_rate_control: FaacRateControl,
     pub faac_quality: u16,
@@ -76,10 +71,9 @@ impl Default for AudioChoice {
             encoder: settings.encoder_type,
             aac_bitrate_kbps: settings.bitrate_kbps,
             opus_bitrate_kbps: 64,
-            saved_mode: settings.bitrate_mode,
             faac_profile: FaacProfile::Auto,
             faac_rate_control: FaacRateControl::Abr,
-            faac_quality: abb_media_pipeline::audio::DEFAULT_FAAC_QUALITY,
+            faac_quality: DEFAULT_FAAC_QUALITY,
             native_speed: 0,
             channels: ChannelConfig::Auto,
             sample_rate: SampleRateConfig::Auto,
@@ -122,16 +116,13 @@ pub struct AudioChoiceFacts {
 }
 
 impl AudioChoice {
-    pub(crate) fn from_defaults(
-        defaults: &EncoderDefaults,
-        caps: Option<&EncoderSettingsCapabilities>,
-    ) -> Self {
+    pub(crate) fn from_defaults(defaults: &EncoderDefaults) -> Self {
         let mut choice = Self::default();
         choice.take_settings(&defaults.settings);
         choice.format = defaults.format;
         choice.intent = defaults.intent;
         choice.sample_rate = defaults.sample_rate;
-        choice.fit(caps);
+        choice.fit();
         choice
     }
 
@@ -151,7 +142,6 @@ impl AudioChoice {
             self.encoder = settings.encoder_type;
             self.aac_bitrate_kbps = settings.bitrate_kbps;
         }
-        self.saved_mode = settings.bitrate_mode;
         self.faac_profile = settings.faac_profile;
         if settings.encoder_type == EncoderType::Faac {
             match settings.bitrate_mode {
@@ -169,63 +159,27 @@ impl AudioChoice {
         self.channels = settings.channels;
     }
 
-    pub(crate) fn fit(&mut self, caps: Option<&EncoderSettingsCapabilities>) {
-        let Some(caps) = caps else {
-            return;
+    fn fit(&mut self) {
+        let within = |encoder, kbps: u16| {
+            let range = encoder_bitrate_range(encoder);
+            kbps.clamp(*range.start(), *range.end())
         };
-        let aac = Self {
-            format: AudiobookFormat::M4b,
-            ..self.clone()
-        };
-        if let Some(config) = aac.configuration(Some(caps)) {
-            self.aac_bitrate_kbps = self
-                .aac_bitrate_kbps
-                .clamp(config.bitrate_kbps_min, config.bitrate_kbps_max);
+        self.aac_bitrate_kbps = within(self.encoder, self.aac_bitrate_kbps);
+        self.opus_bitrate_kbps = within(EncoderType::Opus, self.opus_bitrate_kbps);
+        if !FAAC_QUALITY_PRESETS.contains(&self.faac_quality) {
+            self.faac_quality = DEFAULT_FAAC_QUALITY;
         }
-        let opus = Self {
-            format: AudiobookFormat::M4aOpus,
-            ..self.clone()
-        };
-        if let Some(config) = opus.configuration(Some(caps)) {
-            self.opus_bitrate_kbps = self
-                .opus_bitrate_kbps
-                .clamp(config.bitrate_kbps_min, config.bitrate_kbps_max);
-        }
-        if !caps.faac_quality_presets.contains(&self.faac_quality) {
-            self.faac_quality = caps.faac_quality_default;
-        }
-        self.native_speed = self.native_speed.min(caps.native_speed_max);
-        if let SampleRateConfig::Explicit(rate) = self.sample_rate {
-            if !self.rate_offer(rate, caps).by_any_encoder {
-                self.sample_rate = if caps.sample_rate_auto {
-                    SampleRateConfig::Auto
-                } else {
-                    caps.explicit_sample_rates
-                        .first()
-                        .map_or(SampleRateConfig::Auto, |rate| {
-                            SampleRateConfig::Explicit(*rate)
-                        })
-                };
-            }
-        } else if !caps.sample_rate_auto {
-            if let Some(rate) = caps.explicit_sample_rates.first() {
-                self.sample_rate = SampleRateConfig::Explicit(*rate);
-            }
-        }
-        if !caps.channel_options.contains(&self.channels) {
-            if let Some(first) = caps.channel_options.first() {
-                self.channels = *first;
-            }
-        }
+        self.native_speed = self.native_speed.min(NATIVE_SPEED_MAX);
+        self.sample_rate = self.request_sample_rate();
     }
 
     pub(crate) fn edit(
         &mut self,
         edit: AudioEdit,
-        caps: Option<&EncoderSettingsCapabilities>,
+        encoders: EncoderAvailability,
         scope: EditScope,
     ) -> EditResult {
-        let result = self.apply(edit, caps);
+        let result = self.apply(edit, encoders);
         let selects = match result {
             EditResult::Changed => true,
             EditResult::Same => scope == EditScope::Title,
@@ -237,13 +191,12 @@ impl AudioChoice {
         result
     }
 
-    fn apply(&mut self, edit: AudioEdit, caps: Option<&EncoderSettingsCapabilities>) -> EditResult {
+    fn apply(&mut self, edit: AudioEdit, encoders: EncoderAvailability) -> EditResult {
         match edit {
             AudioEdit::Format(format) => set(&mut self.format, format),
             AudioEdit::Intent(intent) => set(&mut self.intent, intent),
             AudioEdit::Encoder(encoder) => {
-                let available = encoder_available(encoder, caps);
-                if encoder == EncoderType::Opus || !available {
+                if encoder == EncoderType::Opus || !encoders.offers(encoder) {
                     return EditResult::Refused;
                 }
                 set(&mut self.encoder, encoder)
@@ -256,21 +209,19 @@ impl AudioChoice {
                 set(&mut self.faac_rate_control, mode)
             }
             AudioEdit::Quality(quality) => {
-                let preset = caps.is_some_and(|caps| caps.faac_quality_presets.contains(&quality));
-                if self.encoder != EncoderType::Faac || !preset {
+                if self.encoder != EncoderType::Faac || !FAAC_QUALITY_PRESETS.contains(&quality) {
                     return EditResult::Refused;
                 }
                 set(&mut self.faac_quality, quality)
             }
-            AudioEdit::NativeSpeed(speed) => match caps {
-                Some(caps) if speed <= caps.native_speed_max => set(&mut self.native_speed, speed),
-                _ => EditResult::Refused,
-            },
-            AudioEdit::Bitrate(kbps) => {
-                let Some(config) = self.configuration(caps) else {
+            AudioEdit::NativeSpeed(speed) => {
+                if speed > NATIVE_SPEED_MAX {
                     return EditResult::Refused;
-                };
-                if !(config.bitrate_kbps_min..=config.bitrate_kbps_max).contains(&kbps) {
+                }
+                set(&mut self.native_speed, speed)
+            }
+            AudioEdit::Bitrate(kbps) => {
+                if !encoder_bitrate_range(self.effective_encoder()).contains(&kbps) {
                     return EditResult::Refused;
                 }
                 if self.format.is_opus() {
@@ -279,148 +230,92 @@ impl AudioChoice {
                     set(&mut self.aac_bitrate_kbps, kbps)
                 }
             }
-            AudioEdit::SampleRate(SampleRateConfig::Auto) => {
-                set(&mut self.sample_rate, SampleRateConfig::Auto)
-            }
-            AudioEdit::SampleRate(SampleRateConfig::Explicit(hz)) => {
-                let Some(caps) = caps else {
-                    return EditResult::Refused;
-                };
-                let offer = self.rate_offer(hz, caps);
-                if !offer.by_this_encoder {
+            AudioEdit::SampleRate(rate) => {
+                if !self.accepts(rate) {
                     return EditResult::Refused;
                 }
-                set(
-                    &mut self.sample_rate,
-                    if offer.by_any_encoder {
-                        SampleRateConfig::Explicit(hz)
-                    } else {
-                        SampleRateConfig::Auto
-                    },
-                )
+                set(&mut self.sample_rate, rate)
             }
-            AudioEdit::Channels(channels) => {
-                if caps.is_some_and(|caps| !caps.channel_options.contains(&channels)) {
-                    return EditResult::Refused;
-                }
-                set(&mut self.channels, channels)
-            }
+            AudioEdit::Channels(channels) => set(&mut self.channels, channels),
         }
     }
 
-    pub(crate) fn effective_encoder(
-        &self,
-        caps: Option<&EncoderSettingsCapabilities>,
-    ) -> EncoderType {
-        if let Some(fixed) = self.format.spec().fixed_encoder() {
-            return fixed;
-        }
-        match (self.encoder, caps) {
-            (EncoderType::Auto, Some(caps)) => caps.availability.auto_encoder,
-            (encoder, _) => encoder,
+    fn effective_encoder(&self) -> EncoderType {
+        let chosen = self.settings_encoder();
+        if chosen == EncoderType::Auto {
+            AUTO_ENCODER
+        } else {
+            chosen
         }
     }
 
-    fn configuration<'a>(
-        &self,
-        caps: Option<&'a EncoderSettingsCapabilities>,
-    ) -> Option<&'a EncoderConfigurationCapability> {
-        let encoder = self.effective_encoder(caps);
-        caps?
-            .encoder_configurations
-            .iter()
-            .find(|config| config.encoder_type == encoder)
+    fn settings_encoder(&self) -> EncoderType {
+        self.format.spec().fixed_encoder().unwrap_or(self.encoder)
     }
 
-    fn uses_faac(&self) -> bool {
-        !self.format.is_opus() && self.encoder == EncoderType::Faac
+    fn allowed_sample_rates(&self) -> &'static [u32] {
+        encoder_sample_rates(self.effective_encoder(), self.faac_profile)
     }
 
-    fn allowed_sample_rates(&self, caps: Option<&EncoderSettingsCapabilities>) -> Vec<u32> {
-        let Some(config) = self.configuration(caps) else {
-            return Vec::new();
-        };
-        if self.uses_faac() {
-            return config
-                .faac_profiles
-                .iter()
-                .find(|entry| entry.profile == self.faac_profile)
-                .map(|entry| entry.explicit_sample_rates.clone())
-                .unwrap_or_default();
-        }
-        config.explicit_sample_rates.clone()
-    }
-
-    fn rate_offer(&self, hz: u32, caps: &EncoderSettingsCapabilities) -> RateOffer {
-        RateOffer {
-            by_any_encoder: caps.explicit_sample_rates.contains(&hz),
-            by_this_encoder: self.allowed_sample_rates(Some(caps)).contains(&hz),
+    fn accepts(&self, rate: SampleRateConfig) -> bool {
+        match rate {
+            SampleRateConfig::Auto => true,
+            SampleRateConfig::Explicit(hz) => self.allowed_sample_rates().contains(&hz),
         }
     }
 
-    fn bitrate_mode(&self, caps: Option<&EncoderSettingsCapabilities>) -> BitrateMode {
-        if self.format.is_opus() {
-            return BitrateMode::VbrTarget;
+    fn bitrate_mode(&self) -> BitrateMode {
+        match (self.effective_encoder(), self.faac_rate_control) {
+            (EncoderType::Faac, FaacRateControl::Vbr) => BitrateMode::Vbr(self.faac_quality),
+            (encoder, _) => default_bitrate_mode_for(encoder),
         }
-        if self.encoder == EncoderType::Faac {
-            return match self.faac_rate_control {
-                FaacRateControl::Vbr => BitrateMode::Vbr(self.faac_quality),
-                FaacRateControl::Abr => BitrateMode::Abr,
-            };
-        }
-        self.configuration(caps)
-            .map_or(self.saved_mode, |config| config.default_mode)
     }
 
-    fn settings(&self, caps: Option<&EncoderSettingsCapabilities>) -> EncoderSettings {
-        let opus = self.format.is_opus();
+    fn settings(&self) -> EncoderSettings {
         EncoderSettings {
-            encoder_type: self.format.spec().fixed_encoder().unwrap_or(self.encoder),
-            bitrate_kbps: if opus {
+            encoder_type: self.settings_encoder(),
+            bitrate_kbps: if self.format.is_opus() {
                 self.opus_bitrate_kbps
             } else {
                 self.aac_bitrate_kbps
             },
-            bitrate_mode: self.bitrate_mode(caps),
+            bitrate_mode: self.bitrate_mode(),
             channels: self.channels,
             native_aac_speed: self.native_speed,
             faac_profile: self.faac_profile,
         }
     }
 
-    fn request_sample_rate(&self, caps: Option<&EncoderSettingsCapabilities>) -> SampleRateConfig {
-        match (self.sample_rate, caps) {
-            (SampleRateConfig::Explicit(hz), Some(caps))
-                if !self.rate_offer(hz, caps).by_any_encoder =>
-            {
-                SampleRateConfig::Auto
-            }
-            (rate, _) => rate,
+    fn request_sample_rate(&self) -> SampleRateConfig {
+        if validate_sample_rate_config(&self.sample_rate).is_ok() {
+            self.sample_rate
+        } else {
+            SampleRateConfig::Auto
         }
     }
 
-    pub(crate) fn request(&self, caps: Option<&EncoderSettingsCapabilities>) -> TitleAudioRequest {
+    pub(crate) fn request(&self) -> TitleAudioRequest {
         TitleAudioRequest {
-            output: OutputAudio::new(self.format, self.settings(caps)),
+            output: OutputAudio::new(self.format, self.settings()),
             intent: self.intent,
-            sample_rate: self.request_sample_rate(caps),
+            sample_rate: self.request_sample_rate(),
         }
     }
 
-    pub(crate) fn defaults(&self, caps: Option<&EncoderSettingsCapabilities>) -> EncoderDefaults {
+    pub(crate) fn defaults(&self) -> EncoderDefaults {
         EncoderDefaults {
             format: self.format,
             intent: self.intent,
-            settings: self.settings(caps),
-            sample_rate: self.request_sample_rate(caps),
+            settings: self.settings(),
+            sample_rate: self.request_sample_rate(),
         }
     }
 
-    pub(crate) fn facts(&self, caps: Option<&EncoderSettingsCapabilities>) -> AudioChoiceFacts {
-        let config = self.configuration(caps);
-        let allowed_sample_rates = self.allowed_sample_rates(caps);
-        let bitrate_mode = self.bitrate_mode(caps);
-        let settings = self.settings(caps);
+    pub(crate) fn facts(&self, encoders: EncoderAvailability) -> AudioChoiceFacts {
+        let encoder = self.effective_encoder();
+        let bitrate_range = encoder_bitrate_range(encoder);
+        let settings = self.settings();
+        let spec = self.format.spec();
         AudioChoiceFacts {
             format_options: FORMATS
                 .into_iter()
@@ -429,58 +324,36 @@ impl AudioChoice {
                     codec_family: spec.codec_family,
                 })
                 .collect(),
-            codec_family: self.format.spec().codec_family,
+            codec_family: spec.codec_family,
             intent_options: AudioIntent::ALL.to_vec(),
-            channel_options: caps.map_or_else(Vec::new, |caps| caps.channel_options.clone()),
-            effective_encoder: self.effective_encoder(caps),
-            encoder_options: caps.map_or_else(Vec::new, |caps| {
-                caps.encoder_types
-                    .iter()
-                    .copied()
-                    .filter(|encoder| {
-                        *encoder != EncoderType::Auto
-                            && self.format.spec().encoders.contains(encoder)
-                    })
-                    .map(|encoder| EncoderOption {
-                        encoder,
-                        available: encoder_available(encoder, Some(caps)),
-                    })
-                    .collect()
-            }),
-            encoder_locked: self.format.spec().fixed_encoder().is_some() || caps.is_none(),
+            channel_options: ChannelConfig::ALL.to_vec(),
+            effective_encoder: encoder,
+            encoder_options: ALL_ENCODER_TYPES
+                .into_iter()
+                .filter(|encoder| *encoder != EncoderType::Auto && spec.encoders.contains(encoder))
+                .map(|encoder| EncoderOption {
+                    encoder,
+                    available: encoders.offers(encoder),
+                })
+                .collect(),
+            encoder_locked: spec.fixed_encoder().is_some(),
             downmix_warning: false,
-            bitrate_mode,
+            bitrate_mode: settings.bitrate_mode,
             bitrate_kbps: settings.bitrate_kbps,
-            bitrate_kbps_min: config.map_or(1, |config| config.bitrate_kbps_min),
-            bitrate_kbps_max: config.map_or(0, |config| config.bitrate_kbps_max),
-            allowed_modes: config.map_or_else(Vec::new, |config| config.allowed_modes.clone()),
-            faac_profiles: config.map_or_else(Vec::new, |config| {
-                config
-                    .faac_profiles
-                    .iter()
-                    .map(|entry| entry.profile)
-                    .collect()
-            }),
-            sample_rate_supported: match (self.sample_rate, caps) {
-                (SampleRateConfig::Explicit(hz), Some(caps)) => {
-                    self.rate_offer(hz, caps).by_this_encoder
-                }
-                _ => true,
+            bitrate_kbps_min: *bitrate_range.start(),
+            bitrate_kbps_max: *bitrate_range.end(),
+            allowed_modes: allowed_bitrate_mode_kinds_for(encoder).to_vec(),
+            faac_profiles: if encoder == EncoderType::Faac {
+                FaacProfile::ALL.to_vec()
+            } else {
+                Vec::new()
             },
-            native_speed_options: caps
-                .map_or_else(Vec::new, |caps| (0..=caps.native_speed_max).collect()),
-            allowed_sample_rates,
-            estimate_kbps: bitrate_mode.fixed_kbps(settings.bitrate_kbps),
+            native_speed_options: (0..=NATIVE_SPEED_MAX).collect(),
+            allowed_sample_rates: self.allowed_sample_rates().to_vec(),
+            sample_rate_supported: self.accepts(self.sample_rate),
+            estimate_kbps: settings.bitrate_mode.fixed_kbps(settings.bitrate_kbps),
         }
     }
-}
-
-fn encoder_available(encoder: EncoderType, caps: Option<&EncoderSettingsCapabilities>) -> bool {
-    caps.is_none_or(|caps| match encoder {
-        EncoderType::AacAt => caps.availability.aac_at_available,
-        EncoderType::NativeAac => caps.availability.native_aac_available,
-        EncoderType::Auto | EncoderType::Faac | EncoderType::Opus => true,
-    })
 }
 
 fn set<T: PartialEq>(slot: &mut T, value: T) -> EditResult {

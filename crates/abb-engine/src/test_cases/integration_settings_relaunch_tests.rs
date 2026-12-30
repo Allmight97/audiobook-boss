@@ -20,13 +20,6 @@ async fn settings(desk: &Desk, intent: SettingsIntent) -> SettingsSnapshot {
 }
 
 async fn choose_format_and_bitrate(desk: &Desk, format: AudiobookFormat, kbps: u16) {
-    desk.wait_until("the encoders are detected", |desk| {
-        desk.engine
-            .session_snapshot()
-            .audio
-            .is_some_and(|audio| audio.capabilities.is_some())
-    })
-    .await;
     for edit in [AudioEdit::Format(format), AudioEdit::Bitrate(kbps)] {
         desk.send(SessionIntent::SetDefaultAudio { edit }).await;
     }

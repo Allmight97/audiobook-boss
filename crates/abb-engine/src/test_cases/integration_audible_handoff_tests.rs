@@ -69,10 +69,6 @@ pub(super) fn session_and_settings_acquiring(
         },
     });
     remote.set_handoff(session.handoff());
-    session.start_from_defaults(
-        None,
-        Some(abb_media_pipeline::audio::encoder_settings_capabilities()),
-    );
     offer_library_title(&remote, TITLE_ID);
     (session, remote, kept)
 }

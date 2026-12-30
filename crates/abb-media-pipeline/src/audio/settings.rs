@@ -23,11 +23,7 @@ fn validate_explicit_sample_rate(sample_rate: u32) -> Result<()> {
     Ok(())
 }
 
-pub fn supported_sample_rates() -> &'static [u32] {
-    SUPPORTED_SAMPLE_RATES
-}
-
-pub(crate) fn encoder_sample_rates(encoder: EncoderType, profile: FaacProfile) -> &'static [u32] {
+pub fn encoder_sample_rates(encoder: EncoderType, profile: FaacProfile) -> &'static [u32] {
     match encoder {
         EncoderType::Opus => &[8000, 12000, 16000, 24000, 48000],
         EncoderType::Faac if profile == FaacProfile::HeAacV1 => FAAC_SAMPLE_RATES,

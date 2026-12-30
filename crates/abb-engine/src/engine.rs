@@ -188,7 +188,7 @@ impl Engine {
             },
         });
         remote_source.set_handoff(session.handoff());
-        session.start_from_defaults(Some(&startup), Some(audio::encoder_settings_capabilities()));
+        session.start_from_defaults(&startup);
         Ok(Self {
             inner: Arc::new(EngineInner {
                 host,

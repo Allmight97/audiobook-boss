@@ -5,8 +5,8 @@ use abb_media_pipeline::processing::AudioHandling;
 
 fn title(choice: AudioChoice, plan: TitlePlan) -> TitleAudio {
     let view = AudioChoiceView {
-        facts: choice.facts(None),
-        request: choice.request(None),
+        facts: choice.facts(abb_media_pipeline::audio::EncoderAvailability::detect()),
+        request: choice.request(),
         choice,
     };
     TitleAudio::new(view, plan, None)

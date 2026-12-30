@@ -3,13 +3,7 @@ use crate::session::audio_choice::AudioEdit;
 
 #[test]
 fn grouped_surround_sources_publish_downmix_warning_only_for_explicit_channels() {
-    let mut state = SessionState {
-        audio: AudioDefaults::new(
-            None,
-            Some(abb_media_pipeline::audio::encoder_settings_capabilities()),
-        ),
-        ..SessionState::default()
-    };
+    let mut state = SessionState::default();
     let mut first = audio_file("first", true);
     crate::test_cases::support::audio::probed_mut(&mut first).channels = Some(2);
     let mut second = audio_file("second", true);

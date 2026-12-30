@@ -23,6 +23,32 @@ fn automatic_rate_changes_only_to_satisfy_the_encoder_profile() {
 }
 
 #[test]
+fn every_offered_encoder_choice_passes_validation() {
+    use crate::audio::{
+        default_bitrate_mode_for, encoder_bitrate_range, ALL_ENCODER_TYPES, NATIVE_SPEED_MAX,
+    };
+    for encoder_type in ALL_ENCODER_TYPES {
+        let (lowest, highest) = encoder_bitrate_range(encoder_type).into_inner();
+        for bitrate_kbps in [lowest, highest] {
+            validate_encoder_settings(&EncoderSettings {
+                encoder_type,
+                bitrate_kbps,
+                bitrate_mode: default_bitrate_mode_for(encoder_type),
+                native_aac_speed: NATIVE_SPEED_MAX,
+                ..EncoderSettings::default()
+            })
+            .expect("an offered bitrate, mode and speed");
+        }
+        for profile in FaacProfile::ALL {
+            for rate in encoder_sample_rates(encoder_type, profile) {
+                let rate = SampleRateConfig::Explicit(*rate);
+                validate_encoder_sample_rate(encoder_type, profile, &rate).expect("offered rate");
+            }
+        }
+    }
+}
+
+#[test]
 fn faac_rejects_an_explicit_rate_outside_its_capability() {
     let error = validate_encoder_sample_rate(
         EncoderType::Faac,

@@ -34,6 +34,10 @@ pub enum FaacProfile {
     HeAacV1,
 }
 
+impl FaacProfile {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::AacLc, Self::HeAacV1];
+}
+
 pub const FAAC_QUALITY_PRESETS: &[u16] = &[50, 100, 200];
 pub const DEFAULT_FAAC_QUALITY: u16 = 100;
 
@@ -83,6 +87,8 @@ pub enum ChannelConfig {
 }
 
 impl ChannelConfig {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Mono, Self::Stereo];
+
     pub fn forced_channels(self) -> Option<u8> {
         match self {
             ChannelConfig::Auto => None,
@@ -257,7 +263,30 @@ pub(super) fn linked_encoder_available(encoder: EncoderType) -> bool {
     }
 }
 
-pub(super) const AUTO_ENCODER: EncoderType = EncoderType::NativeAac;
+pub const AUTO_ENCODER: EncoderType = EncoderType::NativeAac;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EncoderAvailability {
+    pub aac_at: bool,
+    pub native_aac: bool,
+}
+
+impl EncoderAvailability {
+    pub fn detect() -> Self {
+        Self {
+            aac_at: linked_encoder_available(EncoderType::AacAt),
+            native_aac: linked_encoder_available(EncoderType::NativeAac),
+        }
+    }
+
+    pub fn offers(self, encoder: EncoderType) -> bool {
+        match encoder {
+            EncoderType::AacAt => self.aac_at,
+            EncoderType::NativeAac => self.native_aac,
+            EncoderType::Auto | EncoderType::Faac | EncoderType::Opus => true,
+        }
+    }
+}
 
 pub(super) fn validate_encoder_available(requested: EncoderType, available: bool) -> Result<()> {
     if available {

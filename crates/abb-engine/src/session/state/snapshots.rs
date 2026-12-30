@@ -54,7 +54,6 @@ impl Parts {
             lookup_changes: lookup.changes(),
             audio: AudioSnapshot {
                 revision: 0,
-                capabilities: None,
                 defaults: AudioDefaults::default().defaults_view(),
                 titles: Default::default(),
                 selection: None,

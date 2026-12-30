@@ -149,10 +149,6 @@ fn rig_with_cover(pending: Option<tokio::sync::oneshot::Receiver<Result<Vec<u8>>
         },
         network,
     );
-    session.start_from_defaults(
-        None,
-        Some(abb_media_pipeline::audio::encoder_settings_capabilities()),
-    );
     Rig {
         session,
         events,

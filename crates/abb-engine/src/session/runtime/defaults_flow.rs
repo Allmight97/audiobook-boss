@@ -1,24 +1,15 @@
 use super::{Rest, Session};
 use crate::app_settings::{PinnedDefaults, SettingsOutcome, SettingsRun, SettingsSnapshot};
 use crate::host::EngineEvent;
-use crate::session::audio::AudioDefaults;
 use crate::session::audio_choice::AudioEdit;
 use crate::session::intent::SessionOutcome;
 use crate::session::output::OutputPlan;
-use abb_media_pipeline::audio::EncoderSettingsCapabilities;
 
 impl Session {
-    pub(crate) fn start_from_defaults(
-        &self,
-        defaults: Option<&PinnedDefaults>,
-        caps: Option<EncoderSettingsCapabilities>,
-    ) {
+    pub(crate) fn start_from_defaults(&self, defaults: &PinnedDefaults) {
         self.transition(|state| {
-            state.audio =
-                AudioDefaults::new(defaults.map(|defaults| &defaults.encoder_defaults), caps);
-            if let Some(defaults) = defaults {
-                state.output = OutputPlan::from_defaults(&defaults.output_defaults);
-            }
+            state.audio.replace(&defaults.encoder_defaults);
+            state.output = OutputPlan::from_defaults(&defaults.output_defaults);
         });
     }
 

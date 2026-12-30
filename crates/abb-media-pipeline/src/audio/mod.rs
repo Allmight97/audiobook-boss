@@ -14,7 +14,6 @@ mod output_header;
 mod path_validation;
 mod processor;
 mod settings;
-mod settings_capabilities;
 mod settings_encoder;
 mod stream_copy;
 
@@ -190,14 +189,15 @@ pub(crate) fn validate_preservation_source(file: &AudioFile) -> Result<&ProbedAu
         })
 }
 pub use crate::execution::AacDecoder;
-pub use settings_capabilities::encoder_settings_capabilities;
-pub use settings_capabilities::{
-    EncoderAvailability, EncoderConfigurationCapability, EncoderSettingsCapabilities,
-    FaacProfileCapability,
-};
-pub use settings_encoder::{validate_encoder_settings, DEFAULT_FAAC_QUALITY, FAAC_QUALITY_PRESETS};
+pub use settings::encoder_sample_rates;
 pub use settings_encoder::{
-    BitrateMode, BitrateModeKind, ChannelConfig, EncoderSettings, EncoderType, FaacProfile,
+    allowed_bitrate_mode_kinds_for, default_bitrate_mode_for, encoder_bitrate_range,
+    validate_encoder_settings, ALL_ENCODER_TYPES, AUTO_ENCODER, DEFAULT_FAAC_QUALITY,
+    FAAC_QUALITY_PRESETS, NATIVE_SPEED_MAX,
+};
+pub use settings_encoder::{
+    BitrateMode, BitrateModeKind, ChannelConfig, EncoderAvailability, EncoderSettings, EncoderType,
+    FaacProfile,
 };
 
 pub(crate) use processor::processing_workspace_root;

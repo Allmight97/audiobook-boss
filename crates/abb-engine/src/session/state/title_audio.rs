@@ -39,7 +39,6 @@ impl SessionState {
             .collect();
         AudioSnapshot {
             revision,
-            capabilities: self.audio.capabilities().cloned(),
             defaults: self.audio.defaults_view(),
             selection: selection_audio(&selected),
             refusal: self.audio_refusal.clone(),

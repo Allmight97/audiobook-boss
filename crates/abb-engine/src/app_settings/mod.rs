@@ -20,8 +20,6 @@ pub use types::{
 
 #[cfg(test)]
 mod contract_tests;
-#[cfg(test)]
-mod encoder_capabilities_tests;
 
 #[cfg(test)]
 mod model_tests;
