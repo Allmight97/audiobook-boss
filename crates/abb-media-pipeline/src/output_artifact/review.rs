@@ -1,18 +1,11 @@
 use super::types::OutputVerdict;
 use super::types::{CollisionPolicy, ResolvedOutputPlan};
-use crate::errors::{sanitize_path_for_display, MediaError, Result};
+use crate::errors::{MediaError, Result};
 
 pub struct OutputPlanReview<'a> {
     pub(crate) expected_signature: Option<&'a str>,
     pub(crate) current_signature: &'a str,
     pub(crate) collision_policy: CollisionPolicy,
-}
-
-fn output_plan_review_message(output: &ResolvedOutputPlan) -> String {
-    abb_output_artifact_core::output_plan_review_message(
-        output,
-        &sanitize_path_for_display(&output.requested_path),
-    )
 }
 
 pub fn enforce_output_plan_review<'a>(
@@ -41,9 +34,7 @@ pub fn enforce_output_plan_review<'a>(
         .copied()
         .find(|output| output.verdict() == OutputVerdict::Blocked)
     {
-        return Err(MediaError::FileValidation(output_plan_review_message(
-            output,
-        )));
+        return Err(MediaError::FileValidation(output.review_message()));
     }
 
     if review.expected_signature.is_none() {
@@ -52,9 +43,7 @@ pub fn enforce_output_plan_review<'a>(
             .copied()
             .find(|output| output.verdict() == OutputVerdict::Review)
         {
-            return Err(MediaError::FileValidation(output_plan_review_message(
-                output,
-            )));
+            return Err(MediaError::FileValidation(output.review_message()));
         }
     }
 

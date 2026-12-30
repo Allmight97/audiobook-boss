@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use abb_engine::output_artifact::{
     ChoiceAvailability, CollisionPolicy, OutputCollisionKind, PlannedOutput, RenameRefusal,
 };
@@ -51,13 +49,10 @@ fn refusal(choice: ChoiceAvailability, label: &str) -> Option<String> {
 }
 
 fn output_row(output: &PlannedOutput, theme: &Theme) -> AnyElement {
-    let path = output.resolved_path.as_str();
-    let as_path = Path::new(path);
-    let name = as_path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.to_string());
-    let parent = as_path
+    let path = output.resolved_path.as_path();
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    let name = name.to_string_lossy().into_owned();
+    let parent = path
         .parent()
         .map(|parent| parent.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -68,7 +63,8 @@ fn output_row(output: &PlannedOutput, theme: &Theme) -> AnyElement {
     div()
         .id(SharedString::from(format!(
             "collision-{:?}-{}",
-            output.kind, output.input_path
+            output.kind,
+            output.input_path.display()
         )))
         .debug_selector(|| "collision-item".into())
         .flex()

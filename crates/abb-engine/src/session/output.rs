@@ -53,14 +53,14 @@ pub(crate) struct PdfDestination {
 }
 
 fn pdf_naming(title: &PdfTitle) -> NamingMetadata {
-    let mut naming = NamingMetadata::from_metadata(&AudiobookMetadata {
+    let mut naming = NamingMetadata {
         title: Some(title.title.clone()),
         artist: (!title.authors.is_empty()).then(|| title.authors.join(", ")),
         series: title.series.clone(),
         series_part: title.series_part.clone(),
         date: title.release_date.clone(),
-        ..AudiobookMetadata::default()
-    });
+        ..NamingMetadata::default()
+    };
     naming.scrub_legacy_source_series_parts_for_naming();
     naming
 }

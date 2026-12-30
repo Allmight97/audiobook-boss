@@ -5,8 +5,8 @@ use crate::metadata::{CoverArtPassthroughPolicy, MetadataOutcomePlan, NamingMeta
 use crate::output_artifact::OutputNamingConfig;
 use crate::output_artifact::{
     enforce_output_plan_review, ensure_output_parent_dirs, CollisionPolicy, OutputFolderRecords,
-    OutputKind, OutputParentDirCleanup, OutputPlanLedger, OutputPlanReview, PlannedOutputAction,
-    ResolvedOutputPlan,
+    OutputKind, OutputParentDirCleanup, OutputPlanLedger, OutputPlanReview, PlannedOutput,
+    PlannedOutputAction, ResolvedOutputPlan,
 };
 use crate::processing::{PayloadTitle, ProcessPayload, ProcessingPreflightPlan};
 use abb_output_artifact_core::{build_output_path_preview, CollisionChoices};
@@ -338,7 +338,10 @@ impl ResolvedProcessingPlan {
         let outputs = self
             .jobs
             .iter()
-            .map(|job| job.output.to_public(job.input_index, &job.input_path))
+            .map(|job| PlannedOutput {
+                input_path: job.input_path.clone(),
+                plan: job.output.clone(),
+            })
             .collect();
         ProcessingPreflightPlan {
             preview: self.output_kind() == OutputKind::Preview,

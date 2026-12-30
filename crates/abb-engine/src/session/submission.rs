@@ -8,7 +8,7 @@ use crate::AppErrorEnvelope;
 use abb_media_pipeline::audio::{AudioFile, AudioStatus};
 use abb_media_pipeline::metadata::MetadataIntentPatch;
 use abb_media_pipeline::output_artifact::{
-    CollisionPolicy, OutputNamingConfig, OutputVerdict, PlannedOutput,
+    CollisionPolicy, OutputCollisionKind, OutputNamingConfig, OutputVerdict, PlannedOutput,
 };
 use abb_media_pipeline::processing::{PayloadTitle, ProcessCommandResult, ProcessPayload};
 
@@ -100,7 +100,7 @@ pub(crate) struct Draft {
     pub(crate) preview: bool,
     pub(crate) operation_id: OperationId,
     pub(crate) sources: Vec<PathBuf>,
-    pub(crate) reviewed: Option<Vec<String>>,
+    pub(crate) reviewed: Option<Vec<ReviewedCollision>>,
     pub(crate) left_out: usize,
 }
 
@@ -226,21 +226,20 @@ pub(crate) fn title_label(file: &AudioFile) -> String {
     file.label.clone()
 }
 
-pub(crate) fn collisions(outputs: &[PlannedOutput]) -> Vec<String> {
-    let mut collisions: Vec<String> = outputs
+pub(crate) type ReviewedCollision = (PathBuf, OutputCollisionKind, Option<PathBuf>);
+
+pub(crate) fn collisions(outputs: &[PlannedOutput]) -> Vec<ReviewedCollision> {
+    outputs
         .iter()
         .filter_map(|output| {
             let collision = output.collision.as_ref()?;
-            Some(format!(
-                "{}|{:?}|{}",
-                output.requested_path,
+            Some((
+                output.requested_path.clone(),
                 collision.kind,
-                collision.conflicting_path.as_deref().unwrap_or_default()
+                collision.conflicting_path.clone(),
             ))
         })
-        .collect();
-    collisions.sort();
-    collisions
+        .collect()
 }
 
 pub(crate) enum PlanVerdict {
@@ -256,8 +255,7 @@ pub(crate) fn plan_verdict(
         .outputs
         .iter()
         .find(|output| output.verdict() == OutputVerdict::Blocked)
-        .and_then(|output| output.review.as_ref())
-        .map(|review| review.message.clone())
+        .map(|output| output.review_message())
     {
         return PlanVerdict::Blocked(message);
     }

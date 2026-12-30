@@ -412,7 +412,7 @@ async fn submit(engine: &Engine, options: &Options) -> Result<SubmissionStatus, 
         send(engine, SessionIntent::CancelCollisionReview { review_id }).await?;
         let paths: Vec<String> = outputs
             .iter()
-            .map(|output| output.resolved_path.clone())
+            .map(|output| output.resolved_path.display().to_string())
             .collect();
         return Err(AbbDevStatus::PendingReview(format!(
             "these exports already exist; choose --on-collision: {}",

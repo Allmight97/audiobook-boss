@@ -76,9 +76,9 @@ fn a_stale_preview_is_the_only_file_a_preview_plan_may_replace() {
     let source = &lane.inputs[0];
     let out_dir = lane.tmp.path().join("out");
     let format = AudiobookFormat::M4b;
-    let book = PathBuf::from(
-        planned_output(source, &out_dir, format, CollisionPolicy::Fail, false).resolved_path,
-    );
+    let book = planned_output(source, &out_dir, format, CollisionPolicy::Fail, false)
+        .plan
+        .resolved_path;
     fs::create_dir_all(book.parent().expect("book folder")).expect("book folder");
     fs::write(&book, FINISHED_BOOK).expect("the finished book");
     fs::write(preview_name(&book), b"an old preview").expect("a stale preview");
@@ -92,7 +92,7 @@ fn a_stale_preview_is_the_only_file_a_preview_plan_may_replace() {
     );
 
     assert_eq!(output.action, PlannedOutputAction::ReplaceExisting);
-    assert_eq!(PathBuf::from(&output.resolved_path), preview_name(&book));
+    assert_eq!(output.resolved_path, preview_name(&book));
     assert_eq!(fs::read(&book).expect("the book"), FINISHED_BOOK);
 }
 

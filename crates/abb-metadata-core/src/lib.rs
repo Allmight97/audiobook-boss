@@ -122,13 +122,13 @@ pub struct MetadataIntentPatch {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NamingMetadata {
-    title: Option<String>,
-    artist: Option<String>,
-    series: Option<String>,
-    series_part: Option<String>,
-    subseries: Option<String>,
-    subseries_part: Option<String>,
-    date: Option<String>,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub series: Option<String>,
+    pub series_part: Option<String>,
+    pub subseries: Option<String>,
+    pub subseries_part: Option<String>,
+    pub date: Option<String>,
 }
 
 impl NamingMetadata {
@@ -142,34 +142,6 @@ impl NamingMetadata {
             subseries_part: metadata.subseries_part.clone(),
             date: metadata.date.clone(),
         }
-    }
-
-    pub fn title(&self) -> Option<&str> {
-        self.title.as_deref()
-    }
-
-    pub fn artist(&self) -> Option<&str> {
-        self.artist.as_deref()
-    }
-
-    pub fn series(&self) -> Option<&str> {
-        self.series.as_deref()
-    }
-
-    pub fn series_part(&self) -> Option<&str> {
-        self.series_part.as_deref()
-    }
-
-    pub fn subseries(&self) -> Option<&str> {
-        self.subseries.as_deref()
-    }
-
-    pub fn subseries_part(&self) -> Option<&str> {
-        self.subseries_part.as_deref()
-    }
-
-    pub fn date(&self) -> Option<&str> {
-        self.date.as_deref()
     }
 
     pub fn scrub_legacy_source_series_parts_for_naming(&mut self) {

@@ -101,10 +101,9 @@ async fn mixed_preservation_preflight_applies_encoder_constraints_only_to_encode
         preflight_payload(payload.clone(), Some(metadata.clone()), false).expect("fixture value");
     assert_eq!(plan.outputs.len(), 5);
     for (index, planned) in plan.outputs.iter().enumerate() {
-        assert!(planned.resolved_path.ends_with(".m4b"));
-        assert!(planned
-            .resolved_path
-            .contains(&format!("Library book {index}")));
+        let path = planned.resolved_path.to_string_lossy();
+        assert!(path.ends_with(".m4b"));
+        assert!(path.contains(&format!("Library book {index}")));
     }
     let mut encode_low_rate = payload.clone();
     encode_low_rate.titles[0].audio_request.intent = crate::audio::AudioIntent::Encode;
@@ -254,7 +253,10 @@ fn mp3_stack_encodes_to_m4b_but_cannot_be_kept_unchanged() {
     );
     let plan = preflight_payload(payload.clone(), None, false).expect("encoding accepts MP3 stack");
     assert_eq!(plan.outputs.len(), 1);
-    assert!(plan.outputs[0].resolved_path.ends_with(".m4b"));
+    assert!(plan.outputs[0]
+        .resolved_path
+        .to_string_lossy()
+        .ends_with(".m4b"));
     let mut automatic = payload.clone();
     automatic.titles[0].audio_request.intent = crate::audio::AudioIntent::Auto;
     preflight_payload(automatic, None, false).expect("Default converts an MP3 stack");

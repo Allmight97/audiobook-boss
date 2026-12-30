@@ -47,7 +47,7 @@ impl BlockedExport {
             .outputs
             .iter()
             .map(|planned| {
-                let output = std::path::Path::new(&planned.resolved_path);
+                let output = planned.resolved_path.as_path();
                 std::fs::create_dir_all(output.parent().expect("output folder"))
                     .expect("create the output folder");
                 lock_output_file(output)

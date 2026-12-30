@@ -32,8 +32,8 @@ pub use supplemental::{
     SupplementalOutputAssetsCommitRequest, SupplementalProcessingAsset,
 };
 pub use types::{
-    CollisionPolicy, NamingPreset, OutputCollisionInfo, OutputCollisionKind, OutputKind,
-    OutputNamingConfig, OutputReviewRequirement, PlannedOutput, PlannedOutputAction,
+    CollisionPolicy, NamingPreset, OutputCollisionKind, OutputKind, OutputNamingConfig,
+    PlannedOutput, PlannedOutputAction,
 };
 pub use types::{OutputVerdict, ResolvedOutputPlan};
 

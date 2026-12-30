@@ -1,3 +1,4 @@
+use super::types::OutputVerdict;
 use super::{
     commit_output_artifact, enforce_output_plan_review, CollisionPolicy, OutputCollisionKind,
     OutputCommitRequest, OutputKind, OutputPlanLedger, OutputPlanReview, PlannedOutputAction,
@@ -296,19 +297,17 @@ fn every_collision_kind_under_every_policy_plans_reviews_and_publishes_as_pinned
             };
             assert_eq!(plan.resolved_path, expected_path, "{label}: resolved path");
 
-            let public = plan.to_public(0, &scenario.requested);
-            match plan.action {
-                PlannedOutputAction::ReviewRequired => {
-                    let review = public.review.expect("a review requirement");
-                    assert_eq!(review.can_proceed, !scenario.hard_block(), "{label}");
+            let expected_verdict = match plan.action {
+                PlannedOutputAction::ReviewRequired if scenario.hard_block() => {
+                    OutputVerdict::Blocked
                 }
+                PlannedOutputAction::ReviewRequired => OutputVerdict::Review,
                 PlannedOutputAction::Write
                 | PlannedOutputAction::ReplaceExisting
                 | PlannedOutputAction::RenameNew
-                | PlannedOutputAction::SkipExisting => {
-                    assert_eq!(public.review, None, "{label}: no review needed")
-                }
-            }
+                | PlannedOutputAction::SkipExisting => OutputVerdict::Proceed,
+            };
+            assert_eq!(plan.verdict(), expected_verdict, "{label}: verdict");
 
             let reviewed = enforce_output_plan_review(
                 OutputPlanReview {

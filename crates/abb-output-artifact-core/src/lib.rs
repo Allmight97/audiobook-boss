@@ -65,33 +65,15 @@ pub enum OutputCollisionKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OutputCollisionInfo {
-    pub kind: OutputCollisionKind,
-    pub conflicting_path: Option<String>,
-    pub detail: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OutputReviewRequirement {
-    pub can_proceed: bool,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedOutput {
-    pub input_index: usize,
-    pub input_path: String,
-    pub kind: OutputKind,
-    pub requested_path: String,
-    pub resolved_path: String,
-    pub collision: Option<OutputCollisionInfo>,
-    pub review: Option<OutputReviewRequirement>,
-    pub action: PlannedOutputAction,
+    pub input_path: PathBuf,
+    pub plan: ResolvedOutputPlan,
 }
 
-impl PlannedOutput {
-    pub fn verdict(&self) -> OutputVerdict {
-        output_verdict(self.action, self.collision.as_ref().map(|value| value.kind))
+impl std::ops::Deref for PlannedOutput {
+    type Target = ResolvedOutputPlan;
+    fn deref(&self) -> &Self::Target {
+        &self.plan
     }
 }
 
@@ -342,64 +324,26 @@ pub fn output_verdict(
     }
 }
 
-impl OutputCollision {
-    pub fn to_public(&self) -> OutputCollisionInfo {
-        OutputCollisionInfo {
-            kind: self.kind,
-            conflicting_path: self
-                .conflicting_path
-                .as_ref()
-                .map(|value| value.display().to_string()),
-            detail: self.detail.clone(),
-        }
-    }
-}
-
 impl ResolvedOutputPlan {
     pub fn verdict(&self) -> OutputVerdict {
         output_verdict(self.action, self.collision.as_ref().map(|value| value.kind))
     }
 
-    pub fn to_public(&self, input_index: usize, input_path: &Path) -> PlannedOutput {
-        PlannedOutput {
-            input_index,
-            input_path: input_path.display().to_string(),
-            kind: self.kind,
-            requested_path: self.requested_path.display().to_string(),
-            resolved_path: self.resolved_path.display().to_string(),
-            collision: self.collision.as_ref().map(OutputCollision::to_public),
-            review: output_review_requirement(self),
-            action: self.action,
+    pub fn review_message(&self) -> String {
+        let name = self
+            .requested_path
+            .file_name()
+            .map_or_else(|| "[path]".into(), |name| name.to_string_lossy());
+        if self.verdict() == OutputVerdict::Blocked {
+            format!(
+                "Output path '{name}' targets an input source file. Choose a different destination."
+            )
+        } else {
+            format!(
+                "Output collision review is required for '{name}'. Re-run preflight and choose how to handle the collision."
+            )
         }
     }
-}
-
-pub fn output_plan_review_message(output: &ResolvedOutputPlan, destination: &str) -> String {
-    match output.collision.as_ref().map(|value| value.kind) {
-        Some(OutputCollisionKind::SourceDestinationOverlap)
-        | Some(OutputCollisionKind::CanonicalPathOverlap) => format!(
-            "Output path '{}' targets an input source file. Choose a different destination.",
-            destination
-        ),
-        _ => format!(
-            "Output collision review is required for '{}'. Re-run preflight and choose how to handle the collision.",
-            destination
-        ),
-    }
-}
-
-fn output_review_requirement(output: &ResolvedOutputPlan) -> Option<OutputReviewRequirement> {
-    (output.action == PlannedOutputAction::ReviewRequired).then(|| OutputReviewRequirement {
-        can_proceed: output.verdict() != OutputVerdict::Blocked,
-        message: output_plan_review_message(
-            output,
-            &output
-                .requested_path
-                .file_name()
-                .map(|value| value.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "[path]".to_string()),
-        ),
-    })
 }
 
 #[derive(Debug, Clone)]
@@ -496,12 +440,12 @@ fn collect_naming_values(
         .map(|s| s.to_string_lossy())
         .unwrap_or_else(|| Cow::from("Untitled"));
     let title_raw = metadata
-        .and_then(NamingMetadata::title)
+        .and_then(|naming| naming.title.as_deref())
         .unwrap_or(&fallback);
-    let series_raw = metadata.and_then(NamingMetadata::series);
-    let series_part_raw = metadata.and_then(NamingMetadata::series_part);
-    let subseries_raw = metadata.and_then(NamingMetadata::subseries);
-    let subseries_part_raw = metadata.and_then(NamingMetadata::subseries_part);
+    let series_raw = metadata.and_then(|naming| naming.series.as_deref());
+    let series_part_raw = metadata.and_then(|naming| naming.series_part.as_deref());
+    let subseries_raw = metadata.and_then(|naming| naming.subseries.as_deref());
+    let subseries_part_raw = metadata.and_then(|naming| naming.subseries_part.as_deref());
     let mut title = sanitize_component(title_raw);
     if title.is_empty() {
         title = "Untitled".to_string();
@@ -509,7 +453,7 @@ fn collect_naming_values(
 
     let mut author = sanitize_author(
         metadata
-            .and_then(NamingMetadata::artist)
+            .and_then(|naming| naming.artist.as_deref())
             .unwrap_or("Unknown Author"),
     );
     if author.is_empty() {
@@ -520,7 +464,7 @@ fn collect_naming_values(
     let series_part = naming_part(series_part_raw)?;
     let subseries = subseries_raw.map(sanitize_component);
     let subseries_part = naming_part(subseries_part_raw)?;
-    let year = metadata.and_then(|value| publication_year_from_date(value.date()));
+    let year = metadata.and_then(|value| publication_year_from_date(value.date.as_deref()));
 
     Ok(NamingValues {
         title,

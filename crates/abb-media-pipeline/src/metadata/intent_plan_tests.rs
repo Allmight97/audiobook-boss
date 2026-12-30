@@ -88,11 +88,11 @@ fn a_source_with_legacy_series_parts_names_its_output_without_them() {
         let naming = outcome.naming_metadata;
 
         assert_eq!(outcome.effective_metadata.title.as_deref(), Some(title));
-        assert_eq!(naming.title(), Some(title));
-        assert_eq!(naming.series(), Some("Series"));
-        assert_eq!(naming.series_part(), None);
-        assert_eq!(naming.subseries(), Some("Subseries"));
-        assert_eq!(naming.subseries_part(), None);
+        assert_eq!(naming.title.as_deref(), Some(title));
+        assert_eq!(naming.series.as_deref(), Some("Series"));
+        assert_eq!(naming.series_part.as_deref(), None);
+        assert_eq!(naming.subseries.as_deref(), Some("Subseries"));
+        assert_eq!(naming.subseries_part.as_deref(), None);
         let output_path = build_output_path_preview(
             Path::new("/tmp"),
             Some(&naming),
