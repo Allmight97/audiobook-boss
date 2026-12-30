@@ -38,7 +38,7 @@ pub(in crate::audio::processor::encoder) fn validate_native_options(
     if !uses_target || bitrate != i64::from(settings.bitrate_kbps) * 1000 {
         return Err(MediaError::General(format!("Native AAC opened target differs from request: target_mode={uses_target} bitrate={bitrate}")));
     }
-    log::info!(
+    log::debug!(
         "Native AAC opened: coder=nmr rc=cbr speed={} bitrate={bitrate}",
         settings.native_aac_speed,
     );
