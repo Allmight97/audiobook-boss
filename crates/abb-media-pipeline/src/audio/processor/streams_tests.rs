@@ -1,8 +1,6 @@
 use super::{
-    aac_object_type_from_parameters, build_aac_decoder_candidates_for_object_type,
-    build_decoder_candidates_from_parameters, detect_aac_decoder_availability,
-    parse_aac_audio_object_type, AacDecoder, AacDecoderAvailability, AudioStreamParams,
-    SourceDecoder,
+    aac_decoders, aac_object_type_from_parameters, decoders_for, parse_aac_audio_object_type,
+    AacDecoder, AudioStreamParams, SourceDecoder, APPLE_AAC,
 };
 use abb_ffmpeg::{profile, AudioFrame, AudioShape, ChannelLayout, CodecId, Rational, SampleFormat};
 
@@ -71,11 +69,9 @@ fn coherent_downmix_keeps_float_samples_within_full_scale() {
 
 #[test]
 fn linked_ffmpeg_provides_required_aac_decoders() {
-    let availability = detect_aac_decoder_availability();
-
-    assert!(availability.default_aac, "FFmpeg AAC decoder is not linked");
+    assert!(abb_ffmpeg::has_decoder(CodecId::AAC));
     assert_eq!(
-        availability.aac_at,
+        abb_ffmpeg::has_decoder_named("aac_at"),
         cfg!(target_os = "macos"),
         "Apple AAC decoder linkage must match the macOS target"
     );
@@ -84,23 +80,14 @@ fn linked_ffmpeg_provides_required_aac_decoders() {
 #[test]
 fn aac_candidates_put_apple_first_only_for_xhe_aac() {
     const DEFAULT: SourceDecoder = SourceDecoder::Default;
-    const APPLE: SourceDecoder = SourceDecoder::Named("aac_at");
     for (object_type, aac_at, expected) in [
-        (2, true, vec![DEFAULT, APPLE]),
+        (2, true, vec![DEFAULT, APPLE_AAC]),
         (2, false, vec![DEFAULT]),
-        (42, true, vec![APPLE, DEFAULT]),
+        (42, true, vec![APPLE_AAC, DEFAULT]),
         (42, false, vec![DEFAULT]),
     ] {
-        let availability = AacDecoderAvailability {
-            default_aac: true,
-            aac_at,
-        };
-        let expected: Vec<_> = expected
-            .into_iter()
-            .filter(|candidate| cfg!(target_os = "macos") || *candidate != APPLE)
-            .collect();
         assert_eq!(
-            build_aac_decoder_candidates_for_object_type(availability, Some(object_type)),
+            aac_decoders(Some(object_type), aac_at),
             expected,
             "object type {object_type}, aac_at {aac_at}"
         );
@@ -121,7 +108,7 @@ fn a_chosen_faad_is_the_only_candidate_for_the_profiles_it_decodes_and_never_off
         (CodecId::MP3, profile::UNKNOWN, false),
     ] {
         let params = stream_params(codec, profile, None);
-        let candidates = build_decoder_candidates_from_parameters(&params, AacDecoder::Faad);
+        let candidates = decoders_for(&params, AacDecoder::Faad);
         if faad {
             assert_eq!(candidates, [SourceDecoder::Faad], "{codec:?} {profile}");
         } else {
