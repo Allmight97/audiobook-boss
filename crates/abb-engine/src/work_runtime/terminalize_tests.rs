@@ -16,7 +16,6 @@ fn accepted_state() -> (WorkRuntimeState, OperationId) {
     state.insert_operation(new_processing_snapshot(
         operation_id.clone(),
         1,
-        "Batch encode (2 files)".to_string(),
         &identified(
             payload_titles(&["/tmp/first.m4b".to_string(), "/tmp/second.m4b".to_string()]),
             &["input-1", "input-2"],

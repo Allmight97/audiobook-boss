@@ -59,7 +59,6 @@ impl Preview {
         self.state.insert_operation(new_processing_snapshot(
             id.clone(),
             0,
-            draft.title.clone(),
             &draft.payload.titles,
         ));
     }

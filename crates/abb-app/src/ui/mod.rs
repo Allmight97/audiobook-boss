@@ -396,6 +396,21 @@ pub fn chip(text: impl Into<SharedString>, theme: &Theme) -> Div {
 }
 
 #[track_caller]
+pub fn tinted_chip(text: impl Into<SharedString>, tint: u32) -> Div {
+    div()
+        .flex_none()
+        .px(px(8.0))
+        .py(px(1.0))
+        .rounded_full()
+        .border_1()
+        .border_color(color(tint))
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color(tint))
+        .child(said(text))
+}
+
+#[track_caller]
 pub fn muted(text: impl Into<SharedString>, theme: &Theme) -> Div {
     div()
         .text_size(px(LABEL_TEXT))
@@ -418,33 +433,71 @@ pub fn selectable_text(
         .child(SelectableText::new(id, text))
 }
 
+const CROWDED_SEGMENTS: usize = 40;
+
+#[derive(Clone, Copy)]
+pub struct Segment {
+    pub fraction: f32,
+    pub fill: u32,
+}
+
 pub fn progress_bar(
     id: impl Into<ElementId>,
     fraction: f32,
     label: impl Into<SharedString>,
     theme: &Theme,
 ) -> impl IntoElement {
-    let fraction = if fraction.is_finite() {
+    let whole = Segment {
+        fraction,
+        fill: theme.progress_fill,
+    };
+    segmented_progress(id, fraction, label, &[whole], theme)
+}
+
+pub fn segmented_progress(
+    id: impl Into<ElementId>,
+    fraction: f32,
+    label: impl Into<SharedString>,
+    segments: &[Segment],
+    theme: &Theme,
+) -> impl IntoElement {
+    let gap = if segments.len() > CROWDED_SEGMENTS {
+        1.0
+    } else {
+        2.0
+    };
+    Progress::new(id)
+        .value(part(fraction) * 100.0)
+        .accessibility_label(label)
+        .flex()
+        .flex_row()
+        .gap(px(gap))
+        .h(px(6.0))
+        .w_full()
+        .children(segments.iter().map(|segment| {
+            div()
+                .debug_selector(|| "progress-track".into())
+                .flex_1()
+                .h_full()
+                .rounded_full()
+                .bg(color(theme.progress_track))
+                .child(
+                    div()
+                        .debug_selector(|| "progress-fill".into())
+                        .h_full()
+                        .w(relative(part(segment.fraction)))
+                        .rounded_full()
+                        .bg(color(segment.fill)),
+                )
+        }))
+}
+
+fn part(fraction: f32) -> f32 {
+    if fraction.is_finite() {
         fraction.clamp(0.0, 1.0)
     } else {
         0.0
-    };
-    Progress::new(id)
-        .value(fraction * 100.0)
-        .accessibility_label(label)
-        .debug_selector(|| "progress-track".into())
-        .h(px(6.0))
-        .w_full()
-        .rounded_full()
-        .bg(color(theme.progress_track))
-        .child(
-            div()
-                .debug_selector(|| "progress-fill".into())
-                .h_full()
-                .w(relative(fraction))
-                .rounded_full()
-                .bg(color(theme.progress_fill)),
-        )
+    }
 }
 
 pub fn checkbox_row(

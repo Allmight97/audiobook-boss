@@ -73,7 +73,6 @@ impl BlockedExport {
                     operation_id: OperationId::new(),
                     payload,
                     metadata: None,
-                    title: "Blocked export".to_string(),
                 },
                 Some(Box::new({
                     let settled = Arc::clone(&settled);

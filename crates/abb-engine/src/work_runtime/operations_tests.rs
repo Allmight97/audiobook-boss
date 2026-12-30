@@ -25,7 +25,6 @@ fn accepted() -> (Operations, OperationId) {
     let snapshot = new_processing_snapshot(
         id.clone(),
         1,
-        "Two books".to_string(),
         &payload_titles(&[
             first().display().to_string(),
             second().display().to_string(),

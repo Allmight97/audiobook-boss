@@ -69,6 +69,9 @@ fn text_and_progress_meet_wcag_floors_in_both_themes() {
             ),
             ("error text on panel", theme.text_error, theme.bg_panel),
             ("success text on panel", theme.text_success, theme.bg_panel),
+            ("error text on inset", theme.text_error, theme.bg_inset),
+            ("warning text on panel", theme.text_warning, theme.bg_panel),
+            ("warning text on inset", theme.text_warning, theme.bg_inset),
             ("link text on panel", theme.text_link, theme.bg_panel),
         ] {
             assert_floor(name, pair, fore, back, TEXT_FLOOR);
@@ -108,6 +111,14 @@ fn text_and_progress_meet_wcag_floors_in_both_themes() {
             theme.progress_track,
             GRAPHIC_FLOOR,
         );
+        for (pair, fill) in [
+            ("progress fill on inset", theme.progress_fill),
+            ("finished segment on inset", theme.text_success),
+            ("warned segment on inset", theme.text_warning),
+            ("failed segment on inset", theme.text_error),
+        ] {
+            assert_floor(name, pair, fill, theme.bg_inset, GRAPHIC_FLOOR);
+        }
         assert_floor(
             name,
             "progress fill on panel",

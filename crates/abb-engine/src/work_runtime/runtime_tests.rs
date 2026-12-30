@@ -10,7 +10,6 @@ fn accepted_runtime(source: &Path) -> (WorkRuntime, OperationId) {
     let snapshot = new_processing_snapshot(
         operation_id.clone(),
         1,
-        "Book".to_string(),
         &payload_titles(&[source.display().to_string()]),
     );
     runtime.operations().accept(
@@ -98,7 +97,6 @@ fn work_operation_record_format_is_stable_and_path_free() {
     let mut snapshot = new_processing_snapshot(
         OperationId("operation-123".to_string()),
         1,
-        "Batch encode".to_string(),
         &payload_titles(&[
             "/private/library/first.m4b".to_string(),
             "/private/library/second.m4b".to_string(),
@@ -287,7 +285,6 @@ async fn export_on(runtime: &WorkRuntime, host: Host, operation_id: &OperationId
                 operation_id: operation_id.clone(),
                 payload,
                 metadata: None,
-                title: "Book".to_string(),
             },
             Some(on_finished),
             inspected,

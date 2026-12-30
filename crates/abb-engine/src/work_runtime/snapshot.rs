@@ -9,9 +9,13 @@ use std::path::Path;
 pub(crate) fn new_processing_snapshot(
     operation_id: OperationId,
     sequence: u64,
-    title: String,
     titles: &[PayloadTitle],
 ) -> OperationSnapshot {
+    let title = match titles {
+        [] => String::new(),
+        [only] => only.name.clone(),
+        [first, rest @ ..] => format!("{} + {} more", first.name, rest.len()),
+    };
     let children = titles
         .iter()
         .enumerate()
@@ -25,7 +29,7 @@ pub(crate) fn new_processing_snapshot(
             ..new_child(
                 &operation_id,
                 format!("input-{index}"),
-                basename(&title.anchor),
+                title.name.clone(),
                 Some(index),
             )
         })
@@ -42,7 +46,6 @@ pub(crate) fn new_processing_snapshot(
         progress: ProgressSnapshot::pending("Accepted for background processing."),
         children,
         counts: ChildCounts::default(),
-        log_tail: Vec::new(),
     };
     tally(&mut snapshot);
     snapshot
@@ -78,7 +81,6 @@ pub(crate) fn new_metadata_save_snapshot(
         progress: ProgressSnapshot::pending("Queued for metadata save."),
         children,
         counts: ChildCounts::default(),
-        log_tail: Vec::new(),
     };
     tally(&mut snapshot);
     snapshot

@@ -9,6 +9,11 @@ pub enum OpenAction {
 }
 
 #[cfg(target_os = "macos")]
+pub const REVEAL_ACTION: &str = "Show in Finder";
+#[cfg(not(target_os = "macos"))]
+pub const REVEAL_ACTION: &str = "Show in Folder";
+
+#[cfg(target_os = "macos")]
 pub fn open_command(target: &OsStr, action: OpenAction) -> Command {
     let mut command = Command::new("open");
     if action == OpenAction::Reveal {

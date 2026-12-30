@@ -1,5 +1,4 @@
 use super::stage::{ended_stage, ended_status, finished_stage};
-use super::state::push_operation_log;
 use super::types::{FinishedStatus, OperationSnapshot, OperationState};
 use abb_media_pipeline::processing::{ProcessResultEntry, ProcessResultStatus};
 
@@ -69,10 +68,8 @@ pub(super) fn apply_terminal_plan(
     snapshot.cancellable = false;
     snapshot.progress.stage = stage;
     snapshot.progress.percentage = 100.0;
-    push_operation_log(snapshot, &plan.message, Some(stage), None);
     snapshot.progress.message = plan.message;
 
-    let mut warning_logs = Vec::new();
     for outcome in plan.children {
         let child = &mut snapshot.children[outcome.position];
         let end = child.status.ending(
@@ -89,13 +86,7 @@ pub(super) fn apply_terminal_plan(
             child.supplemental_warning = entry.supplemental_warning.clone();
             child.warnings = entry.warnings.clone();
             output_path = entry.output_path.clone();
-            if let Some(warning) = &entry.supplemental_warning {
-                warning_logs.push((warning.clone(), child.child_job_id.clone()));
-            }
         }
         child.status = ended_status(outcome.result, end, output_path);
-    }
-    for (warning, child_job_id) in warning_logs {
-        push_operation_log(snapshot, &warning, None, Some(child_job_id));
     }
 }

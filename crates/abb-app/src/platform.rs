@@ -18,7 +18,7 @@ pub use identity::{
     refuses_production_identity, window_title, LaunchIdentity, BUILD_REVISION,
 };
 pub use log_file::init_logger;
-pub use open::{open_path, open_url, reveal_path};
+pub use open::{open_path, open_url, reveal_path, REVEAL_ACTION};
 #[cfg(not(target_os = "macos"))]
 pub use opened_files::collect_launch_paths;
 pub use opened_files::{paths_from_urls, HeldFiles};

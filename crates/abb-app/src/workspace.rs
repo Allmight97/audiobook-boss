@@ -14,9 +14,9 @@ mod output;
 mod remote_source;
 mod selection_audio;
 mod settings_dialog;
-mod status;
 mod text;
 mod title_extras;
+mod work_card;
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -93,7 +93,7 @@ pub struct WorkspaceView {
     covers: Entity<CoverCache>,
     metadata_panel: Entity<metadata::MetadataPanel>,
     output_panel: Entity<output::OutputAndTagsPanel>,
-    status_panel: Entity<status::StatusAndWorkPanel>,
+    work_card: Entity<work_card::WorkPanel>,
     lookup_modal: Entity<lookup::MetadataLookupModal>,
     settings_modal: Entity<settings_dialog::AppSettingsModal>,
     remote_modal: Entity<remote_source::RemoteSourceModal>,
@@ -117,8 +117,8 @@ impl WorkspaceView {
         let metadata_panel =
             cx.new(|cx| metadata::MetadataPanel::new(link.clone(), covers.clone(), window, cx));
         let output_panel = cx.new(|cx| output::OutputAndTagsPanel::new(link.clone(), window, cx));
-        let status_panel =
-            cx.new(|cx| status::StatusAndWorkPanel::new(link.clone(), covers.clone(), window, cx));
+        let work_card =
+            cx.new(|cx| work_card::WorkPanel::new(link.clone(), covers.clone(), window, cx));
         let lookup_modal =
             cx.new(|cx| lookup::MetadataLookupModal::new(link.clone(), covers.clone(), window, cx));
         let weak_close = cx.entity().downgrade();
@@ -189,7 +189,7 @@ impl WorkspaceView {
             covers,
             metadata_panel,
             output_panel,
-            status_panel,
+            work_card,
             lookup_modal,
             settings_modal,
             remote_modal,
@@ -382,7 +382,7 @@ impl WorkspaceView {
                     .child(self.output_panel.clone()),
                 theme,
             ))
-            .child(div().flex_none().child(self.status_panel.clone()))
+            .child(div().flex_none().child(self.work_card.clone()))
     }
 }
 

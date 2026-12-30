@@ -6,7 +6,7 @@ use abb_engine::output_artifact::lock_output_file;
 use abb_engine::session::{
     AudioEdit, CoverEdit, LookupStatus, OutputPreview, RestartOffer, SessionIntent, SessionOutcome,
 };
-use abb_engine::work_runtime::OperationId;
+use abb_engine::work_runtime::{OperationId, WorkOperationsSnapshot};
 use gpui::{px, size, Bounds, Point};
 use image::{Rgba, RgbaImage};
 
@@ -570,6 +570,39 @@ fn dump_keyboard_focus(dir: &Path, theme_name: &str, theme: &'static Theme) {
     }
 }
 
+fn dump_work_card(dir: &Path, theme_name: &str, theme: &'static Theme) {
+    use crate::workspace::work_card::tests::{a_batch_under_way, a_finished_history, full_history};
+
+    let mut harness = VisualHarness::open_with(theme, load_title_with_cover);
+    let mut revision = 1_000;
+    let mut capture = |name: &str, mut work: WorkOperationsSnapshot| {
+        revision += 1;
+        work.revision = revision;
+        Theme::with_override(theme, || {
+            harness
+                .cx
+                .update(|cx| offer(&harness.rig.link.work, work, cx))
+        });
+        harness.settle(theme);
+        harness
+            .capture(theme)
+            .save(dir.join(format!("{theme_name}_{name}.png")))
+            .expect("save work card");
+    };
+    let mut running = a_finished_history();
+    running.operations[0] = a_batch_under_way();
+    capture("work_batch", running.clone());
+    running.operations.truncate(1);
+    running.order.truncate(1);
+    running.operations[0].children.truncate(1);
+    running.operations[0].children[0] = a_batch_under_way().children[5].clone();
+    running.operations[0].title = "Frankenstein".into();
+    running.operations[0].progress = running.operations[0].children[0].progress.clone();
+    capture("work_single", running);
+    capture("work_finished", a_finished_history());
+    capture("work_history", full_history());
+}
+
 #[test]
 fn capture_all_scenes() {
     let Some(dir) = dump_dir() else {
@@ -583,63 +616,7 @@ fn capture_all_scenes() {
         dump_keyboard_focus(&dir, theme_name, theme);
         dump_audio_choices(&dir, theme_name, theme);
         dump_title_rate(&dir, theme_name, theme);
-        let mut history = VisualHarness::open_with(theme, load_title_with_cover);
-        Theme::with_override(theme, || {
-            history.cx.update(|cx| {
-                offer(
-                    &history.rig.link.work,
-                    crate::workspace::status::tests::full_history(),
-                    cx,
-                )
-            })
-        });
-        history.settle(theme);
-        history
-            .capture(theme)
-            .save(dir.join(format!("{theme_name}_work_history.png")))
-            .expect("save history");
-        let center = measure_bounds_after(
-            theme,
-            load_title_with_cover,
-            |rig, cx| {
-                cx.update(|_, cx| {
-                    offer(
-                        &rig.link.work,
-                        crate::workspace::status::tests::full_history(),
-                        cx,
-                    )
-                });
-                settle_view(rig, cx);
-            },
-            &["work-center"],
-        )[0];
-        let mut one = crate::workspace::status::tests::full_history();
-        one.order.truncate(1);
-        one.operations.truncate(1);
-        one.revision += 1;
-        let details = measure_bounds_after(
-            theme,
-            load_title_with_cover,
-            |rig, cx| {
-                cx.update(|_, cx| offer(&rig.link.work, one.clone(), cx));
-                settle_view(rig, cx);
-            },
-            &["work-details-toggle"],
-        )[0];
-        Theme::with_override(theme, || {
-            history
-                .cx
-                .update(|cx| offer(&history.rig.link.work, one, cx))
-        });
-        history.settle(theme);
-        history.click(details.center(), theme);
-        history.settle(theme);
-        history.scroll(center.center(), 400., theme);
-        history.settle(theme);
-        history
-            .capture(theme)
-            .save(dir.join(format!("{theme_name}_work_warning.png")))
-            .expect("save expanded warning");
+        dump_work_card(&dir, theme_name, theme);
     });
 }
 
@@ -700,7 +677,7 @@ fn a_running_export_keeps_its_cover_beside_the_bar_when_another_book_is_open() {
             let painted = |x: gpui::Pixels, y: f32, color| {
                 max_channel_diff(pixel_at(&shot, f32::from(x), y), color) <= 20
             };
-            let bar = form.left() + px(20.0);
+            let bar = form.left() + px(50.0);
             let below = f32::from(form.bottom()) as u32..860;
             if painted(form.center().x, f32::from(form.center().y), SELECTED)
                 && below.into_iter().any(|y| painted(bar, y as f32, EXPORTING))

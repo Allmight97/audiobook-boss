@@ -142,10 +142,11 @@ impl Title {
         true
     }
 
-    pub(crate) fn payload(&self, audio_request: TitleAudioRequest) -> PayloadTitle {
+    pub(crate) fn payload(&self, name: String, audio_request: TitleAudioRequest) -> PayloadTitle {
         let path = |file: &AudioFile| file.path.to_string_lossy().into_owned();
         PayloadTitle {
             input_id: self.id().to_string(),
+            name,
             anchor: path(self.anchor()),
             sources: self
                 .sources

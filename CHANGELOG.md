@@ -4,6 +4,12 @@ All notable changes to AudioBook Boss™ will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- One Work card replaces the progress bar and the Work Center. It starts, shows and cancels exports, metadata saves and audio previews, with one overall bar per job split into a segment per title. Failed titles, titles with warnings and titles being worked on get their own line, and waiting and finished ones fold into one line each.
+- A finished job shows how it ended instead of returning to "Ready", and finished exports have a Show in Finder button (Show in Folder on Linux).
+- Titles in a job go by their book title instead of their file name.
+
 ### Security
 
 - Updated the bundled FAAC and FAAD3 to release 3.1.2. A damaged or malicious AAC file could overflow memory when FAAD3 is the chosen AAC decoder (`GHSA-f8hp-7p4r-63r4`).

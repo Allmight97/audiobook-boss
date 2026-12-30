@@ -29,7 +29,6 @@ fn operation(id: &str, percentage: f32) -> OperationSnapshot {
         },
         children: Vec::new(),
         counts: ChildCounts::default(),
-        log_tail: Vec::new(),
     }
 }
 
@@ -58,7 +57,7 @@ fn an_empty_session_invites_an_import_and_offers_no_encode(cx: &mut TestAppConte
         "inspector-context",
         "metadata-section",
         "output-section",
-        "work-center",
+        "work-card",
     ] {
         assert!(shows(&mut cx, shown), "{shown} is missing");
     }

@@ -212,25 +212,42 @@ pub fn refusal_text(reason: &SubmitRefusal) -> String {
     }
 }
 
-pub fn submission_text(status: &SubmissionStatus) -> String {
+pub struct SubmissionNews {
+    pub text: String,
+    pub refused: bool,
+}
+
+pub fn submission_news(status: &SubmissionStatus) -> Option<SubmissionNews> {
+    let news = |text: String| {
+        Some(SubmissionNews {
+            text,
+            refused: false,
+        })
+    };
+    let refused = |text: String| {
+        Some(SubmissionNews {
+            text,
+            refused: true,
+        })
+    };
     match status {
-        SubmissionStatus::Preparing { preview: true } => "Preparing preview...".to_string(),
-        SubmissionStatus::Preparing { preview: false } => "Preparing export...".to_string(),
-        SubmissionStatus::Refused { reason } => refusal_text(reason),
+        SubmissionStatus::Preparing { preview: true } => news("Preparing preview...".into()),
+        SubmissionStatus::Preparing { preview: false } => news("Preparing export...".into()),
+        SubmissionStatus::Refused { reason } => refused(refusal_text(reason)),
         SubmissionStatus::ReviewRequired => {
-            "Existing output files need a decision before encoding.".to_string()
+            news("Existing output files need a decision before encoding.".into())
         }
-        SubmissionStatus::Blocked { message } => message.clone(),
-        SubmissionStatus::Failed { error } => error.message.clone(),
+        SubmissionStatus::Blocked { message } => refused(message.clone()),
+        SubmissionStatus::Failed { error } => refused(error.message.clone()),
         SubmissionStatus::Submitted {
             title, left_out, ..
-        } if *left_out > 0 => format!("Started {title} ({left_out} left out)."),
-        SubmissionStatus::Submitted { title, .. } => format!("Started {title}."),
-        SubmissionStatus::Previewing => "Rendering preview...".to_string(),
-        SubmissionStatus::PreviewFinished { .. } => "Preview finished.".to_string(),
-        SubmissionStatus::Cancelled => "Export cancelled.".to_string(),
+        } if *left_out > 0 => news(format!("Started {title} ({left_out} left out).")),
+        SubmissionStatus::Submitted { .. }
+        | SubmissionStatus::Previewing
+        | SubmissionStatus::PreviewFinished { .. } => None,
+        SubmissionStatus::Cancelled => news("Export cancelled.".into()),
         SubmissionStatus::FinishedBeforeRestart { .. } => {
-            "This title finished before restarting.".to_string()
+            news("This title finished before restarting.".into())
         }
     }
 }

@@ -82,7 +82,7 @@ fn invalid_standalone_titles_are_left_out_and_the_rest_are_sent_in_order() {
         title(&beta, std::slice::from_ref(&beta)),
     ];
 
-    let draft = build_draft(&submitted(&titles), inputs(), no_edits, title_label).expect("draft");
+    let draft = build_draft(&submitted(&titles), inputs(), no_edits).expect("draft");
 
     assert_eq!(
         anchors(&draft.payload),
@@ -93,7 +93,13 @@ fn invalid_standalone_titles_are_left_out_and_the_rest_are_sent_in_order() {
         .titles
         .iter()
         .all(|title| title.audio_request == request()));
-    assert_eq!(draft.title, "alpha.m4b + 1 more");
+    let names: Vec<_> = draft
+        .payload
+        .titles
+        .iter()
+        .map(|title| &title.name)
+        .collect();
+    assert_eq!(names, ["alpha.m4b", "beta.m4b"]);
     assert_eq!(draft.sources.len(), 2);
     assert_eq!(draft.left_out, 1);
 }
@@ -105,7 +111,7 @@ fn a_grouped_title_sends_its_ordered_sources_and_refuses_an_invalid_one() {
     let sources = [second.clone(), first.clone()];
     let titles = [title(&first, &sources)];
 
-    let draft = build_draft(&submitted(&titles), inputs(), no_edits, title_label).expect("draft");
+    let draft = build_draft(&submitted(&titles), inputs(), no_edits).expect("draft");
     assert_eq!(anchors(&draft.payload), ["/books/part1.m4b"]);
     assert_eq!(
         draft.payload.titles[0]
@@ -117,12 +123,7 @@ fn a_grouped_title_sends_its_ordered_sources_and_refuses_an_invalid_one() {
     );
 
     let broken = [first.clone(), file("broken", false)];
-    let refused = build_draft(
-        &submitted(&[title(&first, &broken)]),
-        inputs(),
-        no_edits,
-        title_label,
-    );
+    let refused = build_draft(&submitted(&[title(&first, &broken)]), inputs(), no_edits);
     assert_eq!(refused.err(), Some(SubmitRefusal::InvalidSource));
 
     let anchor = file("broken", false);
@@ -135,7 +136,6 @@ fn a_grouped_title_sends_its_ordered_sources_and_refuses_an_invalid_one() {
         ]),
         inputs(),
         no_edits,
-        title_label,
     );
     assert_eq!(refused.err(), Some(SubmitRefusal::InvalidSource));
 }
@@ -153,7 +153,7 @@ fn a_submission_refuses_what_it_cannot_send() {
     .expect("a group");
     assert!(choosing.choice_required());
     assert_eq!(
-        build_draft(&submitted(&[choosing]), inputs(), no_edits, title_label).err(),
+        build_draft(&submitted(&[choosing]), inputs(), no_edits).err(),
         Some(SubmitRefusal::AudioChoiceRequired)
     );
     assert_eq!(
@@ -164,13 +164,12 @@ fn a_submission_refuses_what_it_cannot_send() {
                 ..inputs()
             },
             no_edits,
-            title_label
         )
         .err(),
         Some(SubmitRefusal::NoOutputDirectory)
     );
     assert_eq!(
-        build_draft(&submitted(&[]), inputs(), no_edits, title_label).err(),
+        build_draft(&submitted(&[]), inputs(), no_edits).err(),
         Some(SubmitRefusal::NoTitles)
     );
     let broken = file("broken", false);
@@ -179,7 +178,6 @@ fn a_submission_refuses_what_it_cannot_send() {
             &submitted(&[title(&broken, std::slice::from_ref(&broken))]),
             inputs(),
             no_edits,
-            title_label
         )
         .err(),
         Some(SubmitRefusal::NoValidTitles)
@@ -195,7 +193,6 @@ fn a_submission_refuses_what_it_cannot_send() {
         &submitted(&[title(&cue, std::slice::from_ref(&cue))]),
         inputs(),
         no_edits,
-        title_label,
     );
     assert!(matches!(refused, Err(SubmitRefusal::ChapterReview { .. })));
 }
@@ -225,15 +222,9 @@ fn the_operation_is_named_after_the_edited_title_and_carries_pending_edits() {
             .collect()
     };
 
-    let draft = build_draft(
-        &submitted(&[title(&alpha, &one)]),
-        inputs(),
-        edits,
-        title_label,
-    )
-    .expect("draft");
+    let draft = build_draft(&submitted(&[title(&alpha, &one)]), inputs(), edits).expect("draft");
 
-    assert_eq!(draft.title, "Dune");
+    assert_eq!(draft.payload.titles[0].name, "Dune");
     assert!(draft
         .metadata
         .expect("edits")
@@ -273,7 +264,6 @@ fn a_finished_grouped_title_is_left_out_of_both_start_and_preview() {
                 ..inputs()
             },
             no_edits,
-            title_label,
         )
         .expect("draft");
 
@@ -297,7 +287,6 @@ fn a_group_with_one_removed_and_one_failed_source_still_refuses() {
         ]),
         inputs(),
         no_edits,
-        title_label,
     )
     .err();
 
@@ -318,7 +307,6 @@ fn a_group_with_one_removed_and_one_valid_source_is_history() {
         ]),
         inputs(),
         no_edits,
-        title_label,
     )
     .expect("draft");
 

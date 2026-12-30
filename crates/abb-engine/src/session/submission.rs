@@ -99,7 +99,6 @@ pub(crate) struct Draft {
     pub(crate) metadata: Option<HashMap<String, MetadataIntentPatch>>,
     pub(crate) preview: bool,
     pub(crate) operation_id: OperationId,
-    pub(crate) title: String,
     pub(crate) sources: Vec<PathBuf>,
     pub(crate) reviewed: Option<Vec<String>>,
     pub(crate) left_out: usize,
@@ -133,7 +132,6 @@ pub(crate) fn build_draft(
     titles: &[SubmittedTitle<'_>],
     inputs: DraftInputs,
     pending: impl Fn(&[String]) -> HashMap<String, MetadataIntentPatch>,
-    label: impl Fn(&AudioFile) -> String,
 ) -> Result<Draft, SubmitRefusal> {
     if titles.is_empty() {
         return Err(SubmitRefusal::NoTitles);
@@ -167,7 +165,7 @@ pub(crate) fn build_draft(
     if let Some(untitled) = untitled {
         return Err(SubmitRefusal::MissingTitle {
             title_id: untitled.title.id().to_string(),
-            label: label(untitled.title.anchor()),
+            label: title_label(untitled.title.anchor()),
         });
     }
     let Some(output_dir) = inputs.output_directory else {
@@ -178,20 +176,18 @@ pub(crate) fn build_draft(
         review_cues(&submitted.title.source_files())
             .map_err(|message| SubmitRefusal::ChapterReview { message })?;
     }
-    let payload_titles: Vec<PayloadTitle> = valid
+    let anchors: Vec<String> = valid
         .iter()
-        .map(|submitted| submitted.title.payload(submitted.request.clone()))
-        .collect();
-    let anchors: Vec<String> = payload_titles
-        .iter()
-        .map(|title| title.anchor.clone())
+        .map(|submitted| submitted.title.anchor().path.to_string_lossy().into_owned())
         .collect();
     let metadata = pending(&anchors);
-    let first = label_with_edit(valid[0].title.anchor(), &metadata, &label);
-    let title = match valid.len() {
-        1 => first,
-        count => format!("{first} + {} more", count - 1),
-    };
+    let payload_titles: Vec<PayloadTitle> = valid
+        .iter()
+        .map(|submitted| {
+            let name = label_with_edit(submitted.title.anchor(), &metadata);
+            submitted.title.payload(name, submitted.request.clone())
+        })
+        .collect();
     let sources = valid
         .iter()
         .flat_map(|submitted| submitted.title.source_paths().cloned())
@@ -208,18 +204,13 @@ pub(crate) fn build_draft(
         metadata: (!metadata.is_empty()).then_some(metadata),
         operation_id: OperationId::new(),
         preview: inputs.preview,
-        title,
         sources,
         reviewed: None,
         left_out: titles.len() - valid.len(),
     })
 }
 
-fn label_with_edit(
-    anchor: &AudioFile,
-    metadata: &HashMap<String, MetadataIntentPatch>,
-    label: impl Fn(&AudioFile) -> String,
-) -> String {
+fn label_with_edit(anchor: &AudioFile, metadata: &HashMap<String, MetadataIntentPatch>) -> String {
     let edited = metadata
         .get(anchor.path.to_string_lossy().as_ref())
         .and_then(|patch| match &patch.title {
@@ -228,7 +219,7 @@ fn label_with_edit(
             }
             _ => None,
         });
-    edited.unwrap_or_else(|| label(anchor))
+    edited.unwrap_or_else(|| title_label(anchor))
 }
 
 pub(crate) fn title_label(file: &AudioFile) -> String {

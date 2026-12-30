@@ -16,6 +16,7 @@ pub struct TitleSource {
 #[derive(Debug, Clone)]
 pub struct PayloadTitle {
     pub input_id: String,
+    pub name: String,
     pub anchor: String,
     pub sources: Vec<TitleSource>,
     pub audio_request: audio::TitleAudioRequest,

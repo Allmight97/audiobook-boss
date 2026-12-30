@@ -230,15 +230,6 @@ pub struct ChildJobSnapshot {
     pub output_update: Option<abb_media_pipeline::processing::OutputUpdate>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct OperationLogEntry {
-    pub message: String,
-    pub stage: Option<WorkProgressStage>,
-    pub child_job_id: Option<String>,
-}
-
-pub const OPERATION_LOG_TAIL_CAP: usize = 20;
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ChildCounts {
     pub queued: u32,
@@ -261,7 +252,6 @@ pub struct OperationSnapshot {
     pub progress: ProgressSnapshot,
     pub children: Vec<ChildJobSnapshot>,
     pub counts: ChildCounts,
-    pub log_tail: Vec<OperationLogEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -292,5 +282,4 @@ pub struct SubmitProcessingOperationRequest {
     pub operation_id: OperationId,
     pub payload: ProcessPayload,
     pub metadata: Option<HashMap<String, abb_media_pipeline::metadata::MetadataIntentPatch>>,
-    pub title: String,
 }

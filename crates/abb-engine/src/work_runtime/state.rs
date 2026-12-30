@@ -1,7 +1,6 @@
 use super::types::{
-    ActiveStatus, ChildJobStatus, FinishedStatus, OperationId, OperationLogEntry,
-    OperationSnapshot, OperationState, TitleCancel, WorkOperationsSnapshot, WorkOperationsUpdate,
-    WorkProgressStage, OPERATION_LOG_TAIL_CAP,
+    ActiveStatus, ChildJobStatus, FinishedStatus, OperationId, OperationSnapshot, OperationState,
+    TitleCancel, WorkOperationsSnapshot, WorkOperationsUpdate, WorkProgressStage,
 };
 use crate::{AppError, Result};
 use abb_media_pipeline::processing::ProgressEvent;
@@ -14,31 +13,6 @@ use super::stage::{ended_status, ChildStep, CANCELLING_STAGE};
 use super::tally::tally;
 use super::terminal::{terminal_message, work_status_from_summary};
 use super::terminalize::{apply_terminal_plan, ChildOutcome, TerminalPlan};
-
-pub(super) fn push_operation_log(
-    snapshot: &mut OperationSnapshot,
-    message: &str,
-    stage: Option<WorkProgressStage>,
-    child_job_id: Option<String>,
-) {
-    if message.is_empty() {
-        return;
-    }
-    if snapshot.log_tail.last().is_some_and(|entry| {
-        entry.message == message && entry.stage == stage && entry.child_job_id == child_job_id
-    }) {
-        return;
-    }
-    snapshot.log_tail.push(OperationLogEntry {
-        message: message.to_string(),
-        stage,
-        child_job_id,
-    });
-    if snapshot.log_tail.len() > OPERATION_LOG_TAIL_CAP {
-        let overflow = snapshot.log_tail.len() - OPERATION_LOG_TAIL_CAP;
-        snapshot.log_tail.drain(0..overflow);
-    }
-}
 
 const TERMINAL_OPERATIONS_CAP: usize = 20;
 
@@ -141,12 +115,6 @@ impl WorkRuntimeState {
             };
             snapshot.progress.stage = WorkProgressStage::Analyzing;
             snapshot.progress.message = "Processing started.".to_string();
-            push_operation_log(
-                snapshot,
-                "Processing started.",
-                Some(WorkProgressStage::Analyzing),
-                None,
-            );
             let titles_cancellable = titles_cancel_individually(snapshot.kind);
             for child in &mut snapshot.children {
                 if let ChildJobStatus::Queued { cancel, .. } = &mut child.status {
@@ -184,12 +152,6 @@ impl WorkRuntimeState {
             snapshot.cancellable = false;
             snapshot.progress.message = "Cancellation requested.".to_string();
             snapshot.progress.stage = CANCELLING_STAGE;
-            push_operation_log(
-                snapshot,
-                "Cancellation requested.",
-                Some(CANCELLING_STAGE),
-                None,
-            );
             for child in &mut snapshot.children {
                 mark_cancel_requested(&mut child.status);
             }
@@ -422,13 +384,6 @@ fn request_title_cancel(
     *cancel = TitleCancel::Requested;
     child.progress.message = "Cancellation requested.".to_string();
     let title_index = child.input_index;
-    let message = format!("Cancellation requested for {}.", child.label);
-    push_operation_log(
-        snapshot,
-        &message,
-        Some(CANCELLING_STAGE),
-        Some(child_job_id.to_string()),
-    );
     Ok(title_index)
 }
 
@@ -442,7 +397,6 @@ fn apply_progress(snapshot: &mut OperationSnapshot, event: &ProgressEvent, now_m
     let titles_cancellable = titles_cancel_individually(snapshot.kind);
     let mut matched_child = false;
     let mut child_scoped_batch_event = false;
-    let mut matched_child_job_id: Option<String> = None;
 
     for child in &mut snapshot.children {
         if !progress_matches_child(child, event) {
@@ -450,7 +404,6 @@ fn apply_progress(snapshot: &mut OperationSnapshot, event: &ProgressEvent, now_m
         }
         matched_child = true;
         child_scoped_batch_event = child_count > 1;
-        matched_child_job_id = Some(child.child_job_id.clone());
 
         if let Some(job_id) = event.job_id.as_deref() {
             child.job_id = Some(job_id.to_string());
@@ -501,12 +454,6 @@ fn apply_progress(snapshot: &mut OperationSnapshot, event: &ProgressEvent, now_m
     } else {
         event.eta_seconds
     };
-    push_operation_log(
-        snapshot,
-        &event.message,
-        Some(step.stage()),
-        matched_child_job_id,
-    );
 }
 
 fn child_position(snapshot: &OperationSnapshot, input_index: usize) -> Option<usize> {

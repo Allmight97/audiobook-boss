@@ -4,8 +4,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::super::exports::{ExportLink, OutputEdit, OutputEdits, RestartStale};
 use super::super::submission::{
-    build_draft, collisions, title_label, CollisionReview, Draft, DraftInputs, PendingReview,
-    SubmissionStatus, SubmitRefusal, SubmittedTitle,
+    build_draft, collisions, CollisionReview, Draft, DraftInputs, PendingReview, SubmissionStatus,
+    SubmitRefusal, SubmittedTitle,
 };
 use super::{SessionState, StageOutcome};
 use crate::work_runtime::OperationId;
@@ -138,7 +138,6 @@ impl SessionState {
                     .map(|(path, patch)| (path.to_string_lossy().into_owned(), patch))
                     .collect()
             },
-            title_label,
         )?;
         let removing: Vec<PathBuf> = self.staged.removing_paths().collect();
         if draft.sources.iter().any(|source| removing.contains(source)) {

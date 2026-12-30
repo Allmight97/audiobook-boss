@@ -91,6 +91,7 @@ pub(crate) fn payload_title(source: &Path, request: TitleAudioRequest) -> Payloa
     let path = source.to_string_lossy().into_owned();
     PayloadTitle {
         input_id: path.clone(),
+        name: "Book".into(),
         anchor: path.clone(),
         sources: vec![TitleSource {
             path: path.clone(),
@@ -189,7 +190,6 @@ impl MediaLane {
                     operation_id: OperationId("fixture-book".to_string()),
                     payload,
                     metadata: Some(metadata),
-                    title: "Book".to_string(),
                 },
                 Some(on_finished),
                 plan,

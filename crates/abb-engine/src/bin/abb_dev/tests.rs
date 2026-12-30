@@ -117,7 +117,6 @@ fn operation(
             })
             .collect(),
         counts: Default::default(),
-        log_tail: Vec::new(),
     }
 }
 

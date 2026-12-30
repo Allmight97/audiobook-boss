@@ -85,11 +85,6 @@ impl WorkRuntime {
         on_finished: Option<OnFinished>,
         inspected: ExportPlan,
     ) -> Result<WorkSubmissionAccepted> {
-        if request.title.trim().is_empty() {
-            return Err(AppError::InvalidInput(
-                "Processing operations need a title naming their books.".into(),
-            ));
-        }
         let titles =
             preflight_title_outputs(&request.payload, request.metadata.as_ref(), &inspected)?;
         let raw_sources = collect_raw_source_paths(&request.payload);
@@ -620,7 +615,6 @@ fn build_processing_snapshot(
     new_processing_snapshot(
         request.operation_id.clone(),
         sequence,
-        request.title.trim().to_string(),
         &request.payload.titles,
     )
 }

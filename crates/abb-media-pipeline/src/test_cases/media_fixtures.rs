@@ -124,6 +124,7 @@ pub(crate) fn payload_title<S: AsRef<Path>>(
     let text = |path: &Path| path.to_string_lossy().into_owned();
     crate::processing::PayloadTitle {
         input_id: text(anchor.as_ref()),
+        name: "Book".into(),
         anchor: text(anchor.as_ref()),
         sources: sources
             .iter()

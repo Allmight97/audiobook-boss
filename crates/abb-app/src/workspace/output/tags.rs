@@ -91,33 +91,7 @@ pub(super) fn render(
     theme: &Theme,
     cx: &Context<OutputAndTagsPanel>,
 ) -> AnyElement {
-    let active = output
-        .preview_run
-        .as_ref()
-        .filter(|run| !run.operation.state.is_finished());
     let can_preview = output.can_submit;
-    let cancel_preview = active.map(|run| {
-        let run_id = run.operation.operation_id.as_str().to_string();
-        action_button(
-            compact(button(
-                "cancel-preview-inline",
-                "Cancel Preview",
-                Tone::Danger,
-                theme,
-            ))
-            .debug_selector(|| "cancel-preview-inline".into()),
-            true,
-            cx.listener(move |view, _, _, cx| {
-                view.dispatch(
-                    SessionIntent::CancelPreview {
-                        run_id: run_id.clone(),
-                        child_job_id: None,
-                    },
-                    cx,
-                );
-            }),
-        )
-    });
     let show_all = view.show_all_tags;
     let table = if show_all {
         tag_table(all_tag_rows(tags), 168.0, theme)
@@ -139,25 +113,19 @@ pub(super) fn render(
                 .gap(px(8.0))
                 .child(section_header("Tags Preview"))
                 .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0))
-                        .children(cancel_preview)
-                        .child(
-                            compact(styled_button(
-                                "preview-audio",
-                                "Preview Audio",
-                                Tone::Primary,
-                                can_preview,
-                                theme,
-                            ))
-                            .debug_selector(|| "preview-audio".into())
-                            .on_click(cx.listener(
-                                |view, _, _, cx| view.dispatch(SessionIntent::Preview, cx),
-                            )),
+                    div().flex().flex_row().items_center().gap(px(6.0)).child(
+                        compact(styled_button(
+                            "preview-audio",
+                            "Preview Audio",
+                            Tone::Primary,
+                            can_preview,
+                            theme,
+                        ))
+                        .debug_selector(|| "preview-audio".into())
+                        .on_click(
+                            cx.listener(|view, _, _, cx| view.dispatch(SessionIntent::Preview, cx)),
                         ),
+                    ),
                 ),
         )
         .child(table)

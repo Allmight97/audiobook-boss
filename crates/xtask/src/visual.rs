@@ -69,9 +69,11 @@ const REQUIRED_SCENES: &[&str] = &[
     "sample_rates",
     "title_bitrate",
     "title_refusal",
+    "work_batch",
+    "work_finished",
     "work_history",
     "work_running",
-    "work_warning",
+    "work_single",
 ];
 
 pub fn run(root: &Path, matches: &ArgMatches) -> Result<()> {

@@ -26,6 +26,7 @@ pub(super) fn payload_titles(anchors: &[String]) -> Vec<PayloadTitle> {
         .iter()
         .map(|anchor| PayloadTitle {
             input_id: anchor.clone(),
+            name: anchor.rsplit('/').next().unwrap_or_default().to_string(),
             anchor: anchor.clone(),
             sources: vec![TitleSource {
                 path: anchor.clone(),
@@ -54,13 +55,22 @@ pub(super) fn accepted_state() -> (WorkRuntimeState, OperationId) {
     state.insert_operation(new_processing_snapshot(
         operation_id.clone(),
         1,
-        "Batch encode (2 files)".to_string(),
         &identified(
             payload_titles(&["/tmp/first.m4b".to_string(), "/tmp/second.m4b".to_string()]),
             &["input-1", "input-2"],
         ),
     ));
     (state, operation_id)
+}
+
+#[test]
+fn a_job_is_named_after_its_first_title_and_counts_the_rest() {
+    let title = |state: (WorkRuntimeState, OperationId)| {
+        let (state, id) = state;
+        state.operation(id.as_str()).expect("job").title.clone()
+    };
+    assert_eq!(title(accepted_state()), "first.m4b + 1 more");
+    assert_eq!(title(single_title_state("op-1")), "only.m4b");
 }
 
 #[test]
@@ -185,9 +195,6 @@ fn partial_publication_completes_child_and_carries_its_warning() {
         Some("PDF was not saved")
     );
     assert_eq!(snapshot.children[1].supplemental_warning, None);
-    assert!(snapshot.log_tail.iter().any(|entry| {
-        entry.message == "PDF was not saved" && entry.child_job_id.as_deref() == Some("input-0")
-    }));
 }
 
 fn entry(input_index: usize, status: ProcessResultStatus) -> ProcessResultEntry {
@@ -251,7 +258,6 @@ fn single_title_state(id: &str) -> (WorkRuntimeState, OperationId) {
     state.insert_operation(new_processing_snapshot(
         operation_id.clone(),
         1,
-        "Book".to_string(),
         &payload_titles(&["/tmp/only.m4b".to_string()]),
     ));
     state.mark_running(&operation_id, 150).expect("running");
@@ -467,7 +473,6 @@ fn prune_keeps_running_work_and_the_most_recently_finished_operations() {
     state.insert_operation(new_processing_snapshot(
         long_runner.clone(),
         1,
-        "Long batch".to_string(),
         &payload_titles(&["/tmp/long.m4b".to_string()]),
     ));
     state.mark_running(&long_runner, 100).expect("running");
@@ -477,7 +482,6 @@ fn prune_keeps_running_work_and_the_most_recently_finished_operations() {
         state.insert_operation(new_processing_snapshot(
             id.clone(),
             sequence,
-            format!("Batch {sequence}"),
             &payload_titles(&["/tmp/f.m4b".to_string()]),
         ));
         state

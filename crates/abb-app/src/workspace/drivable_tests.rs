@@ -46,7 +46,7 @@ fn each_book_has_its_own_named_controls_and_its_own_text(cx: &mut TestAppContext
         assert!(tree.says(text), "{text} is readable");
     }
     for text in [
-        "Select files and press Start Processing.",
+        "2 titles ready to export.",
         "Choose an output folder to preview the path.",
     ] {
         assert!(tree.says(text), "{text}");

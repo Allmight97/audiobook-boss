@@ -121,7 +121,6 @@ impl Session {
                     operation_id: draft.operation_id.clone(),
                     payload: draft.payload.clone(),
                     metadata: draft.metadata.clone(),
-                    title: draft.title.clone(),
                 },
                 Some(Box::new({
                     let session = self.clone();
@@ -147,7 +146,7 @@ impl Session {
                 self.catch_up_outputs(&linked).await;
                 SubmissionStatus::Submitted {
                     operation_id: accepted.operation_id,
-                    title: draft.title.clone(),
+                    title: accepted.snapshot.title,
                     left_out: draft.left_out,
                 }
             }

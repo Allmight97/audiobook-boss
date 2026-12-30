@@ -20,7 +20,7 @@ const LANDMARKS: [&str; 4] = [
     "Import",
     "Save All Changes",
     "Start Processing",
-    "Work Center",
+    "at a time",
 ];
 
 pub(super) fn smoke_identifier(pid: u32) -> String {
