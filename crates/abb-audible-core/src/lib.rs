@@ -9,6 +9,7 @@ mod license;
 mod license_facts;
 mod naming;
 mod protected_file;
+mod protection;
 mod reply_keys;
 mod strategy;
 mod title_metadata;
@@ -36,6 +37,7 @@ pub use protected_file::{
     mp4_box_header, protected_file_facts, DrmBoxes, Mp4BoxHeader, ProtectedFileFacts,
     MP4_BOX_HEADER_PROBE_LEN,
 };
+pub use protection::{MediaContainerKind, MediaProtectionKind};
 pub use strategy::AcquisitionStrategy;
 pub use title_metadata::{
     title_metadata_from_value, title_naming_facts_from_value, TitleMetadata, TitleNamingFacts,

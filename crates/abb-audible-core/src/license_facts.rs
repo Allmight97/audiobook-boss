@@ -1,5 +1,8 @@
+use crate::protection::{
+    classify_media_container_path, container_is_import_ready_audio, protection_for_container,
+    MediaContainerKind, MediaProtectionKind,
+};
 use crate::strategy::AcquisitionStrategy;
-use abb_media_core::{MediaContainerKind, MediaProtectionKind};
 use serde_json::Value;
 use std::path::Path;
 
@@ -81,8 +84,7 @@ pub fn license_facts_from_value(value: &Value) -> LicenseFacts {
         .map(classify_media_container_url)
         .unwrap_or(MediaContainerKind::Unknown);
     let drm_kind = find_nearest_non_empty_string_for_keys(value, &DRM_KEYS);
-    let media_protection =
-        abb_media_core::protection_for_container(media_container, drm_kind.as_deref());
+    let media_protection = protection_for_container(media_container, drm_kind.as_deref());
     let license = &value["content_license"];
     LicenseFacts {
         status_code: license["status_code"].as_str().map(str::to_string),
@@ -111,9 +113,7 @@ pub fn choose_acquisition_strategy(facts: &LicenseFacts) -> AcquisitionStrategy 
     }
 
     match facts.media_protection {
-        MediaProtectionKind::None
-            if abb_media_core::container_is_import_ready_audio(facts.media_container) =>
-        {
+        MediaProtectionKind::None if container_is_import_ready_audio(facts.media_container) => {
             AcquisitionStrategy::DownloadImportReady
         }
         MediaProtectionKind::AudibleAax => AcquisitionStrategy::DownloadThenDecryptAax,
@@ -128,7 +128,7 @@ pub fn choose_acquisition_strategy(facts: &LicenseFacts) -> AcquisitionStrategy 
 
 fn classify_media_container_url(url: &str) -> MediaContainerKind {
     let without_query = url.split('?').next().unwrap_or(url);
-    abb_media_core::classify_media_container_path(Path::new(without_query))
+    classify_media_container_path(Path::new(without_query))
 }
 
 #[cfg(test)]
