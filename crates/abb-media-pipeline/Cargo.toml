@@ -33,10 +33,6 @@ libc = "0.2.191"
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 keepawake = "0.6.1"
 
-[features]
-default = ["bundled-ffmpeg"]
-bundled-ffmpeg = ["abb-ffmpeg/bundled-ffmpeg"]
-
 [dev-dependencies]
 abb-test-fixtures = { path = "../abb-test-fixtures" }
 tempfile = "3.27.0"

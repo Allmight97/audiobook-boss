@@ -9,7 +9,7 @@ fn kept(file: &str, source: &str) -> Vec<&'static str> {
         .into_iter()
         .filter_map(|d| match d.verdict {
             Verdict::Keep(id) => Some(id),
-            Verdict::Plain | Verdict::Bare | Verdict::Unlisted(_) => None,
+            Verdict::Plain => None,
         })
         .collect()
 }
@@ -89,21 +89,6 @@ fn reads_shell_strings_heredocs_and_arithmetic_as_data() {
 fn reads_rust_strings_chars_and_lifetimes_as_code() {
     let source = "let s = \"// not\";\nlet r = r#\"/* no \"# ;\nlet c = '\"'; // real\nlet e = 'é'; // also\nfn f<'a>(x: &'a str) {} // third\nlet b = b'/';\n";
     assert_eq!(rejected("crates/x/src/lib.rs", source), [3, 4, 5]);
-}
-
-#[test]
-fn keeps_shell_selectors_and_rejects_unlisted_disables() {
-    assert_eq!(
-        kept("scripts/lib.sh", "# shellcheck shell=bash\n"),
-        ["shellcheck"]
-    );
-    let reasoned = findings(
-        "scripts/setup.sh",
-        "# shellcheck disable=SC2261 # on purpose\n",
-    );
-    assert!(reasoned[0].message.contains("`SC2261`"));
-    let bare = findings("scripts/setup.sh", "# shellcheck disable\n");
-    assert!(bare[0].message.contains("no reason"));
 }
 
 #[test]

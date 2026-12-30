@@ -2,6 +2,7 @@ use std::{
     ffi::OsString,
     fs::{self, File},
     path::{Path, PathBuf},
+    process::Command,
 };
 
 use super::tools::{
@@ -45,7 +46,7 @@ fn with_paths(args: &[&str], paths: &[&Path]) -> Vec<OsString> {
 
 impl Synthetic<'_> {
     fn ffmpeg(&self, args: &[&str], out: &Path) -> Result<()> {
-        let mut cmd = self.harness.command("ffmpeg");
+        let mut cmd = Command::new("ffmpeg");
         cmd.args(["-hide_banner", "-loglevel", "error", "-y"])
             .args(args)
             .arg(out);
@@ -129,7 +130,7 @@ impl Synthetic<'_> {
                 &[&editable],
             ),
         )?;
-        let saved = probe(self.harness, &editable)?;
+        let saved = probe(&editable)?;
         ensure(saved.tag("title") == Some("Edited Title"), || {
             "save did not persist title".into()
         })?;
@@ -148,7 +149,7 @@ impl Synthetic<'_> {
     }
 
     fn check_book(&self, label: &str, expected: f64, tolerance: f64, file: &Path) -> Result<()> {
-        let found = probe(self.harness, file)?;
+        let found = probe(file)?;
         let duration = found.duration()?;
         ensure(within_tolerance(expected, duration, tolerance), || {
             format!("{label} duration drifted: {expected} -> {duration}")
@@ -159,7 +160,7 @@ impl Synthetic<'_> {
     }
 
     fn preserve_and_encode(&self) -> Result<()> {
-        let book_length = probe(self.harness, &self.book)?.duration()?;
+        let book_length = probe(&self.book)?.duration()?;
         let preserve = ["--intent", "preserve"];
         let preserved = self.export(
             "synthetic-preserve",

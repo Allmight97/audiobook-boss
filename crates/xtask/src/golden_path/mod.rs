@@ -12,13 +12,12 @@ use std::{
     fs::{self, File, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
-    process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use clap::{arg, ArgMatches, Command as Cli};
 
-use crate::{output, Result};
+use crate::Result;
 use tools::Harness;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,39 +60,8 @@ pub(super) fn selected_features(
 }
 
 pub(super) fn utc_stamp(seconds: u64) -> String {
-    let days = i64::try_from(seconds / 86_400).unwrap_or_default();
-    let rest = seconds % 86_400;
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}{month:02}{day:02}T{:02}{:02}{:02}Z",
-        rest / 3_600,
-        rest % 3_600 / 60,
-        rest % 60
-    )
-}
-
-fn setup_env(root: &Path) -> Result<Vec<(OsString, OsString)>> {
-    let script = root.join("scripts/setup.sh");
-    let dump = output(
-        Command::new("bash")
-            .arg("-c")
-            .arg(r#"exports="$("$1" --print-env)" && eval "$exports" && env -0"#)
-            .arg("bash")
-            .arg(script),
-    )?;
-    Ok(dump
-        .split('\0')
-        .filter_map(|pair| pair.split_once('='))
-        .map(|(key, value)| (key.into(), value.into()))
-        .collect())
+    let [year, month, day, hour, minute, second] = crate::verify::utc(seconds);
+    format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}Z")
 }
 
 pub fn cli() -> Cli {
@@ -122,7 +90,7 @@ pub fn run(root: &Path, matches: &ArgMatches) -> Result<()> {
     let seconds = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let evidence = root.join(".logs/verify").join(utc_stamp(seconds));
     fs::create_dir_all(&evidence)?;
-    let harness = Harness::new(root, setup_env(root)?, evidence.clone())?;
+    let harness = Harness::new(root, evidence.clone())?;
     let mut summary = OpenOptions::new()
         .create(true)
         .append(true)

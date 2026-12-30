@@ -15,7 +15,6 @@ use crate::Result;
 
 pub(super) struct Harness {
     pub root: PathBuf,
-    pub env: Vec<(OsString, OsString)>,
     pub evidence: PathBuf,
     pub state: TempDir,
     pub inputs: TempDir,
@@ -29,10 +28,9 @@ pub(super) enum Capture<'a> {
 }
 
 impl Harness {
-    pub fn new(root: &Path, env: Vec<(OsString, OsString)>, evidence: PathBuf) -> Result<Self> {
+    pub fn new(root: &Path, evidence: PathBuf) -> Result<Self> {
         Ok(Self {
             root: root.to_path_buf(),
-            env,
             evidence,
             state: tempfile::Builder::new()
                 .prefix("abb-verify-state.")
@@ -44,25 +42,6 @@ impl Harness {
         })
     }
 
-    pub fn command(&self, program: &str) -> Command {
-        let mut cmd = Command::new(self.resolve(program));
-        cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
-        cmd
-    }
-
-    fn resolve(&self, program: &str) -> PathBuf {
-        let path = self
-            .env
-            .iter()
-            .find(|(key, _)| key == "PATH")
-            .map(|(_, value)| value.clone())
-            .unwrap_or_default();
-        std::env::split_paths(&path)
-            .map(|dir| dir.join(program))
-            .find(|candidate| candidate.is_file())
-            .unwrap_or_else(|| program.into())
-    }
-
     pub fn evidence(&self, name: &str) -> PathBuf {
         self.evidence.join(name)
     }
@@ -71,7 +50,7 @@ impl Harness {
         if let Some(path) = self.abb_dev.get() {
             return Ok(path);
         }
-        let mut cargo = self.command("cargo");
+        let mut cargo = Command::new("cargo");
         cargo.current_dir(&self.root).args([
             "build",
             "--locked",
@@ -81,17 +60,13 @@ impl Harness {
             "abb-dev",
         ]);
         crate::execute(&mut cargo)?;
-        let target = self
-            .env
-            .iter()
-            .find(|(key, _)| key == "CARGO_TARGET_DIR")
-            .map_or_else(|| self.root.join("target"), |(_, v)| self.root.join(v));
+        let target = std::env::var_os("CARGO_TARGET_DIR")
+            .map_or_else(|| self.root.join("target"), |dir| self.root.join(dir));
         Ok(self.abb_dev.get_or_init(|| target.join("debug/abb-dev")))
     }
 
     pub fn abb_dev(&self, state: Option<&str>, args: &[OsString], capture: Capture) -> Result<()> {
         let mut cmd = Command::new(self.abb_dev_binary()?);
-        cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
         if let Some(name) = state {
             cmd.arg("--state-dir").arg(self.state.path().join(name));
         }
@@ -191,9 +166,8 @@ impl Probe {
     }
 }
 
-pub(super) fn probe(harness: &Harness, file: &Path) -> Result<Probe> {
-    let out = harness
-        .command("ffprobe")
+pub(super) fn probe(file: &Path) -> Result<Probe> {
+    let out = Command::new("ffprobe")
         .args([
             "-hide_banner",
             "-loglevel",

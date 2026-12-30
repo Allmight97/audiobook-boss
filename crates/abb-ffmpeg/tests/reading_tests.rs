@@ -3,30 +3,12 @@ use std::path::{Path, PathBuf};
 use abb_ffmpeg::{
     log_level, set_log_level, CodecId, Input, LogLevel, Medium, Packet, SecretOptions,
 };
+use abb_test_fixtures::wav::{write_sine_wav, SAMPLE_RATE as RATE};
 use tempfile::TempDir;
 
-const RATE: u32 = 44_100;
-
 fn write_wav(dir: &Path) -> PathBuf {
-    let samples: Vec<u8> = (0..RATE)
-        .flat_map(|n| (((n % 100) as i16 - 50) * 300).to_le_bytes())
-        .collect();
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(b"RIFF");
-    bytes.extend_from_slice(&(36 + samples.len() as u32).to_le_bytes());
-    bytes.extend_from_slice(b"WAVEfmt ");
-    bytes.extend_from_slice(&16_u32.to_le_bytes());
-    bytes.extend_from_slice(&1_u16.to_le_bytes());
-    bytes.extend_from_slice(&1_u16.to_le_bytes());
-    bytes.extend_from_slice(&RATE.to_le_bytes());
-    bytes.extend_from_slice(&(RATE * 2).to_le_bytes());
-    bytes.extend_from_slice(&2_u16.to_le_bytes());
-    bytes.extend_from_slice(&16_u16.to_le_bytes());
-    bytes.extend_from_slice(b"data");
-    bytes.extend_from_slice(&(samples.len() as u32).to_le_bytes());
-    bytes.extend_from_slice(&samples);
     let path = dir.join("tone.wav");
-    std::fs::write(&path, bytes).expect("write wav");
+    write_sine_wav(&path, 1.0, 441.0);
     path
 }
 

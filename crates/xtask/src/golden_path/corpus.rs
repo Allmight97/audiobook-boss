@@ -4,6 +4,7 @@ use std::{
     fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
+    process::Command,
     time::SystemTime,
 };
 
@@ -104,15 +105,14 @@ pub(super) fn changed_tags(source: &[String], output: &[String]) -> Vec<String> 
         .collect()
 }
 
-fn duration_of(harness: &Harness, file: &Path, probed: &Probe) -> Result<f64> {
+fn duration_of(file: &Path, probed: &Probe) -> Result<f64> {
     let raw_adts = file
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("aac"));
     if !raw_adts {
         return probed.duration();
     }
-    let out = harness
-        .command("ffmpeg")
+    let out = Command::new("ffmpeg")
         .args(["-hide_banner", "-nostats", "-i"])
         .arg(file)
         .args(["-f", "null", "-"])
@@ -165,18 +165,15 @@ struct Book<'a> {
 impl Book<'_> {
     fn compare(&self, label: &str, output: &Path, keep_all: bool) -> Result<bool> {
         let mut log = self.log;
-        let (source, out) = (
-            probe(self.harness, &self.copy)?,
-            probe(self.harness, output)?,
-        );
+        let (source, out) = (probe(&self.copy)?, probe(output)?);
         let mut ok = true;
         if out.tag("title") != Some(self.title.as_str()) {
             writeln!(log, "FAIL {label}: title is not {}", self.title)?;
             ok = false;
         }
         let (a, b) = (
-            duration_of(self.harness, &self.copy, &source)?,
-            duration_of(self.harness, output, &out)?,
+            duration_of(&self.copy, &source)?,
+            duration_of(output, &out)?,
         );
         if !same_length(a, b) {
             writeln!(log, "FAIL {label}: length {a} -> {b}")?;
@@ -288,10 +285,7 @@ fn check_book(harness: &Harness, log: &File, n: usize, original: &Path) -> Resul
     fs::create_dir_all(&dir)?;
     let copy = dir.join(name);
     fs::copy(original, &copy)?;
-    let found = probe(harness, &copy)?
-        .tag("title")
-        .unwrap_or_default()
-        .to_owned();
+    let found = probe(&copy)?.tag("title").unwrap_or_default().to_owned();
     let (title, title_args) = if found.is_empty() {
         let title = format!("Corpus {n}");
         let args = os_args(&["--set", &format!("title={title}")]);

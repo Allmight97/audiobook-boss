@@ -77,7 +77,7 @@ pub fn current_app_paths(identifier: &str) -> Option<AppPaths> {
     let paths = app_paths_for(
         PathOs::CURRENT,
         identifier,
-        dirs::home_dir(),
+        std::env::home_dir(),
         var("XDG_CONFIG_HOME"),
         var("XDG_CACHE_HOME"),
         var("XDG_DATA_HOME"),

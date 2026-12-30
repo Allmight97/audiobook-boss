@@ -20,10 +20,7 @@ pub const ALLOWLIST: &[(&str, &str)] = &[
     ("safety", "Clippy requires `// SAFETY:` with a reason on unsafe (workspace lint undocumented_unsafe_blocks); the comment ends with the sentence it starts."),
     ("rustdoc-test", "A fenced rustdoc example in a crate `cargo xtask verify` runs with `cargo test --doc` is a test, not an explanation; a `text` or `ignore` fence, or one in another crate, runs nothing."),
     ("safety-doc", "A `/// # Safety` section on an `unsafe fn` states the caller contract; clippy missing_safety_doc skips non-public functions, and no other check can hold the contract."),
-    ("shellcheck", "`# shellcheck shell=bash` selects the shell, and `# shellcheck disable=SC<id>` stays only when that id is in ALLOWED_SUPPRESSIONS."),
 ];
-
-pub const ALLOWED_SUPPRESSIONS: &[(&str, &str)] = &[];
 
 pub const DOCTESTED_CRATES: &[&str] = &["abb-engine"];
 
@@ -33,8 +30,6 @@ const SKIP_PREFIX: &[&str] = &[
 ];
 
 const PLAIN: &str = "is a comment, and a comment does not hold a constraint. Fix: delete it. If it names a constraint, encode that constraint in the API, a type, a lint rule, or a test, and put the fix in the failure text. Root cause: prose in code goes stale and gets copied as an excuse.";
-const BARE: &str = "is a directive with no reason. Fix: add the reason its form requires (text after `// SAFETY:`, `# shellcheck disable=SC<id> # why`), or delete it and satisfy the check. Root cause: a suppression without a reason hides the constraint.";
-const UNLISTED: &str = "Fix: satisfy the rule, or add it to ALLOWED_SUPPRESSIONS in crates/xtask/src/checks/comments/mod.rs with a reason, and only if the rule is style-only or faulty. Root cause: a suppression of a correctness rule hides a bug the rule would catch.";
 
 static SAFETY: LazyLock<Regex> =
     LazyLock::new(|| regex(r"(?:^|\s)//\s*SAFETY:\s+\S|/\*\s*SAFETY:\s+\S"));
@@ -42,13 +37,6 @@ static SENTENCE_END: LazyLock<Regex> = LazyLock::new(|| regex(r#"[.!?][)"'`]*$"#
 static LINK_END: LazyLock<Regex> = LazyLock::new(|| regex(r"https?://\S+$"));
 static BODY_OPEN: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s*(?://[/!]?|/\*[*!]?|#)"));
 static BODY_CLOSE: LazyLock<Regex> = LazyLock::new(|| regex(r"\*/\s*$"));
-static SHELLCHECK: LazyLock<Regex> = LazyLock::new(|| regex(r"#\s*shellcheck\b"));
-static SHELL_SELECTOR: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"#\s*shellcheck\s+shell=bash\s*$"));
-static SHELL_DISABLE: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"#\s*shellcheck\s+disable=([A-Za-z0-9,]+)"));
-static SHELL_REASON: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"#\s*shellcheck\s+disable=\S+\s+#\s+\S"));
 static FENCE_ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| {
     regex(
         r"^(?:rust|compile_fail|should_panic|no_run|test_harness|standalone_crate|edition\d{4}|E\d{4})$",
@@ -64,8 +52,6 @@ static UNSAFE_FN: LazyLock<Regex> = LazyLock::new(|| {
 pub enum Verdict {
     Keep(&'static str),
     Plain,
-    Bare,
-    Unlisted(Vec<String>),
 }
 
 #[derive(Debug)]
@@ -99,38 +85,6 @@ fn extract(file: &str, source: &str) -> Vec<Span> {
     } else {
         scan::extract_rust(source)
     }
-}
-
-fn classify(text: &str) -> Verdict {
-    if !SHELLCHECK.is_match(text) {
-        return Verdict::Plain;
-    }
-    if SHELL_SELECTOR.is_match(text) {
-        return Verdict::Keep("shellcheck");
-    }
-    let Some(rules) = SHELL_DISABLE.captures(text).and_then(|c| c.get(1)) else {
-        return Verdict::Bare;
-    };
-    let missing: Vec<String> = rules
-        .as_str()
-        .split(',')
-        .map(str::trim)
-        .filter(|rule| !rule.is_empty())
-        .filter(|rule| !ALLOWED_SUPPRESSIONS.iter().any(|(id, _)| id == rule))
-        .map(str::to_owned)
-        .collect();
-    if !missing.is_empty() {
-        return Verdict::Unlisted(missing);
-    }
-    if SHELL_REASON.is_match(text) {
-        Verdict::Keep("shellcheck")
-    } else {
-        Verdict::Bare
-    }
-}
-
-fn is_plain(text: &str) -> bool {
-    matches!(classify(text), Verdict::Plain | Verdict::Unlisted(_))
 }
 
 pub fn comment_body(text: &str) -> String {
@@ -182,8 +136,7 @@ fn group_spans<'a>(
 fn claim_sentence(group: &[&Span], claims: &mut Claims, at: usize, id: &'static str) {
     claims[at] = Some(id);
     let mut index = at;
-    while index + 1 < group.len() && claims[index + 1].is_none() && is_plain(&group[index + 1].text)
-    {
+    while index + 1 < group.len() && claims[index + 1].is_none() {
         if ends_sentence(group[index]) {
             break;
         }
@@ -254,14 +207,14 @@ fn safety_doc_claims(source: &str, group: &[&Span], claims: Claims) -> Claims {
         .collect()
 }
 
-fn mark_group(group: &[&Span], claims: &Claims, rest: &dyn Fn(&Span) -> Verdict) -> Vec<Decision> {
+fn mark_group(group: &[&Span], claims: &Claims) -> Vec<Decision> {
     if license::is_license_block(group) {
-        return license::decisions(group, rest);
+        return license::decisions(group);
     }
     group
         .iter()
         .zip(claims)
-        .map(|(span, claim)| decide(span, claim.map_or_else(|| rest(span), Verdict::Keep)))
+        .map(|(span, claim)| decide(span, claim.map_or(Verdict::Plain, Verdict::Keep)))
         .collect()
 }
 
@@ -283,12 +236,12 @@ pub fn decisions(file: &str, source: &str) -> Vec<Decision> {
     for group in group_spans(source, &all, |span| span.doc) {
         let claims = safety_doc_claims(source, &group, fence_claims(file, &group));
         let claims = claim_anchors(&group, claims);
-        marked.extend(mark_group(&group, &claims, &|_| Verdict::Plain));
+        marked.extend(mark_group(&group, &claims));
     }
     let plain: Vec<&Span> = spans.iter().filter(|span| !span.doc).collect();
     for group in group_spans(source, &plain, |_| true) {
         let claims = claim_anchors(&group, vec![None; group.len()]);
-        marked.extend(mark_group(&group, &claims, &|span| classify(&span.text)));
+        marked.extend(mark_group(&group, &claims));
     }
     marked.sort_by_key(|decision| decision.line);
     marked
@@ -310,14 +263,6 @@ fn message(decision: &Decision) -> Option<String> {
             Some(format!(
                 "`{shown}` {PLAIN} A comment may stay only in an ALLOWLIST shape ({}) in crates/xtask/src/checks/comments/mod.rs.",
                 shapes.join(", ")
-            ))
-        }
-        Verdict::Bare => Some(format!("`{shown}` {BARE}")),
-        Verdict::Unlisted(rules) => {
-            let names: Vec<String> = rules.iter().map(|rule| format!("`{rule}`")).collect();
-            Some(format!(
-                "`{shown}` suppresses {}. {UNLISTED}",
-                names.join(", ")
             ))
         }
     }

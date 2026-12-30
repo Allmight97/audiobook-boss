@@ -62,7 +62,7 @@ fn licensed(text: &str) -> bool {
         .all(|part| LICENSE_TERM.is_match(part) || LICENSE_PHRASE.is_match(part))
 }
 
-pub fn decisions(group: &[&Span], rest: &dyn Fn(&Span) -> Verdict) -> Vec<Decision> {
+pub fn decisions(group: &[&Span]) -> Vec<Decision> {
     if !group.iter().all(|span| LINE_COMMENT.is_match(&span.text)) {
         return group
             .iter()
@@ -81,7 +81,7 @@ pub fn decisions(group: &[&Span], rest: &dyn Fn(&Span) -> Verdict) -> Vec<Decisi
             let verdict = if keep {
                 Verdict::Keep("license")
             } else {
-                rest(span)
+                Verdict::Plain
             };
             marked.push(decide(span, verdict));
         }

@@ -23,6 +23,7 @@ bundled-ffmpeg = [
 ]
 
 [dev-dependencies]
+abb-test-fixtures = { path = "../abb-test-fixtures" }
 tempfile = "3.27.0"
 
 [lints]

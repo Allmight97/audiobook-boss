@@ -46,8 +46,6 @@ zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-async-i
 
 [features]
 test-support = []
-default = ["bundled-ffmpeg"]
-bundled-ffmpeg = ["abb-media-pipeline/bundled-ffmpeg"]
 
 [dev-dependencies]
 abb-ffmpeg = { path = "../abb-ffmpeg" }

@@ -72,8 +72,7 @@ leave `master`.
 1. Before moving, export the parity input with the current build (step 4).
    Then run `cargo xtask ffmpeg pin <commit-or-tag>` and
    `bash scripts/setup.sh rust` to fetch the new FFmpeg source.
-2. Build the engine with its `bundled-ffmpeg` feature
-   (`cargo xtask verify engine`). `crates/abb-ffmpeg` is the only code
+2. Build the engine (`cargo xtask verify engine`). `crates/abb-ffmpeg` is the only code
    that uses these bindings: an FFmpeg function or field it calls that
    upstream renamed or removed fails its build there, and a component set
    `configure` enables other than the lists in `build.rs` fails `build.rs`. The chapter patch must

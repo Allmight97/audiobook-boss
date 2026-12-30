@@ -140,7 +140,7 @@ struct Session<'a> {
 
 impl Session<'_> {
     fn cua(&self, tool: &str, args: Value, screenshot: Option<&Path>) -> Result<String> {
-        cua_call(self.harness, tool, &args, screenshot)
+        cua_call(tool, &args, screenshot)
     }
 
     fn target(&self, extra: Value) -> Value {
@@ -191,7 +191,7 @@ impl Session<'_> {
 impl Drop for Session<'_> {
     fn drop(&mut self) {
         let end = json!({ "session": self.name });
-        if let Err(e) = cua_call(self.harness, "end_session", &end, None) {
+        if let Err(e) = cua_call("end_session", &end, None) {
             eprintln!("gui-smoke: end_session failed: {e}");
         }
         stop(&mut self.app);
@@ -229,13 +229,8 @@ fn stop(app: &mut Child) {
     }
 }
 
-fn cua_call(
-    harness: &Harness,
-    tool: &str,
-    args: &Value,
-    screenshot: Option<&Path>,
-) -> Result<String> {
-    let mut cmd = harness.command("cua-driver");
+fn cua_call(tool: &str, args: &Value, screenshot: Option<&Path>) -> Result<String> {
+    let mut cmd = Command::new("cua-driver");
     cmd.args(["call", tool, &args.to_string()]);
     if let Some(path) = screenshot {
         cmd.arg("--screenshot-out-file").arg(path);
@@ -368,7 +363,7 @@ pub(super) fn run(harness: &Harness, _log: &mut File) -> Result<()> {
     ensure(cfg!(target_os = "macos"), || {
         "gui-smoke requires macOS".into()
     })?;
-    let perms = cua_call_raw(harness, &["permissions", "status", "--json"])
+    let perms = cua_call_raw(&["permissions", "status", "--json"])
         .map_err(|e| format!("cua-driver is not usable: {e}"))?;
     fs::write(harness.evidence("gui-smoke-permissions.json"), &perms)?;
     check_permissions(&perms).map_err(|e| {
@@ -389,6 +384,6 @@ pub(super) fn run(harness: &Harness, _log: &mut File) -> Result<()> {
     })
 }
 
-fn cua_call_raw(harness: &Harness, args: &[&str]) -> Result<String> {
-    crate::output(harness.command("cua-driver").args(args))
+fn cua_call_raw(args: &[&str]) -> Result<String> {
+    crate::output(Command::new("cua-driver").args(args))
 }
