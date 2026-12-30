@@ -77,7 +77,8 @@ CI only tests the Linux lanes a push to main affects, checks advisories daily,
 and publishes releases.
 
 Debug builds log to `.logs/app/abb.log`. Running `cargo xtask dev` also
-captures stderr in `.logs/app/native.log`. For a headless session with
+captures stderr in `.logs/app/native.log`. Set `RUST_LOG=info` to also record each
+export's encoder details. For a headless session with
 separate state, run `bash scripts/abb-dev.sh --help`.
 
 Linux is a tested target.

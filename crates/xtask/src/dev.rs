@@ -1,5 +1,4 @@
 use std::{
-    env,
     ffi::OsString,
     fs::{self, OpenOptions},
     io::{self, Read, Write},
@@ -33,10 +32,6 @@ pub fn run(root: &Path, matches: &ArgMatches) -> Result<()> {
         .current_dir(root)
         .args(["run", "--locked", "-p", "abb-app", "--"])
         .args(matches.get_many::<OsString>("args").into_iter().flatten())
-        .env(
-            "RUST_LOG",
-            env::var_os("RUST_LOG").unwrap_or_else(|| "info".into()),
-        )
         .stderr(Stdio::piped())
         .spawn()?;
     let mut pipe = child.stderr.take().ok_or("missing cargo stderr")?;

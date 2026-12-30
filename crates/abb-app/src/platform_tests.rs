@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::identity::{launch_identity, refuses_production_identity, PRODUCTION_IDENTIFIER};
 use super::log_file::{
-    open_log, Rotation, StderrAndFile, CURRENT_LOG, MAX_LOG_BYTES, PREVIOUS_LOG,
+    open_log, Rotation, StderrAndFile, CURRENT_LOG, DEFAULT_LOG_FILTER, MAX_LOG_BYTES, PREVIOUS_LOG,
 };
 use super::open::open_url;
 use super::opened_files::{collect_launch_paths, paths_from_urls, HeldFiles};
@@ -277,4 +277,19 @@ fn only_web_links_open_as_urls() {
     for url in ["file:///etc/passwd", "not a url", "javascript:alert(1)"] {
         assert!(open_url(url).is_err(), "{url} opened");
     }
+}
+
+#[test]
+fn the_encoding_log_stays_off_until_someone_asks_for_it() {
+    let logs = |filter: &str, target: &str| {
+        let logger = env_logger::Builder::new().parse_filters(filter).build();
+        let metadata = log::Metadata::builder()
+            .level(log::Level::Info)
+            .target(target)
+            .build();
+        log::Log::enabled(&logger, &metadata)
+    };
+    assert!(logs(DEFAULT_LOG_FILTER, "abb_engine"));
+    assert!(!logs(DEFAULT_LOG_FILTER, "encoding_run"));
+    assert!(logs("info", "encoding_run"));
 }

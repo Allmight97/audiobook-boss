@@ -93,6 +93,8 @@ pub fn open_log(dir: &Path, rotation: Rotation) -> io::Result<LogFile> {
     })
 }
 
+pub const DEFAULT_LOG_FILTER: &str = "info,encoding_run=off";
+
 pub struct StderrAndFile {
     file: LogFile,
 }
@@ -125,8 +127,9 @@ impl Write for StderrAndFile {
 }
 
 pub fn init_logger(log_dir: Option<&Path>) {
-    let mut builder =
-        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
+    let mut builder = env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or(DEFAULT_LOG_FILTER),
+    );
     let open_error = match log_dir
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home folder"))
         .and_then(|dir| open_log(dir, Rotation::CURRENT))
