@@ -27,7 +27,6 @@ pub struct ProgressEvent {
     pub stage: EventStage,
     pub percentage: f32,
     pub message: String,
-    pub current_file: Option<String>,
     pub eta_seconds: Option<f64>,
     pub job_id: Option<String>,
     pub input_index: Option<usize>,

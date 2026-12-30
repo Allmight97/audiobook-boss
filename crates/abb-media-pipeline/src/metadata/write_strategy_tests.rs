@@ -1,6 +1,4 @@
-use super::super::journal::{
-    apply_journaled_patch, journal_path_for, plant_interrupted_patch_for_test,
-};
+use super::super::journal::{journal_path_for, plant_interrupted_patch_for_test};
 use super::super::mp4::boxes::{encode_box, scan_top_level_strict};
 use super::super::mp4::ilst::{COMMENT_ATOM, COVR_ATOM, TITLE_ATOM};
 use super::super::mp4::read_tag;
@@ -53,7 +51,10 @@ fn journaled_patch_runs_cleanly_on_single_link_and_breaks_multi_hardlink() {
     .expect("apply");
     let surgical = plan_mp4_patch_for_tag(&single, &tag).expect("plan");
     let fp = source_fingerprint(&single).expect("fp");
-    apply_journaled_patch(&single, &surgical, &fp, || {}).expect("journaled patch");
+    let locked = try_lock_for_patch(&single)
+        .expect("open single")
+        .expect("lock single");
+    apply_journaled_patch_locked(locked, &single, &surgical, &fp, || {}).expect("journaled patch");
     assert_eq!(
         read_metadata(&single)
             .expect("read single")

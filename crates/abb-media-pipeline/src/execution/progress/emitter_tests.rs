@@ -18,7 +18,7 @@ fn emitted_progress_normalizes_non_finite_percentage() {
         }),
     );
 
-    emitter.emit_converting_progress(f32::NAN, "Encoding", None, None);
+    emitter.emit_converting_progress(f32::NAN, "Encoding", None);
 
     assert_eq!(*events.lock().expect("read progress events"), [0.0]);
 }

@@ -30,7 +30,6 @@ fn event(stage: EventStage, message: &str) -> ProgressEvent {
         stage,
         percentage: 0.0,
         message: message.to_string(),
-        current_file: None,
         eta_seconds: None,
         job_id: Some("job-1".to_string()),
         input_index: Some(0),

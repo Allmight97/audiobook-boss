@@ -166,7 +166,6 @@ async fn a_partial_acquisition_admits_only_complete_valid_titles_with_their_comp
     bad_file.path = corrupt_audio.clone();
     files.push(bad_file);
     let mut bad_asset = assets[0].clone();
-    bad_asset.asset_id = "asset-bad".to_string();
     bad_asset.title_id = "title-bad".to_string();
     bad_asset.path = staging.path().join("Bad Guide.pdf");
     bad_asset.file_name = "Bad Guide.pdf".to_string();

@@ -15,14 +15,12 @@ pub(crate) struct FramePipelineCtx<'a> {
     pub(crate) context: &'a crate::execution::ProcessingContext,
     pub(crate) emitter: &'a crate::execution::ProgressEmitter,
     pub(crate) total_duration: f64,
-    pub(crate) total_files: usize,
     pub(crate) target_sample_rate: u32,
     pub(crate) running_pts: &'a mut i64,
     pub(crate) last_emit: &'a mut std::time::Instant,
     pub(crate) eta: &'a mut super::eta::EtaEstimator,
     pub(crate) current_file_index: usize,
     pub(crate) current_stream_index: usize,
-    pub(crate) current_file_name: String,
     pub(crate) preview_state: Option<&'a mut PreviewState>,
 }
 
@@ -43,20 +41,9 @@ fn emit_progress_update(ctx: &mut FramePipelineCtx) {
             current_seconds,
             eta_target_seconds(ctx),
         );
-        let file_label = if ctx.current_file_name.is_empty() {
-            "Unknown file"
-        } else {
-            ctx.current_file_name.as_str()
-        };
         ctx.emitter.emit_converting_progress(
             percentage,
             "Converting and merging audio files...",
-            Some(format!(
-                "{} ({}/{})",
-                file_label,
-                ctx.current_file_index + 1,
-                ctx.total_files
-            )),
             eta_seconds,
         );
     }

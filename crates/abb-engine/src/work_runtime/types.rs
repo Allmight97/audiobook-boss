@@ -220,7 +220,6 @@ pub struct ChildJobSnapshot {
     pub label: String,
     pub status: ChildJobStatus,
     pub progress: ProgressSnapshot,
-    pub source_path: Option<String>,
     pub input_index: Option<usize>,
     pub input_id: Option<String>,
     pub source_input_ids: Vec<String>,

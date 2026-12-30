@@ -570,7 +570,6 @@ fn acquired(job_id: &str, audio: &std::path::Path) -> crate::remote_source::Acqu
                 size_bytes: 0,
             }],
             assets: vec![SupplementalAsset {
-                asset_id: "pdf-1".to_string(),
                 input_id: "remote-1".to_string(),
                 title_id: "B0".to_string(),
                 path: pdf,

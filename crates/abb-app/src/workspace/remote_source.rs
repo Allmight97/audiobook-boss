@@ -48,7 +48,6 @@ pub struct RemoteSourceModal {
     pub(super) release_sort: model::ReleaseSort,
     pub(super) title_scroll: UniformListScrollHandle,
     pub(super) audible_error: Option<String>,
-    pub(super) indexer_error: Option<String>,
     pub(super) detail_errors: HashMap<String, String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -122,7 +121,6 @@ impl RemoteSourceModal {
             release_sort: model::ReleaseSort::Seeders,
             title_scroll: UniformListScrollHandle::new(),
             audible_error: None,
-            indexer_error: None,
             detail_errors: HashMap::new(),
             _subscriptions: subscriptions,
         }

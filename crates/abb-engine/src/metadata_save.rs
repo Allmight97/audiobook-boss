@@ -51,7 +51,6 @@ pub(crate) struct MetadataSaveBatchResult {
 #[derive(Debug, Clone)]
 struct MetadataSaveProgress {
     input_index: usize,
-    file_path: String,
     stage: EventStage,
     percentage: f32,
     message: String,
@@ -130,15 +129,13 @@ where
             let name = sanitize_path_str_for_display(&file_path);
             emit_progress(MetadataSaveProgress {
                 input_index: index,
-                file_path: file_path.clone(),
                 stage: EventStage::Writing,
                 percentage: 0.0,
                 message: format!("Saving metadata {}/{}: {}", index + 1, total, name),
             });
-            let path = file_path.clone();
             let patch = item.patch.clone();
             #[expect(clippy::disallowed_methods, reason = "joined before moving to the next file")]
-            let written = tokio::task::spawn_blocking(move || writer(&path, patch))
+            let written = tokio::task::spawn_blocking(move || writer(&file_path, patch))
                 .await
                 .unwrap_or_else(|error| {
                     log::error!("Metadata worker stopped for {name}: {error}");
@@ -167,7 +164,6 @@ where
         };
         emit_progress(MetadataSaveProgress {
             input_index: index,
-            file_path,
             stage,
             percentage: if status == ProcessResultStatus::Cancelled {
                 0.0
@@ -232,7 +228,6 @@ fn metadata_save_progress_event(progress: MetadataSaveProgress) -> ProgressEvent
         stage: progress.stage,
         percentage: progress.percentage,
         message: progress.message,
-        current_file: Some(progress.file_path),
         eta_seconds: None,
         job_id: None,
         input_index: Some(progress.input_index),

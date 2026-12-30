@@ -7,7 +7,6 @@ use std::path::Path;
 pub struct FileListInfo {
     pub files: Vec<AudioFile>,
     pub total_duration: f64,
-    pub total_size: f64,
     pub valid_count: usize,
     pub invalid_count: usize,
 }
@@ -68,15 +67,11 @@ impl FileListInfo {
 
     pub fn from_files(files: Vec<AudioFile>) -> Self {
         let mut total_duration = 0.0;
-        let mut total_size = 0.0;
         let mut valid_count = 0;
         let mut invalid_count = 0;
         for file in &files {
             if let Some(probed) = file.probed() {
                 total_duration += Some(probed.duration)
-                    .filter(|value| value.is_finite())
-                    .unwrap_or(0.0);
-                total_size += Some(probed.size)
                     .filter(|value| value.is_finite())
                     .unwrap_or(0.0);
                 valid_count += 1;
@@ -87,7 +82,6 @@ impl FileListInfo {
         Self {
             files,
             total_duration,
-            total_size,
             valid_count,
             invalid_count,
         }

@@ -26,7 +26,6 @@ pub(crate) fn new_processing_snapshot(
                 &operation_id,
                 format!("input-{index}"),
                 basename(&title.anchor),
-                Some(title.anchor.clone()),
                 Some(index),
             )
         })
@@ -63,7 +62,6 @@ pub(crate) fn new_metadata_save_snapshot(
                 &operation_id,
                 format!("metadata-{index}"),
                 basename(path),
-                Some(path.clone()),
                 Some(index),
             )
         })
@@ -90,7 +88,6 @@ fn new_child(
     operation_id: &OperationId,
     child_job_id: String,
     label: String,
-    source_path: Option<String>,
     input_index: Option<usize>,
 ) -> ChildJobSnapshot {
     ChildJobSnapshot {
@@ -103,7 +100,6 @@ fn new_child(
             cancel: TitleCancel::Unavailable,
         },
         progress: ProgressSnapshot::pending("Queued."),
-        source_path,
         input_index,
         source_input_ids: Vec::new(),
         input_id: None,

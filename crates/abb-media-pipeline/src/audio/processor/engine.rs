@@ -157,14 +157,12 @@ fn decode_inputs(
         context,
         emitter: &emitter,
         total_duration: total_duration.max(0.001),
-        total_files: file_count,
         target_sample_rate: encoder.rate(),
         running_pts: &mut running_pts,
         last_emit: &mut last_emit,
         eta: &mut eta_estimator,
         current_file_index: 0,
         current_stream_index: 0,
-        current_file_name: String::new(),
         preview_state: preview_state_storage.as_mut(),
     };
 
@@ -178,12 +176,6 @@ fn decode_inputs(
 
     let mut cut_short = Vec::new();
     for (index, file) in files.iter().enumerate() {
-        ctx.current_file_name = file
-            .path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("unknown")
-            .to_string();
         let probed = file
             .probed()
             .ok_or_else(|| MediaError::InvalidInput("Every title source must be valid.".into()))?;

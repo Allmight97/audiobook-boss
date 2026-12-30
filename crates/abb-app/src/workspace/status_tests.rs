@@ -59,7 +59,6 @@ fn active_operation() -> OperationSnapshot {
                 message: "Encoding".into(),
                 eta_seconds: None,
             },
-            source_path: None,
             input_index: Some(0),
             input_id: None,
             source_input_ids: Vec::new(),

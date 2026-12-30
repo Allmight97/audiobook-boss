@@ -112,8 +112,7 @@ fn recover_with_writable_target(
     journal_path: &Path,
 ) -> Result<RecoveryOutcome> {
     #[cfg(unix)]
-    let _locked =
-        lock_exclusive_with_budget(file, target, true, FLOCK_WAIT_BUDGET, FLOCK_POLL_STEP)?;
+    let _locked = lock_exclusive_with_budget(file, target, FLOCK_WAIT_BUDGET, FLOCK_POLL_STEP)?;
 
     let bytes = match std::fs::read(journal_path) {
         Ok(bytes) => bytes,
@@ -142,8 +141,7 @@ fn recover_with_readonly_target(
 ) -> Result<RecoveryOutcome> {
     let mut file = File::open(target).map_err(MediaError::Io)?;
     #[cfg(unix)]
-    let _locked =
-        lock_exclusive_with_budget(&file, target, true, FLOCK_WAIT_BUDGET, FLOCK_POLL_STEP)?;
+    let _locked = lock_exclusive_with_budget(&file, target, FLOCK_WAIT_BUDGET, FLOCK_POLL_STEP)?;
 
     let bytes = match std::fs::read(journal_path) {
         Ok(bytes) => bytes,
@@ -195,7 +193,6 @@ pub(crate) fn is_flock_unsupported(errno: rustix::io::Errno) -> bool {
 fn lock_exclusive_with_budget(
     file: &File,
     target: &Path,
-    allow_unsupported_fallback: bool,
     max_wait: Duration,
     step: Duration,
 ) -> Result<bool> {
@@ -203,7 +200,7 @@ fn lock_exclusive_with_budget(
     loop {
         match rustix::fs::flock(file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => return Ok(true),
-            Err(errno) if allow_unsupported_fallback && is_flock_unsupported(errno) => {
+            Err(errno) if is_flock_unsupported(errno) => {
                 log::info!(
                     "journaled_patch flock unsupported errno={} artifact={}; falling back to data_copy",
                     errno.raw_os_error(),
@@ -237,7 +234,7 @@ pub(crate) fn try_lock_for_patch(target: &Path) -> Result<Option<File>> {
         return Ok(None);
     }
     #[cfg(unix)]
-    if !lock_exclusive_with_budget(&file, target, true, FLOCK_WAIT_BUDGET, FLOCK_POLL_STEP)? {
+    if !lock_exclusive_with_budget(&file, target, FLOCK_WAIT_BUDGET, FLOCK_POLL_STEP)? {
         return Ok(None);
     }
     Ok(Some(file))
@@ -256,22 +253,6 @@ pub(crate) fn is_single_link(file: &File) -> io::Result<bool> {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn apply_journaled_patch(
-    target: &Path,
-    patch: &SurgicalPatch,
-    expected_fingerprint: &str,
-    before_commit: impl FnOnce(),
-) -> Result<()> {
-    apply_journaled_patch_with_hooks(
-        target,
-        patch,
-        expected_fingerprint,
-        before_commit,
-        || Ok(()),
-    )
-}
-
 pub(crate) fn apply_journaled_patch_locked(
     file: File,
     target: &Path,
@@ -286,38 +267,6 @@ pub(crate) fn apply_journaled_patch_locked(
         expected_fingerprint,
         before_commit,
         || Ok(()),
-    )
-}
-
-#[cfg(test)]
-pub(crate) fn apply_journaled_patch_with_hooks(
-    target: &Path,
-    patch: &SurgicalPatch,
-    expected_fingerprint: &str,
-    before_commit: impl FnOnce(),
-    after_writes_before_verify: impl FnOnce() -> Result<()>,
-) -> Result<()> {
-    ensure_edits_disjoint_from_mdat(patch)?;
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(target)
-        .map_err(MediaError::Io)?;
-    if !is_single_link(&file).map_err(MediaError::Io)? {
-        return Err(MediaError::FileValidation(
-            "Refusing in-place journaled patch on multi-link file".to_string(),
-        ));
-    }
-    #[cfg(unix)]
-    lock_exclusive_with_budget(&file, target, false, FLOCK_WAIT_BUDGET, FLOCK_POLL_STEP)?;
-
-    apply_journaled_patch_locked_with_hooks(
-        file,
-        target,
-        patch,
-        expected_fingerprint,
-        before_commit,
-        after_writes_before_verify,
     )
 }
 

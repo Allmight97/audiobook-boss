@@ -57,6 +57,12 @@ fn recover_discards_corrupt_or_truncated_journal_and_preserves_target() {
     assert_eq!(fs::read(&target).expect("after"), before);
 }
 
+fn locked(target: &Path) -> File {
+    try_lock_for_patch(target)
+        .expect("open target")
+        .expect("lock target")
+}
+
 #[test]
 fn journaled_patch_recovers_after_simulated_mid_write_crash_including_shrunk_tail() {
     let dir = TempDir::new().expect("temp dir");
@@ -80,7 +86,8 @@ fn journaled_patch_recovers_after_simulated_mid_write_crash_including_shrunk_tai
     let patch = surgical_plan_for_title(&target, "Tiny");
     assert!(patch.final_len < original.len() as u64);
 
-    let err = apply_journaled_patch_with_hooks(
+    let err = apply_journaled_patch_locked_with_hooks(
+        locked(&target),
         &target,
         &patch,
         &fp,
@@ -106,7 +113,8 @@ fn before_commit_external_edit_aborts_without_modifying_target() {
     let patch = surgical_plan_for_title(&target, "Should Abort");
     let jpath = journal_path_for(&target).expect("jpath");
 
-    let err = apply_journaled_patch_with_hooks(
+    let err = apply_journaled_patch_locked_with_hooks(
+        locked(&target),
         &target,
         &patch,
         &fp,
@@ -139,7 +147,7 @@ fn refuses_edit_overlapping_mdat() {
         mdat_ranges: vec![(90, 150)],
         bytes_written: 3,
     };
-    let err = apply_journaled_patch(&target, &bad, &fp, || {})
+    let err = apply_journaled_patch_locked(locked(&target), &target, &bad, &fp, || {})
         .expect_err("overlapping mdat must be refused");
     assert!(err.to_string().contains("overlapping mdat"), "{err}");
 }
@@ -403,7 +411,6 @@ fn lock_exclusive_with_budget_times_out_when_locked_by_another_handle() {
     let err = lock_exclusive_with_budget(
         &contender,
         &target,
-        false,
         Duration::from_millis(40),
         Duration::from_millis(10),
     )

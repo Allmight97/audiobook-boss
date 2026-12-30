@@ -70,36 +70,3 @@ fn combined_size_counts_valid_sources_of_every_title() {
 
     assert_eq!(totals(&titles).total_size_bytes, 35.0);
 }
-
-#[test]
-fn the_preview_length_spans_the_titles_in_the_list() {
-    let many = (0..30)
-        .map(|index| source(&format!("{index}.mp3"), 60.0, 1.0, 0))
-        .collect::<Vec<_>>();
-    let titles = vec![many, vec![source("single.m4b", 600.0, 1.0, 0)]];
-
-    assert_eq!(
-        totals(&titles).preview_length,
-        PreviewLength {
-            shortest_seconds: 90,
-            longest_seconds: 150,
-        }
-    );
-}
-
-#[test]
-fn an_empty_list_and_a_broken_title_keep_the_standard_preview_length() {
-    let mut broken = source("broken.mp3", 10.0, 1.0, 0);
-    broken.status = failed("unreadable");
-    let with_broken = singles([source("good.m4b", 600.0, 1.0, 0), broken]);
-
-    for titles in [Vec::new(), with_broken] {
-        assert_eq!(
-            totals(&titles).preview_length,
-            PreviewLength {
-                shortest_seconds: 90,
-                longest_seconds: 90,
-            }
-        );
-    }
-}

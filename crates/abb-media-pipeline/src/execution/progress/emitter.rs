@@ -23,7 +23,7 @@ impl ProgressEmitter {
         } else {
             0.0
         };
-        self.emit_event(stage, percentage, message, None, None);
+        self.emit_event(stage, percentage, message, None);
     }
 
     pub fn emit_analyzing_start(&self, message: &str) {
@@ -31,7 +31,6 @@ impl ProgressEmitter {
             EventStage::Analyzing,
             PROGRESS_ANALYZING_START,
             message,
-            None,
             None,
         );
     }
@@ -42,7 +41,6 @@ impl ProgressEmitter {
             PROGRESS_CONVERTING_START,
             message,
             None,
-            None,
         );
     }
 
@@ -50,46 +48,21 @@ impl ProgressEmitter {
         &self,
         percentage: f32,
         message: &str,
-        current_file: Option<String>,
         eta_seconds: Option<f64>,
     ) {
-        self.emit_event(
-            EventStage::Converting,
-            percentage,
-            message,
-            current_file,
-            eta_seconds,
-        );
+        self.emit_event(EventStage::Converting, percentage, message, eta_seconds);
     }
 
     pub fn emit_metadata_start(&self, message: &str) {
-        self.emit_event(
-            EventStage::Writing,
-            PROGRESS_METADATA_START,
-            message,
-            None,
-            None,
-        );
+        self.emit_event(EventStage::Writing, PROGRESS_METADATA_START, message, None);
     }
 
     pub fn emit_finalizing(&self, message: &str) {
-        self.emit_event(
-            EventStage::Writing,
-            PROGRESS_FINALIZING,
-            message,
-            None,
-            None,
-        );
+        self.emit_event(EventStage::Writing, PROGRESS_FINALIZING, message, None);
     }
 
     pub fn emit_complete(&self, message: &str) {
-        self.emit_event(
-            EventStage::Completed,
-            PROGRESS_COMPLETE,
-            message,
-            None,
-            None,
-        );
+        self.emit_event(EventStage::Completed, PROGRESS_COMPLETE, message, None);
     }
 
     pub fn emit_terminal_failed(&self, message: &str) {
@@ -109,7 +82,6 @@ impl ProgressEmitter {
         stage: EventStage,
         percentage: f32,
         message: &str,
-        current_file: Option<String>,
         eta_seconds: Option<f64>,
     ) {
         let percentage = if percentage.is_finite() {
@@ -121,7 +93,6 @@ impl ProgressEmitter {
             stage,
             percentage,
             message: message.to_string(),
-            current_file,
             eta_seconds,
             job_id: self.identity.job_id.clone(),
             input_index: Some(self.identity.input_index),

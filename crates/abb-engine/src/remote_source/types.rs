@@ -254,7 +254,6 @@ pub struct MaterializedSourceFile {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SupplementalAsset {
-    pub asset_id: String,
     pub input_id: String,
     pub title_id: String,
     pub path: PathBuf,

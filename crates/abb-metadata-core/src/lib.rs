@@ -88,17 +88,9 @@ pub enum MetadataIntentValidationField {
     SubseriesPart,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MetadataIntentValidationCode {
-    PublicationDateSyntax,
-    SeriesPartContainsSlash,
-    SubseriesPartContainsSlash,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MetadataIntentFieldError {
     pub field: MetadataIntentValidationField,
-    pub code: MetadataIntentValidationCode,
     pub message: String,
 }
 
@@ -334,14 +326,12 @@ pub fn validate_metadata_intent_patch(
     validate_sequence_patch(
         &patch.series_part,
         MetadataIntentValidationField::SeriesPart,
-        MetadataIntentValidationCode::SeriesPartContainsSlash,
         SERIES_PART_INVALID_MESSAGE,
         &mut field_errors,
     );
     validate_sequence_patch(
         &patch.subseries_part,
         MetadataIntentValidationField::SubseriesPart,
-        MetadataIntentValidationCode::SubseriesPartContainsSlash,
         SUBSERIES_PART_INVALID_MESSAGE,
         &mut field_errors,
     );
@@ -542,7 +532,6 @@ fn validate_date_patch(
 
     field_errors.push(MetadataIntentFieldError {
         field: MetadataIntentValidationField::Date,
-        code: MetadataIntentValidationCode::PublicationDateSyntax,
         message: PUBLICATION_DATE_INVALID_MESSAGE.to_string(),
     });
 }
@@ -550,7 +539,6 @@ fn validate_date_patch(
 fn validate_sequence_patch(
     patch: &Option<PatchOp<String>>,
     field: MetadataIntentValidationField,
-    code: MetadataIntentValidationCode,
     message: &str,
     field_errors: &mut Vec<MetadataIntentFieldError>,
 ) {
@@ -562,7 +550,6 @@ fn validate_sequence_patch(
     if !trimmed.is_empty() && trimmed.contains('/') {
         field_errors.push(MetadataIntentFieldError {
             field,
-            code,
             message: message.to_string(),
         });
     }

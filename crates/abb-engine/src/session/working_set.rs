@@ -10,7 +10,7 @@ use abb_media_pipeline::output_artifact::SupplementalProcessingAsset;
 
 use super::title::{Source, SourceSnapshot, Title, TitleSnapshot};
 use super::title_status;
-use super::title_totals::{list_totals, PreviewLength};
+use super::title_totals::list_totals;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortDirection {
@@ -52,7 +52,6 @@ pub struct TitlesSnapshot {
     pub revision: u64,
     pub titles: Vec<TitleSnapshot>,
     pub total_size_bytes: f64,
-    pub preview_length: PreviewLength,
     pub sort_direction: SortDirection,
     pub order_locked: bool,
     pub notice: Option<InputNotice>,
@@ -112,7 +111,6 @@ impl WorkingSet {
             revision,
             titles,
             total_size_bytes: totals.total_size_bytes,
-            preview_length: totals.preview_length,
             sort_direction: self.sort_direction,
             order_locked: self.order_locked,
             notice: self.notice.clone(),

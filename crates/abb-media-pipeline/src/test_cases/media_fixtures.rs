@@ -90,7 +90,6 @@ pub(crate) async fn run_planned_title(
             .filter_map(crate::audio::AudioFile::probed)
             .map(|probed| probed.duration)
             .sum(),
-        total_size: 0.0,
         valid_count: files.len(),
         invalid_count: 0,
         files,

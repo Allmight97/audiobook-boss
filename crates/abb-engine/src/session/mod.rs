@@ -22,7 +22,7 @@ mod title;
 pub use title::{SourceSnapshot, TitleSnapshot};
 mod title_status;
 mod title_totals;
-pub use title_totals::{PreviewLength, TitleTotals};
+pub use title_totals::TitleTotals;
 mod working_set;
 
 pub use abb_media_pipeline::metadata::{CueChoice, CueStatus};

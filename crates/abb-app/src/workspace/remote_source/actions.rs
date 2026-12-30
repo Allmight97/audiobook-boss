@@ -20,7 +20,7 @@ impl RemoteSourceModal {
     }
 
     pub(super) fn start_audible_auth(&mut self, cx: &mut Context<Self>) {
-        self.clear_lane_error(ProviderId::Audible);
+        self.audible_error = None;
         let task = self.link.dispatch_session(
             SessionIntent::Remote {
                 intent: RemoteUiIntent::StartAuth,
@@ -39,7 +39,7 @@ impl RemoteSourceModal {
             if let Err(error) = opened {
                 let message = format!("Could not open Audible sign-in page: {error}");
                 let settled = view.update(cx, |view, cx| {
-                    view.set_lane_error(ProviderId::Audible, message.clone());
+                    view.audible_error = Some(message.clone());
                     view.link.refuse(message, cx);
                     cx.notify();
                 });
@@ -104,21 +104,13 @@ impl RemoteSourceModal {
     pub(super) fn lane_error(&self, lane: ProviderId) -> Option<&str> {
         match lane {
             ProviderId::Audible => self.audible_error.as_deref(),
-            ProviderId::Indexer => self.indexer_error.as_deref(),
-        }
-    }
-
-    fn set_lane_error(&mut self, lane: ProviderId, message: String) {
-        match lane {
-            ProviderId::Audible => self.audible_error = Some(message),
-            ProviderId::Indexer => self.indexer_error = Some(message),
+            ProviderId::Indexer => None,
         }
     }
 
     fn clear_lane_error(&mut self, lane: ProviderId) {
-        match lane {
-            ProviderId::Audible => self.audible_error = None,
-            ProviderId::Indexer => self.indexer_error = None,
+        if lane == ProviderId::Audible {
+            self.audible_error = None;
         }
     }
 }

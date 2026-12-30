@@ -196,7 +196,6 @@ pub(super) fn emit_progress(context: &ProcessingContext, fraction: f32, message:
         crate::execution::converting_percentage(fraction),
         message,
         None,
-        None,
     );
 }
 

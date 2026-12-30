@@ -117,7 +117,6 @@ fn companion_asset(
     pdf: StagedPdf,
 ) -> SupplementalAsset {
     SupplementalAsset {
-        asset_id: uuid::Uuid::new_v4().to_string(),
         input_id: file.input_id.clone(),
         title_id: file.title_id.clone(),
         path: pdf.path,

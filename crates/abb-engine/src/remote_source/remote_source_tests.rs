@@ -294,7 +294,6 @@ fn cancelling_a_finished_acquisition_keeps_its_files_for_the_session() {
     let job_id = "remote-job-handoff";
     let mut outcome = one_file_titles(root.path().join("book.m4b"));
     outcome.assets.push(types::SupplementalAsset {
-        asset_id: "asset-1".to_string(),
         input_id: "input-1".to_string(),
         title_id: "B000000001".to_string(),
         path: root.path().join("book.pdf"),

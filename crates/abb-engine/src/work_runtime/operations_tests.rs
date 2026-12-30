@@ -46,7 +46,6 @@ fn completed(index: usize) -> ProgressEvent {
         stage: EventStage::Completed,
         percentage: 100.0,
         message: "done".to_string(),
-        current_file: None,
         eta_seconds: None,
         job_id: Some(format!("job-{index}")),
         input_index: Some(index),
