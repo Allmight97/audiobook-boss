@@ -12,7 +12,10 @@ use crate::store::offer;
 use crate::test_support::{click, rig, shows, Rig, Tree};
 use crate::ui::cover_cache::CoverCache;
 
-fn open_card(rig: &Rig, cx: &mut TestAppContext) -> (Entity<WorkPanel>, VisualTestContext) {
+pub(super) fn open_card(
+    rig: &Rig,
+    cx: &mut TestAppContext,
+) -> (Entity<WorkPanel>, VisualTestContext) {
     let link = rig.link.clone();
     let covers = cx.update(|cx| cx.new(|_| CoverCache::new(link.clone())));
     let window = cx.add_window(|window, cx| WorkPanel::new(link, covers, window, cx));

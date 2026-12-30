@@ -148,7 +148,7 @@ impl super::UiState {
             .as_ref()
             .is_some_and(|known| known.state.is_done() && known.job_id == job.job_id);
         if !already_done {
-            if let Some(line) = lane_status::job_ending_line(&job) {
+            if let Some(line) = job.ending_line() {
                 self.audible.job_ending_line = Some(line);
             }
         }

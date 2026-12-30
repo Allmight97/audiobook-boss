@@ -601,6 +601,28 @@ fn dump_work_card(dir: &Path, theme_name: &str, theme: &'static Theme) {
     capture("work_single", running);
     capture("work_finished", a_finished_history());
     capture("work_history", full_history());
+
+    use crate::workspace::work_card::download::tests::{
+        downloading_two_books, ended, imported, show_download,
+    };
+    let failed = ended(
+        abb_engine::remote_source::JobEnding::Failed,
+        Some("Audible refused the download."),
+    );
+    let mut idle = VisualHarness::open_with(theme, load_title_with_cover);
+    for (name, job) in [
+        ("work_download", downloading_two_books()),
+        ("work_download_done", ended(imported(2), None)),
+        ("work_download_failed", failed),
+    ] {
+        Theme::with_override(theme, || {
+            idle.cx.update(|cx| show_download(&idle.rig, job, cx));
+        });
+        idle.settle(theme);
+        idle.capture(theme)
+            .save(dir.join(format!("{theme_name}_{name}.png")))
+            .expect("save download");
+    }
 }
 
 #[test]

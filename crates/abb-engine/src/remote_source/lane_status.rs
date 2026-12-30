@@ -74,39 +74,43 @@ pub(super) fn grab_batch_line(sent: usize, failed: usize, unconfirmed: usize) ->
     line
 }
 
-pub(super) fn job_ending_line(job: &AcquisitionSnapshot) -> Option<String> {
-    let AcquisitionJobState::Done { ending } = &job.state else {
-        return None;
-    };
-    let diagnostics = unique_diagnostic_message(&job.diagnostics);
-    let JobEnding::Handoff { handoff } = ending else {
-        if diagnostics.is_empty() {
-            return Some(job.progress.message.clone());
+impl AcquisitionSnapshot {
+    pub fn ending_line(&self) -> Option<String> {
+        let AcquisitionJobState::Done { ending } = &self.state else {
+            return None;
+        };
+        let diagnostics = unique_diagnostic_message(&self.diagnostics);
+        let JobEnding::Handoff { handoff } = ending else {
+            if diagnostics.is_empty() {
+                return Some(self.progress.message.clone());
+            }
+            return Some(diagnostics);
+        };
+        let outcome = match handoff {
+            AcquisitionHandoff::Titles(TitlesHandoff::Imported { count }) => {
+                let plural = if *count == 1 { "" } else { "s" };
+                format!("{count} acquired title{plural} imported.")
+            }
+            AcquisitionHandoff::Titles(TitlesHandoff::Removed {
+                reason: HandoffRefusal::ImportFailed { error },
+            }) => format!("{} {STAGED_FILES_REMOVED}", error.message),
+            AcquisitionHandoff::Titles(TitlesHandoff::Removed {
+                reason: HandoffRefusal::NothingAdded,
+            }) => {
+                format!(
+                    "Acquired titles were not added to the input session. {STAGED_FILES_REMOVED}"
+                )
+            }
+            AcquisitionHandoff::Pdf(PdfHandoff::Saved { path }) => {
+                format!("Supplemental PDF saved to {}.", path.display())
+            }
+            AcquisitionHandoff::Pdf(PdfHandoff::NotSaved { error }) => error.message.clone(),
+        };
+        if diagnostics.is_empty() || outcome.contains(&diagnostics) {
+            Some(outcome)
+        } else {
+            Some(format!("{outcome} {diagnostics}"))
         }
-        return Some(diagnostics);
-    };
-    let outcome = match handoff {
-        AcquisitionHandoff::Titles(TitlesHandoff::Imported { count }) => {
-            let plural = if *count == 1 { "" } else { "s" };
-            format!("{count} acquired title{plural} imported.")
-        }
-        AcquisitionHandoff::Titles(TitlesHandoff::Removed {
-            reason: HandoffRefusal::ImportFailed { error },
-        }) => format!("{} {STAGED_FILES_REMOVED}", error.message),
-        AcquisitionHandoff::Titles(TitlesHandoff::Removed {
-            reason: HandoffRefusal::NothingAdded,
-        }) => {
-            format!("Acquired titles were not added to the input session. {STAGED_FILES_REMOVED}")
-        }
-        AcquisitionHandoff::Pdf(PdfHandoff::Saved { path }) => {
-            format!("Supplemental PDF saved to {}.", path.display())
-        }
-        AcquisitionHandoff::Pdf(PdfHandoff::NotSaved { error }) => error.message.clone(),
-    };
-    if diagnostics.is_empty() || outcome.contains(&diagnostics) {
-        Some(outcome)
-    } else {
-        Some(format!("{outcome} {diagnostics}"))
     }
 }
 

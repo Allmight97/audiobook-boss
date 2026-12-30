@@ -194,7 +194,7 @@ fn a_failed_library_load_leaves_an_earlier_sign_in_or_account_failure() {
 #[test]
 fn a_failed_job_shows_its_reason_and_falls_back_to_the_ending_message() {
     assert_eq!(
-        job_ending_line(&failed(Vec::new())).as_deref(),
+        failed(Vec::new()).ending_line().as_deref(),
         Some("Acquisition failed.")
     );
     let explained = failed(vec![
@@ -204,7 +204,7 @@ fn a_failed_job_shows_its_reason_and_falls_back_to_the_ending_message() {
         diagnostic("Retrying."),
     ]);
     assert_eq!(
-        job_ending_line(&explained).as_deref(),
+        explained.ending_line().as_deref(),
         Some("Token expired. Retrying.")
     );
 }
@@ -219,7 +219,7 @@ fn a_settled_import_or_removal_names_the_titles_that_failed() {
         ],
     );
     assert_eq!(
-        job_ending_line(&partial).as_deref(),
+        partial.ending_line().as_deref(),
         Some("1 acquired title imported. One title failed.")
     );
     let nothing_added = removed(
@@ -227,7 +227,7 @@ fn a_settled_import_or_removal_names_the_titles_that_failed() {
         vec![diagnostic("One title failed.")],
     );
     assert_eq!(
-        job_ending_line(&nothing_added).as_deref(),
+        nothing_added.ending_line().as_deref(),
         Some("Acquired titles were not added to the input session. Staged remote files were removed. One title failed.")
     );
     let import_failed = removed(
@@ -237,7 +237,7 @@ fn a_settled_import_or_removal_names_the_titles_that_failed() {
         Vec::new(),
     );
     assert_eq!(
-        job_ending_line(&import_failed).as_deref(),
+        import_failed.ending_line().as_deref(),
         Some("The disk is full. Staged remote files were removed.")
     );
 }

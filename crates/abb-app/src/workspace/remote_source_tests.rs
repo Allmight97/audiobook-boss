@@ -7,7 +7,7 @@ use abb_engine::remote_source::{
 };
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 
-use super::format::{format_progress_bytes, format_progress_title, format_release_size_bytes};
+use super::format::format_release_size_bytes;
 use super::model::{
     hidden_release_selection_count, selected_title_summary, visible_releases,
     visible_title_indices, ReleaseSort, TitleFilter,
@@ -214,28 +214,11 @@ fn release_filtering_and_sorting_by_seeders_and_size() {
 }
 
 #[test]
-fn byte_size_and_progress_match_expected_format() {
+fn release_sizes_read_in_megabytes_or_gigabytes() {
     let mb = 1024 * 1024;
     assert_eq!(format_release_size_bytes(0), "Unknown size");
     assert_eq!(format_release_size_bytes(512 * mb), "512.0 MB");
     assert_eq!(format_release_size_bytes(1536 * mb), "1.5 GB");
-    assert_eq!(
-        format_progress_bytes(Some(10 * mb), Some(20 * mb)).as_deref(),
-        Some("10.0 / 20.0 MB")
-    );
-    assert_eq!(
-        format_progress_bytes(Some(10 * mb), None).as_deref(),
-        Some("10.0 MB downloaded")
-    );
-    assert_eq!(format_progress_bytes(None, Some(20 * mb)), None);
-    assert_eq!(
-        format_progress_title("Downloading audiobook.", Some((1, 2)), Some("Dune"), true),
-        "Downloading audiobook: 1/2 - Dune"
-    );
-    assert_eq!(
-        format_progress_title("Downloading audiobook.", None, None, false),
-        "Downloading audiobook."
-    );
 }
 
 #[gpui::test]
@@ -291,4 +274,22 @@ async fn a_large_audible_library_renders_and_fetches_covers_only_for_visible_row
         (1..=24).contains(&requested),
         "only visible rows fetch covers, but {requested} did"
     );
+}
+
+#[gpui::test]
+fn the_audible_window_shows_a_download_only_while_it_runs(cx: &mut TestAppContext) {
+    use crate::workspace::work_card::download::tests::{
+        downloading_two_books, ended, imported, show_download,
+    };
+    let rig = rig(cx);
+    let (view, _, mut cx) = open_modal_window(&rig, cx);
+    open_lane(&view, Some(ProviderId::Audible), &rig, &mut cx);
+    cx.update(|_, cx| show_download(&rig, downloading_two_books(), cx));
+    settle_view(&rig, &mut cx);
+    assert!(shows(&mut cx, "download-row"));
+    assert!(shows(&mut cx, "cancel-download"));
+    cx.update(|_, cx| show_download(&rig, ended(imported(2), None), cx));
+    settle_view(&rig, &mut cx);
+    assert!(shows(&mut cx, "remote-source-modal"));
+    assert!(!shows(&mut cx, "download-row"));
 }

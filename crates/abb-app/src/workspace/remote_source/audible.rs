@@ -7,13 +7,13 @@ use abb_engine::remote_source::{
 };
 use gpui::{div, prelude::*, px, AnyElement, Context, UniformListScrollHandle};
 
-use super::audible_progress::render_progress_card;
 use super::audible_row::{render_title_row, TitleRowState, TITLE_LIST_MAX_HEIGHT, TITLE_ROW_PITCH};
 use super::model::{selected_title_summary, visible_title_indices, TitleFilter};
 use super::RemoteSourceModal;
 use crate::theme::Theme;
 use crate::ui::scroll;
 use crate::ui::{action_button, button, checkbox_row, muted, Tone};
+use crate::workspace::work_card::download_row;
 
 pub fn toolbar(
     view: &RemoteSourceModal,
@@ -168,7 +168,12 @@ pub fn body(
     cx: &mut Context<RemoteSourceModal>,
 ) -> AnyElement {
     let query = view.title_filter_field.value(cx);
-    let (summary, progress_card, rows) = {
+    let running = acquisition
+        .job
+        .as_deref()
+        .filter(|job| !job.state.is_done());
+    let download = running.map(|job| download_row(&view.link, &view.covers, job, theme, cx));
+    let (summary, rows) = {
         let library = &view.link.parts.remote_library.read(cx).value;
         let visible_indices = visible_title_indices(
             &library.titles,
@@ -183,10 +188,6 @@ pub fn body(
             .map(|&index| &library.titles[index])
             .collect();
         let summary = connected.then(|| selection_summary(remote, &visible, theme, cx));
-        let progress_card = acquisition
-            .job
-            .as_deref()
-            .map(|job| render_progress_card(job, library, theme, cx));
         let selected: HashSet<&str> = remote
             .selected_title_ids
             .iter()
@@ -211,14 +212,14 @@ pub fn body(
                 (source_index, state)
             })
             .collect();
-        (summary, progress_card, rows)
+        (summary, rows)
     };
     div()
         .flex()
         .flex_col()
         .gap(px(8.0))
         .children(summary)
-        .children(progress_card)
+        .children(download)
         .children(connected.then(|| title_list(rows, &view.title_scroll, theme, cx)))
         .into_any_element()
 }

@@ -1,67 +1,20 @@
 use abb_engine::work_runtime::ChildJobSnapshot;
-use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, Role, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, SharedString};
 
 use super::job::{can_cancel, notes, stage_text, Job, Standing};
+use super::line::{
+    frame, mark, row, row_action, small, strong, tint, working, RowAction, Working, COVER_SIZE,
+    MARK_WIDTH,
+};
 use super::panel::WorkPanel;
 use super::timing::percent_and_time_left;
 use crate::platform::REVEAL_ACTION;
 use crate::theme::{color, Theme};
 use crate::ui::cover_cache::cover_thumb;
 use crate::ui::{
-    action_button, button, compact, icon_button, muted, progress_bar, said, said_for,
-    segmented_progress, Segment, Tone, BODY_TEXT, LABEL_TEXT,
+    action_button, button, compact, icon_button, muted, progress_bar, said_for, Segment, Tone,
+    LABEL_TEXT,
 };
-
-const MARK_WIDTH: f32 = 16.0;
-const COVER_SIZE: f32 = 32.0;
-
-fn tint(standing: Standing, theme: &Theme) -> u32 {
-    match standing {
-        Standing::Failed => theme.text_error,
-        Standing::Running => theme.progress_fill,
-        Standing::Warned => theme.text_warning,
-        Standing::Done => theme.text_success,
-        Standing::Waiting | Standing::Skipped | Standing::Cancelled => theme.text_muted,
-    }
-}
-
-fn mark(standing: Standing, theme: &Theme) -> Div {
-    let glyph = match standing {
-        Standing::Failed => "✗",
-        Standing::Running => "▶",
-        Standing::Warned => "!",
-        Standing::Waiting => "○",
-        Standing::Done => "✓",
-        Standing::Skipped | Standing::Cancelled => "–",
-    };
-    div()
-        .flex_none()
-        .w(px(MARK_WIDTH))
-        .flex()
-        .justify_center()
-        .text_size(px(LABEL_TEXT))
-        .font_weight(FontWeight::BOLD)
-        .text_color(color(tint(standing, theme)))
-        .child(glyph)
-}
-
-fn row() -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .min_h(px(26.0))
-}
-
-fn strong(text: String) -> Div {
-    div()
-        .min_w(px(0.0))
-        .truncate()
-        .text_size(px(BODY_TEXT))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(said(text))
-}
 
 fn key(job: &Job<'_>, part: &str) -> String {
     format!("{}-{part}", job.op.operation_id.as_str())
@@ -116,16 +69,17 @@ fn cancel_button(
     };
     let (kind, op_id) = (job.kind, job.op.operation_id.clone());
     let title_id = title.map(|title| title.child_job_id.clone());
-    action_button(
-        compact(button(SharedString::from(id), label, Tone::Danger, theme))
-            .accessibility_label(name)
-            .debug_selector(move || selector.into()),
-        true,
-        cx.listener(move |view, _, _, cx| {
-            view.cancel(kind, op_id.clone(), title_id.clone(), cx);
-        }),
-    )
-    .into_any_element()
+    let action = RowAction {
+        id,
+        label,
+        name,
+        tone: Tone::Danger,
+        selector,
+    };
+    let press = cx.listener(move |view, _, _, cx| {
+        view.cancel(kind, op_id.clone(), title_id.clone(), cx);
+    });
+    row_action(action, theme, press)
 }
 
 fn reveal_button(
@@ -135,22 +89,15 @@ fn reveal_button(
     cx: &Context<WorkPanel>,
 ) -> Option<AnyElement> {
     let path = title.status.output_path()?.to_string();
-    let id = key(job, &format!("reveal-{}", title.child_job_id));
-    Some(
-        action_button(
-            compact(button(
-                SharedString::from(id),
-                REVEAL_ACTION,
-                Tone::Ghost,
-                theme,
-            ))
-            .accessibility_label(format!("{REVEAL_ACTION}: {}", title.label))
-            .debug_selector(|| "reveal-title".into()),
-            true,
-            cx.listener(move |view, _, _, cx| view.reveal(&path, cx)),
-        )
-        .into_any_element(),
-    )
+    let action = RowAction {
+        id: key(job, &format!("reveal-{}", title.child_job_id)),
+        label: REVEAL_ACTION,
+        name: format!("{REVEAL_ACTION}: {}", title.label),
+        tone: Tone::Ghost,
+        selector: "reveal-title",
+    };
+    let press = cx.listener(move |view, _, _, cx| view.reveal(&path, cx));
+    Some(row_action(action, theme, press))
 }
 
 fn title_action(
@@ -210,14 +157,11 @@ fn standing_text(job: &Job<'_>, title: &ChildJobSnapshot, theme: &Theme) -> Div 
 
 fn title_progress(job: &Job<'_>, title: &ChildJobSnapshot, theme: &Theme) -> Div {
     let text = |part: &str, text: String| {
-        div()
-            .flex_none()
-            .text_size(px(LABEL_TEXT))
-            .text_color(color(theme.text_muted))
-            .child(said_for(
-                SharedString::from(key(job, &format!("{}-{part}", title.child_job_id))),
-                text,
-            ))
+        small(
+            key(job, &format!("{}-{part}", title.child_job_id)),
+            text,
+            theme,
+        )
     };
     row()
         .child(text("stage", stage_text(title).to_string()).w(px(72.0)))
@@ -365,48 +309,22 @@ fn working_line(
         cover_thumb(view.covers(), address, title, COVER_SIZE, theme, cx)
     });
     let lead = cover.unwrap_or_else(|| mark(Standing::Running, theme).into_any_element());
-    let label = |id: &str, text: String| {
-        div()
-            .flex_none()
-            .text_size(px(LABEL_TEXT))
-            .text_color(color(theme.text_muted))
-            .child(said_for(SharedString::from(key(job, id)), text))
-    };
-    let overall = div()
-        .flex_1()
-        .min_w(px(0.0))
-        .flex()
-        .flex_col()
-        .gap(px(5.0))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_baseline()
-                .gap(px(8.0))
-                .child(strong(job.name()))
-                .child(label("activity", job.activity()).debug_selector(|| "work-activity".into()))
-                .child(div().flex_1())
-                .child(
-                    label("percent", percent_and_time_left(&job.op.progress))
-                        .debug_selector(|| "work-percent".into()),
-                ),
-        )
-        .child(segmented_progress(
-            SharedString::from(key(job, "progress")),
-            job.op.progress.percentage / 100.0,
-            format!("{} progress", job.name()),
-            &segments(job, theme),
-            theme,
-        ));
+    let overall = working(
+        Working {
+            id: job.op.operation_id.as_str().to_owned(),
+            name: job.name(),
+            activity: job.activity(),
+            amount: percent_and_time_left(&job.op.progress),
+            percentage: job.op.progress.percentage,
+            segments: segments(job, theme),
+        },
+        theme,
+    );
     let cancel = job
         .op
         .cancellable
         .then(|| cancel_button(job, None, theme, cx));
-    [lead, overall.into_any_element()]
-        .into_iter()
-        .chain(cancel)
-        .collect()
+    [lead, overall].into_iter().chain(cancel).collect()
 }
 
 fn finished_line(job: &Job<'_>, theme: &Theme, cx: &Context<WorkPanel>) -> Vec<AnyElement> {
@@ -434,14 +352,7 @@ fn finished_line(job: &Job<'_>, theme: &Theme, cx: &Context<WorkPanel>) -> Vec<A
             } else {
                 format!("· {text}")
             };
-            div()
-                .flex_none()
-                .text_size(px(LABEL_TEXT))
-                .text_color(color(shade))
-                .child(said_for(
-                    SharedString::from(key(job, &format!("outcome-{index}"))),
-                    text,
-                ))
+            small(key(job, &format!("outcome-{index}")), text, theme).text_color(color(shade))
         });
     let line = div()
         .debug_selector(|| "work-outcome".into())
@@ -478,26 +389,14 @@ pub(super) fn job_row(
     } else {
         working_line(view, job, theme, cx)
     };
-    div()
-        .id(SharedString::from(job.op.operation_id.as_str().to_owned()))
-        .role(Role::Group)
-        .aria_label(job.name())
-        .flex_none()
-        .debug_selector(|| "work-row".into())
-        .flex()
-        .flex_col()
-        .gap(px(4.0))
-        .px(px(8.0))
-        .py(px(5.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(color(if failed {
-            theme.text_error
-        } else {
-            theme.border_primary
-        }))
-        .bg(color(theme.bg_inset))
-        .child(row().child(disclosure(job, open, theme, cx)).children(line))
-        .children(open.then(|| details(view, job, theme, cx)))
-        .into_any_element()
+    frame(
+        job.op.operation_id.as_str().to_owned(),
+        job.name(),
+        failed,
+        theme,
+    )
+    .debug_selector(|| "work-row".into())
+    .child(row().child(disclosure(job, open, theme, cx)).children(line))
+    .children(open.then(|| details(view, job, theme, cx)))
+    .into_any_element()
 }
