@@ -4,6 +4,8 @@ All notable changes to AudioBook Boss™ will be documented in this file.
 
 ## [Unreleased]
 
+## [1.24.3] - 2026-12-30
+
 ### Changed
 
 - One Work card replaces the progress bar and the Work Center. It starts, shows and cancels exports, metadata saves and audio previews, with one overall bar per job split into a segment per title. Failed titles, titles with warnings and titles being worked on get their own line, and waiting and finished ones fold into one line each.
